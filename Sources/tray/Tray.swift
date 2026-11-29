@@ -834,7 +834,7 @@ struct Face: View {
 		VStack(spacing: 6) {
 			Top(model: model)
 			if scroll {
-				ScrollView { groups }.scrollIndicators(.never)
+				ScrollView { groups }.scrollIndicators(.automatic)
 			} else {
 				groups
 			}

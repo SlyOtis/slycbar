@@ -4999,7 +4999,7 @@ struct Shell: View {
 					VStack(spacing: 0) {
 						ForEach(model.roots.contains(model.root) ? model.roots : model.roots + [model.root], id: \.self) { path in
 							if path == model.root {
-								files.frame(maxHeight: .infinity)
+								files.frame(minHeight: 120, maxHeight: .infinity)
 									.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
 									.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.3), Color.white.opacity(0.05), Color.white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
 									.padding(.bottom, 4)
@@ -5043,7 +5043,8 @@ struct Shell: View {
 									.background(Thin())
 							}
 							.scrollIndicators(.visible)
-							.frame(height: model.high > 0 ? min(model.high, model.fitted) : model.fitted)
+							.frame(minHeight: min(model.fitted, 60), maxHeight: model.high > 0 ? min(model.high, model.fitted) : model.fitted)
+							.layoutPriority(1)
 							.background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.1)))
 							.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(red: 0.45, green: 0.6, blue: 0.9).opacity(0.3), lineWidth: 1))
 							.onHover {
@@ -5056,6 +5057,8 @@ struct Shell: View {
 						if !model.meters.isEmpty, !model.hidden.contains("meters") {
 							Color.clear.frame(height: 4)
 							Meters(meters: model.meters, account: model.account, scale: model.scale)
+								.fixedSize(horizontal: false, vertical: true)
+								.layoutPriority(2)
 						}
 					}
 					.frame(width: model.width)
