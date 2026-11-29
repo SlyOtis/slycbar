@@ -84,6 +84,8 @@ extension Space {
 			("sessions", "the session ends, its transcript stays and claude --continue resumes it"),
 			("rogue sessions", "the session ends, its transcript stays and claude --continue resumes it from ghostty"),
 			("trash", "already thrown away"),
+			("temp files", "left behind by a program that is done with them"),
+			("logs", "the history in them is gone, programs write new ones"),
 			("package caches", "downloaded again on the next install or build"),
 			("browser caches", "downloaded again on the next run"),
 			("tool caches", "rebuilt by the tool on its next run"),

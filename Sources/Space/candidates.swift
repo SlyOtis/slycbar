@@ -185,6 +185,25 @@ extension Work {
 			}
 		}
 
+		let mine = re("^space-n-resources\\.")
+		let scratch = NSTemporaryDirectory().hasSuffix("/") ? String(NSTemporaryDirectory().dropLast()) : NSTemporaryDirectory()
+		for (root, place) in [(scratch, "the per-user temp folder"), ("/private/tmp", "/tmp")] {
+			for l in files(sh("find", [root, "-mindepth", "1", "-maxdepth", "1", "-user", NSUserName(), "-mtime", "+3", "-print0"]).out) {
+				let t = cut(l, by: 9, keep: false)
+				let p = t.dropFirst().joined(separator: "\t")
+				guard whole(at(t, 0)) > 10240, !hit(mine, basename(p)) else { continue }
+				if loaded(p) || opened(p) || held.contains(p) { continue }
+				emit(row("cache", at(t, 0), "rm", p, "\(basename(p)) in \(place), untouched for 3 days and no process holds it", "temp files"))
+			}
+		}
+		for l in under("\(home)/Library/Logs", 1) {
+			let v = fields(l, 1)
+			let d = v[1]
+			guard whole(v[0]) > 102400, !hit(kept, basename(d).lowercased()) else { continue }
+			if opened(d) || !sh("find", [d, "-mtime", "-14", "-print", "-quit"]).out.isEmpty { continue }
+			emit(row("cache", v[0], "rm", d, "logs of \(basename(d)), none written for 14 days", "logs"))
+		}
+
 		let covered = nimon(held, opened, emit)
 		markers(builds, named, covered, opened, emit)
 

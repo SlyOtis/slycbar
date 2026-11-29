@@ -81,7 +81,8 @@ enum State {
 		let pid = Int(Base.read(Base.tray + "/space.pid").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
 		let all: Json = ["accounts": accounts, "active": active, "bar": bar, "sessions": sessions,
 			"resources": ["at": Int(Base.modified(Base.tray + "/resources.tsv")), "check": checks, "agents": agents, "rows": res.filter { $0.first == "row" }.map(row)] as Json,
-			"space": ["at": Int(Base.modified(Base.tray + "/space.tsv")), "scanning": Base.alive(pid), "rows": rows(Base.tray + "/space.tsv").map(row)] as Json]
+			"space": ["at": Int(Base.modified(Base.tray + "/space.tsv")), "scanning": Base.alive(pid), "asking": Base.alive(Int(Base.read(Base.tray + "/doctor.pid").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0),
+				"rows": (rows(Base.tray + "/space.tsv") + rows(Base.tray + "/doctor.tsv")).map(row)] as Json]
 		Base.say(Base.text(all, pretty: true))
 		return 0
 	}
@@ -132,12 +133,40 @@ enum State {
 		return 0
 	}
 
+	static let deeper = """
+	Use the space-n-resources skill. Run `slybar space candidates --json` to see what it already lists, then look deeper than its patterns do on this Mac: temp folders under $TMPDIR and /private/tmp, logs and crash reports under ~/Library/Logs, caches of tools and applications it does not name, old exports, recordings, archives and leftovers of uninstalled software under $HOME. Never list what it already lists, anything a running process holds, a git repository's tracked files, a named docker volume, a model store, or anything under ~/Library/Mobile Documents, Photos or Mail.
+	Answer with one JSON array and nothing else. Each item is {"kind": "cache" | "stale" | "redundant" | "data", "target": "<one absolute path that exists>", "why": "<what it is and what removing it costs, one line>", "group": "<a short group name>"}. kind data is anything that loses work the person may want. An empty array when nothing is found.
+	"""
+
+	static func diagnose() -> Int32 {
+		Base.write(Base.tray + "/doctor.pid", String(ProcessInfo.processInfo.processIdentifier))
+		defer { try? FileManager.default.removeItem(atPath: Base.tray + "/doctor.pid") }
+		let said = Base.run("claude", ["-p", deeper, "--output-format", "json", "--allowedTools", "Bash(slybar space *) Bash(du *) Bash(find *) Bash(ls *) Bash(stat *) Read Glob Grep Skill"], dir: Base.home)
+		guard said.code == 0, let wrap = try? JSONSerialization.jsonObject(with: Data(said.out.utf8)) as? [String: Any], let text = wrap["result"] as? String,
+			let from = text.firstIndex(of: "["), let to = text.lastIndex(of: "]"),
+			let found = try? JSONSerialization.jsonObject(with: Data(text[from...to].utf8)) as? [[String: Any]] else { return Base.fail("slybar: claude gave no json array") }
+		let roots = [Base.home + "/", "/private/tmp/", "/private/var/folders/"]
+		let never = [Base.home, Base.home + "/Projects", Base.home + "/Library", Base.home + "/Documents", Base.home + "/Desktop", Base.home + "/Downloads", Base.home + "/Pictures"]
+		var out: [String] = []
+		for item in found {
+			let target = ((item["target"] as? String) ?? "").replacingOccurrences(of: "\t", with: " ")
+			let kind = ["cache", "stale", "redundant", "data"].contains(item["kind"] as? String ?? "") ? item["kind"] as! String : "data"
+			guard roots.contains(where: { target.hasPrefix($0) }), !never.contains(target), !target.contains("/../"), FileManager.default.fileExists(atPath: target) else { continue }
+			let kb = Base.run("/usr/bin/du", ["-sk", target]).out.split(separator: "\t").first.map(String.init) ?? "0"
+			let why = ((item["why"] as? String) ?? "").replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
+			let group = "claude: " + ((item["group"] as? String) ?? kind).replacingOccurrences(of: "\t", with: " ")
+			out.append(["row", kind, kb, "rm", target, why, group].joined(separator: "\t"))
+		}
+		Base.write(Base.tray + "/doctor.tsv", out.isEmpty ? "" : out.joined(separator: "\n") + "\n")
+		return 0
+	}
+
 	static func tree(_ pid: String) -> [String] {
 		Base.run("/usr/bin/pgrep", ["-P", pid]).out.split(separator: "\n").flatMap { tree(String($0)) } + [pid]
 	}
 
 	static func free(_ targets: [String]) -> Int32 {
-		let files = [Base.tray + "/resources.tsv", Base.tray + "/space.tsv"]
+		let files = [Base.tray + "/resources.tsv", Base.tray + "/space.tsv", Base.tray + "/doctor.tsv"]
 		for target in targets {
 			var action = ""
 			for file in files where action.isEmpty {

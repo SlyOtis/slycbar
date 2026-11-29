@@ -61,6 +61,7 @@ struct Reading: Decodable {
 	struct Space: Decodable {
 		let at: Double?
 		let scanning: Bool?
+		let asking: Bool?
 		let rows: [Row]
 	}
 	let accounts: [Account]?
@@ -71,7 +72,7 @@ struct Reading: Decodable {
 }
 
 enum Ask {
-	case free([String]), space, use(String), forget(String), warp(String), impact, celery, edit, login, refresh, fit
+	case free([String]), space, doctor, diagnose, use(String), forget(String), warp(String), impact, celery, edit, login, refresh, fit
 }
 
 struct Tip: Equatable {
@@ -706,6 +707,55 @@ struct Resources: View {
 	}
 }
 
+struct Doctor: View {
+	@ObservedObject var model: Model
+
+	var body: some View {
+		let space = model.reading.space
+		let rows = space?.rows ?? []
+		let all = (try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())) ?? [:]
+		let total = (all[.systemSize] as? NSNumber)?.doubleValue ?? 0
+		let free = (all[.systemFreeSize] as? NSNumber)?.doubleValue ?? 0
+		let can = rows.reduce(0) { $0 + ($1.kb ?? 0) }
+		VStack(alignment: .leading, spacing: 10) {
+			HStack(spacing: 8) {
+				Text("Storage doctor").font(.system(size: 15, weight: .semibold))
+				Spacer(minLength: 0)
+				Pill(title: space?.scanning == true ? "scanning…" : "scan") { model.send(.space) }.help("Walk the disk for what can go, by the known patterns")
+				Pill(title: space?.asking == true ? "claude is looking…" : "ask claude") { model.send(.diagnose) }.help("Claude looks deeper than the patterns and lists what it finds, as json")
+			}
+			VStack(alignment: .leading, spacing: 4) {
+				HStack {
+					Text("disk").foregroundStyle(Ink.dim)
+					Spacer(minLength: 0)
+					Text("\(size((total - free) / 1024)) used · \(size(free / 1024)) free · \(size(can)) can go").foregroundStyle(Ink.dim)
+				}
+				.font(.system(size: 11))
+				Track(part: total > 0 ? (total - free) / total : 0, color: total > 0 && free / total < 0.05 ? Ink.bad : Ink.ok)
+				Track(part: total > 0 ? can * 1024 / total : 0, color: Ink.warn)
+			}
+			if rows.isEmpty {
+				Text(space?.scanning == true ? "Scanning the disk…" : "No scan yet").foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(20)
+			} else {
+				ScrollView {
+					VStack(alignment: .leading, spacing: 4) {
+						Listed(model: model, rows: rows, space: true)
+					}
+					.padding(.trailing, 8)
+				}
+				.scrollIndicators(.automatic)
+				Text(model.tip.map { $0.why + "\n" + $0.cmd } ?? "Double click × to remove one, the trash to remove a group").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(3)
+			}
+		}
+		.padding(14)
+		.font(.system(size: 12))
+		.foregroundStyle(Ink.fg)
+		.monospacedDigit()
+		.coordinateSpace(name: "tray")
+		.frame(minWidth: 520, minHeight: 420)
+	}
+}
+
 struct Ring: View {
 	let label: String
 	let value: String
@@ -788,6 +838,7 @@ struct Top: View {
 				}
 				Spacer(minLength: 0)
 				Round(tint: Ink.ok, tip: "Open the editor", action: { model.send(.edit) }) { Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: 10)) }
+				Round(tint: Ink.ok, tip: "Storage doctor: what takes up space and what can go", action: { model.send(.doctor) }) { Image(systemName: "internaldrive").font(.system(size: 11)) }
 				if let video = ProcessInfo.processInfo.environment["SLYCBAR_CELERY"], FileManager.default.fileExists(atPath: video), ["celery.html", "celery.m4a"].allSatisfy({ FileManager.default.fileExists(atPath: (Bundle.main.resourcePath ?? "") + "/" + $0) }) {
 					Round(tint: Ink.ok, tip: "Celery Man", action: { model.send(.celery) }) { Image(systemName: "leaf").font(.system(size: 11)) }
 				}
@@ -909,6 +960,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var fading: Timer?
 	var probing: Process?
 	var scanning: Process?
+	var diagnosing: Process?
+	var doctorWin: NSPanel?
 	var polling: Process?
 	var ticks = 0
 	var accounts: [Reading.Account] = []
@@ -1205,8 +1258,16 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			}
 		case .space:
 			if scanning?.isRunning != true {
-				scanning = shell(["scan"])
+				scanning = shell(["scan"]) { _ in self.load() }
 			}
+		case .diagnose:
+			if diagnosing?.isRunning != true {
+				diagnosing = shell(["diagnose"]) { _ in self.load() }
+				load()
+			}
+		case .doctor:
+			dismiss()
+			doctor()
 		case .use(let email):
 			shell(["use", email]) { _ in
 				self.load { self.model.activating = "" }
@@ -1228,6 +1289,35 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			let emails = (model.reading.accounts ?? []).map(\.email)
 			model.refreshing = Set(emails)
 			refresh(emails)
+		}
+	}
+
+	func doctor() {
+		if doctorWin == nil {
+			let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+			panel.title = "Storage doctor"
+			panel.titlebarAppearsTransparent = true
+			panel.appearance = NSAppearance(named: .darkAqua)
+			panel.isReleasedWhenClosed = false
+			panel.hidesOnDeactivate = false
+			panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+			let glass = NSVisualEffectView()
+			glass.material = .hudWindow
+			glass.blendingMode = .behindWindow
+			glass.state = .active
+			let face = NSHostingView(rootView: Doctor(model: model))
+			face.autoresizingMask = [.width, .height]
+			glass.addSubview(face)
+			panel.contentView = glass
+			face.frame = glass.bounds
+			panel.center()
+			doctorWin = panel
+		}
+		doctorWin?.makeKeyAndOrderFront(nil)
+		NSApp.activate(ignoringOtherApps: true)
+		load()
+		if (model.reading.space?.rows ?? []).isEmpty && model.reading.space?.scanning != true {
+			ask(.space)
 		}
 	}
 

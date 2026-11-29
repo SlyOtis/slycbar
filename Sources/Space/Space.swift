@@ -63,7 +63,7 @@ public enum Space {
 		slybar space disk                free space, home, library, the usual suspects, docker, models, simulators, trash, installers
 		slybar space build [days]        build artifacts under ~/Projects, largest first, stale when the project is untouched for days (60)
 		slybar space mem                 swap, pressure, load, the heaviest processes, dev servers, orphans, claude sessions with their tree
-		slybar space candidates [days]   one tab separated row per thing that can go: kind (orphan, stale, cache, redundant, data), kb, action, target, why; pipe it to slybar space free
+		slybar space candidates [days] [--json]   one tab separated row per thing that can go: kind (orphan, stale, cache, redundant, data), kb, action, target, why, group; pipe it to slybar space free, or with --json one array of objects with those keys
 		slybar space running             what runs now, read without a disk walk and without starting orbstack: idle and rogue claude sessions, listening servers, lost processes, what closed sessions left by the space_guard log, duplicates, processes over 150M, headless browsers, open applications, containers, orbstack; pipe it to slybar space free
 		slybar space pause               stop every claude session and its process tree except the one asking, with kill -STOP
 		slybar space resume              continue what pause stopped
@@ -93,10 +93,18 @@ public enum Space {
 		case "mem":
 			Work().mem()
 		case "candidates":
+			let json = a.contains("--json")
+			let days = a.dropFirst().first { $0 != "--json" } ?? ""
 			guard days.isEmpty || Int(days) != nil else { throw usage() }
 			let w = Work()
 			w.quiet = true
-			try w.candidates(days) { put($0.line) }
+			if json {
+				var rows: [[String: Any]] = []
+				try w.candidates(days) { rows.append(["kind": $0.kind, "kb": $0.kb, "action": $0.action, "target": $0.target, "why": $0.why, "group": $0.group]) }
+				put(String(decoding: try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .withoutEscapingSlashes]), as: UTF8.self) + "\n")
+			} else {
+				try w.candidates(days) { put($0.line) }
+			}
 		case "check":
 			return check(Array(a.dropFirst()))
 		case "free":

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Core {
-	static let usage = "usage: slybar open|state|refresh [email]|use <email>|login|forget <email>|resources|scan|free <target>...|warp [email] [display]|changes <path> [display]|impact [display|live|fill]|widget|edit <path> [line] [end]|review <plan.json|-> [status|wait [seconds]|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity]|status|install|guard|statusline|space <command>"
+	static let usage = "usage: slybar open|state|refresh [email]|use <email>|login|forget <email>|resources|scan|diagnose|free <target>...|warp [email] [display]|changes <path> [display]|impact [display|live|fill]|widget|edit <path> [line] [end]|review <plan.json|-> [status|wait [seconds]|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity]|status|install|guard|statusline|space <command>"
 
 	public static func run(_ args: [String]) -> Int32 {
 		Base.prepare()
@@ -15,6 +15,7 @@ public enum Core {
 		case "forget": return rest.isEmpty ? Base.fail(usage, 2) : Accounts.forget(rest[0])
 		case "resources": return State.resources()
 		case "scan": return State.space()
+		case "diagnose": return State.diagnose()
 		case "free": return State.free(rest)
 		case "warp": return Warp.warp(rest.first ?? "", rest.count > 1 ? rest[1] : "1")
 		case "impact": return Warp.impact(rest.first ?? "1")
