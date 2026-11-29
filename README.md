@@ -26,6 +26,8 @@ A companion for Claude Code on macOS: a status line, a menu bar tray, a desktop 
 - macOS 14 or newer
 - A Swift 6 toolchain, from Xcode or the command line tools
 - [just](https://github.com/casey/just) and `pnpm`
+- A code signing certificate named `slyed` in the login keychain; a self signed one made in Keychain Access is enough, and it keeps the permissions macOS grants across rebuilds
+- Network on the first build, which fetches the tree-sitter grammars
 - `git`, and `claude` for adding accounts and for the Claude Code plugin
 
 ## Install
@@ -39,6 +41,8 @@ slybar plugin install
 ```
 
 `just install` builds everything and places three apps in `~/Applications`, the cli at `~/.local/bin/slybar`, and a launch agent that keeps the tray running. The cli reads its skills and `editor/servers.json` from the checkout, so keep the clone where it is.
+
+There are no prebuilt downloads; a release is a tag with its notes. To update, run `git pull` and `just install` again in the clone, then `slybar plugin install` when `slybar plugin status` says a host is behind.
 
 `slybar plugin install` installs for the one host it finds on the machine and asks which when it finds several. A flag picks the host, and several flags can be combined. `slybar plugin status` says whether each installed host matches the checkout.
 
@@ -106,13 +110,15 @@ Every login is kept in the macOS keychain under the service `slycbar` and never 
 
 `slybar edit <path> [line] [end]` opens a file or a folder. `just install` also makes the editor the default for text and source files.
 
-- ⌘K searches every file, ⇧⌘O goes to a file, ⌘L to a line, ⌘B to a declaration.
-- ⇧⌘D shows an inline diff; a git panel covers staging, commits, branches and stash.
-- Language servers give completion, hover, diagnostics and formatting. `slybar server <path> install` installs the one a file needs.
-- With a project folder open, `/ide` in Claude Code connects to the editor. Proposed edits open as a diff to accept or reject.
-- Markdown, html and svg files have a live preview beside the code.
+- ⌘K searches actions, files, symbols and text, ⇧⌘O goes to a file, ⌘L to a line, ⌘B to a declaration.
+- ⇧⌘D marks every change against git in the gutter while you keep editing, and a click on a mark reverts or keeps it; side by side shows the committed file next to yours. A git panel covers staging, commits, branches and stash.
+- Language servers give completion, hover, diagnostics and formatting. `slybar server <path> install` installs the one a file needs, through Homebrew, and `~/.slycbar/servers.json` adds or replaces a server.
+- With a project folder open, `/ide` in Claude Code connects to the editor. A proposed edit opens with its changes marked, can be edited, and is accepted or rejected.
+- Select lines and press the bubble button, or right click, to send a question or an instruction about them to the Claude Code session on that file.
+- A plan put up for review, and `slybar compare <a> <b>`, open in a diff view where each change is accepted or rejected and questions are asked on selected lines.
+- Markdown, html and svg files have a live preview beside the code; images, pdf, video and audio open in place.
 
-The editing surface is a web page built with CodeMirror and Vue under `editor/`. The components in `editor/components-nimtech/` are copied from `@nimling/components-nimtech`, MIT licensed, see the `NOTICE` there.
+The editor, the diff view and the previews are native AppKit and SwiftUI views. Highlighting uses tree-sitter for Swift, Go, JavaScript, TypeScript, Python, Rust, Bash, HTML, CSS and JSON, and a built in tokenizer for everything else.
 
 ## Space and the guard
 
