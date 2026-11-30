@@ -5012,6 +5012,17 @@ struct Shell: View {
 		.padding(EdgeInsets(top: 6, leading: 6, bottom: 0, trailing: 0))
 	}
 
+	func projects(_ paths: ArraySlice<String>) -> some View {
+		VStack(spacing: 0) {
+			ForEach(paths, id: \.self) { path in
+				Project(model: model, path: path)
+					.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
+					.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+					.padding(.bottom, 4)
+			}
+		}
+	}
+
 	var review: some View {
 		VStack(alignment: .leading, spacing: 4) {
 			HStack(spacing: 4) {
@@ -5203,17 +5214,19 @@ struct Shell: View {
 			HStack(spacing: 0) {
 				if model.side {
 					VStack(spacing: 0) {
-						ForEach(model.roots.contains(model.root) ? model.roots : model.roots + [model.root], id: \.self) { path in
-							if path == model.root {
+						let open = (model.roots.contains(model.root) ? model.roots : model.roots + [model.root]).split(separator: model.root, omittingEmptySubsequences: false)
+						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
+							if index > 0 {
 								files.frame(minHeight: 120, maxHeight: .infinity)
 									.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
 									.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.3), Color.white.opacity(0.05), Color.white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
 									.padding(.bottom, 4)
-							} else {
-								Project(model: model, path: path)
-									.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
-									.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
-									.padding(.bottom, 4)
+							}
+							if !group.isEmpty {
+								ViewThatFits(in: .vertical) {
+									projects(group)
+									ScrollView { projects(group) }.scrollIndicators(.visible)
+								}
 							}
 						}
 						if !model.plan.isEmpty {
