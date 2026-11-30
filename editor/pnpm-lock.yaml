@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@nimling/marblocks':
-        specifier: https://github.com/nimling/marblocks/releases/download/v0.1.4/nimling-marblocks-0.1.4.tgz
-        version: https://github.com/nimling/marblocks/releases/download/v0.1.4/nimling-marblocks-0.1.4.tgz(vue@3.5.46)
+        specifier: https://github.com/nimling/marblocks/releases/download/v0.1.5/nimling-marblocks-0.1.5.tgz
+        version: https://github.com/nimling/marblocks/releases/download/v0.1.5/nimling-marblocks-0.1.5.tgz(vue@3.5.46)
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -199,9 +199,9 @@ packages:
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
-  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.4/nimling-marblocks-0.1.4.tgz':
-    resolution: {integrity: sha512-ZYaaPG0LQNzr6rprouowXGtVQsOcDR7emJXrUyY+YtBD3P/UixA7cW9+9ZsXNxyPym9oyXQIf74Zd8+dbedA9g==, tarball: https://github.com/nimling/marblocks/releases/download/v0.1.4/nimling-marblocks-0.1.4.tgz}
-    version: 0.1.4
+  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.5/nimling-marblocks-0.1.5.tgz':
+    resolution: {integrity: sha512-mHrCeq6myG53StnJc2hS4/QrfiQVQtrGBHV+5xF10FYb9R2VuslVWSXt++dfNPo36mfT9dcbhrrplvfnXZ3Jbg==, tarball: https://github.com/nimling/marblocks/releases/download/v0.1.5/nimling-marblocks-0.1.5.tgz}
+    version: 0.1.5
     peerDependencies:
       svelte: ^5.56.4
       vue: ^3.5.22
@@ -403,7 +403,7 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.4/nimling-marblocks-0.1.4.tgz(vue@3.5.46)':
+  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.5/nimling-marblocks-0.1.5.tgz(vue@3.5.46)':
     dependencies:
       js-yaml: 5.5.0
       y-protocols: 1.0.7(yjs@13.6.33)

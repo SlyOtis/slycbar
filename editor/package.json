@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@nimling/marblocks": "https://github.com/nimling/marblocks/releases/download/v0.1.4/nimling-marblocks-0.1.4.tgz",
+    "@nimling/marblocks": "https://github.com/nimling/marblocks/releases/download/v0.1.5/nimling-marblocks-0.1.5.tgz",
     "esbuild": "^0.28.2",
     "three": "0.160.1",
     "vue": "^3.5.46"
