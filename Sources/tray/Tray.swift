@@ -741,7 +741,7 @@ struct Doctor: View {
 					VStack(alignment: .leading, spacing: 4) {
 						Listed(model: model, rows: rows, space: true)
 					}
-					.padding(.trailing, 8)
+					.background(Thin())
 				}
 				.scrollIndicators(.automatic)
 				Text(model.tip.map { $0.why + "\n" + $0.cmd } ?? "Double click × to remove one, the trash to remove a group").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(3)
@@ -859,6 +859,56 @@ struct Top: View {
 	}
 }
 
+public final class Scroller: NSScroller {
+	public override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+	public override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+
+	var over = false {
+		didSet { needsDisplay = true }
+	}
+
+	public override func updateTrackingAreas() {
+		super.updateTrackingAreas()
+		trackingAreas.forEach { removeTrackingArea($0) }
+		addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self))
+	}
+
+	public override func mouseEntered(with event: NSEvent) { over = true }
+	public override func mouseExited(with event: NSEvent) { over = false }
+
+	public override func drawKnob() {
+		let knob = rect(for: .knob)
+		let wide = over ? 6.0 : 2.5
+		let bar = NSRect(x: bounds.maxX - wide - 1, y: knob.minY + 2, width: wide, height: max(10, knob.height - 4))
+		let path = NSBezierPath(roundedRect: bar, xRadius: wide / 2, yRadius: wide / 2)
+		if over {
+			NSGradient(starting: NSColor(red: 0.94, green: 0.51, blue: 0.13, alpha: 0.95), ending: NSColor(red: 0.71, green: 0.39, blue: 0.18, alpha: 0.95))?.draw(in: path, angle: 90)
+		} else {
+			NSColor.white.withAlphaComponent(0.3).setFill()
+			path.fill()
+		}
+	}
+}
+
+public struct Thin: NSViewRepresentable {
+	public init() {}
+
+	public func makeNSView(context: Context) -> NSView {
+		let view = NSView()
+		DispatchQueue.main.async {
+			guard let scroll = view.enclosingScrollView else { return }
+			let bar = Scroller()
+			bar.scrollerStyle = .overlay
+			scroll.scrollerStyle = .overlay
+			scroll.verticalScroller = bar
+		}
+		return view
+	}
+
+	public func updateNSView(_ view: NSView, context: Context) {}
+}
+
 struct Face: View {
 	@ObservedObject var model: Model
 	let scroll: Bool
@@ -885,7 +935,7 @@ struct Face: View {
 		VStack(spacing: 6) {
 			Top(model: model)
 			if scroll {
-				ScrollView { groups }.scrollIndicators(.automatic)
+				ScrollView { groups.background(Thin()) }.scrollIndicators(.automatic)
 			} else {
 				groups
 			}
@@ -1310,6 +1360,11 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			glass.addSubview(face)
 			panel.contentView = glass
 			face.frame = glass.bounds
+			let screen = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+			let far = CGSize(width: 100000, height: 100000)
+			let width = min(NSHostingController(rootView: Doctor(model: model).fixedSize()).sizeThatFits(in: far).width.rounded(.up), screen.width * 0.5)
+			let tall = NSHostingController(rootView: Doctor(model: model).frame(width: width).fixedSize(horizontal: false, vertical: true)).sizeThatFits(in: CGSize(width: width, height: far.height)).height
+			panel.setContentSize(NSSize(width: width, height: min(tall.rounded(.up) + panel.frame.height - panel.contentLayoutRect.height, screen.height * 0.9)))
 			panel.center()
 			doctorWin = panel
 		}

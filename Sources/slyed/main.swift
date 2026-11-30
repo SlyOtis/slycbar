@@ -1412,54 +1412,6 @@ struct Row: View {
 	}
 }
 
-final class Scroller: NSScroller {
-	override class var isCompatibleWithOverlayScrollers: Bool { true }
-
-	override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
-
-	var over = false {
-		didSet { needsDisplay = true }
-	}
-
-	override func updateTrackingAreas() {
-		super.updateTrackingAreas()
-		trackingAreas.forEach { removeTrackingArea($0) }
-		addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self))
-	}
-
-	override func mouseEntered(with event: NSEvent) { over = true }
-	override func mouseExited(with event: NSEvent) { over = false }
-
-	override func drawKnob() {
-		let knob = rect(for: .knob)
-		let wide = over ? 6.0 : 2.5
-		let bar = NSRect(x: bounds.maxX - wide - 1, y: knob.minY + 2, width: wide, height: max(10, knob.height - 4))
-		let path = NSBezierPath(roundedRect: bar, xRadius: wide / 2, yRadius: wide / 2)
-		if over {
-			NSGradient(starting: NSColor(red: 0.94, green: 0.51, blue: 0.13, alpha: 0.95), ending: NSColor(red: 0.71, green: 0.39, blue: 0.18, alpha: 0.95))?.draw(in: path, angle: 90)
-		} else {
-			NSColor.white.withAlphaComponent(0.3).setFill()
-			path.fill()
-		}
-	}
-}
-
-struct Thin: NSViewRepresentable {
-	func makeNSView(context: Context) -> NSView {
-		let view = NSView()
-		DispatchQueue.main.async {
-			guard let scroll = view.enclosingScrollView else { return }
-			let bar = Scroller()
-			bar.scrollerStyle = .overlay
-			scroll.scrollerStyle = .overlay
-			scroll.verticalScroller = bar
-		}
-		return view
-	}
-
-	func updateNSView(_ view: NSView, context: Context) {}
-}
-
 final class Sheet: NSView {
 	struct Item {
 		let section: Int
@@ -4556,10 +4508,10 @@ struct Talking: View {
 			}
 			.foregroundStyle(Ink.fg)
 			.focusEffectDisabled()
-			.frame(maxWidth: 900, maxHeight: 720)
 			.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
 			.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
 			.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
+			.frame(maxWidth: 900, maxHeight: 720)
 			.environment(\.openURL, OpenURLAction { model.follow($0) })
 			.onAppear { focus = true }
 		}
