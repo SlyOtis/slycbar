@@ -4325,6 +4325,19 @@ struct Talking: View {
 		}
 	}
 
+	func transcript(_ talk: Model.Talk) -> some View {
+		VStack(alignment: .leading, spacing: 10) {
+			ForEach(Array(talk.lines.enumerated()), id: \.offset) { _, line in
+				if line.hasPrefix("· ") {
+					Text(line).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled)
+				} else {
+					Markdown(text: line, base: talk.agent?.dir ?? "")
+				}
+			}
+		}
+		.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Thin())
+	}
+
 	var body: some View {
 		if let talk = model.talk {
 			VStack(spacing: 0) {
@@ -4344,20 +4357,14 @@ struct Talking: View {
 				}
 				.padding(.horizontal, 14).padding(.vertical, 10)
 				Rectangle().fill(Ink.line).frame(height: 1)
-				ScrollView {
-					VStack(alignment: .leading, spacing: 10) {
-						ForEach(Array(talk.lines.enumerated()), id: \.offset) { _, line in
-							if line.hasPrefix("· ") {
-								Text(line).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled)
-							} else {
-								Markdown(text: line, base: talk.agent?.dir ?? "")
-							}
-						}
+				ViewThatFits(in: .vertical) {
+					transcript(talk)
+					ScrollView {
+						transcript(talk)
 					}
-					.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Thin())
+					.defaultScrollAnchor(.bottom)
+					.scrollIndicators(.visible)
 				}
-				.defaultScrollAnchor(.bottom)
-				.scrollIndicators(.visible)
 				if let agent = talk.agent {
 					composer(agent)
 				}
