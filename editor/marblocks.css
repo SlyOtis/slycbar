@@ -1,0 +1,66 @@
+:root {
+  color-scheme: dark;
+  --mar-font-size: 1rem;
+  --mar-text-base: var(--mar-font-size);
+  --mar-text-sm: calc(var(--mar-font-size) * 0.8125);
+  --mar-text-xs: calc(var(--mar-font-size) * 0.75);
+  --mar-font-sans: "Inter", system-ui, sans-serif;
+  --mar-font-inter: "Inter", system-ui, sans-serif;
+  --mar-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --mar-font-jetbrains-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --mar-font-nunito: "Nunito", system-ui, sans-serif;
+  --mar-font-rounded: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+  --mar-font-serif: ui-serif, Georgia, serif;
+  --mar-font-source-serif: "Source Serif 4", ui-serif, Georgia, serif;
+  --mar-surface-0: #141413;
+  --mar-surface-50: #1c1b19;
+  --mar-surface-100: #262420;
+  --mar-surface-200: #35322b;
+  --mar-surface-300: #474338;
+  --mar-surface-400: #5e5949;
+  --mar-surface-500: #8a8578;
+  --mar-surface-600: #b0aea5;
+  --mar-surface-800: #e8e6dc;
+  --mar-surface-900: #f4f2ec;
+  --mar-surface-950: #faf9f5;
+  --mar-primary-50: #fef6f3;
+  --mar-primary-100: #fde9e1;
+  --mar-primary-300: #f3af94;
+  --mar-primary-400: #e88b63;
+  --mar-primary-500: #d97757;
+  --mar-primary-600: #c4643f;
+  --mar-primary-color: var(--mar-primary-400);
+  --mar-primary-contrast-color: var(--mar-surface-0);
+  --mar-amber-500: #f59e0b;
+  --mar-green-500: #22c55e;
+  --mar-success-color: var(--mar-green-500);
+  --mar-text-color: var(--mar-surface-900);
+  --mar-text-muted-color: var(--mar-surface-600);
+  --mar-content-border-color: var(--mar-surface-200);
+  --mar-content-border-radius: 12px;
+  --mar-content-hover-background: var(--mar-surface-100);
+  --mar-highlight-background: color-mix(in srgb, var(--mar-primary-400), transparent 84%);
+  --mar-image-backdrop: #000000;
+  --mar-overlay-color: #ffffff;
+  --mar-block-pad-x: 0.5715em;
+  --mar-block-pad-y: 0.2143em;
+  --mar-block-radius: 6px;
+  --mar-block-hover-bg: var(--mar-content-hover-background);
+  --mar-block-selected-bg: color-mix(in srgb, var(--mar-primary-color), transparent 82%);
+  --mar-block-drop-line: var(--mar-primary-color);
+  --mar-field-label-gap: 1em;
+  --mar-field-label-width: clamp(6em, 24%, 13em);
+  --mar-field-min-height: calc(var(--mar-text-base) * 1.875);
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+  color: var(--mar-text-color);
+  font-family: var(--mar-font-sans);
+}
+
+#app {
+  padding: 1.5rem 0;
+}

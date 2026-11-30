@@ -3237,7 +3237,7 @@ struct Stage: View {
 	var body: some View {
 		ZStack {
 			Color(red: 0.118, green: 0.122, blue: 0.133)
-			Web(view: web).opacity(sight.kind == "html" ? 1 : 0).allowsHitTesting(sight.kind == "html")
+			Web(view: web).opacity(sight.kind == "html" || sight.kind == "markdown" ? 1 : 0).allowsHitTesting(sight.kind == "html" || sight.kind == "markdown")
 			if sight.media == "image" {
 				picture(NSImage(contentsOfFile: sight.path))
 			} else if sight.kind == "svg" {
@@ -3246,15 +3246,7 @@ struct Stage: View {
 				Paper(path: sight.path)
 			} else if sight.media == "video" || sight.media == "audio" {
 				Reel(path: sight.path)
-			} else if sight.kind == "markdown" {
-				ScrollView {
-					Markdown(text: sight.text, base: (sight.path as NSString).deletingLastPathComponent, scale: sight.zoom * 1.1)
-						.padding(.horizontal, 22).padding(.vertical, 16)
-						.background(Thin())
-				}
-				.scrollIndicators(.visible)
-				.foregroundStyle(Ink.fg)
-			} else if sight.kind != "html" {
+			} else if sight.kind != "html" && sight.kind != "markdown" {
 				Idle(sight: sight)
 			}
 		}
@@ -7211,7 +7203,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			zooms[key] = next
 			keep(key, next)
 			model.sight.zoom = next
-			if model.sight.kind == "html" {
+			if model.sight.kind == "html" || model.sight.kind == "markdown" {
 				web.pageZoom = next
 			}
 		}
@@ -8001,15 +7993,26 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		if kind == "html" {
 			web.pageZoom = sight.zoom
 			web.loadHTMLString(text, baseURL: URL(string: "slyed://file" + (((path as NSString).deletingLastPathComponent + "/").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "/")))
+		} else if kind == "markdown" {
+			web.pageZoom = sight.zoom
+			let json = String(decoding: (try? JSONEncoder().encode(text)) ?? Data("\"\"".utf8), as: UTF8.self).replacingOccurrences(of: "</", with: "<\\/")
+			let assets = "slyed://file" + (pages.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pages)
+			let page = "<!doctype html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"" + assets + "/marblocks.css\"></head><body><div id=\"app\"></div><script src=\"" + assets + "/marblocks.js\"></script><script>marblocks(" + json + ")</script></body></html>"
+			web.loadHTMLString(page, baseURL: URL(string: "slyed://file" + (((path as NSString).deletingLastPathComponent + "/").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "/")))
 		} else if staged {
 			web.loadHTMLString("", baseURL: nil)
 		}
-		staged = kind == "html"
+		staged = kind == "html" || kind == "markdown"
 	}
 
 	func feed(_ text: String) {
 		model.sight.text = text
-		guard model.sight.kind == "html" else { return }
+		guard model.sight.kind == "html" || model.sight.kind == "markdown" else { return }
+		if model.sight.kind == "markdown" {
+			let json = String(decoding: (try? JSONEncoder().encode(text)) ?? Data("\"\"".utf8), as: UTF8.self)
+			web.evaluateJavaScript("marblocks(" + json + ")")
+			return
+		}
 		reloading?.cancel()
 		let path = model.sight.path
 		let work = DispatchWorkItem { [unowned self] in

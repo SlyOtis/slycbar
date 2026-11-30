@@ -53,11 +53,13 @@ enum Install {
 
 		let build = Base.cache + "/editor/build"
 		try? fm.createDirectory(atPath: build, withIntermediateDirectories: true)
-		for name in ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] {
+		for name in ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "marblocks.js", "marblocks.css"] {
 			Base.write(build + "/" + name, Base.read(Base.here + "/editor/" + name))
 		}
-		guard Base.run("pnpm", ["install", "--frozen-lockfile"], dir: build).code == 0 else { return Base.fail("three did not install") }
+		guard Base.run("pnpm", ["install", "--frozen-lockfile"], dir: build).code == 0 else { return Base.fail("the editor packages did not install") }
 		try? fm.createDirectory(atPath: Base.editApp + "/Contents/Resources/editor", withIntermediateDirectories: true)
+		guard Base.run(build + "/node_modules/.bin/esbuild", ["marblocks.js", "--bundle", "--minify", "--format=iife", "--define:process.env.NODE_ENV=\"production\"", "--define:__VUE_OPTIONS_API__=true", "--define:__VUE_PROD_DEVTOOLS__=false",
+			"--define:__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false", "--outfile=" + Base.editApp + "/Contents/Resources/editor/marblocks.js"], dir: build).code == 0 else { return Base.fail("the marblocks reader did not bundle") }
 		try? fm.copyItem(atPath: Base.here + "/editor/fonts", toPath: Base.editApp + "/Contents/Resources/editor/fonts")
 		try? fm.createDirectory(atPath: Base.editApp + "/Contents/Resources/editor/queries", withIntermediateDirectories: true)
 		for name in ["bash", "css", "go", "html", "javascript", "json", "python", "rust", "svelte", "swift", "typescript"] {
