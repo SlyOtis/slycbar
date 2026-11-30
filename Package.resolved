@@ -1,5 +1,5 @@
 {
-  "originHash" : "42e6ae59163cc9c712cb42b6f1397720f43261880f0c7540cc83b618ca481a0c",
+  "originHash" : "725f33e8256057486c706ff1abf5bd982dd9a0664a4f13c507ca72530aad748b",
   "pins" : [
     {
       "identity" : "swifttreesitter",
@@ -89,6 +89,15 @@
       "state" : {
         "revision" : "77a3747266f4d621d0757825e6b11edcbf991ca5",
         "version" : "0.24.2"
+      }
+    },
+    {
+      "identity" : "tree-sitter-svelte",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tree-sitter-grammars/tree-sitter-svelte",
+      "state" : {
+        "revision" : "774a65aea563accc35f5d45fafa4d96ec5761f57",
+        "version" : "1.0.2"
       }
     },
     {

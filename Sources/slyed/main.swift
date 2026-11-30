@@ -13,6 +13,7 @@ import TreeSitterJavaScript
 import TreeSitterPython
 import TreeSitterRust
 import TreeSitterSwift
+import TreeSitterSvelte
 import TreeSitterTSX
 import TreeSitterTypeScript
 import UniformTypeIdentifiers
@@ -122,12 +123,23 @@ func note(_ file: String, _ line: String) {
 	handle.closeFile()
 }
 
-struct Entry: Decodable {
+struct Entry {
 	let name: String
 	let languages: [String: String]
 	let check: String
 	let install: String
 	let run: String
+	let options: [String: Any]?
+
+	init?(_ json: [String: Any]) {
+		guard let name = json["name"] as? String, let languages = json["languages"] as? [String: String], let check = json["check"] as? String, let install = json["install"] as? String, let run = json["run"] as? String else { return nil }
+		self.name = name
+		self.languages = languages
+		self.check = check
+		self.install = install
+		self.run = run
+		options = json["options"] as? [String: Any]
+	}
 }
 
 final class Server {
@@ -140,8 +152,9 @@ final class Server {
 	var ready = false
 	var held: [() -> Void] = []
 	var diagnosed: (String, [[String: Any]]) -> Void = { _, _ in }
+	var tsserver: ([Any]) -> Void = { _ in }
 
-	init?(command: String, root: String) {
+	init?(command: String, root: String, options: [String: Any]?) {
 		process.executableURL = URL(fileURLWithPath: "/bin/bash")
 		process.arguments = ["-c", command]
 		process.environment = tools()
@@ -156,7 +169,7 @@ final class Server {
 		}
 		Thread.detachNewThread { [weak self] in self?.read() }
 		let uri = URL(fileURLWithPath: root).absoluteString
-		request("initialize", [
+		var params: [String: Any] = [
 			"processId": ProcessInfo.processInfo.processIdentifier,
 			"rootUri": uri,
 			"workspaceFolders": [["uri": uri, "name": (root as NSString).lastPathComponent]],
@@ -169,7 +182,11 @@ final class Server {
 				],
 				"workspace": ["configuration": true, "workspaceFolders": true],
 			],
-		]) { [weak self] _ in
+		]
+		if let options {
+			params["initializationOptions"] = options
+		}
+		request("initialize", params) { [weak self] _ in
 			guard let self else { return }
 			self.notify("initialized", [:])
 			self.ready = true
@@ -193,7 +210,7 @@ final class Server {
 		write(["id": id, "method": method, "params": params])
 	}
 
-	func notify(_ method: String, _ params: [String: Any]) {
+	func notify(_ method: String, _ params: Any) {
 		write(["method": method, "params": params])
 	}
 
@@ -226,6 +243,10 @@ final class Server {
 		if let id = message["id"], let method {
 			let items = ((message["params"] as? [String: Any])?["items"] as? [Any])?.count ?? 0
 			write(["id": id, "result": method == "workspace/configuration" ? Array(repeating: NSNull(), count: items) as Any : NSNull()])
+			return
+		}
+		if method == "tsserver/request", let params = message["params"] as? [Any] {
+			tsserver(params)
 			return
 		}
 		if method == "textDocument/publishDiagnostics", let params = message["params"] as? [String: Any],
@@ -270,11 +291,31 @@ final class Servers {
 	var failed: Set<String> = []
 	var status: (String) -> Void = { _ in }
 	var diagnosed: (String, [[String: Any]]) -> Void = { _, _ in }
+	var text: (String) -> String = { _ in "" }
 
 	init() {
 		let data = FileManager.default.contents(atPath: pages + "/servers.json") ?? Data("[]".utf8)
-		let own = FileManager.default.contents(atPath: NSHomeDirectory() + "/.slycbar/servers.json").flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
-		entries = own + ((try? JSONDecoder().decode([Entry].self, from: data)) ?? []).filter { entry in !own.contains { $0.name == entry.name } }
+		let own = (FileManager.default.contents(atPath: NSHomeDirectory() + "/.slycbar/servers.json").flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]] ?? []).compactMap(Entry.init)
+		entries = own + ((try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []).compactMap(Entry.init).filter { entry in !own.contains { $0.name == entry.name } }
+	}
+
+	func tsserver(_ params: [Any], _ root: String, _ asker: Server?) {
+		guard let call = params.first as? [Any], call.count == 3 else { return }
+		let file = (call[2] as? [String: Any])?["file"] as? String
+		with(root + "/index.ts", root) { server, _ in
+			guard let server else {
+				asker?.notify("tsserver/response", [[call[0], NSNull()]])
+				return
+			}
+			server.when {
+				if let file, file.hasSuffix(".vue") {
+					server.sync(file, "vue", self.text(file))
+				}
+				server.request("workspace/executeCommand", ["command": "typescript.tsserverRequest", "arguments": [call[1], call[2], ["isAsync": true, "lowPriority": true]]]) { result in
+					asker?.notify("tsserver/response", [[call[0], (result as? [String: Any])?["body"] ?? NSNull()]])
+				}
+			}
+		}
 	}
 
 	func entry(_ path: String) -> (Entry, String)? {
@@ -296,8 +337,9 @@ final class Servers {
 	}
 
 	func start(_ entry: Entry, _ root: String, _ key: String) {
-		let server = Server(command: entry.run, root: root)
+		let server = Server(command: entry.run, root: root, options: entry.options)
 		server?.diagnosed = { [weak self] path, list in self?.diagnosed(path, list) }
+		server?.tsserver = { [weak self, weak server] params in self?.tsserver(params, root, server) }
 		live[key] = server
 		status(server == nil ? entry.name + " did not start" : entry.name)
 		if server == nil {
@@ -959,7 +1001,7 @@ final class Model: ObservableObject {
 	@Published var asking: Agent?
 	var answer: (Agent, String) -> Void = { _, _ in }
 	@Published var counts: [String: (Int, Int)] = [:]
-	var review: (String) -> Void = { _ in }
+	var review: (String, String) -> Void = { _, _ in }
 	var get: (String, String, Int) -> [String] = { _, _, _ in [] }
 	var getSymbols: (String, String, Int) -> [[String]] = { _, _, _ in [] }
 	var recent: [String] = []
@@ -2036,10 +2078,10 @@ final class Sheet: NSView {
 }
 
 enum Grammar {
-	static var known: [String: (Language, Query)] = [:]
+	static var known: [String: (Language, Query, Query?)] = [:]
 	static var missed: Set<String> = []
 
-	static func pair(_ ext: String) -> (Language, Query)? {
+	static func pair(_ ext: String) -> (Language, Query, Query?)? {
 		if let hit = known[ext] {
 			return hit
 		}
@@ -2048,14 +2090,15 @@ enum Grammar {
 		var names: [String] = []
 		switch ext {
 		case "json", "jsonc", "jsonl", "map": (pointer, names) = (tree_sitter_json(), ["json"])
-		case "js", "jsx", "mjs", "cjs": (pointer, names) = (tree_sitter_javascript(), ["javascript"])
-		case "ts", "mts", "cts": (pointer, names) = (tree_sitter_typescript(), ["javascript", "typescript"])
+		case "js", "jsx", "mjs", "cjs", "javascript": (pointer, names) = (tree_sitter_javascript(), ["javascript"])
+		case "ts", "mts", "cts", "typescript": (pointer, names) = (tree_sitter_typescript(), ["javascript", "typescript"])
 		case "tsx": (pointer, names) = (tree_sitter_tsx(), ["javascript", "typescript"])
 		case "go": (pointer, names) = (tree_sitter_go(), ["go"])
-		case "py", "pyi": (pointer, names) = (tree_sitter_python(), ["python"])
-		case "rs": (pointer, names) = (tree_sitter_rust(), ["rust"])
+		case "py", "pyi", "python": (pointer, names) = (tree_sitter_python(), ["python"])
+		case "rs", "rust": (pointer, names) = (tree_sitter_rust(), ["rust"])
 		case "sh", "bash", "zsh": (pointer, names) = (tree_sitter_bash(), ["bash"])
-		case "html", "htm": (pointer, names) = (tree_sitter_html(), ["html"])
+		case "html", "htm", "vue": (pointer, names) = (tree_sitter_html(), ["html"])
+		case "svelte": (pointer, names) = (tree_sitter_svelte(), ["html", "svelte"])
 		case "css": (pointer, names) = (tree_sitter_css(), ["css"])
 		case "swift": (pointer, names) = (tree_sitter_swift(), ["swift"])
 		default: break
@@ -2068,7 +2111,9 @@ enum Grammar {
 			missed.insert(ext)
 			return nil
 		}
-		known[ext] = (Language(pointer), query)
+		let spliced = names.compactMap { FileManager.default.contents(atPath: pages + "/queries/" + $0 + ".injections.scm") }.reduce(Data()) { $0 + $1 + Data("\n".utf8) }
+		let injections = spliced.isEmpty ? nil : try? Query(language: Language(pointer), data: spliced)
+		known[ext] = (Language(pointer), query, injections)
 		return known[ext]
 	}
 
@@ -2092,14 +2137,29 @@ enum Grammar {
 	}
 }
 
-final class Gutter: NSView {
+final class Gutter: NSView, NSViewToolTipOwner {
 	weak var pad: Pad?
 
 	override var isFlipped: Bool { true }
 
+	func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+		guard let pad, let layout = pad.layoutManager, let container = pad.textContainer else { return "" }
+		let at = layout.characterIndex(for: NSPoint(x: 1, y: point.y + pad.visibleRect.minY - pad.textContainerInset.height), in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+		let line = pad.line(at) + 1
+		var told: [String] = []
+		for entry in pad.traced.reversed() where line >= entry["from"] as? Int ?? 0 && line <= entry["to"] as? Int ?? 0 {
+			let text = "\(entry["who"] as? String ?? "") \(entry["act"] as? String ?? "read") lines \(entry["from"] as? Int ?? 0)–\(entry["to"] as? Int ?? 0), \(entry["when"] as? String ?? "")"
+			if !told.contains(text) {
+				told.append(text)
+			}
+		}
+		return told.prefix(8).joined(separator: "\n")
+	}
+
 	override func draw(_ rect: NSRect) {
 		Sheet.tone(0x1e1f22).setFill()
 		bounds.fill()
+		removeAllToolTips()
 		guard let pad, let layout = pad.layoutManager, let container = pad.textContainer else { return }
 		let seen = pad.visibleRect
 		let glyphs = layout.glyphRange(forBoundingRect: seen, in: container)
@@ -2118,6 +2178,7 @@ final class Gutter: NSView {
 			if let act = pad.trace(line + 1) {
 				Sheet.tone(act == "wrote" ? pad.tints[2] : act == "edited" ? pad.tints[1] : pad.tints[0], act == "read" ? 0.8 : 1).setFill()
 				NSRect(x: self.bounds.width - 3, y: y + 1, width: 2, height: box.height - 2).fill()
+				self.addToolTip(NSRect(x: 0, y: y, width: self.bounds.width, height: box.height), owner: self, userData: nil)
 			}
 			if let change = pad.changes.first(where: { line + 1 >= $0.from && line + 1 <= $0.to }) {
 				Sheet.tone(change.gone ? 0xf75464 : pad.shade).setFill()
@@ -2167,6 +2228,7 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 	var carets: [Int] = []
 	var asked: [NSRange] = []
 	var tree: MutableTree?
+	var layers: [(range: NSRange, tree: MutableTree, query: Query)] = []
 	var parsing = 0
 	var shade = 0x6aab73
 	var scrolled: () -> Void = {}
@@ -2294,6 +2356,7 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		undoManager?.removeAllActions()
 		loading = false
 		tree = nil
+		layers = []
 		parse()
 		wrap(["md", "markdown", "mdx", "txt"].contains(ext))
 		index()
@@ -2371,12 +2434,14 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		var inside = opened.location != NSNotFound && (closed.location == NSNotFound || closed.location < opened.location)
 		var at = range.location
 		if let tree, let found = Grammar.pair(ext) {
-			let cursor = found.1.execute(in: tree)
-			cursor.setRange(range)
-			for named in cursor.resolve(with: .init(string: string)).highlights() {
-				let lit = NSIntersectionRange(named.range, range)
-				if lit.length > 0, let color = Grammar.tone(named.nameComponents) {
-					layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: lit)
+			for (layer, query, part) in [(tree, found.1, range)] + layers.map({ ($0.tree, $0.query, NSIntersectionRange($0.range, range)) }) where part.length > 0 {
+				let cursor = query.execute(in: layer)
+				cursor.setRange(part)
+				for named in cursor.resolve(with: .init(string: string)).highlights() {
+					let lit = NSIntersectionRange(named.range, part)
+					if lit.length > 0, let color = Grammar.tone(named.nameComponents) {
+						layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: lit)
+					}
 				}
 			}
 			at = range.location + range.length
@@ -2405,6 +2470,7 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		let text = string
 		guard (text as NSString).length < 2000000, let found = Grammar.pair(ext) else {
 			tree = nil
+			layers = []
 			return
 		}
 		DispatchQueue.global(qos: .userInitiated).async {
@@ -2414,6 +2480,33 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 				guard mine == self.parsing else { return }
 				self.tree = made
 				self.tint()
+				var picked: [NSRange: (NamedRange, Int)] = [:]
+				if let rules = found.2 {
+					let context = Predicate.Context(string: text)
+					for match in rules.execute(in: made).resolve(with: context) {
+						guard let hit = match.injection(with: context.textProvider) else { continue }
+						if let had = picked[hit.range], had.1 >= match.captures.count { continue }
+						picked[hit.range] = (hit, match.captures.count)
+					}
+				}
+				let jobs = picked.values.compactMap { hit, _ in Grammar.pair(hit.name).map { (hit, $0) } }
+				guard !jobs.isEmpty else {
+					self.layers = []
+					return
+				}
+				DispatchQueue.global(qos: .userInitiated).async {
+					let built = jobs.compactMap { hit, pair -> (range: NSRange, tree: MutableTree, query: Query)? in
+						let parser = Parser()
+						guard (try? parser.setLanguage(pair.0)) != nil else { return nil }
+						parser.includedRanges = [hit.tsRange]
+						return parser.parse(text).map { (hit.range, $0, pair.1) }
+					}
+					DispatchQueue.main.async {
+						guard mine == self.parsing else { return }
+						self.layers = built
+						self.tint()
+					}
+				}
 			}
 		}
 	}
@@ -3671,6 +3764,45 @@ struct Board: View {
 	@State private var grown: Set<String> = []
 	static let order = ["draft", "open", "doing", "staged", "review", "blocked", "done"]
 	static let asked = Color(red: 0.92, green: 0.74, blue: 0.33)
+	static let tools: [String: (String, Int)] = ["Bash": ("terminal", 0x2aacb8), "Read": ("eye", 0x56a8f5), "Edit": ("pencil", 0xef8221), "MultiEdit": ("pencil", 0xef8221), "Write": ("square.and.pencil", 0x6aab73), "NotebookEdit": ("pencil", 0xef8221),
+		"Grep": ("magnifyingglass", 0xc77dbb), "Glob": ("magnifyingglass", 0xc77dbb), "Agent": ("person.2", 0xd5b778), "Task": ("person.2", 0xd5b778), "SendMessage": ("paperplane", 0xd5b778), "ListAgents": ("person.3", 0xd5b778),
+		"SubagentHandback": ("arrowshape.turn.up.left", 0xd5b778), "WebFetch": ("globe", 0x57c1c8), "WebSearch": ("globe", 0x57c1c8), "Skill": ("sparkles", 0xc9a26d), "ToolSearch": ("shippingbox", 0x9aa0a8),
+		"TodoWrite": ("checklist", 0x9aa0a8), "AskUserQuestion": ("questionmark.bubble", 0xe8bf6a), "ExitPlanMode": ("checkmark.seal", 0x6aab73), "EnterPlanMode": ("map", 0x9aa0a8), "Monitor": ("waveform.path.ecg", 0x2aacb8)]
+
+	func log(_ id: String, _ lines: [String], _ wide: Bool) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+				let key = id + "\n" + line
+				let open = wide || grown.contains(key)
+				let said = line.hasPrefix("›")
+				let tool = said ? "" : String(line.prefix { $0 != " " })
+				let rest = said ? String(line.dropFirst(2)) : String(line.dropFirst(tool.count).drop { $0 == " " })
+				let known = Board.tools[tool] ?? ("wrench.and.screwdriver", 0x9aa0a8)
+				let tint = said ? Ink.accent : Color(nsColor: Sheet.tone(known.1))
+				let lead = said ? "" : String(rest.prefix { $0 != " " })
+				let shown: AttributedString = said ? Markdown(text: rest).inline(rest) : { var head = AttributedString(lead); head.foregroundColor = tint; var tail = AttributedString(String(rest.dropFirst(lead.count))); tail.foregroundColor = Ink.dim; return head + tail }()
+				Hover { over in
+					HStack(alignment: .firstTextBaseline, spacing: 5) {
+						Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
+						Text(shown).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.fg)
+							.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
+						if over, !wide {
+							Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+						}
+					}
+					.padding(.horizontal, 4).padding(.vertical, 1)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.background(RoundedRectangle(cornerRadius: 4).fill(over ? Ink.hover : open && !wide ? Color.white.opacity(0.04) : Color.clear))
+					.contentShape(Rectangle())
+					.onTapGesture {
+						guard !wide else { return }
+						if open { grown.remove(key) } else { grown.insert(key) }
+					}
+				}
+			}
+		}
+		.frame(maxWidth: .infinity, alignment: .leading)
+	}
 
 	func head(_ title: String, _ count: Int) -> some View {
 		HStack(spacing: 6) {
@@ -3721,7 +3853,7 @@ struct Board: View {
 		return VStack(alignment: .leading, spacing: 4) {
 			HStack(spacing: 6) {
 				Circle().fill(feed.busy ? Color(red: 0.95, green: 0.65, blue: 0.42) : Color.white.opacity(0.4)).frame(width: 6, height: 6)
-				Text(feed.name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+				Text(feed.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).layoutPriority(1)
 				Text(feed.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
 				Spacer(minLength: 2)
 				if !feed.model.isEmpty {
@@ -3729,24 +3861,27 @@ struct Board: View {
 						.padding(.horizontal, 5).background(Capsule().fill(Ink.accent.opacity(0.16))).tip("Model " + feed.model)
 				}
 				if !feed.questions.isEmpty {
-					Label("\(feed.questions.count)", systemImage: "questionmark.bubble.fill").labelStyle(.titleAndIcon).font(.system(size: 10)).foregroundStyle(Board.asked)
-						.tip(feed.questions.joined(separator: "\n"))
+					HStack(spacing: 2) {
+						Image(systemName: "questionmark.bubble")
+						Text("\(feed.questions.count)").monospacedDigit()
+					}
+					.font(.system(size: 10)).foregroundStyle(Board.asked).fixedSize()
+					.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(0.16)))
+					.tip(feed.questions.joined(separator: "\n"))
 				}
 				Act(name: wide ? "chevron.up" : "chevron.down", tip: wide ? "Collapse" : "Expand the work log") {
 					if wide { grown.remove(feed.id) } else { grown.insert(feed.id) }
 				}
 			}
-			ScrollView {
-				VStack(alignment: .leading, spacing: 1) {
-					ForEach(Array(feed.lines.enumerated()), id: \.offset) { _, line in
-						Text(line.hasPrefix("›") ? Markdown(text: line).inline(line) : AttributedString(line)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(line.hasPrefix("›") ? Ink.fg : Ink.dim).lineLimit(wide ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-					}
+			ViewThatFits(in: .vertical) {
+				log(feed.id, feed.lines, wide)
+				ScrollView {
+					log(feed.id, feed.lines, wide)
 				}
-				.frame(maxWidth: .infinity, alignment: .leading)
+				.defaultScrollAnchor(.bottom)
+				.scrollIndicators(.never)
 			}
-			.defaultScrollAnchor(.bottom)
-			.scrollIndicators(.never)
-			.frame(minHeight: 80, maxHeight: wide ? 520 : 150)
+			.frame(maxHeight: wide ? 520 : 150)
 			if wide {
 				ForEach(feed.questions, id: \.self) { asked in
 					Text(asked).font(.system(size: 11)).foregroundStyle(Board.asked).fixedSize(horizontal: false, vertical: true)
@@ -3793,7 +3928,7 @@ struct Board: View {
 						VStack(alignment: .leading, spacing: 6) {
 							HStack(spacing: 6) {
 								Circle().fill(agent?.color ?? Ink.dim).frame(width: 7, height: 7)
-								Text(agent?.name ?? group).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+								Text(agent?.name ?? group).font(.system(size: 12, weight: .semibold)).lineLimit(1).layoutPriority(1)
 								Text(model.short(agent?.dir ?? "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 								Spacer(minLength: 0)
 							}
@@ -3856,7 +3991,7 @@ struct GitPanel: View {
 		}
 		.padding(.horizontal, 4).padding(.vertical, 2)
 		.contentShape(Rectangle())
-		.onTapGesture { model.review(model.top + "/" + change.path) }
+		.onTapGesture { model.review(model.top + "/" + change.path, "") }
 	}
 
 	var body: some View {
@@ -4095,6 +4230,100 @@ struct Tuning: View {
 struct Talking: View {
 	@ObservedObject var model: Model
 	@FocusState private var focus: Bool
+	@State private var picked: [String] = []
+
+	func send() {
+		let text = model.reply.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !picked.isEmpty || !text.isEmpty else { return }
+		model.reply = (picked.map { $0.lowercased() } + [text]).filter { !$0.isEmpty }.joined(separator: " ")
+		picked = []
+		model.tell()
+	}
+
+	func composer(_ agent: Agent) -> some View {
+		var asked: [String: String] = [:]
+		for entry in agent.questions {
+			let parts = entry.components(separatedBy: "\t")
+			asked[parts[0]] = asked[parts[0]] ?? (parts.count > 1 ? parts[1] : "")
+		}
+		let names: [String] = agent.questions.map { $0.components(separatedBy: "\t")[0] }
+		let empty: Bool = picked.isEmpty && model.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+		let edge: Color = focus ? Ink.accent : Ink.line
+		let ring: Color = Ink.accent.opacity(focus ? 0.25 : 0)
+		return VStack(spacing: 0) {
+			Rectangle().fill(Ink.line).frame(height: 1)
+			if !names.isEmpty {
+				ScrollView(.horizontal) {
+					HStack(spacing: 5) {
+						Text("open").font(.system(size: 10)).foregroundStyle(Ink.dim)
+						ForEach(names, id: \.self) { name in
+							let on: Bool = picked.contains(name)
+							let face: Color = on ? Ink.accent : Color.white
+							let fill: Color = on ? Ink.accent.opacity(0.16) : Ink.accent
+							let hint: String = (asked[name] ?? "") + (on ? ", click detaches" : ", click attaches")
+							Button(action: { if on { picked.removeAll { $0 == name } } else { picked.append(name) } }) {
+								Text(name).font(.system(size: 11, weight: .bold)).foregroundStyle(face).padding(.horizontal, 7).padding(.vertical, 2)
+									.background(Capsule().fill(fill))
+									.overlay(Capsule().strokeBorder(Ink.accent, lineWidth: 1))
+							}
+							.buttonStyle(.plain).focusable(false).tip(hint)
+						}
+					}
+					.padding(.horizontal, 12).padding(.top, 8)
+				}
+				.scrollIndicators(.never)
+			}
+			VStack(alignment: .leading, spacing: 6) {
+				if !picked.isEmpty {
+					HStack(spacing: 4) {
+						ForEach(picked, id: \.self) { name in
+							let hint: String = (asked[name] ?? name) + ", click detaches"
+							HStack(spacing: 4) {
+								Text(name).font(.system(size: 11, weight: .semibold, design: .monospaced))
+								Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+							}
+							.foregroundStyle(Ink.accent).padding(.horizontal, 7).padding(.vertical, 2)
+							.background(Capsule().fill(Ink.accent.opacity(0.16)))
+							.overlay(Capsule().strokeBorder(Ink.accent.opacity(0.5), lineWidth: 1))
+							.contentShape(Capsule())
+							.onTapGesture { picked.removeAll { $0 == name } }
+							.tip(hint)
+						}
+					}
+				}
+				TextField("Answer " + agent.name, text: $model.reply, axis: .vertical)
+					.textFieldStyle(.plain).font(.system(size: 13)).lineLimit(2...8).focused($focus)
+					.onSubmit { send() }
+				HStack(spacing: 5) {
+					Text("↵").font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(Ink.dim)
+						.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+					Text("sends").font(.system(size: 10)).foregroundStyle(Ink.dim)
+					Spacer(minLength: 8)
+					Button(action: { send() }) {
+						HStack(spacing: 6) {
+							Image(systemName: "paperplane.fill").font(.system(size: 11))
+							Text("Send").font(.system(size: 12, weight: .medium))
+							Text("↵").font(.system(size: 10, weight: .medium, design: .monospaced))
+								.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.18)))
+						}
+						.foregroundStyle(Color.white).padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
+						.background(Capsule().fill(Ink.accent))
+					}
+					.buttonStyle(.plain).focusable(false).disabled(empty).opacity(empty ? 0.5 : 1).tip("Send to " + agent.name)
+					.padding(3)
+					.background(Capsule().fill(Color.white.opacity(0.06)))
+					.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
+				}
+			}
+			.padding(10)
+			.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+			.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(edge, lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: 10).stroke(ring, lineWidth: 6))
+			.contentShape(Rectangle())
+			.onTapGesture { focus = true }
+			.padding(12)
+		}
+	}
 
 	var body: some View {
 		if let talk = model.talk {
@@ -4130,34 +4359,12 @@ struct Talking: View {
 				.defaultScrollAnchor(.bottom)
 				.scrollIndicators(.visible)
 				if let agent = talk.agent {
-					Rectangle().fill(Ink.line).frame(height: 1)
-					if !agent.questions.isEmpty {
-						ScrollView(.horizontal) {
-							HStack(spacing: 5) {
-								Text("open").font(.system(size: 10)).foregroundStyle(Ink.dim)
-								ForEach(agent.questions, id: \.self) { entry in
-									let parts = entry.components(separatedBy: "\t")
-									Button(action: { model.reply += (model.reply.isEmpty || model.reply.hasSuffix(" ") ? "" : " ") + parts[0].lowercased() + " " }) {
-										Text(parts[0]).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.white).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Ink.accent))
-									}
-									.buttonStyle(.plain).focusable(false).tip(parts.count > 1 ? parts[1] : "")
-								}
-							}
-							.padding(.horizontal, 12).padding(.top, 8)
-						}
-						.scrollIndicators(.never)
-					}
-					HStack(alignment: .bottom, spacing: 8) {
-						TextField("Answer " + agent.name + ", ↩ sends", text: $model.reply, axis: .vertical)
-							.textFieldStyle(.plain).font(.system(size: 13)).lineLimit(1...8).focused($focus)
-							.onSubmit { model.tell() }
-						Icon(name: "paperplane.fill", on: true, tip: "Send") { model.tell() }
-					}
-					.padding(12)
+					composer(agent)
 				}
 			}
 			.foregroundStyle(Ink.fg)
-			.frame(width: 900, height: 720)
+			.focusEffectDisabled()
+			.frame(maxWidth: 900, maxHeight: 720)
 			.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
 			.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
 			.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
@@ -4868,7 +5075,7 @@ struct Shell: View {
 			HStack(spacing: 0) {
 				Text("AGENTS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim).padding(.horizontal, 4)
 				Spacer(minLength: 0)
-				Icon(name: "square.grid.3x1.below.line.grid.1x2", size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
+				Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
 					model.board()
 				}
 				.padding(.trailing, -5)
@@ -4905,7 +5112,7 @@ struct Shell: View {
 								.frame(maxWidth: .infinity, alignment: .leading)
 								.background(RoundedRectangle(cornerRadius: 6).fill(path == model.file ? Ink.hover : Color.clear))
 								.contentShape(Rectangle())
-								.onTapGesture { model.review(path) }
+								.onTapGesture { model.review(path, agent.acts[path] == "reads" ? agent.name : "") }
 								.tip(model.hint(agent, path))
 								.onHover { model.status = $0 ? model.hint(agent, path) : "" }
 								.contextMenu { Button("Copy Path") { copy(path) } }
@@ -4951,7 +5158,7 @@ struct Shell: View {
 					}
 					.tip("An agent touched this file recently")
 				}
-				if model.preview {
+				if model.preview, !model.boardOpen {
 					Toggles {
 						Icon(name: "chevron.left.forwardslash.chevron.right", on: model.mode == "code", tip: "Code") { model.show("code") }
 						Icon(name: "rectangle.split.2x1", on: model.mode == "both", tip: "Code and preview") { model.show("both") }
@@ -4969,7 +5176,7 @@ struct Shell: View {
 					Pill(title: "accept", on: true) { model.decide(true) }
 					Pill(title: "reject", on: false) { model.decide(false) }
 				}
-					if model.reviewing {
+					if model.reviewing, !model.boardOpen {
 						Toggles {
 							Icon(name: "rectangle", on: model.view == "single", tip: "Single view, each change in one column") { model.look("single") }
 							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the current lines left and the proposed right") { model.look("sides") }
@@ -4979,9 +5186,9 @@ struct Shell: View {
 					Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
 				}
 				if !model.agents.isEmpty {
-					Icon(name: "square.grid.3x1.below.line.grid.1x2", tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
+					Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
 				}
-				if model.tracked {
+				if model.tracked, !model.boardOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
 					Toggles {
 						Icon(name: "plus.forwardslash.minus", on: model.diff, tip: "Inline diff against " + model.base + ", ⇧⌘D", action: model.flip)
 						Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.base, action: model.flipSides)
@@ -5163,9 +5370,9 @@ struct Shell: View {
 				}
 			}
 			if model.talk != nil {
-				ZStack(alignment: .top) {
+				ZStack {
 					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.talk = nil }
-					Talking(model: model).movable().padding(.top, 50).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
+					Talking(model: model).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
 			}
 			if model.setOpen {
@@ -5427,6 +5634,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var fired = false
 	var pending: Int?
 	var pendingEnd: Int?
+	var reading = ""
 	let ide = Ide()
 	let quit = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 	var proposals: [Proposal] = []
@@ -5749,6 +5957,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			return
 		}
 		let step = model.steps[model.hunks[at].change]
+		model.boardOpen = false
 		let draw = {
 			if record, at != self.model.hunk {
 				self.record(self.here(self.model.root))
@@ -6556,6 +6765,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let agents = model.agents
 		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
 		let draft = drafts[path]
+		let who = reading
+		reading = ""
 		DispatchQueue.global(qos: .utility).async {
 			let text = draft ?? self.decode(path)
 			let fm = FileManager.default
@@ -6595,6 +6806,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				guard self.model.file == path else { return }
 				self.pad.traced = Array(found.suffix(400))
 				self.pad.gutter?.needsDisplay = true
+				if !who.isEmpty, let read = found.last(where: { $0["act"] as? String == "read" && $0["who"] as? String == who }), let line = read["from"] as? Int {
+					self.pad.show(line, 0)
+				}
 			}
 		}
 	}
@@ -6870,6 +7084,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.adopt(path)
 			refresh()
 			return
+		}
+		if record || model.file != path {
+			model.boardOpen = false
 		}
 		let was = here(model.root)
 		let moved = model.file != path || model.step >= 0 || !model.comparing.isEmpty
@@ -8024,9 +8241,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.show = { [unowned self] mode in
 			self.model.mode = mode
 		}
-		model.review = { [unowned self] path in
+		model.review = { [unowned self] path, who in
 			self.model.diff = true
 			self.model.sides = false
+			self.reading = who
 			self.show(path)
 		}
 		model.comment = { [unowned self] in self.comment($0) }
@@ -8265,6 +8483,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.refresh()
 		}
 		servers.status = { [unowned self] in self.model.server = $0 }
+		servers.text = { [unowned self] path in path == self.pad.path ? self.pad.string : self.drafts[path] ?? self.decode(path) }
 		servers.diagnosed = { [unowned self] path, list in
 			self.diagnostics[path] = list
 			let rows: [[String: Any]] = list.map { d in

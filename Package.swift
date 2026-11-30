@@ -21,6 +21,7 @@ let package = Package(
 		.package(url: "https://github.com/tree-sitter/tree-sitter-html", from: "0.23.2"),
 		.package(url: "https://github.com/tree-sitter/tree-sitter-css", exact: "0.23.2"),
 		.package(url: "https://github.com/alex-pinkus/tree-sitter-swift", exact: "0.7.4-with-generated-files"),
+		.package(url: "https://github.com/tree-sitter-grammars/tree-sitter-svelte", from: "1.0.2"),
 	],
 	targets: [
 		.target(name: "Statusline"),
@@ -33,7 +34,8 @@ let package = Package(
 			.product(name: "TreeSitterTypeScript", package: "tree-sitter-typescript"), .product(name: "TreeSitterGo", package: "tree-sitter-go"),
 			.product(name: "TreeSitterPython", package: "tree-sitter-python"), .product(name: "TreeSitterRust", package: "tree-sitter-rust"),
 			.product(name: "TreeSitterBash", package: "tree-sitter-bash"), .product(name: "TreeSitterHTML", package: "tree-sitter-html"),
-			.product(name: "TreeSitterCSS", package: "tree-sitter-css"), .product(name: "TreeSitterSwift", package: "tree-sitter-swift")]),
+			.product(name: "TreeSitterCSS", package: "tree-sitter-css"), .product(name: "TreeSitterSwift", package: "tree-sitter-swift"),
+			.product(name: "TreeSitterSvelte", package: "tree-sitter-svelte")]),
 		.executableTarget(name: "widget", swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
 		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space"]),
 	],

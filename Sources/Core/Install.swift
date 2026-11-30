@@ -60,8 +60,9 @@ enum Install {
 		try? fm.createDirectory(atPath: Base.editApp + "/Contents/Resources/editor", withIntermediateDirectories: true)
 		try? fm.copyItem(atPath: Base.here + "/editor/fonts", toPath: Base.editApp + "/Contents/Resources/editor/fonts")
 		try? fm.createDirectory(atPath: Base.editApp + "/Contents/Resources/editor/queries", withIntermediateDirectories: true)
-		for name in ["bash", "css", "go", "html", "javascript", "json", "python", "rust", "swift", "typescript"] {
+		for name in ["bash", "css", "go", "html", "javascript", "json", "python", "rust", "svelte", "swift", "typescript"] {
 			try? fm.copyItem(atPath: Base.here + "/.build/checkouts/tree-sitter-" + name + "/queries/highlights.scm", toPath: Base.editApp + "/Contents/Resources/editor/queries/" + name + ".scm")
+			try? fm.copyItem(atPath: Base.here + "/.build/checkouts/tree-sitter-" + name + "/queries/injections.scm", toPath: Base.editApp + "/Contents/Resources/editor/queries/" + name + ".injections.scm")
 		}
 		try? fm.copyItem(atPath: build + "/node_modules/three/build/three.min.js", toPath: Base.editApp + "/Contents/Resources/three.min.js")
 		try? fm.copyItem(atPath: Base.here + "/editor/servers.json", toPath: Base.editApp + "/Contents/Resources/editor/servers.json")

@@ -13,7 +13,19 @@
     },
     "check": "command -v typescript-language-server > /dev/null",
     "install": "brew install typescript-language-server",
-    "run": "exec typescript-language-server --stdio"
+    "run": "exec typescript-language-server --stdio",
+    "options": {
+      "plugins": [
+        {
+          "name": "@vue/typescript-plugin",
+          "location": "/opt/homebrew/opt/vue-language-server/libexec/lib/node_modules/@vue/language-server/node_modules/@vue/typescript-plugin",
+          "languages": ["vue"]
+        }
+      ],
+      "tsserver": {
+        "fallbackPath": "/opt/homebrew/opt/vue-language-server/libexec/lib/node_modules/@vue/language-server/node_modules/typescript/lib"
+      }
+    }
   },
   {
     "name": "json",
