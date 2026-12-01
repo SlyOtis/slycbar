@@ -6472,17 +6472,6 @@ struct QuestionsPanel: View {
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 0) {
-			HStack(spacing: 8) {
-				Image(systemName: "questionmark.bubble").font(.system(size: 12)).foregroundStyle(Ink.accent)
-				Text(model.heading).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-				Text("\(model.questions.filter { $0.status == "pending" }.count) open of \(model.questions.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
-				Spacer(minLength: 6)
-				Icon(name: "chevron.up", tip: "Previous question, ⌥↑") { model.walk(false) }
-				Icon(name: "chevron.down", tip: "Next question, ⌥↓") { model.walk(true) }
-				Icon(name: "xmark", tip: "Close the questions") { model.leave() }
-			}
-			.padding(.horizontal, 12).padding(.vertical, 8)
-			Rectangle().fill(Ink.line).frame(height: 1)
 			ScrollViewReader { proxy in
 				ScrollView {
 					VStack(alignment: .leading, spacing: 6) {
@@ -6525,8 +6514,6 @@ struct QuestionsPanel: View {
 		}
 		.foregroundStyle(Ink.fg)
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
-		.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
 	}
 }
 
