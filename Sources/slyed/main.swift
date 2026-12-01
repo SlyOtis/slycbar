@@ -6497,6 +6497,7 @@ struct QuestionsPanel: View {
 							}
 							.padding(10)
 							.frame(maxWidth: .infinity, alignment: .leading)
+							.background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: Sheet.tone(0x2b2d33))))
 							.background(RoundedRectangle(cornerRadius: 8).fill(current ? Ink.hover : Color.clear))
 							.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 							.contentShape(Rectangle())
@@ -6504,7 +6505,6 @@ struct QuestionsPanel: View {
 							.id(asked.id)
 						}
 					}
-					.padding(12)
 				}
 				.scrollIndicators(.visible)
 				.onChange(of: model.question) { _, at in
@@ -6550,7 +6550,7 @@ struct Feedback: View {
 					Text(asked.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
 					Text(["#" + asked.task, asked.kind, asked.domain].filter { $0 != "#" && !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 					Spacer(minLength: 6)
-					Text(model.phase + (model.round > 1 ? " · round \(model.round)" : "") + " · \(model.decided)/\(model.aimed)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
+					Text("\(model.decided)/\(model.aimed)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
 						.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover))
 				} else {
 					Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(Ink.accent)
@@ -6595,7 +6595,7 @@ struct Feedback: View {
 			VStack(spacing: 4) {
 				Draft(pulse: model.pulse, hint: asked != nil ? "Answer \(asked?.label ?? ""), it is written with slybar tasks answer" : hunk != nil ? "Comment on \(hunk?.label ?? ""), it goes with accept or reject" : model.sheeted ? "Ask Claude Code about the selected lines, or this change when nothing is selected" : "Ask Claude Code about the selected lines, or tell it what to change there", deep: model.deep)
 				HStack(spacing: 2) {
-					if model.sheeted {
+					if model.sheeted || asked != nil {
 						Icon(name: "chevron.up", tip: "Previous change, ⌥↑") { model.walk(false) }
 						Icon(name: "chevron.down", tip: "Next change, ⌥↓") { model.walk(true) }
 					}

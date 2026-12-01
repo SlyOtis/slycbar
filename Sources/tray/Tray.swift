@@ -460,7 +460,7 @@ struct Tile: View {
 			HStack(alignment: .firstTextBaseline) {
 				Text(check.name).foregroundStyle(active ? Ink.fg : Ink.dim)
 				Spacer(minLength: 4)
-				Text(disk ? "\(Int((check.value / 1024).rounded()))G left" : num(check.value) + "%")
+				Text(disk ? "\(Int((check.value / 1024).rounded()))G" : num(check.value) + "%")
 					.font(.system(size: 14, weight: .bold)).foregroundStyle(disk && check.over ? Ink.bad : Ink.fg)
 			}
 			if disk {
