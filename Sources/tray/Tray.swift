@@ -864,8 +864,41 @@ public final class Scroller: NSScroller {
 
 	public override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
 
+	public override var scrollerStyle: NSScroller.Style {
+		didSet {
+			if scrollerStyle != .overlay {
+				(superview as? NSScrollView)?.scrollerStyle = .overlay
+			}
+		}
+	}
+
 	var over = false {
+		didSet {
+			needsDisplay = true
+			if !over { rest() }
+		}
+	}
+
+	var live = false {
 		didSet { needsDisplay = true }
+	}
+
+	public override var doubleValue: Double {
+		didSet {
+			if doubleValue != oldValue {
+				live = true
+				rest()
+			}
+		}
+	}
+
+	func rest() {
+		NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(sleep), object: nil)
+		perform(#selector(sleep), with: nil, afterDelay: 1.2, inModes: [.common])
+	}
+
+	@objc func sleep() {
+		live = false
 	}
 
 	public override func updateTrackingAreas() {
@@ -878,8 +911,9 @@ public final class Scroller: NSScroller {
 	public override func mouseExited(with event: NSEvent) { over = false }
 
 	public override func drawKnob() {
+		guard over || live else { return }
 		let knob = rect(for: .knob)
-		let wide = over ? 6.0 : 2.5
+		let wide = over ? 4.0 : 1.5
 		let bar = NSRect(x: bounds.maxX - wide - 1, y: knob.minY + 2, width: wide, height: max(10, knob.height - 4))
 		let path = NSBezierPath(roundedRect: bar, xRadius: wide / 2, yRadius: wide / 2)
 		if over {
