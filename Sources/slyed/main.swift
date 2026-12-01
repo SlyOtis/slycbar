@@ -967,6 +967,7 @@ final class Model: ObservableObject {
 	var ask: (String) -> Void = { _ in }
 	var up: () -> Void = {}
 	var flip: () -> Void = {}
+	@Published var pane = ""
 	var flipSides: () -> Void = {}
 	var show: (String) -> Void = { _ in }
 	@Published var side = true
@@ -6961,6 +6962,7 @@ struct Shell: View {
 							.buttonStyle(.plain).focusable(false)
 						}
 						.tip("What your total token usage costs the planet in energy and water")
+				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(model.pane == "code" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 						Hover { over in
 							Button(action: model.warp) {
 								Text("WARP").font(.custom("Impact", size: 11)).tracking(1.5).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
@@ -6972,6 +6974,7 @@ struct Shell: View {
 					}
 					.font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 					.padding(.leading, 12).padding(.trailing, 6).frame(height: 22).padding(.bottom, 5)
+				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(model.pane == "preview" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				}
 			}
 		}
@@ -7490,6 +7493,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				if mark == " " {
 					rows.append(["t": " ", "a": old, "b": new, "s": text])
 					old += 1
+	var heed: NSKeyValueObservation?
 					new += 1
 				} else if mark == "+" {
 					rows.append(["t": "+", "a": 0, "b": new, "s": text])
@@ -9053,11 +9057,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func zoom(_ side: Bool, _ step: Double, _ shown: Bool = false) {
+	func zoom(_ side: Bool, _ step: Double, _ shown: Bool? = nil) {
 		if side {
 			model.scale = step == 0 ? 1.1 : min(2, max(0.7, model.scale + step * 1.1))
 			UserDefaults.standard.set(model.scale, forKey: "scale")
-		} else if !shown, model.sheeted || (model.media.isEmpty && !model.file.isEmpty && !(model.preview && model.mode == "preview")) {
+		} else if shown != true, model.sheeted || (model.media.isEmpty && !model.file.isEmpty && !(model.preview && (model.mode == "preview" || shown == nil && model.mode == "both" && model.pane == "preview"))) {
 			let next = step == 0 ? model.zoomed * 0.8 : min(3, max(0.5, sheet.scale + step))
 			zooms[kind(model.file)] = next
 			keep(kind(model.file), next)
@@ -10336,7 +10340,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.get = { [unowned self] in self.index.get($0, $1, $2) }
 		model.getSymbols = { [unowned self] in self.index.getSymbols($0, $1, $2) }
 		model.look = { [unowned self] in self.look($0) }
-		model.magnify = { [unowned self] in self.zoom(false, $0) }
+		model.magnify = { [unowned self] in self.zoom(false, $0, false) }
 		model.enlarge = { [unowned self] in self.zoom(false, $0, true) }
 		model.remark = { [unowned self] in
 			self.model.noting = true
@@ -10574,3 +10578,12 @@ let host = Host()
 NSApplication.shared.setActivationPolicy(.accessory)
 NSApplication.shared.delegate = host
 NSApplication.shared.run()
+		heed = win.observe(\.firstResponder, options: [.new]) { [unowned self] window, _ in
+			let held = window.firstResponder as? NSView
+			let pane = held.map { $0.isDescendant(of: self.web) ? "preview" : $0.isDescendant(of: self.editor.0) ? "code" : "" } ?? ""
+			DispatchQueue.main.async {
+				if self.model.pane != pane {
+					self.model.pane = pane
+				}
+			}
+		}
