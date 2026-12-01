@@ -1052,6 +1052,8 @@ final class Model: ObservableObject {
 	func board() {
 		boardOpen.toggle()
 		if boardOpen {
+			kitOpen = false
+			memoryOpen = false
 			stream()
 		}
 	}
@@ -5486,7 +5488,6 @@ struct KitPanel: View {
 				Text("Project").font(.system(size: 14, weight: .semibold))
 				Text(model.short(kit.top) + "/.claude").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				Spacer(minLength: 8)
-				Icon(name: "xmark", tip: "Close, esc") { model.kitOpen = false }
 			}
 			.padding(.horizontal, 14).padding(.vertical, 10)
 			Rectangle().fill(Ink.line).frame(height: 1)
@@ -5552,10 +5553,7 @@ struct KitPanel: View {
 			}
 		}
 		.foregroundStyle(Ink.fg)
-		.frame(width: 1060, height: 620)
-		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-		.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
-		.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 	}
 }
 
@@ -5752,7 +5750,6 @@ struct MemoryPanel: View {
 				Icon(name: "plus", tip: "Store a new record in the repo picked on the left") { recall.blank() }
 				Icon(name: "wand.and.stars", tip: "Align and clean the repo picked on the left: the judge rewrites every row by its rules and drops what is uncertain, contradicted, restated or about another repo") { recall.align() }
 				Icon(name: "arrow.clockwise", tip: "Read every store again") { recall.load() }
-				Icon(name: "xmark", tip: "Close, esc") { model.memoryOpen = false }
 			}
 			.padding(.horizontal, 14).padding(.vertical, 10)
 			Rectangle().fill(Ink.line).frame(height: 1)
@@ -5860,10 +5857,7 @@ struct MemoryPanel: View {
 			}
 		}
 		.foregroundStyle(Ink.fg)
-		.frame(width: 1240, height: 700)
-		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-		.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
-		.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 	}
 }
 
@@ -6678,7 +6672,7 @@ struct Shell: View {
 					}
 					.tip("An agent touched this file recently")
 				}
-				if model.preview, !model.boardOpen {
+				if model.preview, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 					Toggles {
 						Icon(name: "chevron.left.forwardslash.chevron.right", on: model.mode == "code", tip: "Code") { model.show("code") }
 						Icon(name: "rectangle.split.2x1", on: model.mode == "both", tip: "Code and preview") { model.show("both") }
@@ -6696,7 +6690,7 @@ struct Shell: View {
 					Pill(title: "accept", on: true) { model.decide(true) }
 					Pill(title: "reject", on: false) { model.decide(false) }
 				}
-					if model.reviewing, !model.boardOpen {
+					if model.reviewing, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 						Toggles {
 							Icon(name: "rectangle", on: model.view == "single", tip: "Single view, each change in one column") { model.look("single") }
 							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the current lines left and the proposed right") { model.look("sides") }
@@ -6711,7 +6705,7 @@ struct Shell: View {
 				if !model.agents.isEmpty || model.boardOpen {
 					Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
 				}
-				if model.tracked, !model.boardOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
+				if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
 					Toggles {
 						Icon(name: "plus.forwardslash.minus", on: model.diff, tip: "Inline diff against " + model.base + ", ⇧⌘D", action: model.flip)
 						Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.base, action: model.flipSides)
@@ -6819,11 +6813,11 @@ struct Shell: View {
 					VStack(spacing: 6) {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
-							.opacity(model.boardOpen || model.sheeted ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.sheeted)
-							if !model.boardOpen, model.sheeted {
+							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted)
+							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
-							if model.sheeted, !model.boardOpen {
+							if model.sheeted, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								Native(view: sheet).frame(maxWidth: .infinity, maxHeight: .infinity)
 									.clipShape(RoundedRectangle(cornerRadius: 10))
 									.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
@@ -6831,8 +6825,14 @@ struct Shell: View {
 							if model.boardOpen {
 								Board(model: model, live: model.live).transition(.opacity)
 							}
+							if model.kitOpen {
+								KitPanel(model: model).transition(.opacity)
+							}
+							if model.memoryOpen {
+								MemoryPanel(model: model, recall: model.recall).transition(.opacity)
+							}
 						}
-						if model.reviewing || model.sheeted || model.noting, !model.boardOpen {
+						if model.reviewing || model.sheeted || model.noting, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							Feedback(model: model)
 						}
 					}
@@ -6895,18 +6895,6 @@ struct Shell: View {
 		.background(Color(red: 0.031, green: 0.039, blue: 0.071).opacity(0.34))
 		.overlay(alignment: .top) {
 			ZStack(alignment: .top) {
-			if model.kitOpen {
-				ZStack(alignment: .top) {
-					Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { model.kitOpen = false }
-					KitPanel(model: model).movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
-				}
-			}
-			if model.memoryOpen {
-				ZStack(alignment: .top) {
-					Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { model.memoryOpen = false }
-					MemoryPanel(model: model, recall: model.recall).movable().padding(.top, 50).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
-				}
-			}
 			if model.talk != nil {
 				ZStack {
 					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.talk = nil }
@@ -7505,6 +7493,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		let step = model.steps[model.hunks[at].change]
 		model.boardOpen = false
+		model.kitOpen = false
+		model.memoryOpen = false
 		let draw = {
 			if record, at != self.model.hunk {
 				self.record(self.here(self.model.root))
@@ -7999,6 +7989,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	@objc func kitPanel(_ sender: Any?) {
 		model.kitOpen.toggle()
 		if model.kitOpen {
+			model.boardOpen = false
+			model.memoryOpen = false
 			loadKit()
 		}
 	}
@@ -8006,6 +7998,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	@objc func memoryPanel(_ sender: Any?) {
 		model.memoryOpen.toggle()
 		if model.memoryOpen {
+			model.boardOpen = false
+			model.kitOpen = false
 			loadMemory()
 			surface()
 		}
@@ -8862,6 +8856,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		if record || model.file != path {
 			model.boardOpen = false
+			model.kitOpen = false
+			model.memoryOpen = false
 		}
 		let was = here(model.root)
 		let moved = model.file != path || model.step >= 0 || !model.comparing.isEmpty
