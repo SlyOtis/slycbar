@@ -6505,6 +6505,7 @@ struct QuestionsPanel: View {
 							.id(asked.id)
 						}
 					}
+					.background(Thin())
 				}
 				.scrollIndicators(.visible)
 				.onChange(of: model.question) { _, at in
