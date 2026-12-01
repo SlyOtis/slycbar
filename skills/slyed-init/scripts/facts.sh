@@ -21,7 +21,7 @@ dev=""
 has dev && dev="just dev"
 branch="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed "s|^origin/||" || true)"
 links="$( { [ -f .env ] && echo .env; find . -maxdepth 3 -name node_modules -type d -prune -not -path './.git/*' 2>/dev/null | sed 's|^\./||'; } | jq -R . | jq -sc .)"
-found="$(jq -n --arg branch "${branch:-main}" --arg gate "$gate" --arg dev "$dev" --argjson links "$links" '{branch: $branch, gate: $gate, dev: $dev, links: $links, after: [], stop: []}')"
+found="$(jq -n --arg branch "${branch:-main}" --arg gate "$gate" --arg dev "$dev" --argjson links "$links" '{branch: $branch, gate: $gate, dev: $dev, links: $links, cut: [], after: [], images: [], stop: [], remove: []}')"
 
 echo "recipes: $(printf '%s' "$recipes" | tr '\n' ' ')"
 echo "surfaces:"

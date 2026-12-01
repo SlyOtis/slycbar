@@ -1,0 +1,203 @@
+import Foundation
+
+enum Agents {
+	static let usage = "usage: slybar agents list|get <agent>|read <agent> [lines]|prompt <agent> <text>|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
+	static let states = ["working", "blocked", "idle"]
+
+	struct One {
+		let pid: Int
+		let id: String
+		let name: String
+		let dir: String
+		let status: String
+		let socket: String
+		let log: String
+		var said: [String] = []
+		var open: [(String, String)] = []
+		var act = ""
+		var dialog = ""
+
+		var state: String {
+			if !dialog.isEmpty { return "blocked" }
+			if status == "busy" { return "working" }
+			return open.isEmpty && status == "idle" ? "idle" : "blocked"
+		}
+
+		var why: String {
+			if !dialog.isEmpty { return "its last turn ends in \(dialog), which waits on the user" }
+			if status == "busy" { return "the session reports busy" + (act.isEmpty ? "" : ", last " + act) }
+			if !open.isEmpty { return "the session reports \(status) and " + open.map(\.0).joined(separator: ", ") + " has no answer after it" }
+			return status == "idle" ? "the session reports idle and no question is open" : "the session reports \(status)"
+		}
+	}
+
+	static func all() -> [One] {
+		let fm = FileManager.default
+		var found: [One] = []
+		for name in ((try? fm.contentsOfDirectory(atPath: Base.sessions)) ?? []).sorted() where name.hasSuffix(".json") {
+			let manifest = Base.json(Base.sessions + "/" + name)
+			guard let pid = manifest["pid"] as? Int, Base.alive(pid), let id = manifest["sessionId"] as? String else { continue }
+			let dir = manifest["cwd"] as? String ?? ""
+			var log = ""
+			for project in (try? fm.contentsOfDirectory(atPath: Base.claude + "/projects")) ?? [] {
+				let path = Base.claude + "/projects/" + project + "/" + id + ".jsonl"
+				if fm.fileExists(atPath: path) {
+					log = path
+					break
+				}
+			}
+			var one = One(pid: pid, id: id, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle",
+				socket: manifest["messagingSocketPath"] as? String ?? "", log: log)
+			read(&one)
+			found.append(one)
+		}
+		return found
+	}
+
+	static func read(_ one: inout One) {
+		guard let handle = FileHandle(forReadingAtPath: one.log) else { return }
+		let size = handle.seekToEndOfFile()
+		handle.seek(toFileOffset: size > 900000 ? size - 900000 : 0)
+		let lines = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
+		handle.closeFile()
+		let label = try? NSRegularExpression(pattern: "^(Q\\d+)[,:.]?\\s*(.*)$", options: [.anchorsMatchLines])
+		for line in lines where line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"") {
+			guard let entry = Base.parse(String(line)), let role = entry["type"] as? String else { continue }
+			let message = (entry["message"] as? Json)?["content"]
+			let content = message as? [Json] ?? []
+			if role == "user" {
+				one.dialog = ""
+				let said = (message as? String ?? content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: " ")).lowercased()
+				guard !said.isEmpty, !said.hasPrefix("<") else { continue }
+				one.open.removeAll { said.range(of: "\\b" + $0.0.lowercased() + "\\b", options: .regularExpression) != nil }
+				continue
+			}
+			guard role == "assistant" else { continue }
+			for block in content {
+				if block["type"] as? String == "text", let text = block["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+					one.said.append(text)
+					for match in label?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? [] {
+						guard let name = Range(match.range(at: 1), in: text), let words = Range(match.range(at: 2), in: text) else { continue }
+						one.open.removeAll { $0.0 == String(text[name]) }
+						one.open.append((String(text[name]), String(text[words])))
+					}
+				}
+				if block["type"] as? String == "tool_use", let tool = block["name"] as? String {
+					let input = block["input"] as? Json ?? [:]
+					let subject = (input["file_path"] ?? input["command"] ?? input["description"] ?? input["pattern"] ?? "") as? String ?? ""
+					one.act = tool + (subject.isEmpty ? "" : " " + (subject.split(separator: "\n").first.map(String.init) ?? "").prefix(120))
+					one.dialog = ["AskUserQuestion", "ExitPlanMode"].contains(tool) ? tool : ""
+				}
+			}
+		}
+		one.said = Array(one.said.suffix(40))
+	}
+
+	static func find(_ key: String) -> One? {
+		let agents = all()
+		return agents.first { $0.name == key } ?? agents.first { String($0.pid) == key } ?? agents.first { $0.id.hasPrefix(key) }
+	}
+
+	static func held(_ one: One) -> String {
+		let top = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: one.dir).out.split(separator: "\n").first.map(String.init) ?? ""
+		guard top.hasPrefix("worktree ") else { return "" }
+		let board = String(top.dropFirst(9)) + "/.claude/tasks"
+		return ((try? FileManager.default.contentsOfDirectory(atPath: board)) ?? []).filter { $0.hasSuffix(".md") }.filter { name in
+			Base.read(board + "/" + name).prefix(3000).split(separator: "\n").contains { $0 == "session: " + one.name }
+		}.map { String($0.prefix { $0.isNumber }) }.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }.joined(separator: " ")
+	}
+
+	static func post(_ path: String, _ text: String) -> Bool {
+		let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+		guard fd >= 0 else { return false }
+		defer { close(fd) }
+		var address = sockaddr_un()
+		address.sun_family = sa_family_t(AF_UNIX)
+		let bytes = Array(path.utf8)
+		guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return false }
+		withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+		let joined = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+		guard joined == 0 else { return false }
+		let line = Array((text.replacingOccurrences(of: "\n", with: " ⏎ ") + "\n").utf8)
+		return write(fd, line, line.count) == line.count
+	}
+
+	static func row(_ one: One) -> String {
+		let tasks = held(one)
+		return "\(one.name)\t\(one.state)\t\(one.pid)\t\(one.dir)\t\(tasks.isEmpty ? "no task" : "tasks " + tasks)"
+	}
+
+	static func run(_ args: [String]) -> Int32 {
+		let rest = Array(args.dropFirst())
+		switch args.first ?? "list" {
+		case "list":
+			let agents = all()
+			guard !agents.isEmpty else {
+				Base.say("no session is running")
+				return 0
+			}
+			for one in agents.sorted(by: { (states.firstIndex(of: $0.state) == 1 ? 0 : 1, $0.name) < (states.firstIndex(of: $1.state) == 1 ? 0 : 1, $1.name) }) {
+				Base.say(row(one))
+			}
+			return 0
+		case "get", "explain", "read", "prompt", "wait":
+			guard let key = rest.first else { return Base.fail(usage, 2) }
+			guard let one = find(key) else { return Base.fail("agent \(key): no running session has that name, pid or session id", 2) }
+			return act(args[0], one, Array(rest.dropFirst()))
+		default:
+			return Base.fail(usage, 2)
+		}
+	}
+
+	static func act(_ verb: String, _ one: One, _ rest: [String]) -> Int32 {
+		switch verb {
+		case "get":
+			Base.say(row(one))
+			Base.say("session: \(one.id)")
+			Base.say("log: \(one.log)")
+			for question in one.open {
+				Base.say("open: \(question.0) \(question.1)")
+			}
+			return 0
+		case "explain":
+			Base.say("\(one.name): \(one.state), \(one.why)")
+			return 0
+		case "read":
+			let count = rest.first.flatMap { Int($0) } ?? 3
+			Base.say(one.said.suffix(max(1, count)).joined(separator: "\n\n"))
+			return 0
+		case "prompt":
+			let text = rest.joined(separator: " ")
+			guard !text.isEmpty else { return Base.fail(usage, 2) }
+			guard !one.socket.isEmpty, post(one.socket, text) else { return Base.fail("agent \(one.name): its session takes no message, nothing sent") }
+			Base.say("sent to \(one.name)")
+			return 0
+		case "wait":
+			var wanted = rest
+			var limit = 600.0
+			if let last = wanted.last, let seconds = Double(last) {
+				limit = seconds
+				wanted.removeLast()
+			}
+			guard !wanted.isEmpty, wanted.allSatisfy(states.contains) else { return Base.fail(usage, 2) }
+			let until = Base.now + limit
+			while true {
+				guard let now = find(String(one.pid)) else {
+					Base.say("\(one.name): its session ended")
+					return 4
+				}
+				if wanted.contains(now.state) {
+					Base.say("\(now.name): \(now.state), \(now.why)")
+					return 0
+				}
+				if Base.now >= until {
+					Base.say("\(now.name): still \(now.state) after \(Int(limit)) seconds, \(now.why)")
+					return 3
+				}
+				Thread.sleep(forTimeInterval: 2)
+			}
+		default:
+			return Base.fail(usage, 2)
+		}
+	}
+}

@@ -1,6 +1,6 @@
 ---
 name: slycbar
-description: Drives slycbar, the Claude Code statusline, menu bar tray, desktop widget and Slyed, its code editor, on this Mac, through its slybar cli and its MCP tools. Use when asked to open a file or folder in Slyed, to show or highlight an exact line or range of a file to the user, in plan mode to put the intended changes before the user as real proposed file contents for review in Slyed, wait for the review, read back their decisions, comments, questions and guidance and revise the plan, to compare two files side by side, to open the tray, to read the Claude accounts with their 5h, 7d and fable limits, the running sessions or the machine's cpu, memory and disk, to switch or refresh a Claude account, or to rebuild and reinstall slycbar.
+description: Drives slycbar, the Claude Code statusline, menu bar tray, desktop widget and Slyed, its code editor, on this Mac, through its slybar cli and its MCP tools. Use when asked to open a file or folder in Slyed, to show or highlight an exact line or range of a file to the user, in plan mode to put the intended changes before the user as real proposed file contents for review in Slyed, wait for the review, read back their decisions, comments, questions and guidance and revise the plan, to compare two files side by side, to open the tray, to read the Claude accounts with their 5h, 7d and fable limits, the running sessions or the machine's cpu, memory and disk, to switch or refresh a Claude account, to see which running sessions are working, blocked or idle and why, to read what a session last said, send it a message or wait for it to reach a state, or to rebuild and reinstall slycbar.
 allowed-tools: Bash(slybar *), mcp__plugin_slycbar_slycbar__review_open, mcp__plugin_slycbar_slycbar__review_status, mcp__plugin_slycbar_slycbar__review_wait
 ---
 
@@ -23,6 +23,21 @@ slybar edit src/main.rs 120 134
 ```
 
 Find the lines first, with a search or a read, then pass the numbers; Slyed does not search for text given on the command line.
+
+## Watch and drive the running sessions
+
+Every running Claude Code session is `working`, `blocked` or `idle`: working while it reports busy, blocked when its last turn ends in a dialog or a `Q<n>` it asked has no answer after it, idle otherwise. Slyed's board shows the state beside each session, lists the blocked ones first, and notifies when one turns blocked.
+
+```
+slybar agents list                               every session: name, state, pid, folder, the tasks it holds
+slybar agents get <agent>                        one session with its log path and each open question
+slybar agents explain <agent>                    why it is in that state
+slybar agents read <agent> [n]                   the last n things it said, 3 by default
+slybar agents prompt <agent> <text>              the text sent to the session as a message
+slybar agents wait <agent> <state>... [seconds]  returns when it reaches one of the states; exit 3 when the seconds pass, 600 by default
+```
+
+`<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment.
 
 ## Put a plan of changes up for review
 

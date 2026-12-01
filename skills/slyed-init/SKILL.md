@@ -7,17 +7,20 @@ allowed-tools: Bash(bash */skills/slyed-init/scripts/*), Bash(git *), Bash(just 
 
 # slyed-init
 
-The generic part of the tasks system ships with the plugin. This skill writes the part that is the project's own, inside the project's `.claude` folder, so the generic scripts and Slyed find it. It writes there on its own standing permission, and nothing outside `.claude`.
+The generic part of the tasks system ships with the plugin. This skill writes the part that is the project's own, inside the project's `.claude` folder, so `slybar tasks` and Slyed find it. It writes there on its own standing permission, and nothing outside `.claude`.
 
 ## What it writes
 
-1. `.claude/slyed.json`, the facts the `tasks` scripts read:
+1. `.claude/slyed.json`, the facts `slybar tasks` reads:
    - `branch`: the working branch every worktree is cut from and merged back into.
    - `gate`: the one command that must pass before a tree is merged.
    - `dev`: the command that serves the primary checkout.
    - `links`: paths a worktree links from the primary checkout and never builds itself.
-   - `after`: `{paths, say, run}` entries, a command to hand over when a merge touched those paths.
-   - `stop`: commands `close.sh` runs when the work is closed.
+   - `cut`: commands run inside a worktree when it is cut, with `MAIN` and `TREE` set to the two checkouts.
+   - `after`: `{paths, say, run, restart}` entries, a command to hand over when a merge touched those paths; `restart` true stops the dev command so it is started again.
+   - `images`: paths whose change needs an image under `.claude/tasks/<id>/` before `slybar tasks ready` passes.
+   - `stop`: commands `slybar tasks close` runs when the work is closed.
+   - `remove`: commands `slybar tasks close remove` runs in their place when what they stopped is to go too.
 2. `.claude/agents/task.md`, the orchestrator of one unit of work, and one specialist agent per surface the repo has.
 3. A repo skill for each procedure the repo has that no plugin skill covers.
 
