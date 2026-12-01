@@ -626,7 +626,7 @@ struct Hit: Identifiable {
 	let run: () -> Void
 }
 
-struct Agent: Identifiable {
+struct Agent: Identifiable, Equatable {
 	let id: Int
 	let name: String
 	let dir: String
@@ -652,6 +652,13 @@ struct Agent: Identifiable {
 	var color: Color {
 		state == "working" ? Color(red: 0.95, green: 0.65, blue: 0.42) : state == "idle" ? Color.white.opacity(0.4) : Color(red: 0.92, green: 0.74, blue: 0.33)
 	}
+}
+
+struct Scan {
+	var read = 0
+	var last = ""
+	var open: [(String, String)] = []
+	var touched: [(String, String)] = []
 }
 
 struct Waiting: Identifiable, Equatable {
@@ -816,6 +823,7 @@ final class Model: ObservableObject {
 	@Published var sides = false
 	@Published var gitOpen = false
 	@Published var boardOpen = false
+	@Published var seen = false
 	@Published var filter: Set<String> = []
 	@Published var needle = ""
 	@Published var scope = ""
@@ -3350,6 +3358,15 @@ final class Sight: ObservableObject {
 	@Published var media = ""
 	@Published var zoom = 1.0
 	@Published var vitals = ""
+	var held: (String, Date, NSImage?) = ("", .distantPast, nil)
+
+	func picture() -> NSImage? {
+		let changed = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
+		if held.0 != path || held.1 != changed {
+			held = (path, changed, NSImage(contentsOfFile: path))
+		}
+		return held.2
+	}
 }
 
 struct Reel: View {
@@ -3393,6 +3410,17 @@ struct Idle: View {
 	@ObservedObject var sight: Sight
 	@State private var aim = Aim()
 	@State private var start = Date()
+	static let owl: Image = {
+		let side = 160
+		guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
+			return Image(nsImage: NSApp.applicationIconImage)
+		}
+		NSGraphicsContext.saveGraphicsState()
+		NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+		NSApp.applicationIconImage.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+		NSGraphicsContext.restoreGraphicsState()
+		return rep.cgImage.map { Image(decorative: $0, scale: 1) } ?? Image(nsImage: NSApp.applicationIconImage)
+	}()
 
 	static func shade(_ hex: Int, _ alpha: Double) -> GraphicsContext.Shading {
 		.color(Color(nsColor: Sheet.tone(hex, CGFloat(alpha))))
@@ -3563,7 +3591,7 @@ struct Idle: View {
 	var body: some View {
 		GeometryReader { box in
 			ZStack(alignment: .bottom) {
-				TimelineView(.animation) { timeline in
+				TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
 					Canvas { context, size in
 						let step = timeline.date.timeIntervalSince(aim.last)
 						let ease = 1 - exp(-max(0, step) / 0.18)
@@ -3576,7 +3604,7 @@ struct Idle: View {
 						Idle.sky(context, size, t)
 						Idle.floor(context, size, t)
 						Idle.tunnel(context, size, t, aim)
-						Idle.core(context, size, t, aim, context.resolve(Image(nsImage: NSApp.applicationIconImage)))
+						Idle.core(context, size, t, aim, context.resolve(Idle.owl))
 					}
 				}
 				VStack(spacing: 4) {
@@ -3601,6 +3629,7 @@ struct Idle: View {
 struct Stage: View {
 	@ObservedObject var sight: Sight
 	let web: WKWebView
+	let shown: Bool
 
 	func picture(_ image: NSImage?) -> some View {
 		GeometryReader { box in
@@ -3618,16 +3647,18 @@ struct Stage: View {
 		ZStack {
 			Color(red: 0.118, green: 0.122, blue: 0.133)
 			Web(view: web).opacity(sight.kind == "html" || sight.kind == "markdown" ? 1 : 0).allowsHitTesting(sight.kind == "html" || sight.kind == "markdown")
-			if sight.media == "image" {
-				picture(NSImage(contentsOfFile: sight.path))
-			} else if sight.kind == "svg" {
-				picture(NSImage(data: Data(sight.text.utf8)))
-			} else if sight.media == "pdf" {
-				Paper(path: sight.path)
-			} else if sight.media == "video" || sight.media == "audio" {
-				Reel(path: sight.path)
-			} else if sight.kind != "html" && sight.kind != "markdown" {
-				Idle(sight: sight)
+			if shown {
+				if sight.media == "image" {
+					picture(sight.picture())
+				} else if sight.kind == "svg" {
+					picture(NSImage(data: Data(sight.text.utf8)))
+				} else if sight.media == "pdf" {
+					Paper(path: sight.path)
+				} else if sight.media == "video" || sight.media == "audio" {
+					Reel(path: sight.path)
+				} else if sight.kind != "html" && sight.kind != "markdown" {
+					Idle(sight: sight)
+				}
 			}
 		}
 	}
@@ -3857,7 +3888,7 @@ struct Counts: View {
 	}
 }
 
-struct Meter: Identifiable {
+struct Meter: Identifiable, Equatable {
 	let id: String
 	let value: String
 	let part: Double
@@ -5005,6 +5036,13 @@ struct Graph: NSViewRepresentable {
 		view.isPlaying = false
 		view.rendersContinuously = false
 		NotificationCenter.default.removeObserver(view)
+		view.delegate = nil
+		view.lock.lock()
+		view.pairs = []
+		view.lock.unlock()
+		view.nodes = [:]
+		view.spots = [:]
+		view.scene = nil
 	}
 }
 
@@ -7042,7 +7080,7 @@ struct Shell: View {
 			if both, !twinned {
 				Splitter(model: model, key: "split.preview", total: across)
 			}
-			Stage(sight: model.sight, web: web).frame(maxWidth: !coding || (model.preview && model.mode != "code") ? .infinity : 0, maxHeight: .infinity)
+			Stage(sight: model.sight, web: web, shown: model.seen && (!coding || (model.preview && model.mode != "code")) && !model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted).frame(maxWidth: !coding || (model.preview && model.mode != "code") ? .infinity : 0, maxHeight: .infinity)
 				.clipShape(RoundedRectangle(cornerRadius: 10))
 				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(model.pane == "preview" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				.opacity(!coding || (model.preview && model.mode != "code") ? 1 : 0)
@@ -7578,6 +7616,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var rolled = 0.0
 	var picked: [String: Any] = [:]
 	var parsed: [Int: (String, Agent)] = [:]
+	var scans: [String: Scan] = [:]
+	var located: [String: String] = [:]
+	var planned: [String: (Date, String, Waiting?)] = [:]
+	var heard: (String, Int, [String]) = ("", 0, [])
 	var resumed = false
 	var streaming = false
 	var streamed: [String: (Int, Feed)] = [:]
@@ -7601,6 +7643,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var diagnostics: [String: [[String: Any]]] = [:]
 	var spotted = ""
 	var folders: AnyCancellable?
+	var closing: AnyCancellable?
 	var body: [String: Any] = [:]
 	var stamped = Date.distantPast
 	var firstPlan = ""
@@ -8094,11 +8137,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func retalk() {
-		guard let talk = model.talk, let agent = talk.agent, talk.file.isEmpty, let log = model.agents.first(where: { $0.id == agent.id })?.logs.first else { return }
+		guard let talk = model.talk, let agent = talk.agent, talk.file.isEmpty, let log = model.agents.first(where: { $0.id == agent.id })?.logs.first else {
+			heard = ("", 0, [])
+			return
+		}
 		let title = talk.title
+		let had = heard.0 == log ? heard : (log, 0, [])
 		DispatchQueue.global(qos: .utility).async {
-			let lines = self.statements(log)
+			let (read, lines) = self.statements(log, had.1, had.2)
 			DispatchQueue.main.async {
+				self.heard = (log, read, lines)
 				if self.model.talk?.title == title, !lines.isEmpty, self.model.talk?.lines.count != lines.count || self.model.talk?.lines.last != lines.last {
 					self.model.talk?.lines = lines
 				}
@@ -8314,13 +8362,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		return post(agent.socket, message) ? "the review is sent to " + agent.name : "not sent to " + agent.name + ", the review is copied"
 	}
 
-	func statements(_ log: String) -> [String] {
-		guard let handle = FileHandle(forReadingAtPath: log) else { return [] }
-		let size = handle.seekToEndOfFile()
-		handle.seek(toFileOffset: size > 2500000 ? size - 2500000 : 0)
-		let text = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
+	func statements(_ log: String, _ from: Int, _ had: [String]) -> (Int, [String]) {
+		guard let handle = FileHandle(forReadingAtPath: log) else { return (0, []) }
+		let size = Int(handle.seekToEndOfFile())
+		let kept = from > 0 && from <= size
+		let begin = kept ? from : max(0, size - 2500000)
+		handle.seek(toFileOffset: UInt64(begin))
+		let data = handle.readDataToEndOfFile()
 		handle.closeFile()
-		var found: [String] = []
+		let cut = data.lastIndex(of: 10).map { $0 - data.startIndex + 1 } ?? 0
+		let text = String(decoding: data.prefix(cut), as: UTF8.self)
+		var found = kept ? had : []
 		for line in text.split(separator: "\n") where line.contains("\"type\":\"assistant\"") {
 			guard let entry = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
 			for block in ((entry["message"] as? [String: Any])?["content"] as? [[String: Any]]) ?? [] {
@@ -8334,7 +8386,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 		}
-		return Array(found.suffix(90))
+		return (begin + cut, Array(found.suffix(90)))
 	}
 
 	func converse(_ agent: Agent?, _ title: String, _ log: String, _ file: String) {
@@ -8346,10 +8398,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				let parts = self.decode(file).components(separatedBy: "\n---\n")
 				lines.append(parts.count > 1 ? parts.dropFirst().joined(separator: "\n---\n") : parts[0])
 			}
-			if !log.isEmpty {
-				lines += self.statements(log)
-			}
+			let (read, said) = log.isEmpty ? (0, []) : self.statements(log, 0, [])
+			lines += said
 			DispatchQueue.main.async {
+				if file.isEmpty {
+					self.heard = (log, read, said)
+				}
 				guard self.model.talk?.title == title else { return }
 				self.model.talk?.lines = lines.isEmpty ? ["Nothing is read from this session yet."] : lines
 			}
@@ -9900,7 +9954,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func stream() {
-		guard !streaming, win == nil || win.isVisible else { return }
+		guard !streaming, model.boardOpen, win == nil || model.seen else { return }
 		streaming = true
 		let agents = model.agents
 		let known = streamed
@@ -10079,6 +10133,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			commits.sort { $0.at > $1.at }
 			DispatchQueue.main.async {
 				self.streaming = false
+				guard self.model.boardOpen else { return }
 				self.streamed = fresh
 				self.carded = kept
 				self.primaries = tops
@@ -10129,56 +10184,43 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		guard win == nil || win.isVisible else { return }
 		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
 		let known = parsed
+		let held = scans
+		let found = located
+		let read = planned
 		DispatchQueue.global().async {
 			let fm = FileManager.default
 			var agents: [Agent] = []
 			var fresh: [Int: (String, Agent)] = [:]
+			var scans: [String: Scan] = [:]
+			var located: [String: String] = [:]
 			let pattern = try? NSRegularExpression(pattern: "\"name\":\"(Read|Edit|Write|MultiEdit|NotebookEdit)\",\"input\":\\{\"(?:file_path|notebook_path)\":\"([^\"\\\\]+)\"")
-			for name in ((try? fm.contentsOfDirectory(atPath: home + "/sessions")) ?? []).sorted() where name.hasSuffix(".json") {
-				guard let data = fm.contents(atPath: home + "/sessions/" + name),
-					let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-					let pid = manifest["pid"] as? Int, kill(pid_t(pid), 0) == 0,
-					let id = manifest["sessionId"] as? String else { continue }
-				let dir = manifest["cwd"] as? String ?? ""
-				var logs: [String] = []
-				for project in (try? fm.contentsOfDirectory(atPath: home + "/projects")) ?? [] {
-					let base = home + "/projects/" + project + "/" + id
-					guard fm.fileExists(atPath: base + ".jsonl") else { continue }
-					logs.append(base + ".jsonl")
-					for sub in (try? fm.contentsOfDirectory(atPath: base + "/subagents")) ?? [] where sub.hasSuffix(".jsonl") {
-						let path = base + "/subagents/" + sub
-						let changed = (try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
-						if Date().timeIntervalSince(changed) < 900 {
-							logs.append(path)
-						}
-					}
-					break
+			func scan(_ log: String, _ main: Bool) -> Scan {
+				var scan = held[log] ?? Scan()
+				guard let handle = FileHandle(forReadingAtPath: log) else { return scan }
+				let size = Int(handle.seekToEndOfFile())
+				if size < scan.read {
+					scan = Scan()
 				}
-				let stamp = logs.map { $0 + ":" + String(((try? fm.attributesOfItem(atPath: $0)[.size]) as? NSNumber)?.intValue ?? 0) }.joined(separator: "|")
-				if let hit = known[pid], hit.0 == stamp {
-					let old = hit.1
-					let agent = Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: old.files, acts: old.acts, socket: old.socket, last: old.last, questions: old.questions, sid: id, logs: logs)
-					agents.append(agent)
-					fresh[pid] = (stamp, agent)
-					continue
-				}
-				var files: [String] = []
-				var acts: [String: String] = [:]
-				var last = ""
-				var open: [(String, String)] = []
-				if let first = logs.first, let handle = FileHandle(forReadingAtPath: first) {
-					let size = handle.seekToEndOfFile()
-					handle.seek(toFileOffset: size > 900000 ? size - 900000 : 0)
-					let lines = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
+				let begin = scan.read > 0 ? scan.read : max(0, size - (main ? 900000 : 500000))
+				guard size > begin else {
 					handle.closeFile()
-					for line in lines where line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"") {
+					return scan
+				}
+				handle.seek(toFileOffset: UInt64(begin))
+				let data = handle.readDataToEndOfFile()
+				handle.closeFile()
+				let cut = data.lastIndex(of: 10).map { $0 - data.startIndex + 1 } ?? 0
+				scan.read = begin + cut
+				let text = String(decoding: data.prefix(cut), as: UTF8.self)
+				if main {
+					for line in text.split(separator: "\n") where line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"") {
 						guard let entry = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let role = entry["type"] as? String else { continue }
 						let message = (entry["message"] as? [String: Any])?["content"]
 						let content = message as? [[String: Any]] ?? []
 						if role == "user" {
 							let said = (message as? String ?? content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: " ")).lowercased()
 							guard !said.isEmpty, !said.hasPrefix("<") else { continue }
-							open.removeAll { said.firstMatch(of: try! Regex("\\b" + $0.0.lowercased() + "\\b")) != nil }
+							scan.open.removeAll { said.firstMatch(of: try! Regex("\\b" + $0.0.lowercased() + "\\b")) != nil }
 							continue
 						}
 						guard role == "assistant" else { continue }
@@ -10193,49 +10235,95 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 							}
 						}
 						guard !parts.isEmpty else { continue }
-						let text = parts.joined(separator: "\n\n")
-						last = String(text.suffix(4000))
-						for found in text.matches(of: #/(?m)^(Q\d+)[,:.]?\s*(.*)$/#) {
-							open.removeAll { $0.0 == String(found.1) }
-							open.append((String(found.1), String(found.2)))
+						let said = parts.joined(separator: "\n\n")
+						scan.last = String(said.suffix(4000))
+						for asked in said.matches(of: #/(?m)^(Q\d+)[,:.]?\s*(.*)$/#) {
+							scan.open.removeAll { $0.0 == String(asked.1) }
+							scan.open.append((String(asked.1), String(asked.2)))
 						}
 					}
 				}
-				for log in logs {
-					guard let handle = FileHandle(forReadingAtPath: log) else { continue }
-					let size = handle.seekToEndOfFile()
-					handle.seek(toFileOffset: size > 500000 ? size - 500000 : 0)
-					let text = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
-					handle.closeFile()
-					let found = pattern?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
-					for match in found.reversed() {
-						guard let range = Range(match.range(at: 2), in: text), let tool = Range(match.range(at: 1), in: text) else { continue }
-						let path = String(text[range])
-						if !files.contains(path) && fm.fileExists(atPath: path) {
-							files.append(path)
-							acts[path] = text[tool] == "Read" ? "reads" : text[tool] == "Write" ? "writes" : "edits"
+				for match in pattern?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? [] {
+					guard let range = Range(match.range(at: 2), in: text), let tool = Range(match.range(at: 1), in: text) else { continue }
+					let path = String(text[range])
+					scan.touched.removeAll { $0.0 == path }
+					scan.touched.insert((path, text[tool] == "Read" ? "reads" : text[tool] == "Write" ? "writes" : "edits"), at: 0)
+				}
+				scan.touched = Array(scan.touched.prefix(40))
+				return scan
+			}
+			for name in ((try? fm.contentsOfDirectory(atPath: home + "/sessions")) ?? []).sorted() where name.hasSuffix(".json") {
+				guard let data = fm.contents(atPath: home + "/sessions/" + name),
+					let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+					let pid = manifest["pid"] as? Int, kill(pid_t(pid), 0) == 0,
+					let id = manifest["sessionId"] as? String else { continue }
+				let dir = manifest["cwd"] as? String ?? ""
+				var logs: [String] = []
+				var base = found[id].flatMap { fm.fileExists(atPath: $0 + ".jsonl") ? $0 : nil }
+				if base == nil {
+					base = ((try? fm.contentsOfDirectory(atPath: home + "/projects")) ?? []).lazy.map { home + "/projects/" + $0 + "/" + id }.first { fm.fileExists(atPath: $0 + ".jsonl") }
+				}
+				if let base {
+					located[id] = base
+					logs.append(base + ".jsonl")
+					for sub in (try? fm.contentsOfDirectory(atPath: base + "/subagents")) ?? [] where sub.hasSuffix(".jsonl") {
+						let path = base + "/subagents/" + sub
+						let changed = (try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
+						if Date().timeIntervalSince(changed) < 900 {
+							logs.append(path)
 						}
-						if files.count >= 6 { break }
 					}
 				}
-				agents.append(Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: Array(files.prefix(6)), acts: acts, socket: manifest["messagingSocketPath"] as? String ?? "", last: last, questions: open.map { $0.0 + "\t" + $0.1 }, sid: id, logs: logs))
+				let stamp = logs.map { $0 + ":" + String(((try? fm.attributesOfItem(atPath: $0)[.size]) as? NSNumber)?.intValue ?? 0) }.joined(separator: "|")
+				if let hit = known[pid], hit.0 == stamp {
+					let old = hit.1
+					let agent = Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: old.files, acts: old.acts, socket: old.socket, last: old.last, questions: old.questions, sid: id, logs: logs)
+					agents.append(agent)
+					fresh[pid] = (stamp, agent)
+					for log in logs {
+						scans[log] = held[log]
+					}
+					continue
+				}
+				var files: [String] = []
+				var acts: [String: String] = [:]
+				for (at, log) in logs.enumerated() {
+					let done = scan(log, at == 0)
+					scans[log] = done
+					for (path, act) in done.touched where files.count < 6 && !files.contains(path) && fm.fileExists(atPath: path) {
+						files.append(path)
+						acts[path] = act
+					}
+				}
+				let main = logs.first.flatMap { scans[$0] } ?? Scan()
+				agents.append(Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: files, acts: acts, socket: manifest["messagingSocketPath"] as? String ?? "", last: main.last, questions: main.open.map { $0.0 + "\t" + $0.1 }, sid: id, logs: logs))
 				if let made = agents.last {
 					fresh[pid] = (stamp, made)
 				}
 			}
 			var waiting: [Waiting] = []
 			let plans = (cache as NSString).deletingLastPathComponent + "/plans"
+			var planned: [String: (Date, String, Waiting?)] = [:]
 			for name in ((try? fm.contentsOfDirectory(atPath: plans)) ?? []).sorted().suffix(60) {
 				let path = plans + "/" + name + "/plan.json"
-				guard let data = fm.contents(atPath: path), let plan = try? JSONSerialization.jsonObject(with: data) as? [String: Any], plan["live"] as? Bool != true,
-					["open", "revising"].contains(plan["state"] as? String ?? ""), let holder = agents.first(where: { $0.sid == plan["session"] as? String }) else { continue }
-				let pending = (plan["changes"] as? [[String: Any]] ?? []).filter { ($0["status"] as? String ?? "pending") == "pending" }.count
-				if pending > 0 {
-					var repo = ((plan["changes"] as? [[String: Any]] ?? []).first?["path"] as? String ?? "") as NSString
-					while repo.length > 1, !fm.fileExists(atPath: repo.appendingPathComponent(".git")) {
-						repo = repo.deletingLastPathComponent as NSString
+				let changed = (try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
+				var entry = read[path].flatMap { $0.0 == changed ? $0 : nil }
+				if entry == nil {
+					entry = (changed, "", nil)
+					if let data = fm.contents(atPath: path), let plan = try? JSONSerialization.jsonObject(with: data) as? [String: Any], plan["live"] as? Bool != true,
+						["open", "revising"].contains(plan["state"] as? String ?? "") {
+						let pending = (plan["changes"] as? [[String: Any]] ?? []).filter { ($0["status"] as? String ?? "pending") == "pending" }.count
+						var repo = ((plan["changes"] as? [[String: Any]] ?? []).first?["path"] as? String ?? "") as NSString
+						while pending > 0, repo.length > 1, !fm.fileExists(atPath: repo.appendingPathComponent(".git")) {
+							repo = repo.deletingLastPathComponent as NSString
+						}
+						entry = (changed, plan["session"] as? String ?? "", pending > 0 ? Waiting(id: path, title: plan["title"] as? String ?? name, pending: pending, agent: "", repo: repo.length > 1 ? repo.lastPathComponent : "") : nil)
 					}
-					waiting.append(Waiting(id: path, title: plan["title"] as? String ?? name, pending: pending, agent: holder.name, repo: repo.length > 1 ? repo.lastPathComponent : ""))
+				}
+				guard let entry else { continue }
+				planned[path] = entry
+				if let ready = entry.2, let holder = agents.first(where: { $0.sid == entry.1 }) {
+					waiting.append(Waiting(id: ready.id, title: ready.title, pending: ready.pending, agent: holder.name, repo: ready.repo))
 				}
 			}
 			var meters: [Meter] = []
@@ -10262,8 +10350,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				for agent in agents where agent.state == "blocked" && before[agent.id] != nil && before[agent.id] != "blocked" {
 					self.alert(agent.name + " is blocked", agent.why)
 				}
-				self.model.agents = agents
+				if self.model.agents != agents {
+					self.model.agents = agents
+				}
 				self.parsed = fresh
+				self.scans = scans
+				self.located = located
+				self.planned = planned
 				if self.seeking {
 					self.seeking = false
 					let edited = agents.flatMap { agent in agent.files.filter { agent.acts[$0] != "reads" } }
@@ -10271,10 +10364,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 						self.show(latest)
 					}
 				}
-				self.model.meters = meters
+				if self.model.meters != meters {
+					self.model.meters = meters
+				}
 				func share(_ id: String) -> Double { (Double(meters.first { $0.id == id }?.value ?? "") ?? 0) / 100 }
-				self.model.sight.vitals = "cpu \(Int(share("cpu") * 100))% · memory \(Int(share("mem") * 100))% · \(agents.filter { $0.state == "working" }.count) working, \(agents.filter { $0.state == "blocked" }.count) blocked agents"
-				self.model.account = account
+				let vitals = "cpu \(Int(share("cpu") * 100))% · memory \(Int(share("mem") * 100))% · \(agents.filter { $0.state == "working" }.count) working, \(agents.filter { $0.state == "blocked" }.count) blocked agents"
+				if self.model.sight.vitals != vitals {
+					self.model.sight.vitals = vitals
+				}
+				if self.model.account != account {
+					self.model.account = account
+				}
 				if self.model.waiting != waiting {
 					self.model.waiting = waiting
 				}
@@ -10370,6 +10470,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		sight.text = text
 		sight.kind = kind
 		sight.media = media
+		sight.held = ("", .distantPast, nil)
 		sight.zoom = zooms["zoom.preview." + (kind.isEmpty ? media : kind)] ?? 1
 		reloading?.cancel()
 		if kind == "html" {
@@ -10451,6 +10552,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func windowWillClose(_ notification: Notification) {
 		NSApp.setActivationPolicy(.accessory)
+		model.seen = false
+	}
+
+	func windowDidChangeOcclusionState(_ notification: Notification) {
+		let seen = win.occlusionState.contains(.visible) && win.isVisible
+		if model.seen != seen {
+			model.seen = seen
+		}
+		if seen {
+			watch()
+		}
 	}
 
 	func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -10895,6 +11007,24 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.withdraw { $0.client == client }
 		}
 		folders = model.$roots.combineLatest(model.$root).receive(on: DispatchQueue.main).sink { [unowned self] _ in self.ide.write() }
+		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit in
+			if !board {
+				self.streamed = [:]
+				self.carded = [:]
+				self.model.live.feeds = []
+				self.model.live.commits = []
+				self.model.live.cards = []
+			}
+			if !memory {
+				self.model.recall.memos = []
+				self.model.recall.stores = []
+				self.model.recall.sessions = []
+				self.model.recall.scores = [:]
+			}
+			if !kit {
+				self.model.kit = Model.Kit()
+			}
+		}
 		signal(SIGTERM, SIG_IGN)
 		quit.setEventHandler { [unowned self] in
 			self.ending = true

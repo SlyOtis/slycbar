@@ -1078,6 +1078,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var diagnosing: Process?
 	var doctorWin: NSPanel?
 	var polling: Process?
+	var watcher: DispatchSourceFileSystemObject?
 	var ticks = 0
 	var accounts: [Reading.Account] = []
 	var tried: [String: Double] = [:]
@@ -1474,10 +1475,12 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	}
 
 	func tick() {
-		load()
-		check()
 		ticks += 1
-		if win.isVisible || ticks % 6 == 0 {
+		if win.isVisible || ticks % 3 == 0 {
+			load()
+		}
+		check()
+		if win.isVisible || ticks % 12 == 0 {
 			probe()
 		}
 	}
@@ -1505,6 +1508,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	}
 
 	public func start() {
+		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 		shown = read(dir + "/show")
 		played = read(dir + "/play")
 		try? String(ProcessInfo.processInfo.processIdentifier).write(toFile: dir + "/pid", atomically: true, encoding: .utf8)
@@ -1557,7 +1561,12 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		probe()
 		load()
 		Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [unowned self] _ in self.tick() }
-		Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [unowned self] _ in self.watch() }
+		let fd = Darwin.open(dir, O_EVTONLY)
+		let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+		source.setEventHandler { [unowned self] in self.watch() }
+		source.setCancelHandler { Darwin.close(fd) }
+		source.resume()
+		watcher = source
 		Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [unowned self] _ in
 			if self.win.isVisible {
 				self.model.now = Date()
