@@ -653,6 +653,14 @@ struct Agent: Identifiable {
 	}
 }
 
+struct Waiting: Identifiable, Equatable {
+	let id: String
+	let title: String
+	let pending: Int
+	let agent: String
+	let repo: String
+}
+
 struct Card: Identifiable, Equatable {
 	let id: String
 	let repo: String
@@ -1004,6 +1012,9 @@ final class Model: ObservableObject {
 	@Published var layer = "frontend"
 	var take: (String, String, String, String) -> Void = { _, _, _, _ in }
 	var aim: (String, String) -> Void = { _, _ in }
+	@Published var waiting: [Waiting] = []
+	@Published var folded = false
+	var reopen: (String) -> Void = { _ in }
 	@Published var amending = false
 	@Published var amended = ""
 	var amend: (String) -> Void = { _ in }
@@ -5398,16 +5409,55 @@ struct Shell: View {
 	}
 
 	var review: some View {
-		VStack(alignment: .leading, spacing: 4) {
+		let shown: [Waiting] = model.waiting.contains { $0.id == model.plan } || model.plan.isEmpty ? model.waiting : [Waiting(id: model.plan, title: model.heading, pending: model.aimed - model.decided, agent: "", repo: (model.folder as NSString).lastPathComponent)] + model.waiting
+		return VStack(alignment: .leading, spacing: 4) {
 			HStack(spacing: 4) {
 				Image(systemName: "checklist").font(.system(size: 10 * model.scale)).foregroundStyle(Ink.accent)
-				Text("REVIEW").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
+				Text("REVIEWS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
+				Text("\(shown.count)").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
+				Spacer(minLength: 0)
+			}
+			.padding(.horizontal, 4)
+			ForEach(shown) { set in
+				let current: Bool = set.id == model.plan
+				HStack(spacing: 5) {
+					Image(systemName: current && !model.folded ? "chevron.down" : "chevron.right").font(.system(size: 8 * model.scale, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
+					VStack(alignment: .leading, spacing: 1) {
+						Text(set.title).font(.system(size: 12 * model.scale, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
+						Text([set.repo, set.agent].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1)
+					}
+					Spacer(minLength: 2)
+					Text("\(set.pending)").font(.system(size: 10 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(set.pending > 0 ? Board.asked : Ink.dim)
+						.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(set.pending > 0 ? 0.16 : 0)))
+				}
+				.padding(.horizontal, 4).padding(.vertical, 3)
+				.background(RoundedRectangle(cornerRadius: 6).fill(current ? Ink.hover : Color.clear))
+				.contentShape(Rectangle())
+				.onTapGesture {
+					if current {
+						model.folded.toggle()
+					} else {
+						model.folded = false
+						model.reopen(set.id)
+					}
+				}
+				.tip(set.title + ", \(set.pending) to decide" + (current ? "; click folds it" : "; click opens it"))
+				if current, !model.folded {
+					detail
+				}
+			}
+		}
+		.padding(6)
+	}
+
+	var detail: some View {
+		VStack(alignment: .leading, spacing: 4) {
+			HStack(spacing: 4) {
 				Text("\(model.decided)/\(model.aimed)").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
 				Spacer(minLength: 0)
 				Act(name: "arrow.up.forward.square", tip: "Open the review, ⇧⌘R") { model.resume() }
 			}
 			.padding(.horizontal, 4)
-			Text(model.heading).font(.system(size: 12 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail).padding(.horizontal, 4)
 			let accepted = model.steps.filter { $0.status == "accepted" }.count
 			let rejected = model.steps.filter { $0.status == "rejected" }.count
 			let notes = model.steps.reduce(0) { $0 + $1.notes.count } + model.remarks.count
@@ -5618,6 +5668,17 @@ struct Shell: View {
 				if !model.top.isEmpty {
 					Icon(name: "arrow.triangle.branch", on: model.gitOpen, tip: "Git: stage, commit, branches, merge, cherry-pick, stash, ⌘9") { model.openGit() }
 				}
+				if !model.waiting.isEmpty {
+					Menu {
+						ForEach(model.waiting) { review in
+							Button(review.agent + ": " + review.title + " (\(review.pending) to decide)") { model.reopen(review.id) }
+						}
+					} label: {
+						Label("\(model.waiting.count)", systemImage: "checklist").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Board.asked)
+					}
+					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+					.tip("Reviews a running session waits on; pick one to open it")
+				}
 				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
 			}
 			.padding(.trailing, 8)
@@ -5636,11 +5697,11 @@ struct Shell: View {
 							if !group.isEmpty {
 								ViewThatFits(in: .vertical) {
 									projects(group)
-									ScrollView { projects(group) }.scrollIndicators(.visible)
+									ScrollView { projects(group).background(Thin()) }.scrollIndicators(.visible)
 								}
 							}
 						}
-						if !model.plan.isEmpty {
+						if !model.plan.isEmpty || !model.waiting.isEmpty {
 							ScrollView {
 								review.fixedSize(horizontal: false, vertical: true).background(Thin())
 							}
@@ -6040,6 +6101,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var rolled = 0.0
 	var picked: [String: Any] = [:]
 	var parsed: [Int: (String, Agent)] = [:]
+	var resumed = false
 	var streaming = false
 	var streamed: [String: (Int, Feed)] = [:]
 	var worktrees: [String: String] = [:]
@@ -8383,6 +8445,21 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					fresh[pid] = (stamp, made)
 				}
 			}
+			var waiting: [Waiting] = []
+			let plans = (cache as NSString).deletingLastPathComponent + "/plans"
+			for name in ((try? fm.contentsOfDirectory(atPath: plans)) ?? []).sorted().suffix(60) {
+				let path = plans + "/" + name + "/plan.json"
+				guard let data = fm.contents(atPath: path), let plan = try? JSONSerialization.jsonObject(with: data) as? [String: Any], plan["live"] as? Bool != true,
+					["open", "revising"].contains(plan["state"] as? String ?? ""), let holder = agents.first(where: { $0.sid == plan["session"] as? String }) else { continue }
+				let pending = (plan["changes"] as? [[String: Any]] ?? []).filter { ($0["status"] as? String ?? "pending") == "pending" }.count
+				if pending > 0 {
+					var repo = ((plan["changes"] as? [[String: Any]] ?? []).first?["path"] as? String ?? "") as NSString
+					while repo.length > 1, !fm.fileExists(atPath: repo.appendingPathComponent(".git")) {
+						repo = repo.deletingLastPathComponent as NSString
+					}
+					waiting.append(Waiting(id: path, title: plan["title"] as? String ?? name, pending: pending, agent: holder.name, repo: repo.length > 1 ? repo.lastPathComponent : ""))
+				}
+			}
 			var meters: [Meter] = []
 			var account = ""
 			func tone(_ pct: Double) -> Color { pct >= 90 ? Color(red: 0.788, green: 0.29, blue: 0.227) : pct >= 70 ? Color(red: 0.788, green: 0.541, blue: 0.106) : Color(red: 0.247, green: 0.604, blue: 0.353) }
@@ -8420,6 +8497,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				func share(_ id: String) -> Double { (Double(meters.first { $0.id == id }?.value ?? "") ?? 0) / 100 }
 				self.model.sight.vitals = "cpu \(Int(share("cpu") * 100))% · memory \(Int(share("mem") * 100))% · \(agents.filter { $0.state == "working" }.count) working, \(agents.filter { $0.state == "blocked" }.count) blocked agents"
 				self.model.account = account
+				if self.model.waiting != waiting {
+					self.model.waiting = waiting
+				}
+				if !self.resumed {
+					self.resumed = true
+					if self.model.plan.isEmpty, self.model.proposal.isEmpty, let first = waiting.first {
+						self.load(plan: first.id)
+						self.model.status = "\(waiting.count) reviews wait on you, opened the first"
+					}
+				}
 			}
 		}
 	}
@@ -8875,6 +8962,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
 		model.amend = { [unowned self] in self.amend($0) }
+		model.reopen = { [unowned self] in self.load(plan: $0) }
 		sheet.resized = { [unowned self] part in
 			self.model.splits["split.review"] = part
 			self.store("split.review", String(format: "%.3f", part))
