@@ -5902,6 +5902,9 @@ struct MemoStore: Identifiable, Equatable {
 	let repo: String
 	let label: String
 	let rows: Int
+	var parent = ""
+	var task = ""
+	var projects: [String: Int] = [:]
 }
 
 struct MemoSession: Identifiable, Equatable {
@@ -5916,12 +5919,14 @@ struct MemoSession: Identifiable, Equatable {
 
 final class Recall: ObservableObject {
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product"]
-	static let orders = ["newest", "oldest", "relevance", "domain", "repo"]
+	static let orders = [("newest", "arrow.down", "Newest first"), ("oldest", "arrow.up", "Oldest first"), ("relevance", "text.magnifyingglass", "Most relevant to the search first"), ("domain", "scope", "By domain, newest first in each"), ("repo", "folder", "By repo, newest first in each")]
 	@Published var stores: [MemoStore] = []
 	@Published var memos: [Memo] = []
 	@Published var sessions: [MemoSession] = []
 	@Published var store = ""
 	@Published var session: String?
+	@Published var project: String?
+	@Published var open: Set<String> = []
 	@Published var query = ""
 	@Published var scores: [String: Double] = [:]
 	@Published var order = "newest"
@@ -5942,7 +5947,7 @@ final class Recall: ObservableObject {
 	var shown: [Memo] {
 		let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
 		let list = memos.filter { memo in
-			(store.isEmpty || memo.store == store) && (session == nil || memo.s == session) && (domain.isEmpty || memo.c == domain)
+			(store.isEmpty || memo.store == store) && (session == nil || memo.s == session) && (project == nil || memo.p == project) && (domain.isEmpty || memo.c == domain)
 				&& (needle.isEmpty || scores[memo.id] != nil || (memo.q + " " + memo.a + " " + memo.k.joined(separator: " ")).lowercased().contains(needle))
 		}
 		switch order {
@@ -5989,19 +5994,81 @@ struct MemoryPanel: View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
 	}
 
-	func entry(_ title: String, _ detail: String, _ on: Bool, _ tip: String, _ action: @escaping () -> Void) -> some View {
+	func entry(_ icon: String, _ title: String, _ detail: String, _ on: Bool, _ tip: String, depth: Int = 0, fold: Bool? = nil, toggle: @escaping () -> Void = {}, _ action: @escaping () -> Void) -> some View {
 		Hover { over in
 			HStack(spacing: 6) {
-				Text(title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+				if let fold {
+					Image(systemName: fold ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10, height: 16)
+						.contentShape(Rectangle()).onTapGesture(perform: toggle)
+				} else {
+					Color.clear.frame(width: 10, height: 1)
+				}
+				Image(systemName: icon).font(.system(size: 11)).foregroundStyle(on ? Ink.accent : Ink.dim).frame(width: 16)
+				Text(title).font(.system(size: 12, weight: depth == 0 ? .medium : .regular)).foregroundStyle(depth == 0 || on ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
 				Spacer(minLength: 2)
-				Text(detail).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+				Text(detail).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 			}
-			.padding(.horizontal, 6).padding(.vertical, 3)
+			.padding(.leading, 4 + Double(depth) * 14).padding(.trailing, 6).padding(.vertical, 4)
 			.background(RoundedRectangle(cornerRadius: 6).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
 			.onTapGesture(perform: action)
 		}
 		.tip(tip)
+	}
+
+	func pick(_ store: String, _ session: String? = nil, _ project: String? = nil) {
+		let same = recall.store == store && recall.session == session && recall.project == project
+		recall.store = store
+		recall.session = same && (session != nil || project != nil) ? nil : session
+		recall.project = same && (session != nil || project != nil) ? nil : project
+		if !store.isEmpty {
+			recall.open.insert(store)
+		}
+		recall.seek()
+	}
+
+	func fold(_ store: String) {
+		if recall.open.contains(store) {
+			recall.open.remove(store)
+		} else {
+			recall.open.insert(store)
+		}
+	}
+
+	func sessions(_ store: MemoStore, _ list: [MemoSession], _ depth: Int, _ blank: Bool) -> some View {
+		ForEach(list.filter { !$0.session.isEmpty || blank }) { one in
+			entry("text.bubble", one.session.isEmpty ? "no session" : one.title.isEmpty ? String(one.session.prefix(8)) : one.title, "\(one.rows)", recall.store == store.id && recall.session == one.session,
+				one.session.isEmpty ? "Records written before the session was kept on the record" : one.session + "  " + String(one.t.prefix(10)), depth: depth) {
+				pick(store.id, one.session)
+			}
+			.opacity(one.session.isEmpty ? 0.75 : 1)
+		}
+	}
+
+	func tree(_ store: MemoStore, _ tasks: [MemoStore], _ talks: [String: [MemoSession]]) -> some View {
+		let open = recall.open.contains(store.id)
+		let projects = store.projects.count > 1 || store.projects.keys.first.map { $0 != store.label } == true ? store.projects.sorted { ($0.value, $1.key) > ($1.value, $0.key) } : []
+		let own = talks[store.id] ?? []
+		return VStack(spacing: 2) {
+			entry("folder", recall.short(store.label), "\(store.rows)", recall.store == store.id && recall.session == nil && recall.project == nil, store.repo,
+				fold: projects.isEmpty && tasks.isEmpty && own.isEmpty ? nil : open, toggle: { fold(store.id) }) {
+				pick(store.id)
+			}
+			if open {
+				ForEach(projects, id: \.key) { one in
+					entry("shippingbox", recall.short(one.key), "\(one.value)", recall.store == store.id && recall.project == one.key, "Records written in " + one.key, depth: 1) {
+						pick(store.id, nil, one.key)
+					}
+				}
+				ForEach(tasks) { task in
+					entry("arrow.triangle.branch", task.task, "\(task.rows)", recall.store == task.id && recall.session == nil, task.repo, depth: 1) {
+						pick(task.id)
+					}
+					sessions(task, talks[task.id] ?? [], 2, false)
+				}
+				sessions(store, own.filter { !$0.session.isEmpty } + own.filter { $0.session.isEmpty }, 1, true)
+			}
+		}
 	}
 
 	func field(_ title: String, _ text: Binding<String>, _ tall: Double) -> some View {
@@ -6015,9 +6082,11 @@ struct MemoryPanel: View {
 
 	func card(_ memo: Memo) -> some View {
 		Hover { over in
-			VStack(alignment: .leading, spacing: 2) {
+			let on = recall.picked == memo.id
+			VStack(alignment: .leading, spacing: 4) {
 				HStack(alignment: .firstTextBaseline, spacing: 6) {
-					Text(memo.c.isEmpty ? "-" : memo.c).font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.accent)
+					Label(memo.c.isEmpty ? "no domain" : memo.c, systemImage: "scope").font(.system(size: 9.5, weight: .medium)).foregroundStyle(memo.c.isEmpty ? Ink.dim : Ink.accent)
+						.padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill((memo.c.isEmpty ? Ink.dim : Ink.accent).opacity(0.16))).fixedSize()
 					Text(memo.q).font(.system(size: 12, weight: .semibold)).lineLimit(2)
 					Spacer(minLength: 4)
 					if let score = recall.scores[memo.id] {
@@ -6025,18 +6094,21 @@ struct MemoryPanel: View {
 					}
 				}
 				Text(memo.a).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
-				HStack(spacing: 8) {
-					Text(String(memo.t.prefix(10)))
-					if recall.store.isEmpty {
-						Text(recall.short(memo.p))
+				HStack(spacing: 10) {
+					Text(String(memo.t.prefix(10))).monospacedDigit()
+					if recall.store.isEmpty || recall.project == nil {
+						Label(recall.short(memo.p), systemImage: "folder")
 					}
-					Text(memo.k.joined(separator: " · "))
+					if !memo.k.isEmpty {
+						Text(memo.k.joined(separator: " · "))
+					}
 				}
-				.font(.system(size: 9)).foregroundStyle(Ink.dim).lineLimit(1)
+				.font(.system(size: 9.5)).foregroundStyle(Ink.dim).lineLimit(1)
 			}
-			.padding(.horizontal, 6).padding(.vertical, 5)
+			.padding(8)
 			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: 6).fill(recall.picked == memo.id ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.clear))
+			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.05)))
+			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
 			.onTapGesture { recall.pick(memo) }
 		}
@@ -6045,7 +6117,9 @@ struct MemoryPanel: View {
 	var body: some View {
 		let shown = recall.shown
 		let memo = recall.memo
-		let sessions = recall.sessions.filter { recall.store.isEmpty || $0.store == recall.store }
+		let talks = Dictionary(grouping: recall.sessions, by: \.store)
+		let tasks = Dictionary(grouping: recall.stores.filter { !$0.parent.isEmpty }, by: \.parent)
+		let repos = recall.stores.filter { $0.parent.isEmpty }
 		VStack(spacing: 0) {
 			HStack(spacing: 8) {
 				Image(systemName: "brain").font(.system(size: 13)).foregroundStyle(Ink.accent)
@@ -6060,12 +6134,15 @@ struct MemoryPanel: View {
 						Button(name) { recall.domain = name }
 					}
 				} label: {
-					Text(recall.domain.isEmpty ? "every domain" : recall.domain).font(.system(size: 11))
+					Image(systemName: "scope").font(.system(size: 13)).foregroundStyle(recall.domain.isEmpty ? Ink.dim : Ink.accent)
+					if !recall.domain.isEmpty {
+						Text(recall.domain).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent)
+					}
 				}
-				.menuStyle(.borderlessButton).fixedSize().tip("Only the records of one domain")
-				HStack(spacing: 4) {
-					ForEach(Recall.orders, id: \.self) { name in
-						Pill(title: name, on: recall.order == name) { recall.order = name }
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip(recall.domain.isEmpty ? "Every domain; pick one to see only its records" : "Only the records of " + recall.domain)
+				Toggles {
+					ForEach(Recall.orders, id: \.0) { order in
+						Icon(name: order.1, on: recall.order == order.0, tip: order.2) { recall.order = order.0 }
 					}
 				}
 				if !recall.busy.isEmpty {
@@ -6081,32 +6158,16 @@ struct MemoryPanel: View {
 			Rectangle().fill(Ink.line).frame(height: 1)
 			HStack(alignment: .top, spacing: 0) {
 				VStack(alignment: .leading, spacing: 3) {
-					head("Repos · \(recall.stores.count)")
+					head("Repos · \(repos.count)")
 					ScrollView {
 						VStack(spacing: 0) {
-							entry("Every repo", "\(recall.memos.count)", recall.store.isEmpty, "Every store") {
-								recall.store = ""
-								recall.session = nil
-								recall.seek()
+							entry("brain", "Every repo", "\(recall.memos.count)", recall.store.isEmpty, "Every store") {
+								pick("")
 							}
-							ForEach(recall.stores) { store in
-								entry(recall.short(store.label), "\(store.rows)", recall.store == store.id, store.id) {
-									recall.store = store.id
-									recall.session = nil
-									recall.seek()
-								}
-							}
-						}
-					}
-					.scrollIndicators(.never).frame(maxHeight: .infinity)
-					head("Sessions · \(sessions.count)")
-					ScrollView {
-						VStack(spacing: 0) {
-							ForEach(sessions) { one in
-								entry(one.session.isEmpty ? "no session" : one.title.isEmpty ? String(one.session.prefix(8)) : one.title, "\(one.rows)", recall.session == one.session && (recall.store.isEmpty || recall.store == one.store),
-									one.session.isEmpty ? "rows written before the session was kept on the record" : one.session + "  " + String(one.t.prefix(10)) + (recall.store.isEmpty ? "  " + recall.short(recall.stores.first { $0.id == one.store }?.label ?? "") : "")) {
-									recall.session = recall.session == one.session ? nil : one.session
-								}
+							.padding(.bottom, 4)
+							ForEach(repos) { store in
+								Rectangle().fill(Ink.line).frame(height: 1)
+								tree(store, tasks[store.id] ?? [], talks).padding(.vertical, 4)
 							}
 						}
 					}
@@ -6117,17 +6178,18 @@ struct MemoryPanel: View {
 				VStack(alignment: .leading, spacing: 3) {
 					head("Records · \(shown.count)")
 					ScrollView {
-						LazyVStack(alignment: .leading, spacing: 2) {
+						LazyVStack(alignment: .leading, spacing: 8) {
 							ForEach(shown) { one in
 								card(one)
 							}
 						}
+						.padding(.trailing, 6)
 					}
 					.scrollIndicators(.visible)
 				}
 				.padding(10).frame(maxWidth: .infinity)
 				Rectangle().fill(Ink.line).frame(width: 1)
-				VStack(alignment: .leading, spacing: 6) {
+				VStack(alignment: .leading, spacing: 10) {
 					if recall.adding || memo != nil {
 						head(recall.adding ? "New record in " + recall.short(recall.stores.first { $0.id == recall.store }?.label ?? "the repo picked on the left") : (memo.map { ($0.store == NSHomeDirectory() + "/.claude/memory.jsonl" ? "g" : "p") + $0.n } ?? ""))
 						field("Question", $recall.q, 54)
@@ -6139,19 +6201,28 @@ struct MemoryPanel: View {
 									Button(name) { recall.c = name }
 								}
 							} label: {
-								Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11))
+								Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
+								Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
 							}
-							.menuStyle(.borderlessButton).fixedSize().tip("The one domain of the record")
+							.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The one domain of the record")
 							Spacer(minLength: 4)
 						}
 						field("Tags, comma separated", $recall.k, 30)
 						if let memo, !recall.adding {
-							Text(memo.t + "  " + recall.short(memo.p) + (memo.s.isEmpty ? "" : "\nsession " + memo.s)).font(.system(size: 10)).foregroundStyle(Ink.dim).textSelection(.enabled)
+							VStack(alignment: .leading, spacing: 3) {
+								Label(String(memo.t.prefix(19)).replacingOccurrences(of: "T", with: " "), systemImage: "clock")
+								Label(recall.short(memo.p), systemImage: "folder")
+								if !memo.s.isEmpty {
+									Label(recall.sessions.first { $0.store == memo.store && $0.session == memo.s }.map { $0.title.isEmpty ? memo.s : $0.title } ?? memo.s, systemImage: "text.bubble")
+								}
+							}
+							.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
 						}
+						Rectangle().fill(Ink.line).frame(height: 1)
 						HStack(spacing: 6) {
-							Pill(title: recall.adding ? "Store" : "Save", on: true) { recall.save() }
+							Act(name: "checkmark", tip: recall.adding ? "Store the record in the repo picked on the left" : "Save the record") { recall.save() }
 							if memo != nil, !recall.adding {
-								Pill(title: "Drop", on: false) { recall.drop() }
+								Act(name: "trash", tip: "Drop the record from its store", danger: true) { recall.drop() }
 							}
 							Spacer(minLength: 4)
 							if let memo, !recall.adding {
@@ -8377,12 +8448,38 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			func lines(_ args: [String]) -> [[String: Any]] {
 				String(decoding: call(cli, ["memory"] + args).out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
 			}
-			let stores = lines(["stores", "--json"]).map { MemoStore(id: $0["store"] as? String ?? "", repo: $0["repo"] as? String ?? "", label: $0["label"] as? String ?? "", rows: $0["rows"] as? Int ?? 0) }.filter { $0.rows > 0 }
+			let fm = FileManager.default
+			var stores = lines(["stores", "--json"]).map { MemoStore(id: $0["store"] as? String ?? "", repo: $0["repo"] as? String ?? "", label: $0["label"] as? String ?? "", rows: $0["rows"] as? Int ?? 0) }.filter { $0.rows > 0 }
+			let ids = Set(stores.map(\.id))
+			var boards: [String: [String]] = [:]
+			for at in stores.indices {
+				let link = String(decoding: fm.contents(atPath: stores[at].repo + "/.git") ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+				guard link.hasPrefix("gitdir: "), let cut = link.range(of: "/.git/worktrees/") else { continue }
+				let main = String(link[link.index(link.startIndex, offsetBy: 8)..<cut.lowerBound])
+				guard ids.contains(main + "/.claude/memory.jsonl") else { continue }
+				let head = String(decoding: fm.contents(atPath: String(link.dropFirst(8)) + "/HEAD") ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+				let branch = head.hasPrefix("ref: refs/heads/") ? String(head.dropFirst(16)) : (stores[at].repo as NSString).lastPathComponent
+				let number = String((branch as NSString).lastPathComponent.prefix { $0.isNumber })
+				if boards[main] == nil {
+					boards[main] = (try? fm.contentsOfDirectory(atPath: main + "/.claude/tasks")) ?? []
+				}
+				var title = ""
+				if !number.isEmpty, let name = boards[main]?.first(where: { $0.hasPrefix(number + "-") && $0.hasSuffix(".md") }), let handle = FileHandle(forReadingAtPath: main + "/.claude/tasks/" + name) {
+					let text = String(decoding: handle.readData(ofLength: 4000), as: UTF8.self)
+					handle.closeFile()
+					title = text.split(separator: "\n").first { $0.hasPrefix("title:") }.map { $0.dropFirst(6).trimmingCharacters(in: CharacterSet(charactersIn: "\"' \t")) } ?? ""
+				}
+				stores[at].parent = main + "/.claude/memory.jsonl"
+				stores[at].task = title.isEmpty ? branch : "#" + number + " " + title
+			}
 			var memos: [Memo] = []
-			for store in stores {
-				for (at, line) in String(decoding: FileManager.default.contents(atPath: store.id) ?? Data(), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-					guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let n = row["n"] as? String else { continue }
-					memos.append(Memo(id: store.id + "#" + n, store: store.id, line: at + 1, n: n, t: row["t"] as? String ?? "", p: row["p"] as? String ?? store.label, c: row["c"] as? String ?? "",
+			for at in stores.indices {
+				let store = stores[at]
+				for (line, text) in String(decoding: fm.contents(atPath: store.id) ?? Data(), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+					guard let row = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], let n = row["n"] as? String else { continue }
+					let p = row["p"] as? String ?? store.label
+					stores[at].projects[p, default: 0] += 1
+					memos.append(Memo(id: store.id + "#" + n, store: store.id, line: line + 1, n: n, t: row["t"] as? String ?? "", p: p, c: row["c"] as? String ?? "",
 						k: row["k"] as? [String] ?? [], q: row["q"] as? String ?? "", a: row["a"] as? String ?? "", s: row["s"] as? String ?? ""))
 				}
 			}
@@ -10329,6 +10426,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			if url.host == "memory" {
 				model.recall.store = items.first(where: { $0.name == "store" })?.value ?? ""
 				model.recall.session = nil
+				model.recall.project = nil
+				model.recall.open.insert(model.recall.store)
 				model.memoryOpen = false
 				memoryPanel(nil)
 				continue
