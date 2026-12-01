@@ -20,6 +20,7 @@ import TreeSitterTypeScript
 import UniformTypeIdentifiers
 import AVKit
 import PDFKit
+import SceneKit
 import WebKit
 import WidgetKit
 import tray
@@ -687,12 +688,25 @@ struct Feed: Identifiable, Equatable {
 	let trees: Set<String>
 }
 
+struct Move: Identifiable, Equatable {
+	let id: String
+	let card: String
+	let number: String
+	let title: String
+	let domain: String
+	let from: String
+	let to: String
+	let at: Date
+}
+
 final class Live: ObservableObject {
 	@Published var cards: [Card] = []
 	@Published var feeds: [Feed] = []
 	@Published var focus: [String: String] = [:]
 	@Published var repos: [String] = []
 	@Published var trees: [String: String] = [:]
+	@Published var commits: [Commit] = []
+	@Published var moves: [Move] = []
 }
 
 final class Pulse: ObservableObject {
@@ -800,6 +814,10 @@ final class Model: ObservableObject {
 	@Published var sides = false
 	@Published var gitOpen = false
 	@Published var boardOpen = false
+	@Published var filter: Set<String> = []
+	@Published var needle = ""
+	@Published var searching = false
+	@Published var graph = false
 	@Published var setOpen = false
 	@Published var set: [String: Any] = [:]
 	var store: (String, String) -> Void = { _, _ in }
@@ -1036,6 +1054,30 @@ final class Model: ObservableObject {
 		if boardOpen {
 			stream()
 		}
+	}
+
+	func seek() {
+		searching.toggle()
+		if !searching {
+			needle = ""
+		}
+	}
+
+	func chat() {
+		let on = hidden.contains("chat")
+		if on { hidden.remove("chat") } else { hidden.insert("chat") }
+		store("chat", on ? "true" : "false")
+		stream()
+	}
+
+	func lower(_ on: Bool) {
+		if hidden.contains("chat") {
+			hidden.remove("chat")
+			store("chat", "true")
+		}
+		graph = on
+		store("graph", on ? "true" : "false")
+		stream()
 	}
 	@Published var asking: Agent?
 	var answer: (Agent, String) -> Void = { _, _ in }
@@ -3862,11 +3904,15 @@ struct Change: Identifiable {
 	var conflict: Bool { staged == "U" || work == "U" || (staged == "A" && work == "A") || (staged == "D" && work == "D") }
 }
 
-struct Commit: Identifiable {
+struct Commit: Identifiable, Equatable {
 	let id: String
 	let subject: String
 	let who: String
 	let when: String
+	var repo = ""
+	var refs = ""
+	var files: [String] = []
+	var at = 0.0
 }
 
 struct Note: Identifiable {
@@ -3976,8 +4022,9 @@ struct Board: View {
 	@ObservedObject var model: Model
 	@State private var tall: CGFloat = 600
 	@ObservedObject var live: Live
-	@Namespace private var moves
+	@Namespace private var places
 	@State private var grown: Set<String> = []
+	@FocusState private var seek: Bool
 	static let order = ["draft", "open", "doing", "staged", "review", "blocked", "done"]
 	static let asked = Color(red: 0.92, green: 0.74, blue: 0.33)
 	static let domains: [(String, Int)] = [("frontend", 0x56a8f5), ("data", 0x6aab73), ("access", 0xe8bf6a), ("backend", 0xc77dbb), ("documentation", 0x9aa0a8)]
@@ -3992,18 +4039,112 @@ struct Board: View {
 		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill(tint.opacity(0.16)))
 	}
 
-	func bar(_ repo: String, _ focus: String) -> some View {
-		HStack(spacing: 6) {
-			Text("FOCUS").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
-			ForEach(Board.domains.dropLast(), id: \.0) { domain in
-				Pill(title: domain.0, on: focus == domain.0) { model.aim(repo, focus == domain.0 ? "none" : domain.0) }
-					.tip(focus == domain.0 ? "In focus, click clears it" : "Put " + domain.0 + " first in the queue of " + (repo as NSString).lastPathComponent)
+	static let tones: [String: Int] = ["draft": 0x9aa0a8, "open": 0x9aa0a8, "doing": 0xf2a66b, "staged": 0x57c1c8, "review": 0x56a8f5, "testing": 0xc77dbb, "blocked": 0xe8bf6a, "done": 0x6aab73]
+
+	static func tone(_ status: String) -> Color {
+		Color(nsColor: Sheet.tone(tones[status] ?? 0x9aa0a8))
+	}
+
+	static func age(_ date: Date) -> String {
+		let seconds = max(0, Date().timeIntervalSince(date))
+		return seconds < 60 ? "now" : seconds < 3600 ? "\(Int(seconds / 60))m" : seconds < 86400 ? "\(Int(seconds / 3600))h" : "\(Int(seconds / 86400))d"
+	}
+
+	func passes(_ card: Card) -> Bool {
+		guard model.filter.isEmpty || model.filter.contains(card.domain) else { return false }
+		let words = model.needle.lowercased().split(separator: " ")
+		guard !words.isEmpty else { return true }
+		let hay = ["#" + card.number, card.title, card.kind, card.domain, card.status, card.tree, card.session, (card.repo as NSString).lastPathComponent].joined(separator: " ").lowercased()
+		return words.allSatisfy { hay.contains($0) }
+	}
+
+	func bar(_ repo: String, _ focus: String, _ shown: Int, _ total: Int) -> some View {
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 6) {
+				if !repo.isEmpty {
+					Text("FOCUS").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+					ForEach(Board.domains.dropLast(), id: \.0) { domain in
+						Pill(title: domain.0, on: focus == domain.0) { model.aim(repo, focus == domain.0 ? "none" : domain.0) }
+							.tip(focus == domain.0 ? "In focus, click clears it" : "Put " + domain.0 + " first in the queue of " + (repo as NSString).lastPathComponent)
+					}
+					Text("then frontend, data, access, backend; bugs before features; documentation last").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+				}
+				Spacer(minLength: 6)
+				Icon(name: model.hidden.contains("chat") ? "bubble.left.and.bubble.right" : "bubble.left.and.bubble.right.fill", on: !model.hidden.contains("chat"), tip: model.hidden.contains("chat") ? "Show the agents below the lanes" : "Hide the agents below the lanes") { model.chat() }
+				if !repo.isEmpty {
+					Icon(name: "plus.bubble", on: model.requesting, tip: "New request: a task with its kind and domain in " + (repo as NSString).lastPathComponent) { model.requesting = true }
+				}
 			}
-			Text("then frontend, data, access, backend; bugs before features; documentation last").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
-			Spacer(minLength: 6)
-			Icon(name: "plus.bubble", on: model.requesting, tip: "New request: a task with its kind and domain in " + (repo as NSString).lastPathComponent) { model.requesting = true }
+			HStack(spacing: 6) {
+				Text("SHOW").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+				ForEach(Board.domains, id: \.0) { domain in
+					let on = model.filter.contains(domain.0)
+					Pill(title: domain.0, on: on) {
+						if on { model.filter.remove(domain.0) } else { model.filter.insert(domain.0) }
+					}
+					.tip(on ? "Shown, click hides " + domain.0 : "Show only " + domain.0 + (model.filter.isEmpty ? "" : " beside the domains picked"))
+				}
+				if !model.filter.isEmpty {
+					Act(name: "xmark.circle", tip: "Show every domain") { model.filter = [] }
+				}
+				if model.searching {
+					HStack(spacing: 4) {
+						Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Ink.dim)
+						TextField("Search the tasks: number, title, kind, domain, status, branch, session", text: $model.needle)
+							.textFieldStyle(.plain).font(.system(size: 12)).focused($seek)
+						if !model.needle.isEmpty {
+							Act(name: "xmark.circle.fill", tip: "Clear the search") { model.needle = "" }
+						}
+					}
+					.padding(.leading, 8).padding(.trailing, 2).padding(.vertical, 1)
+					.frame(minWidth: 180, maxWidth: 360)
+					.background(Capsule().fill(Color.white.opacity(0.06)))
+					.overlay(Capsule().strokeBorder(seek ? Ink.accent : Ink.line, lineWidth: 1))
+					.onAppear { seek = true }
+					.transition(.move(edge: .leading).combined(with: .opacity))
+				}
+				Spacer(minLength: 6)
+				if shown != total {
+					Text("\(shown) of \(total) tasks").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+				}
+			}
+			if !live.moves.isEmpty {
+				moves
+			}
 		}
 		.padding(.horizontal, 4).padding(.bottom, 6)
+		.animation(.easeOut(duration: 0.18), value: model.searching)
+	}
+
+	var moves: some View {
+		ScrollView(.horizontal) {
+			HStack(spacing: 6) {
+				Text("MOVES").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+				ForEach(live.moves.filter { move in live.cards.first { $0.id == move.card }.map(passes) ?? false }) { move in
+					HStack(spacing: 4) {
+						Text("#" + move.number).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent)
+						if !move.from.isEmpty {
+							Text(move.from).foregroundStyle(Board.tone(move.from))
+							Image(systemName: "arrow.right").font(.system(size: 7, weight: .bold)).foregroundStyle(Ink.dim)
+						}
+						Text(move.to).foregroundStyle(Board.tone(move.to))
+						Text(Board.age(move.at)).monospacedDigit().foregroundStyle(Ink.dim)
+					}
+					.font(.system(size: 10, weight: .medium))
+					.padding(.horizontal, 6).padding(.vertical, 1)
+					.background(Capsule().fill(Board.tone(move.to).opacity(Date().timeIntervalSince(move.at) < 90 ? 0.22 : 0.08)))
+					.contentShape(Capsule())
+					.onTapGesture {
+						guard let card = live.cards.first(where: { $0.id == move.card }) else { return }
+						let agent = model.agents.first { $0.name == card.session }
+						model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
+					}
+					.tip("#" + move.number + " " + move.title + (move.from.isEmpty ? ", now " : ", " + move.from + " to ") + move.to)
+				}
+			}
+		}
+		.scrollIndicators(.never)
+		.animation(.spring(response: 0.4, dampingFraction: 0.8), value: live.moves.map(\.id))
 	}
 
 	func queued(_ cards: [Card]) -> [Card] {
@@ -4055,6 +4196,7 @@ struct Board: View {
 
 	func head(_ title: String, _ count: Int) -> some View {
 		HStack(spacing: 6) {
+			Circle().fill(Board.tone(title)).frame(width: 6, height: 6)
 			Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
 			Text("\(count)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 			Spacer(minLength: 0)
@@ -4063,6 +4205,10 @@ struct Board: View {
 
 	func card(_ card: Card, _ workers: [Feed], _ repos: Int) -> some View {
 		let asking = card.questions > 0 || workers.contains { !$0.questions.isEmpty }
+		let moved = live.moves.first { $0.card == card.id && !$0.from.isEmpty && Date().timeIntervalSince($0.at) < 90 }
+		let glow: Color = moved.map { Board.tone($0.to) } ?? .clear
+		let fill: Color = moved == nil ? Color.white.opacity(0.05) : glow.opacity(0.12)
+		let edge: Color = asking ? Board.asked.opacity(0.6) : moved == nil ? Ink.line : glow.opacity(0.7)
 		return VStack(alignment: .leading, spacing: 3) {
 			HStack(spacing: 5) {
 				Text("#" + card.number).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent)
@@ -4082,17 +4228,27 @@ struct Board: View {
 				if asking {
 					Image(systemName: "questionmark.bubble.fill").font(.system(size: 10)).foregroundStyle(Board.asked).tip("Open questions")
 				}
+				Text(Board.age(card.updated)).font(.system(size: 9.5)).monospacedDigit().foregroundStyle(Ink.dim).tip("Last changed " + card.updated.formatted(date: .abbreviated, time: .shortened))
 			}
 			Text(card.title).font(.system(size: 12)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+			if let moved {
+				HStack(spacing: 4) {
+					Text(moved.from).foregroundStyle(Board.tone(moved.from))
+					Image(systemName: "arrow.right").font(.system(size: 7, weight: .bold))
+					Text(moved.to).foregroundStyle(Board.tone(moved.to))
+				}
+				.font(.system(size: 9.5, weight: .medium)).foregroundStyle(Ink.dim)
+			}
 			if !card.tree.isEmpty {
 				Label(card.tree, systemImage: "arrow.triangle.branch").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 			}
 		}
 		.padding(8)
 		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
-		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(asking ? Board.asked.opacity(0.6) : Ink.line, lineWidth: 1))
-		.matchedGeometryEffect(id: card.id, in: moves)
+		.background(RoundedRectangle(cornerRadius: 9).fill(fill))
+		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(edge, lineWidth: 1))
+		.shadow(color: glow.opacity(0.45), radius: 8)
+		.matchedGeometryEffect(id: card.id, in: places)
 		.contentShape(Rectangle())
 		.onTapGesture {
 			let agent = model.agents.first { $0.name == card.session } ?? workers.first.flatMap { feed in model.agents.first { $0.sid == feed.group } }
@@ -4158,8 +4314,9 @@ struct Board: View {
 	}
 
 	var body: some View {
-		let lanes = Dictionary(grouping: live.cards, by: \.status)
-		let present = Set(lanes.keys)
+		let picked = live.cards.filter(passes)
+		let lanes = Dictionary(grouping: picked, by: \.status)
+		let present = Set(live.cards.map(\.status))
 		let repos = Set(live.cards.map(\.repo)).count
 		let cells = Dictionary(grouping: live.feeds, by: \.group)
 		let working = live.feeds.reduce(into: [String: [Feed]]()) { found, feed in feed.trees.forEach { found[$0, default: []].append(feed) } }
@@ -4168,10 +4325,9 @@ struct Board: View {
 		let groups = found.filter { id in model.agents.first { $0.sid == id }?.state == "blocked" } + found.filter { id in model.agents.first { $0.sid == id }?.state != "blocked" }
 		let repo = live.repos.first { model.root == $0 || model.root.hasPrefix($0 + "/") } ?? live.repos.first ?? ""
 		let focus = live.focus[repo] ?? ""
+		let chat = !model.hidden.contains("chat")
 		VStack(spacing: 0) {
-			if !repo.isEmpty {
-				bar(repo, focus)
-			}
+			bar(repo, focus, picked.count, live.cards.count)
 			HStack(alignment: .top, spacing: 8) {
 				ForEach(shown, id: \.self) { status in
 					let cards = status == "done" ? lanes[status] ?? [] : queued(lanes[status] ?? [])
@@ -4187,49 +4343,631 @@ struct Board: View {
 					.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
 				}
 			}
-			.frame(height: max(80, (tall - 8) * (model.splits["split.board"] ?? 0.5)))
-			Splitter(model: model, key: "split.board", total: tall, down: true)
-			ScrollView(.horizontal) {
-				HStack(alignment: .top, spacing: 8) {
-					ForEach(groups, id: \.self) { group in
-						let agent = model.agents.first { $0.sid == group }
-						VStack(alignment: .leading, spacing: 6) {
-							HStack(spacing: 6) {
-								Circle().fill(agent?.color ?? Ink.dim).frame(width: 7, height: 7)
-								Text(agent?.name ?? group).font(.system(size: 12, weight: .semibold)).lineLimit(1).layoutPriority(1)
-								if let agent {
-									label(agent.state, agent.color).tip(agent.why)
+			.frame(height: chat ? max(80, (tall - 8) * (model.splits["split.board"] ?? 0.5)) : nil)
+			.frame(maxHeight: chat ? nil : .infinity)
+			if chat {
+				Splitter(model: model, key: "split.board", total: tall, down: true)
+			}
+			if chat, model.graph {
+				Orbit(model: model, live: live, cards: picked).transition(.opacity)
+			} else if chat {
+				ScrollView(.horizontal) {
+					HStack(alignment: .top, spacing: 8) {
+						ForEach(groups, id: \.self) { group in
+							let agent = model.agents.first { $0.sid == group }
+							VStack(alignment: .leading, spacing: 6) {
+								HStack(spacing: 6) {
+									Circle().fill(agent?.color ?? Ink.dim).frame(width: 7, height: 7)
+									Text(agent?.name ?? group).font(.system(size: 12, weight: .semibold)).lineLimit(1).layoutPriority(1)
+									if let agent {
+										label(agent.state, agent.color).tip(agent.why)
+									}
+									Text(model.short(agent?.dir ?? "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+									Spacer(minLength: 0)
 								}
-								Text(model.short(agent?.dir ?? "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
-								Spacer(minLength: 0)
-							}
-							.contentShape(Rectangle())
-							.onTapGesture {
-								if let agent {
-									model.converse(agent, agent.name, agent.logs.first ?? "", "")
+								.contentShape(Rectangle())
+								.onTapGesture {
+									if let agent {
+										model.converse(agent, agent.name, agent.logs.first ?? "", "")
+									}
 								}
-							}
-							ScrollView {
-								VStack(spacing: 8) {
-									ForEach(cells[group] ?? []) { cell($0) }
+								ScrollView {
+									VStack(spacing: 8) {
+										ForEach(cells[group] ?? []) { cell($0) }
+									}
+									.background(Thin())
 								}
-								.background(Thin())
+								.scrollIndicators(.visible)
 							}
-							.scrollIndicators(.visible)
+							.padding(8)
+							.frame(maxHeight: .infinity, alignment: .top)
+							.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
+							.containerRelativeFrame(.horizontal, count: min(max(groups.count, 1), 4), spacing: 8)
 						}
-						.padding(8)
-						.frame(maxHeight: .infinity, alignment: .top)
-						.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
-						.containerRelativeFrame(.horizontal, count: min(max(groups.count, 1), 4), spacing: 8)
 					}
 				}
+				.scrollIndicators(.never)
+				.frame(maxHeight: .infinity)
 			}
-			.scrollIndicators(.never)
-			.frame(maxHeight: .infinity)
 		}
 		.foregroundStyle(Ink.fg)
 		.background(GeometryReader { area in Color.clear.onAppear { tall = area.size.height }.onChange(of: area.size.height) { _, next in tall = next } })
 		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: live.cards.map { $0.id + $0.status })
+	}
+}
+
+final class Galaxy: SCNView, SCNSceneRendererDelegate {
+	struct Spot {
+		let id: String
+		let kind: String
+		let title: String
+		let detail: String
+		let color: NSColor
+		let size: CGFloat
+		let at: SCNVector3
+		let live: Bool
+		let label: String
+		let target: String
+	}
+
+	let world = SCNNode()
+	let wires = SCNNode()
+	let sparks = SCNNode()
+	let lock = NSLock()
+	var nodes: [String: SCNNode] = [:]
+	var spots: [String: Spot] = [:]
+	var pairs: [(SCNNode, SCNNode, SIMD4<Float>, Bool)] = []
+	var played: Set<String> = []
+	var sign = ""
+	var lit = ""
+	var hover: (String) -> Void = { _ in }
+	var pick: (String) -> Void = { _ in }
+	let strand: SCNMaterial = {
+		let material = SCNMaterial()
+		material.lightingModel = .constant
+		material.diffuse.contents = NSColor.white
+		material.blendMode = .add
+		material.writesToDepthBuffer = false
+		return material
+	}()
+
+	override var mouseDownCanMoveWindow: Bool { false }
+
+	func start() {
+		let deep = NSColor(red: 0.012, green: 0.016, blue: 0.04, alpha: 1)
+		let scene = SCNScene()
+		scene.background.contents = deep
+		scene.fogStartDistance = 30
+		scene.fogEndDistance = 110
+		scene.fogColor = deep
+		self.scene = scene
+		antialiasingMode = .multisampling4X
+		allowsCameraControl = true
+		rendersContinuously = true
+		isPlaying = true
+		delegate = self
+		let camera = SCNCamera()
+		camera.fieldOfView = 46
+		camera.zFar = 300
+		camera.wantsHDR = true
+		camera.wantsExposureAdaptation = false
+		camera.bloomIntensity = 1.5
+		camera.bloomThreshold = 0.72
+		camera.bloomBlurRadius = 14
+		camera.vignettingIntensity = 0.7
+		camera.vignettingPower = 1.1
+		camera.colorFringeStrength = 0.7
+		camera.colorFringeIntensity = 0.5
+		let eye = SCNNode()
+		eye.camera = camera
+		eye.position = SCNVector3(0, 6, 25)
+		eye.look(at: SCNVector3(0, 0.5, 0))
+		scene.rootNode.addChildNode(eye)
+		pointOfView = eye
+		defaultCameraController.interactionMode = .orbitTurntable
+		defaultCameraController.inertiaEnabled = true
+		defaultCameraController.target = SCNVector3(0, 0.5, 0)
+		let key = SCNNode()
+		key.light = SCNLight()
+		key.light?.type = .omni
+		key.light?.intensity = 900
+		key.position = SCNVector3(0, 16, 12)
+		let fill = SCNNode()
+		fill.light = SCNLight()
+		fill.light?.type = .ambient
+		fill.light?.intensity = 280
+		fill.light?.color = NSColor(red: 0.55, green: 0.62, blue: 1, alpha: 1)
+		for node in [key, fill, world, wires, sparks] {
+			scene.rootNode.addChildNode(node)
+		}
+		wires.categoryBitMask = 2
+		sparks.categoryBitMask = 2
+		world.addChildNode(stars())
+		world.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 200)), forKey: "spin")
+		addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clicked(_:))))
+	}
+
+	func stars() -> SCNNode {
+		var seed: UInt64 = 7
+		func next() -> CGFloat {
+			seed = seed &* 6364136223846793005 &+ 1442695040888963407
+			return CGFloat(seed >> 33) / CGFloat(UInt64(1) << 31)
+		}
+		var points: [SCNVector3] = []
+		for _ in 0..<1100 {
+			let around = next() * .pi * 2
+			let up = acos(next() * 2 - 1)
+			let far = 48 + next() * 46
+			points.append(SCNVector3(far * sin(up) * cos(around), far * cos(up), far * sin(up) * sin(around)))
+		}
+		let element = SCNGeometryElement(indices: (0..<UInt32(points.count)).map { $0 }, primitiveType: .point)
+		element.pointSize = 2
+		element.minimumPointScreenSpaceRadius = 0.5
+		element.maximumPointScreenSpaceRadius = 1.4
+		let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: points)], elements: [element])
+		let material = SCNMaterial()
+		material.lightingModel = .constant
+		material.diffuse.contents = NSColor(red: 0.62, green: 0.68, blue: 0.86, alpha: 1)
+		geometry.firstMaterial = material
+		let node = SCNNode(geometry: geometry)
+		node.categoryBitMask = 2
+		return node
+	}
+
+	func body(_ spot: Spot) -> SCNGeometry {
+		let geometry: SCNGeometry
+		switch spot.kind {
+		case "task":
+			geometry = SCNBox(width: spot.size * 1.5, height: spot.size * 1.5, length: spot.size * 1.5, chamferRadius: spot.size * 0.3)
+		case "commit":
+			geometry = SCNBox(width: spot.size * 1.3, height: spot.size * 1.3, length: spot.size * 1.3, chamferRadius: 0)
+		case "file":
+			let ball = SCNSphere(radius: spot.size)
+			ball.segmentCount = 10
+			geometry = ball
+		default:
+			let ball = SCNSphere(radius: spot.size)
+			ball.segmentCount = 40
+			geometry = ball
+		}
+		let material = SCNMaterial()
+		material.lightingModel = .physicallyBased
+		material.diffuse.contents = spot.color
+		material.emission.contents = spot.color
+		material.emission.intensity = spot.kind == "file" ? 1.1 : 1.7
+		material.metalness.contents = 0.35
+		material.roughness.contents = 0.3
+		geometry.firstMaterial = material
+		return geometry
+	}
+
+	func halo(_ spot: Spot) -> SCNNode {
+		let ball = SCNSphere(radius: spot.size * (spot.kind == "file" ? 2.6 : 2.2))
+		ball.segmentCount = 24
+		let material = SCNMaterial()
+		material.lightingModel = .constant
+		material.diffuse.contents = spot.color.withAlphaComponent(1).blended(withFraction: 0.86, of: .black)
+		material.blendMode = .add
+		material.writesToDepthBuffer = false
+		ball.firstMaterial = material
+		let node = SCNNode(geometry: ball)
+		node.name = "~halo"
+		return node
+	}
+
+	func label(_ text: String, _ height: CGFloat) -> SCNNode {
+		let shown = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 40, weight: .semibold), .foregroundColor: NSColor(white: 0.66, alpha: 1)])
+		let box = shown.size()
+		let image = NSImage(size: NSSize(width: ceil(box.width) + 12, height: ceil(box.height) + 6), flipped: false) { _ in
+			shown.draw(at: NSPoint(x: 6, y: 3))
+			return true
+		}
+		let plane = SCNPlane(width: image.size.width / image.size.height * height, height: height)
+		let material = SCNMaterial()
+		material.lightingModel = .constant
+		material.diffuse.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+		material.isDoubleSided = true
+		material.writesToDepthBuffer = false
+		plane.firstMaterial = material
+		let node = SCNNode(geometry: plane)
+		node.name = "~label"
+		node.categoryBitMask = 2
+		node.renderingOrder = 20
+		node.constraints = [SCNBillboardConstraint()]
+		return node
+	}
+
+	func dress(_ node: SCNNode, _ spot: Spot) {
+		node.childNodes.forEach { $0.removeFromParentNode() }
+		let shape = SCNNode(geometry: body(spot))
+		shape.name = "~body"
+		if spot.kind == "commit" {
+			shape.eulerAngles = SCNVector3(CGFloat.pi / 4, 0, CGFloat.pi / 4)
+		} else if spot.kind == "task" {
+			shape.eulerAngles = SCNVector3(0, CGFloat.pi / 4, 0)
+		}
+		node.addChildNode(shape)
+		node.addChildNode(halo(spot))
+		if !spot.label.isEmpty {
+			let tag = label(spot.label, spot.kind == "session" ? 0.36 : 0.24)
+			tag.position = SCNVector3(0, spot.size * 1.7 + 0.2, 0)
+			node.addChildNode(tag)
+		}
+		for part in node.childNodes where part.name != "~label" {
+			part.removeAction(forKey: "pulse")
+			if spot.live {
+				let wide = SCNAction.scale(to: spot.kind == "file" ? 1.5 : 1.22, duration: 0.75)
+				wide.timingMode = .easeInEaseOut
+				let back = SCNAction.scale(to: 1, duration: 0.75)
+				back.timingMode = .easeInEaseOut
+				part.runAction(.repeatForever(.sequence([wide, back])), forKey: "pulse")
+			}
+		}
+	}
+
+	func flash(_ node: SCNNode) {
+		guard let halo = node.childNode(withName: "~halo", recursively: false) else { return }
+		let burst = SCNAction.scale(to: 3.2, duration: 0.3)
+		burst.timingMode = .easeOut
+		let settle = SCNAction.scale(to: 1, duration: 1.4)
+		settle.timingMode = .easeInEaseOut
+		halo.runAction(.sequence([burst, settle]), forKey: "flash")
+	}
+
+	func show(_ list: [Spot], _ links: [(String, String)], _ flashes: [String: String]) {
+		let sign = list.map { spot in
+			[spot.id, spot.label, spot.live ? "1" : "0", String(format: "%.2f,%.2f,%.2f,%.2f", spot.at.x, spot.at.y, spot.at.z, spot.size), spot.color.description].joined(separator: "\u{1f}")
+		}.joined(separator: "\n") + links.map { $0.0 + ">" + $0.1 }.joined(separator: "\n") + flashes.values.sorted().joined()
+		guard sign != self.sign else { return }
+		self.sign = sign
+		var seen: Set<String> = []
+		for spot in list where !seen.contains(spot.id) {
+			seen.insert(spot.id)
+			if let node = nodes[spot.id], let old = spots[spot.id] {
+				if old.at.x != spot.at.x || old.at.y != spot.at.y || old.at.z != spot.at.z {
+					let move = SCNAction.move(to: spot.at, duration: 0.9)
+					move.timingMode = .easeInEaseOut
+					node.runAction(move, forKey: "move")
+				}
+				if old.color != spot.color || old.size != spot.size || old.label != spot.label || old.live != spot.live {
+					dress(node, spot)
+				}
+			} else {
+				let node = SCNNode()
+				node.name = spot.id
+				node.position = spot.at
+				dress(node, spot)
+				node.scale = SCNVector3(0.01, 0.01, 0.01)
+				let grow = SCNAction.scale(to: 1, duration: 0.7)
+				grow.timingMode = .easeOut
+				node.runAction(grow)
+				world.addChildNode(node)
+				nodes[spot.id] = node
+				if !spots.isEmpty {
+					flash(node)
+				}
+			}
+			spots[spot.id] = spot
+			if let move = flashes[spot.id], !played.contains(move), let node = nodes[spot.id] {
+				played.insert(move)
+				flash(node)
+			}
+		}
+		for (id, node) in nodes where !seen.contains(id) {
+			let shrink = SCNAction.group([.fadeOut(duration: 0.5), .scale(to: 0.01, duration: 0.5)])
+			node.name = nil
+			node.runAction(.sequence([shrink, .removeFromParentNode()]))
+			nodes[id] = nil
+			spots[id] = nil
+		}
+		let wired = links.compactMap { link -> (SCNNode, SCNNode, SIMD4<Float>, Bool)? in
+			guard let a = nodes[link.0], let b = nodes[link.1], let from = spots[link.0], let to = spots[link.1] else { return nil }
+			let mixed = (from.color.usingColorSpace(.sRGB) ?? from.color).blended(withFraction: 0.5, of: to.color.usingColorSpace(.sRGB) ?? to.color) ?? from.color
+			let tint = mixed.usingColorSpace(.sRGB) ?? mixed
+			return (a, b, SIMD4<Float>(Float(tint.redComponent), Float(tint.greenComponent), Float(tint.blueComponent), 1), from.live || to.live)
+		}
+		lock.lock()
+		pairs = wired
+		lock.unlock()
+	}
+
+	func line(_ points: [SCNVector3], _ tints: [SIMD4<Float>], _ kind: SCNGeometryPrimitiveType) -> SCNGeometry {
+		let colors = tints.withUnsafeBufferPointer { Data(buffer: $0) }
+		let element = SCNGeometryElement(indices: (0..<UInt32(points.count)).map { $0 }, primitiveType: kind)
+		if kind == .point {
+			element.pointSize = 7
+			element.minimumPointScreenSpaceRadius = 2
+			element.maximumPointScreenSpaceRadius = 5
+		}
+		let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: points), SCNGeometrySource(data: colors, semantic: .color, vectorCount: tints.count, usesFloatComponents: true, componentsPerVector: 4, bytesPerComponent: 4, dataOffset: 0, dataStride: 16)], elements: [element])
+		geometry.firstMaterial = strand
+		return geometry
+	}
+
+	func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
+		lock.lock()
+		let list = pairs
+		lock.unlock()
+		var points: [SCNVector3] = []
+		var tints: [SIMD4<Float>] = []
+		var dots: [SCNVector3] = []
+		var glows: [SIMD4<Float>] = []
+		for (n, pair) in list.enumerated() {
+			let a = pair.0.presentation.worldPosition
+			let b = pair.1.presentation.worldPosition
+			points.append(a)
+			points.append(b)
+			let dim: Float = pair.3 ? 0.42 : 0.2
+			tints.append(SIMD4<Float>(pair.2.x * dim, pair.2.y * dim, pair.2.z * dim, 1))
+			tints.append(SIMD4<Float>(pair.2.x * dim * 0.5, pair.2.y * dim * 0.5, pair.2.z * dim * 0.5, 1))
+			if pair.3 {
+				let along = CGFloat((time * 0.4 + Double(n) * 0.137).truncatingRemainder(dividingBy: 1))
+				dots.append(SCNVector3(a.x + (b.x - a.x) * along, a.y + (b.y - a.y) * along, a.z + (b.z - a.z) * along))
+				glows.append(SIMD4<Float>(pair.2.x * 2.4, pair.2.y * 2.4, pair.2.z * 2.4, 1))
+			}
+		}
+		wires.geometry = points.isEmpty ? nil : line(points, tints, .line)
+		sparks.geometry = dots.isEmpty ? nil : line(dots, glows, .point)
+	}
+
+	func spot(at point: NSPoint) -> String {
+		for hit in hitTest(point, options: [.categoryBitMask: 1, .searchMode: SCNHitTestSearchMode.closest.rawValue, .ignoreHiddenNodes: true]) {
+			var at: SCNNode? = hit.node
+			while let node = at {
+				if let name = node.name, !name.hasPrefix("~") { return name }
+				at = node.parent
+			}
+		}
+		return ""
+	}
+
+	func light(_ id: String) {
+		guard id != lit else { return }
+		if let node = nodes[lit], let halo = node.childNode(withName: "~halo", recursively: false) {
+			halo.runAction(.scale(to: 1, duration: 0.2), forKey: "lit")
+		}
+		lit = id
+		if let node = nodes[id], let halo = node.childNode(withName: "~halo", recursively: false) {
+			halo.runAction(.scale(to: 1.7, duration: 0.2), forKey: "lit")
+		}
+		world.action(forKey: "spin")?.speed = id.isEmpty ? 1 : 0
+		hover(id)
+	}
+
+	override func updateTrackingAreas() {
+		super.updateTrackingAreas()
+		trackingAreas.forEach(removeTrackingArea)
+		addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+	}
+
+	override func mouseMoved(with event: NSEvent) {
+		super.mouseMoved(with: event)
+		light(spot(at: convert(event.locationInWindow, from: nil)))
+	}
+
+	override func mouseExited(with event: NSEvent) {
+		super.mouseExited(with: event)
+		light("")
+	}
+
+	@objc func clicked(_ gesture: NSClickGestureRecognizer) {
+		let id = spot(at: gesture.location(in: self))
+		if !id.isEmpty {
+			pick(id)
+		}
+	}
+}
+
+struct Graph: NSViewRepresentable {
+	let spots: [Galaxy.Spot]
+	let links: [(String, String)]
+	let flashes: [String: String]
+	let hover: (String) -> Void
+	let pick: (String) -> Void
+
+	func makeNSView(context: Context) -> Galaxy {
+		let view = Galaxy(frame: .zero, options: nil)
+		view.start()
+		return view
+	}
+
+	func updateNSView(_ view: Galaxy, context: Context) {
+		view.hover = hover
+		view.pick = pick
+		view.show(spots, links, flashes)
+	}
+}
+
+struct Orbit: View {
+	@ObservedObject var model: Model
+	@ObservedObject var live: Live
+	let cards: [Card]
+	@State private var over = ""
+	static let kinds: [(String, String, Int)] = [("session", "sessions", 0xf2a66b), ("agent", "agents", 0xd5b778), ("task", "tasks", 0x56a8f5), ("commit", "commits", 0x57c1c8), ("file", "files", 0x6aab73)]
+
+	static func lay(_ agents: [Agent], _ feeds: [Feed], _ cards: [Card], _ commits: [Commit], _ trees: [String: String], _ repos: [String], _ moves: [Move]) -> ([Galaxy.Spot], [(String, String)], [String: String]) {
+		func hash(_ text: String) -> CGFloat {
+			var mixed: UInt64 = 1469598103934665603
+			for byte in text.utf8 {
+				mixed = (mixed ^ UInt64(byte)) &* 1099511628211
+			}
+			return CGFloat(mixed % 10007) / 10007
+		}
+		var spots: [Galaxy.Spot] = []
+		var links: [(String, String)] = []
+		var at: [String: SCNVector3] = [:]
+		func put(_ spot: Galaxy.Spot) {
+			guard at[spot.id] == nil else { return }
+			spots.append(spot)
+			at[spot.id] = spot.at
+		}
+		let roots = (repos + Array(trees.values)).sorted { $0.count > $1.count }
+		func local(_ path: String) -> String {
+			roots.first { path.hasPrefix($0 + "/") }.map { String(path.dropFirst($0.count + 1)) } ?? path
+		}
+		for (n, agent) in agents.enumerated() {
+			let around = CGFloat(n) / CGFloat(max(agents.count, 1)) * .pi * 2
+			let far: CGFloat = agents.count > 1 ? 2.9 : 0
+			let tone = agent.state == "working" ? 0xf2a66b : agent.state == "blocked" ? 0xe8bf6a : 0x8d97b5
+			put(Galaxy.Spot(id: "s:" + agent.sid, kind: "session", title: agent.name, detail: agent.state + " · " + agent.dir, color: Sheet.tone(tone), size: 0.46,
+				at: SCNVector3(far * cos(around), 4.8, far * sin(around)), live: agent.state == "working", label: agent.name, target: agent.dir))
+		}
+		let helpers = Dictionary(grouping: feeds.filter { feed in agents.first { $0.sid == feed.group }?.logs.first != feed.id }, by: \.group)
+		for (group, list) in helpers {
+			guard let center = at["s:" + group] else { continue }
+			for (k, feed) in list.enumerated() {
+				let around = CGFloat(k) / CGFloat(list.count) * .pi * 2 + hash(group) * .pi
+				put(Galaxy.Spot(id: "a:" + feed.id, kind: "agent", title: feed.name, detail: [feed.detail, feed.model].filter { !$0.isEmpty }.joined(separator: " · "), color: Sheet.tone(feed.busy ? 0xd5b778 : 0x7d7462), size: 0.2,
+					at: SCNVector3(center.x + 1.3 * cos(around), center.y + (k % 2 == 0 ? 0.4 : -0.4), center.z + 1.3 * sin(around)), live: feed.busy, label: feed.name, target: ""))
+				links.append(("a:" + feed.id, "s:" + group))
+			}
+		}
+		let shown = Array(commits.prefix(40))
+		var files = 0
+		let now = Date().timeIntervalSince1970
+		for (n, commit) in shown.enumerated() {
+			let around = CGFloat(n) * 0.42 + .pi / 2
+			let high = 2.6 - CGFloat(n) * 0.36
+			let id = "c:" + commit.repo + ":" + commit.id
+			let fresh = now - commit.at < 900
+			put(Galaxy.Spot(id: id, kind: "commit", title: commit.subject, detail: [commit.id, commit.who, commit.when, (commit.repo as NSString).lastPathComponent].joined(separator: " · "), color: Sheet.tone(fresh ? 0xb8f3ff : 0x57c1c8), size: n == 0 ? 0.2 : 0.14,
+				at: SCNVector3(5.6 * cos(around), high, 5.6 * sin(around)), live: fresh, label: n < 5 ? String(commit.subject.prefix(34)) : "", target: commit.repo))
+			if n > 0, shown[n - 1].repo == commit.repo {
+				links.append(("c:" + commit.repo + ":" + shown[n - 1].id, id))
+			}
+			for file in commit.files.prefix(14) {
+				let key = "f:" + file
+				if at[key] == nil, files < 170 {
+					let side = around + (hash(file) - 0.5) * 0.55
+					let far = 7.4 + hash(file + "r") * 1.9
+					let folder = file.split(separator: "/").first.map(String.init) ?? file
+					put(Galaxy.Spot(id: key, kind: "file", title: (file as NSString).lastPathComponent, detail: file, color: NSColor(hue: hash(folder), saturation: 0.5, brightness: 1, alpha: 1), size: 0.075,
+						at: SCNVector3(far * cos(side), high + (hash(file + "y") - 0.5) * 0.9, far * sin(side)), live: false, label: "", target: commit.repo + "/" + file))
+					files += 1
+				}
+				if at[key] != nil {
+					links.append((key, id))
+				}
+			}
+		}
+		for agent in agents {
+			guard let center = at["s:" + agent.sid] else { continue }
+			for (k, path) in agent.files.enumerated() {
+				let key = "f:" + local(path)
+				let act = agent.acts[path] ?? "reads"
+				let around = hash(path) * .pi * 2
+				put(Galaxy.Spot(id: key, kind: "file", title: (path as NSString).lastPathComponent, detail: local(path) + " · " + act + " by " + agent.name, color: Sheet.tone(act == "reads" ? 0x56a8f5 : act == "writes" ? 0x6aab73 : 0xef8221), size: 0.09,
+					at: SCNVector3(center.x + 2.2 * cos(around), center.y - 1.4 - CGFloat(k) * 0.14, center.z + 2.2 * sin(around)), live: act != "reads", label: "", target: path))
+				links.append(("s:" + agent.sid, key))
+			}
+		}
+		let recent = Date().addingTimeInterval(-3 * 86400)
+		let order = Board.domains.map(\.0)
+		func carried(_ card: Card, _ commit: Commit) -> Bool {
+			!card.tree.isEmpty && (commit.refs.contains(card.tree) || commit.subject.contains(card.tree))
+		}
+		let tasks = cards.filter { card in card.status != "done" || card.updated > recent || shown.contains { carried(card, $0) } }
+			.sorted { ((order.firstIndex(of: $0.domain) ?? 9), Int($0.number) ?? 0) < ((order.firstIndex(of: $1.domain) ?? 9), Int($1.number) ?? 0) }.prefix(70)
+		let slots = CGFloat(tasks.count) + CGFloat(Set(tasks.map(\.domain)).count) * 1.5
+		var slot: CGFloat = 0
+		var last: String?
+		let lift: [String: CGFloat] = ["doing": 0.9, "staged": 0.5, "review": 0.5, "testing": 0.3, "blocked": -0.4, "done": -1]
+		for card in tasks {
+			if card.domain != last {
+				slot += 1.5
+				last = card.domain
+			}
+			let around = slot / max(slots, 1) * .pi * 2
+			slot += 1
+			let base = Sheet.tone(Board.domains.first { $0.0 == card.domain }?.1 ?? 0x9aa0a8)
+			let id = "t:" + card.id
+			put(Galaxy.Spot(id: id, kind: "task", title: "#" + card.number + " " + card.title, detail: [card.status, card.kind, card.domain, card.tree, card.session].filter { !$0.isEmpty }.joined(separator: " · "),
+				color: card.status == "done" ? base.blended(withFraction: 0.55, of: NSColor(white: 0.3, alpha: 1)) ?? base : base, size: card.status == "doing" ? 0.3 : card.status == "done" ? 0.15 : 0.22,
+				at: SCNVector3(9.2 * cos(around), 1.2 + (lift[card.status] ?? 0), 9.2 * sin(around)), live: card.status == "doing", label: "#" + card.number, target: card.id))
+			if let agent = agents.first(where: { $0.name == card.session }) {
+				links.append(("s:" + agent.sid, id))
+			}
+			for feed in feeds where !card.tree.isEmpty && feed.trees.contains(card.tree) {
+				links.append((agents.first { $0.sid == feed.group }?.logs.first == feed.id ? "s:" + feed.group : "a:" + feed.id, id))
+			}
+			for commit in shown where carried(card, commit) {
+				links.append((id, "c:" + commit.repo + ":" + commit.id))
+			}
+		}
+		var once: Set<String> = []
+		links = links.filter { at[$0.0] != nil && at[$0.1] != nil && once.insert($0.0 + ">" + $0.1).inserted }
+		var flashes: [String: String] = [:]
+		for move in moves where Date().timeIntervalSince(move.at) < 8 && !move.from.isEmpty {
+			flashes["t:" + move.card] = move.id
+		}
+		return (spots, links, flashes)
+	}
+
+	func pick(_ id: String) {
+		let key = String(id.dropFirst(2))
+		switch id.prefix(2) {
+		case "s:":
+			if let agent = model.agents.first(where: { $0.sid == key }) {
+				model.converse(agent, agent.name, agent.logs.first ?? "", "")
+			}
+		case "a:":
+			if let feed = live.feeds.first(where: { $0.id == key }) {
+				model.converse(model.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "")
+			}
+		case "t:":
+			if let card = cards.first(where: { $0.id == key }) {
+				let agent = model.agents.first { $0.name == card.session }
+				model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
+			}
+		case "c:":
+			if let commit = live.commits.first(where: { $0.repo + ":" + $0.id == key }) {
+				copy(commit.id)
+				model.status = commit.id + " copied · " + commit.subject
+			}
+		default:
+			let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves).0
+			if let path = laid.first(where: { $0.id == id })?.target, FileManager.default.fileExists(atPath: path) {
+				model.boardOpen = false
+				model.jump(path, nil)
+			}
+		}
+	}
+
+	var body: some View {
+		let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves)
+		let counted = Dictionary(grouping: laid.0, by: \.kind).mapValues(\.count)
+		let spot = laid.0.first { $0.id == over }
+		ZStack(alignment: .topLeading) {
+			Graph(spots: laid.0, links: laid.1, flashes: laid.2, hover: { over = $0 }, pick: pick)
+			VStack(alignment: .leading, spacing: 0) {
+				if let spot {
+					HStack(spacing: 7) {
+						Circle().fill(Color(nsColor: spot.color)).frame(width: 8, height: 8).shadow(color: Color(nsColor: spot.color), radius: 4)
+						Text(spot.kind.uppercased()).font(.system(size: 9.5, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+					}
+					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
+				}
+				Spacer(minLength: 0)
+				HStack(spacing: 12) {
+					ForEach(Orbit.kinds, id: \.0) { kind in
+						HStack(spacing: 5) {
+							Circle().fill(Color(nsColor: Sheet.tone(kind.2))).frame(width: 6, height: 6).shadow(color: Color(nsColor: Sheet.tone(kind.2)), radius: 3)
+							Text("\(counted[kind.0] ?? 0) " + kind.1).monospacedDigit()
+						}
+					}
+					Spacer(minLength: 8)
+					Text("drag to orbit, scroll to zoom, click opens").foregroundStyle(Ink.dim.opacity(0.7))
+				}
+				.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+			}
+			.padding(10)
+			.allowsHitTesting(false)
+			.animation(.easeOut(duration: 0.15), value: over)
+		}
+		.clipShape(RoundedRectangle(cornerRadius: 10))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
 	}
 }
 
@@ -5967,7 +6705,10 @@ struct Shell: View {
 				if !model.plan.isEmpty {
 					Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
 				}
-				if !model.agents.isEmpty {
+				if model.boardOpen {
+					Icon(name: "magnifyingglass", on: model.searching, tip: "Search the tasks on the board, esc closes the search") { model.seek() }
+				}
+				if !model.agents.isEmpty || model.boardOpen {
 					Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
 				}
 				if model.tracked, !model.boardOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
@@ -6097,6 +6838,13 @@ struct Shell: View {
 					}
 					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
 					HStack(spacing: 10) {
+						if model.boardOpen {
+							let chat = !model.hidden.contains("chat")
+							Toggles {
+								Icon(name: "rectangle.split.3x1", on: chat && !model.graph, size: 11, tip: "Agents: the live work of every session below the lanes") { model.lower(false) }
+								Icon(name: "circle.hexagongrid", on: chat && model.graph, size: 11, tip: "Graph: sessions, agents, tasks, commits and the files they changed, in 3D and live") { model.lower(true) }
+							}
+						}
 						if !model.status.isEmpty {
 							Label(model.status, systemImage: "info.circle").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .medium)).lineLimit(1)
 								.foregroundStyle(Ink.fg).padding(.horizontal, 8).padding(.vertical, 2)
@@ -6427,6 +7175,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	let reader = DispatchQueue(label: "no.slytech.slyed.stream", qos: .utility)
 	var carded: [String: (Date, Card)] = [:]
 	var primaries: [String: String] = [:]
+	var traced = Date.distantPast
 	var swiped = 0.0
 	var fired = false
 	var pending: Int?
@@ -7851,7 +8600,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		sheet.needsDisplay = true
 		pad.tints = ["read", "edited", "wrote"].enumerated().map { n, key in (given[key] as? String).flatMap { Int($0.dropFirst(), radix: 16) } ?? [0x56a8f5, 0xef8221, 0x6aab73][n] }
 		pad.gutter?.needsDisplay = true
-		model.hidden = Set(["agents", "meters", "stats", "warp"].filter { given[$0] as? Bool == false })
+		model.hidden = Set(["agents", "meters", "stats", "warp", "chat"].filter { given[$0] as? Bool == false })
+		model.graph = given["graph"] as? Bool == true
 		if let hex = given["accent"] as? String, hex.count == 7, let rgb = Int(hex.dropFirst(), radix: 16) {
 			Ink.accent = Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
 		} else {
@@ -8250,7 +9000,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func store(_ key: String, _ value: String) {
 		let script = Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? ""
-		DispatchQueue.global().async {
+		reader.async {
 			let out = call(script, key.isEmpty ? ["settings"] : ["settings", key, value]).out
 			let found = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any]
 			DispatchQueue.main.async {
@@ -8644,6 +9394,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let start = primaries
 		let wired = worktrees
 		let due = Date().timeIntervalSince(listed) > 30
+		let tracing = model.graph && !model.hidden.contains("chat") && Date().timeIntervalSince(traced) > 4
 		let root = model.root
 		reader.async {
 			let fm = FileManager.default
@@ -8738,7 +9489,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			var cards: [Card] = []
 			var kept: [String: (Date, Card)] = [:]
-			let stale = Date().addingTimeInterval(-86400)
 			let stamp = ISO8601DateFormatter()
 			for repo in repos {
 				let dir = repo + "/.claude/tasks"
@@ -8777,9 +9527,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 							tree: fields["tree"] ?? "", session: fields["session"] ?? "", updated: stamp.date(from: fields["updated_at"] ?? "") ?? changed, questions: asked)
 					}
 					kept[path] = (changed, card)
-					if card.status != "done" || card.updated > stale {
-						cards.append(card)
-					}
+					cards.append(card)
 				}
 			}
 			cards.sort { $0.updated > $1.updated }
@@ -8787,6 +9535,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			for repo in repos {
 				focus[repo] = trim(String(decoding: fm.contents(atPath: repo + "/.claude/tasks/focus") ?? Data(), as: UTF8.self))
 			}
+			var commits: [Commit] = []
+			let ago = RelativeDateTimeFormatter()
+			ago.unitsStyle = .abbreviated
+			for repo in tracing ? repos : [] {
+				let out = String(decoding: git(repo, ["log", "--all", "--source", "-n", "48", "--format=%x1e%h%x1f%s%x1f%an%x1f%ct%x1f%S%x1f%D", "--name-only"]).out, as: UTF8.self)
+				for record in out.split(separator: "\u{1e}") {
+					let lines = record.split(separator: "\n").map(String.init)
+					guard let head = lines.first else { continue }
+					let parts = head.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+					guard parts.count == 6 else { continue }
+					let at = Double(parts[3]) ?? 0
+					commits.append(Commit(id: parts[0], subject: parts[1], who: parts[2], when: ago.localizedString(for: Date(timeIntervalSince1970: at), relativeTo: Date()),
+						repo: repo, refs: parts[4] + ", " + parts[5], files: lines.dropFirst().filter { !$0.isEmpty }, at: at))
+				}
+			}
+			commits.sort { $0.at > $1.at }
 			DispatchQueue.main.async {
 				self.streaming = false
 				self.streamed = fresh
@@ -8795,6 +9559,25 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				if due {
 					self.worktrees = worktrees
 					self.listed = Date()
+				}
+				if tracing {
+					self.traced = Date()
+					if self.model.live.commits != commits {
+						self.model.live.commits = commits
+					}
+				}
+				let before = Dictionary(self.model.live.cards.map { ($0.id, $0.status) }) { first, _ in first }
+				let watched = Set(self.model.live.repos)
+				var moves = self.model.live.moves
+				if before.isEmpty, moves.isEmpty {
+					moves = cards.prefix(16).map { Move(id: $0.id + "\n" + $0.status, card: $0.id, number: $0.number, title: $0.title, domain: $0.domain, from: "", to: $0.status, at: $0.updated) }
+				}
+				for card in cards where before[card.id] != card.status && (before[card.id] != nil || (!before.isEmpty && watched.contains(card.repo))) {
+					moves.insert(Move(id: card.id + "\n" + card.status + "\n\(Date().timeIntervalSince1970)", card: card.id, number: card.number, title: card.title, domain: card.domain, from: before[card.id] ?? "", to: card.status, at: Date()), at: 0)
+				}
+				moves = Array(moves.sorted { $0.at > $1.at }.prefix(40))
+				if self.model.live.moves != moves {
+					self.model.live.moves = moves
 				}
 				if self.model.live.cards != cards {
 					self.model.live.cards = cards
@@ -9396,6 +10179,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			if self.model.talk != nil {
 				self.model.talk = nil
+				return nil
+			}
+			if self.model.boardOpen, self.model.searching, !self.model.gitOpen, !self.model.setOpen, !self.model.kitOpen, self.model.palette.isEmpty {
+				self.model.seek()
 				return nil
 			}
 			if !self.model.gitOpen && !self.model.setOpen && !self.model.kitOpen && self.model.palette.isEmpty {
