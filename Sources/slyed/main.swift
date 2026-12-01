@@ -1033,9 +1033,6 @@ final class Model: ObservableObject {
 	@Published var waiting: [Waiting] = []
 	@Published var folded = false
 	var reopen: (String) -> Void = { _ in }
-	@Published var amending = false
-	@Published var amended = ""
-	var amend: (String) -> Void = { _ in }
 	@Published var splits: [String: Double] = [:]
 	var openKit: () -> Void = {}
 	@Published var memoryOpen = false
@@ -1496,7 +1493,7 @@ struct Row: View {
 	}
 }
 
-final class Sheet: NSView {
+final class Sheet: NSView, NSTextViewDelegate {
 	struct Item {
 		let section: Int
 		let hunk: Int
@@ -1537,6 +1534,11 @@ final class Sheet: NSView {
 	}
 	var marked: () -> Void = {}
 	var build: (NSMenu) -> Void = { _ in }
+	var amend: (Int, Int, Int, String) -> Void = { _, _, _, _ in }
+	var editable = false
+	var slate: NSTextView?
+	var editing: (hunk: Int, from: Int, to: Int)?
+	var pressed = -1
 	var others: [(hunk: Int, from: Int, to: Int)] = []
 	var notes: [Int: [(row: Int, text: String)]] = [:]
 	var shown: [Int: [(at: Int, lines: [String])]] = [:]
@@ -1612,7 +1614,102 @@ final class Sheet: NSView {
 		}
 		let room = enclosingScrollView?.contentSize ?? .zero
 		setFrameSize(NSSize(width: room.width, height: max(room.height, top + room.height * 0.4)))
+		place()
 		needsDisplay = true
+	}
+
+	func proposed(_ id: Int) -> [Int] {
+		let rows = hunks[id].rows
+		guard view == "sides" else {
+			return rows.indices.filter { (rows[$0]["b"] as? Int ?? 0) > 0 }
+		}
+		return match(id, rows).enumerated().filter { $0.element.1 >= 0 && (rows[$0.element.1]["b"] as? Int ?? 0) > 0 }.map(\.offset)
+	}
+
+	func edit(_ id: Int) {
+		guard editable, id >= 0, id < hunks.count else { return }
+		let rows = hunks[id].rows.filter { ($0["b"] as? Int ?? 0) > 0 }
+		guard let from = rows.first?["b"] as? Int, let to = rows.last?["b"] as? Int else { return }
+		settle(false)
+		let slate = NSTextView()
+		slate.delegate = self
+		slate.isRichText = false
+		slate.allowsUndo = true
+		slate.isAutomaticQuoteSubstitutionEnabled = false
+		slate.isAutomaticDashSubstitutionEnabled = false
+		slate.isAutomaticTextReplacementEnabled = false
+		slate.isAutomaticSpellingCorrectionEnabled = false
+		slate.isContinuousSpellCheckingEnabled = false
+		slate.isVerticallyResizable = false
+		slate.textContainerInset = .zero
+		slate.textContainer?.lineFragmentPadding = 0
+		slate.textContainer?.widthTracksTextView = true
+		slate.backgroundColor = Sheet.tone(0x2b2d33)
+		slate.insertionPointColor = .white
+		let style = NSMutableParagraphStyle()
+		style.minimumLineHeight = tall
+		style.maximumLineHeight = tall
+		slate.defaultParagraphStyle = style
+		slate.typingAttributes = [.font: font, .foregroundColor: NSColor.white.withAlphaComponent(0.92), .paragraphStyle: style]
+		slate.string = rows.map { $0["s"] as? String ?? "" }.joined(separator: "\n")
+		slate.textStorage?.setAttributes(slate.typingAttributes, range: NSRange(location: 0, length: (slate.string as NSString).length))
+		slate.toolTip = "The proposed lines \(from) to \(to) of change " + hunks[id].label + ": ⌘↩ or a click outside writes them into the plan, esc puts them back"
+		editing = (id, from, to)
+		self.slate = slate
+		addSubview(slate)
+		place()
+		window?.makeFirstResponder(slate)
+	}
+
+	func place() {
+		guard let editing, let slate else { return }
+		let lines = editing.hunk < hunks.count ? proposed(editing.hunk) : []
+		guard let at = spots[editing.hunk], items[at].rows > 0, let first = lines.first, let last = lines.last else {
+			settle(false)
+			return
+		}
+		let item = items[at]
+		let sides = view == "sides"
+		let x = (sides ? (bounds.width * split).rounded(.down) : 0) + CGFloat(digits + 1) * wide * (sides ? 1 : 2) + wide * 2
+		let y = item.top + head + CGFloat(first) * tall + lift(editing.hunk, first)
+		let end = item.top + head + CGFloat(last + 1) * tall + lift(editing.hunk, last)
+		slate.frame = NSRect(x: x, y: y, width: max(wide * 10, bounds.width - x), height: end - y)
+		if let layout = slate.layoutManager, let container = slate.textContainer {
+			layout.ensureLayout(for: container)
+			slate.frame.size.height = max(end - y, layout.usedRect(for: container).height + tall)
+		}
+	}
+
+	func settle(_ keep: Bool) {
+		guard let editing, let slate else { return }
+		self.editing = nil
+		self.slate = nil
+		slate.delegate = nil
+		if window?.firstResponder === slate {
+			window?.makeFirstResponder(nil)
+		}
+		slate.removeFromSuperview()
+		if keep {
+			amend(editing.hunk, editing.from, editing.to, slate.string)
+		}
+	}
+
+	func textDidChange(_ notification: Notification) {
+		place()
+	}
+
+	func textDidEndEditing(_ notification: Notification) {
+		guard let ended = notification.object as? NSTextView, ended === slate else { return }
+		DispatchQueue.main.async { [weak self] in
+			guard let self, self.slate === ended else { return }
+			self.settle(true)
+		}
+	}
+
+	func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+		guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+		settle(false)
+		return true
 	}
 
 	func focus(_ id: Int) {
@@ -2061,11 +2158,27 @@ final class Sheet: NSView {
 		if view == "sides", abs(point.x - (bounds.width * split).rounded(.down)) < 5 {
 			while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
 				split = min(0.8, max(0.2, Double(convert(next.locationInWindow, from: nil).x / max(bounds.width, 1))))
+				place()
 				needsDisplay = true
 				if next.type == .leftMouseUp { break }
 			}
 			resized(split)
 			return
+		}
+		if editing != nil {
+			settle(true)
+		}
+		if event.clickCount == 2, pressed >= 0 {
+			let id = pressed
+			pressed = -1
+			chosen = nil
+			anchor = nil
+			edit(id)
+			return
+		}
+		pressed = -1
+		if editable, let hit = row(point), view != "sides" || point.x > (bounds.width * split).rounded(.down) {
+			pressed = hit.0
 		}
 		let more = event.modifierFlags.contains(.command)
 		if more, let chosen {
@@ -6051,35 +6164,11 @@ struct Feedback: View {
 				.fixedSize(horizontal: false, vertical: true)
 			}
 			VStack(spacing: 4) {
-				if model.amending, let hunk, let step {
-					TextEditor(text: $model.amended).font(.system(size: 12, design: .monospaced)).scrollContentBackground(.hidden)
-						.frame(minHeight: 70, maxHeight: 260).padding(4)
-						.background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.25)))
-						.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.accent.opacity(0.5), lineWidth: 1))
-					HStack(spacing: 6) {
-						Text("The proposed lines \(hunk.line) to \(hunk.end) of " + model.short(step.path) + ". Apply writes them into the plan, and the change is cut again.").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
-						Spacer(minLength: 6)
-						Pill(title: "Cancel", on: false) { model.amending = false }
-						Pill(title: "Apply", on: true) { model.amend(model.amended) }
-					}
-				}
 				Draft(pulse: model.pulse, hint: review ? "Comment on \(hunk?.label ?? ""), it goes with accept or reject" : model.sheeted ? "Ask Claude Code about the selected lines, or this change when nothing is selected" : "Ask Claude Code about the selected lines, or tell it what to change there", deep: model.deep)
 				HStack(spacing: 2) {
 					if model.sheeted {
 						Icon(name: "chevron.up", tip: "Previous change, ⌥↑") { model.walk(false) }
 						Icon(name: "chevron.down", tip: "Next change, ⌥↓") { model.walk(true) }
-					}
-					if let hunk, let step, hunk.side == "proposed", !step.proposed.isEmpty {
-						Icon(name: "pencil.line", on: model.amending, tip: "Edit the proposed lines of \(hunk.label) right here") {
-							if model.amending {
-								model.amending = false
-							} else {
-								let lines = ((try? String(contentsOfFile: step.proposed, encoding: .utf8)) ?? "").components(separatedBy: "\n")
-								model.amended = hunk.line >= 1 && hunk.line <= lines.count ? lines[(hunk.line - 1)..<min(hunk.end, lines.count)].joined(separator: "\n") : ""
-								model.amending = true
-							}
-						}
-						.padding(.leading, 8)
 					}
 					if hunk != nil {
 						Toggles {
@@ -6088,7 +6177,7 @@ struct Feedback: View {
 						}
 						.padding(.leading, 8)
 					}
-					Marked(pulse: model.pulse, model: model, aim: hunk.map { "change " + $0.label } ?? (model.sheeted ? "the change in focus" : "the line under the cursor")).padding(.leading, 8)
+					Marked(pulse: model.pulse, model: model, aim: hunk != nil ? "" : model.sheeted ? "the change in focus" : "the line under the cursor").padding(.leading, 8)
 					Spacer(minLength: 6)
 					if let hunk, review {
 						Verdict(accept: false, on: false, tip: "Ask Claude Code about the selected lines, or this change, with the text in the field", symbol: "questionmark") {
@@ -7519,6 +7608,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.drawn = true
 			if self.spread != self.model.plan {
 				self.fill(self.model.hunks, self.model.steps.map(\.path), self.sections, self.model.view)
+				self.sheet.editable = true
 				self.inline()
 				self.spread = self.model.plan
 			}
@@ -7867,22 +7957,23 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func amend(_ text: String) {
-		guard model.reviewing else { return }
-		let hunk = model.hunks[model.hunk]
+	func amend(_ at: Int, _ from: Int, _ to: Int, _ text: String) {
+		guard model.reviewing, at >= 0, at < model.hunks.count else { return }
+		let hunk = model.hunks[at]
 		let step = model.steps[hunk.change]
-		guard hunk.side == "proposed", var lines = (try? String(contentsOfFile: step.proposed, encoding: .utf8))?.components(separatedBy: "\n"), hunk.line >= 1, hunk.line <= lines.count else {
+		guard var lines = (try? String(contentsOfFile: step.proposed, encoding: .utf8))?.components(separatedBy: "\n"), from >= 1, from <= lines.count else {
 			model.status = "the proposed lines of " + hunk.label + " were not read"
 			return
 		}
-		lines.replaceSubrange((hunk.line - 1)..<min(hunk.end, lines.count), with: text.components(separatedBy: "\n"))
+		let span = (from - 1)..<min(to, lines.count)
+		guard lines[span].joined(separator: "\n") != text else { return }
+		lines.replaceSubrange(span, with: text.components(separatedBy: "\n"))
 		do {
 			try lines.joined(separator: "\n").write(toFile: step.proposed, atomically: true, encoding: .utf8)
 		} catch {
 			model.status = "not written: " + error.localizedDescription
 			return
 		}
-		model.amending = false
 		var raw = body["changes"] as? [[String: Any]] ?? []
 		if step.id < raw.count {
 			raw[step.id]["edited"] = true
@@ -8224,6 +8315,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func fill(_ hunks: [Hunk], _ paths: [String], _ sections: [Sheet.Section], _ view: String) {
+		sheet.settle(false)
+		sheet.editable = false
 		sheet.hunks = hunks
 		sheet.paths = paths
 		sheet.sections = sections
@@ -10139,6 +10232,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.win.makeFirstResponder(self.model.media.isEmpty && !self.model.file.isEmpty ? self.pad : self.web)
 		}
 		NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [unowned self] event in
+			if let slate = self.sheet.slate, self.win.firstResponder === slate {
+				if self.struck("accept", event) {
+					self.sheet.settle(true)
+					return nil
+				}
+				return event
+			}
 			if self.model.reviewing, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen {
 				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
 				if held == .option, event.keyCode == 126 || event.keyCode == 125 {
@@ -10164,13 +10264,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.memoryOpen = false
 				return nil
 			}
-			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || self.model.amending || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
+			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.requesting {
 				self.model.requesting = false
-				return nil
-			}
-			if self.model.amending {
-				self.model.amending = false
 				return nil
 			}
 			if self.model.talk != nil {
@@ -10230,8 +10326,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.recall.align = { [unowned self] in self.alignMemory() }
 		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
-		model.amend = { [unowned self] in self.amend($0) }
 		model.reopen = { [unowned self] in self.load(plan: $0) }
+		sheet.amend = { [unowned self] in self.amend($0, $1, $2, $3) }
 		sheet.resized = { [unowned self] part in
 			self.model.splits["split.review"] = part
 			self.store("split.review", String(format: "%.3f", part))
