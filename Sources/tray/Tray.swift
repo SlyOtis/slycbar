@@ -810,7 +810,7 @@ struct Top: View {
 			guard let c = model.reading.resources?.check.first(where: { $0.name == name }) else { return nil }
 			if name == "disk" {
 				let part = all > 0 ? max(0, 1 - c.value * 1048576 / all) : 0
-				return Ring(label: "disk\n\(Int((c.value / 1024).rounded()))G free", value: "\(Int((part * 100).rounded()))%", part: part, color: c.over ? Ink.bad : Ink.ok)
+				return Ring(label: "disk", value: "\(Int((part * 100).rounded()))%", part: part, color: c.over ? Ink.bad : Ink.ok)
 			}
 			return Ring(label: name, value: num(c.value) + "%", part: c.value / 100, color: c.over ? Ink.bad : tone(c.value * 90 / max(1, c.limit)) ?? Ink.ok)
 		}
