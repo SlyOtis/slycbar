@@ -172,7 +172,7 @@ enum Review {
 		let plan = Base.json(path)
 		let changes = plan["changes"] as? [Json] ?? []
 		let rows: [Json] = changes.enumerated().map { at, change in
-			["change": at + 1, "title": change["title"] ?? "", "path": change["path"] ?? "", "proposed": change["proposed"] ?? "", "status": change["status"] ?? "pending", "comments": change["comments"] ?? []]
+			["change": at + 1, "title": change["title"] ?? "", "path": change["path"] ?? "", "proposed": change["proposed"] ?? "", "status": change["status"] ?? "pending", "edited": change["edited"] ?? false, "comments": change["comments"] ?? []]
 		}
 		let decided = rows.filter { ($0["status"] as? String ?? "pending") != "pending" }.count
 		let hunks = (path as NSString).deletingLastPathComponent + "/hunks.jsonl"
@@ -375,7 +375,7 @@ enum Review {
 		["name": "review_status", "description": "Read a review: state (open, sent, revising, approved), round, every change with its status and comments, the plan wide comments, the focus, the view, and hunks, the path of a jsonl file Slyed writes within seconds of opening with one line per hunk: hunk, change, path, side, line, end, added, removed. Questions carry question true.",
 			"inputSchema": ["type": "object", "properties": ["plan": ["type": "string", "description": "Absolute path of the plan file."]] as Json, "required": ["plan"]] as Json,
 			"annotations": ["readOnlyHint": true]],
-		["name": "review_wait", "description": "Wait until the user has decided every hunk in Slyed, state sent or approved, then return the review: each change with its status and one comment entry per hunk carrying side, line, end, status and text. Returns after seconds with waited set when the user is not done; call it again.",
+		["name": "review_wait", "description": "Wait until the user has decided every hunk in Slyed, state sent or approved, then return the review: each change with its status and one comment entry per hunk carrying side, line, end, status and text. A change with edited true had its proposed lines changed by the user in Slyed: the file at its proposed path is what was accepted, so read it and write exactly that, never the contents sent. Returns after seconds with waited set when the user is not done; call it again.",
 			"inputSchema": ["type": "object", "properties": ["plan": ["type": "string", "description": "Absolute path of the plan file."], "seconds": ["type": "integer", "description": "How long to wait, 600 by default, at most 3600."]] as Json, "required": ["plan"]] as Json,
 			"annotations": ["readOnlyHint": true]],
 	]

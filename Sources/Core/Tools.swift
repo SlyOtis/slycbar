@@ -26,7 +26,7 @@ enum Tools {
 	}
 
 	static let defaults: Json = ["font": "Liga Roboto Mono", "ligatures": true, "smoothing": true, "traces": true, "accent": "#b4632f", "read": "#56a8f5", "edited": "#ef8221", "wrote": "#6aab73",
-		"agents": true, "meters": true, "stats": true, "warp": true, "width": 214.0, "scale": 1.1, "zoom": 1.2, "accept": "cmd+return", "reject": "opt+return", "ask": "ctrl+return"]
+		"agents": true, "meters": true, "stats": true, "warp": true, "width": 214.0, "scale": 1.1, "split.preview": 0.5, "split.sides": 0.5, "split.review": 0.5, "split.board": 0.5, "zoom": 1.2, "accept": "cmd+return", "reject": "opt+return", "ask": "ctrl+return"]
 
 	static func settings(_ args: [String]) -> Int32 {
 		var stored = Base.json(Base.settings)
@@ -34,7 +34,7 @@ enum Tools {
 			Base.say(Base.text(defaults.merging(stored) { _, set in set }, pretty: true))
 			return 0
 		}
-		guard let standard = defaults[key] ?? (key.hasPrefix("zoom.code.") || key.hasPrefix("zoom.preview.") ? 1.0 : nil) else { return Base.fail("unknown setting \(key), one of " + defaults.keys.sorted().joined(separator: ", ")) }
+		guard let standard = defaults[key] ?? (key.hasPrefix("zoom.code.") || key.hasPrefix("zoom.preview.") ? 1.0 as Any? : key.hasPrefix("split.") ? 0.5 as Any? : nil) else { return Base.fail("unknown setting \(key), one of " + defaults.keys.sorted().joined(separator: ", ")) }
 		guard args.count > 1 else {
 			Base.say(Base.text(["value": stored[key] ?? standard]))
 			return 0

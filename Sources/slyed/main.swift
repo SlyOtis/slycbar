@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import Combine
 import Network
 import SQLite3
@@ -637,8 +638,18 @@ struct Agent: Identifiable {
 	let sid: String
 	let logs: [String]
 
+	var state: String {
+		status == "busy" ? "working" : questions.isEmpty && status == "idle" ? "idle" : "blocked"
+	}
+
+	var why: String {
+		if status == "busy" { return "the session reports busy" }
+		if !questions.isEmpty { return questions.map { $0.components(separatedBy: "\t")[0] }.joined(separator: ", ") + " has no answer" }
+		return "the session reports " + status
+	}
+
 	var color: Color {
-		status == "busy" ? Color(red: 0.95, green: 0.65, blue: 0.42) : status == "idle" ? Color.white.opacity(0.4) : Color(red: 0.92, green: 0.74, blue: 0.33)
+		state == "working" ? Color(red: 0.95, green: 0.65, blue: 0.42) : state == "idle" ? Color.white.opacity(0.4) : Color(red: 0.92, green: 0.74, blue: 0.33)
 	}
 }
 
@@ -648,6 +659,7 @@ struct Card: Identifiable, Equatable {
 	let number: String
 	let title: String
 	let kind: String
+	let domain: String
 	let status: String
 	let tree: String
 	let session: String
@@ -670,6 +682,9 @@ struct Feed: Identifiable, Equatable {
 final class Live: ObservableObject {
 	@Published var cards: [Card] = []
 	@Published var feeds: [Feed] = []
+	@Published var focus: [String: String] = [:]
+	@Published var repos: [String] = []
+	@Published var trees: [String: String] = [:]
 }
 
 final class Pulse: ObservableObject {
@@ -983,6 +998,16 @@ final class Model: ObservableObject {
 	@Published var kitOpen = false
 	@Published var kit = Kit()
 	var converse: (Agent?, String, String, String) -> Void = { _, _, _, _ in }
+	@Published var requesting = false
+	@Published var request = ""
+	@Published var wanted = "feature"
+	@Published var layer = "frontend"
+	var take: (String, String, String, String) -> Void = { _, _, _, _ in }
+	var aim: (String, String) -> Void = { _, _ in }
+	@Published var amending = false
+	@Published var amended = ""
+	var amend: (String) -> Void = { _ in }
+	@Published var splits: [String: Double] = [:]
 	var openKit: () -> Void = {}
 
 	func tell() {
@@ -1036,6 +1061,7 @@ final class Model: ObservableObject {
 	@Published var view = "sides"
 	var look: (String) -> Void = { _ in }
 	var magnify: (Double) -> Void = { _ in }
+	var enlarge: (Double) -> Void = { _ in }
 	var remark: () -> Void = {}
 	var inquire: (String) -> Void = { _ in }
 	var unmark: () -> Void = {}
@@ -1433,6 +1459,8 @@ final class Sheet: NSView {
 	var paths: [String] = []
 	var current = -1
 	var view = "sides"
+	var split = 0.5
+	var resized: (Double) -> Void = { _ in }
 	var dents: [Int: Int] = [:]
 	var sections: [Section] = []
 	var items: [Item] = []
@@ -1825,7 +1853,7 @@ final class Sheet: NSView {
 			let matched = match(item.hunk, hunk.rows)
 			if from < to {
 				if view == "sides" {
-					let half = (bounds.width / 2).rounded(.down)
+					let half = (bounds.width * split).rounded(.down)
 					for n in from..<to where n < matched.count {
 						let y = body + CGFloat(n) * tall + lift(item.hunk, n)
 						let (left, right) = matched[n]
@@ -1972,6 +2000,15 @@ final class Sheet: NSView {
 
 	override func mouseDown(with event: NSEvent) {
 		let point = convert(event.locationInWindow, from: nil)
+		if view == "sides", abs(point.x - (bounds.width * split).rounded(.down)) < 5 {
+			while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+				split = min(0.8, max(0.2, Double(convert(next.locationInWindow, from: nil).x / max(bounds.width, 1))))
+				needsDisplay = true
+				if next.type == .leftMouseUp { break }
+			}
+			resized(split)
+			return
+		}
 		let more = event.modifierFlags.contains(.command)
 		if more, let chosen {
 			others.append(chosen)
@@ -3398,6 +3435,33 @@ struct Stage: View {
 	}
 }
 
+struct Enlarger: View {
+	@ObservedObject var sight: Sight
+	let model: Model
+	@State private var over = false
+
+	func key(_ title: String, _ tip: String, _ action: @escaping () -> Void) -> some View {
+		Button(action: action) {
+			Text(title).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.fg)
+				.padding(.horizontal, 7).padding(.vertical, 3).contentShape(Rectangle())
+		}
+		.buttonStyle(.plain).focusable(false).tip(tip)
+	}
+
+	var body: some View {
+		HStack(spacing: 0) {
+			key("−", "Zoom the preview out") { model.enlarge(-0.05) }
+			key("\(Int((sight.zoom * 100).rounded()))%", "Zoom of this kind of preview, click to reset") { model.enlarge(0) }
+			key("+", "Zoom the preview in") { model.enlarge(0.05) }
+		}
+		.background(Capsule().fill(Color(red: 0.118, green: 0.122, blue: 0.133).opacity(0.9)))
+		.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
+		.opacity(over ? 1 : 0.4)
+		.onHover { over = $0 }
+		.padding(.trailing, 16).padding(.bottom, 12)
+	}
+}
+
 struct Zoomer: View {
 	@ObservedObject var pulse: Pulse
 	let model: Model
@@ -3895,12 +3959,46 @@ struct Pill: View {
 }
 
 struct Board: View {
-	let model: Model
+	@ObservedObject var model: Model
+	@State private var tall: CGFloat = 600
 	@ObservedObject var live: Live
 	@Namespace private var moves
 	@State private var grown: Set<String> = []
 	static let order = ["draft", "open", "doing", "staged", "review", "blocked", "done"]
 	static let asked = Color(red: 0.92, green: 0.74, blue: 0.33)
+	static let domains: [(String, Int)] = [("frontend", 0x56a8f5), ("data", 0x6aab73), ("access", 0xe8bf6a), ("backend", 0xc77dbb), ("documentation", 0x9aa0a8)]
+
+	static func place(_ card: Card, _ focus: String) -> Int {
+		if !card.domain.isEmpty, card.domain == focus { return 0 }
+		if card.domain == "documentation" { return 7 }
+		return (domains.firstIndex { $0.0 == card.domain } ?? 5) + 1
+	}
+
+	func label(_ text: String, _ tint: Color) -> some View {
+		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill(tint.opacity(0.16)))
+	}
+
+	func bar(_ repo: String, _ focus: String) -> some View {
+		HStack(spacing: 6) {
+			Text("FOCUS").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+			ForEach(Board.domains.dropLast(), id: \.0) { domain in
+				Pill(title: domain.0, on: focus == domain.0) { model.aim(repo, focus == domain.0 ? "none" : domain.0) }
+					.tip(focus == domain.0 ? "In focus, click clears it" : "Put " + domain.0 + " first in the queue of " + (repo as NSString).lastPathComponent)
+			}
+			Text("then frontend, data, access, backend; bugs before features; documentation last").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+			Spacer(minLength: 6)
+			Icon(name: "plus.bubble", on: model.requesting, tip: "New request: a task with its kind and domain in " + (repo as NSString).lastPathComponent) { model.requesting = true }
+		}
+		.padding(.horizontal, 4).padding(.bottom, 6)
+	}
+
+	func queued(_ cards: [Card]) -> [Card] {
+		cards.sorted { a, b in
+			let left = (Board.place(a, live.focus[a.repo] ?? ""), a.kind == "bug" ? 0 : 1, Int(a.number) ?? 0)
+			let right = (Board.place(b, live.focus[b.repo] ?? ""), b.kind == "bug" ? 0 : 1, Int(b.number) ?? 0)
+			return left < right
+		}
+	}
 	static let tools: [String: (String, Int)] = ["Bash": ("terminal", 0x2aacb8), "Read": ("eye", 0x56a8f5), "Edit": ("pencil", 0xef8221), "MultiEdit": ("pencil", 0xef8221), "Write": ("square.and.pencil", 0x6aab73), "NotebookEdit": ("pencil", 0xef8221),
 		"Grep": ("magnifyingglass", 0xc77dbb), "Glob": ("magnifyingglass", 0xc77dbb), "Agent": ("person.2", 0xd5b778), "Task": ("person.2", 0xd5b778), "SendMessage": ("paperplane", 0xd5b778), "ListAgents": ("person.3", 0xd5b778),
 		"SubagentHandback": ("arrowshape.turn.up.left", 0xd5b778), "WebFetch": ("globe", 0x57c1c8), "WebSearch": ("globe", 0x57c1c8), "Skill": ("sparkles", 0xc9a26d), "ToolSearch": ("shippingbox", 0x9aa0a8),
@@ -3954,7 +4052,12 @@ struct Board: View {
 		return VStack(alignment: .leading, spacing: 3) {
 			HStack(spacing: 5) {
 				Text("#" + card.number).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent)
-				Text(card.kind).font(.system(size: 10)).foregroundStyle(Ink.dim)
+				if !card.kind.isEmpty {
+					label(card.kind, card.kind == "bug" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim)
+				}
+				if let tone = Board.domains.first(where: { $0.0 == card.domain }) {
+					label(card.domain, Color(nsColor: Sheet.tone(tone.1)))
+				}
 				if repos > 1 {
 					Text((card.repo as NSString).lastPathComponent).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
 				}
@@ -3982,7 +4085,15 @@ struct Board: View {
 			model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
 		}
 		.tip(card.id + (card.session.isEmpty ? "" : " · " + card.session))
-		.contextMenu { Button("Copy Path") { copy(card.id) } }
+		.contextMenu {
+			Button("Copy Path") { copy(card.id) }
+			if let tree = live.trees[card.tree] {
+				Button("Open Worktree") {
+					model.boardOpen = false
+					model.adopt(tree)
+				}
+			}
+		}
 	}
 
 	func cell(_ feed: Feed) -> some View {
@@ -4039,11 +4150,17 @@ struct Board: View {
 		let cells = Dictionary(grouping: live.feeds, by: \.group)
 		let working = live.feeds.reduce(into: [String: [Feed]]()) { found, feed in feed.trees.forEach { found[$0, default: []].append(feed) } }
 		let shown = Board.order.filter { ["draft", "doing", "review", "blocked", "done"].contains($0) || present.contains($0) } + present.subtracting(Board.order).sorted()
-		let groups = live.feeds.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+		let found = live.feeds.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+		let groups = found.filter { id in model.agents.first { $0.sid == id }?.state == "blocked" } + found.filter { id in model.agents.first { $0.sid == id }?.state != "blocked" }
+		let repo = live.repos.first { model.root == $0 || model.root.hasPrefix($0 + "/") } ?? live.repos.first ?? ""
+		let focus = live.focus[repo] ?? ""
 		VStack(spacing: 0) {
+			if !repo.isEmpty {
+				bar(repo, focus)
+			}
 			HStack(alignment: .top, spacing: 8) {
 				ForEach(shown, id: \.self) { status in
-					let cards = lanes[status] ?? []
+					let cards = status == "done" ? lanes[status] ?? [] : queued(lanes[status] ?? [])
 					VStack(alignment: .leading, spacing: 6) {
 						head(status, cards.count)
 						ScrollView {
@@ -4056,8 +4173,8 @@ struct Board: View {
 					.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
 				}
 			}
-			.padding(.bottom, 8)
-			.frame(maxHeight: .infinity)
+			.frame(height: max(80, (tall - 8) * (model.splits["split.board"] ?? 0.5)))
+			Splitter(model: model, key: "split.board", total: tall, down: true)
 			ScrollView(.horizontal) {
 				HStack(alignment: .top, spacing: 8) {
 					ForEach(groups, id: \.self) { group in
@@ -4066,6 +4183,9 @@ struct Board: View {
 							HStack(spacing: 6) {
 								Circle().fill(agent?.color ?? Ink.dim).frame(width: 7, height: 7)
 								Text(agent?.name ?? group).font(.system(size: 12, weight: .semibold)).lineLimit(1).layoutPriority(1)
+								if let agent {
+									label(agent.state, agent.color).tip(agent.why)
+								}
 								Text(model.short(agent?.dir ?? "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 								Spacer(minLength: 0)
 							}
@@ -4094,6 +4214,7 @@ struct Board: View {
 			.frame(maxHeight: .infinity)
 		}
 		.foregroundStyle(Ink.fg)
+		.background(GeometryReader { area in Color.clear.onAppear { tall = area.size.height }.onChange(of: area.size.height) { _, next in tall = next } })
 		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: live.cards.map { $0.id + $0.status })
 	}
 }
@@ -4353,6 +4474,10 @@ struct Tuning: View {
 				flag("warp")
 				dial("width", 140...900, 10)
 				dial("scale", 0.7...2, 0.05)
+				dial("split.preview", 0.2...0.8, 0.05)
+				dial("split.sides", 0.2...0.8, 0.05)
+				dial("split.review", 0.2...0.8, 0.05)
+				dial("split.board", 0.2...0.8, 0.05)
 			}
 			.padding(.horizontal, 14).padding(.bottom, 14)
 		}
@@ -4515,6 +4640,61 @@ struct Talking: View {
 			.environment(\.openURL, OpenURLAction { model.follow($0) })
 			.onAppear { focus = true }
 		}
+	}
+}
+
+struct Request: View {
+	@ObservedObject var model: Model
+	@ObservedObject var live: Live
+	@FocusState private var focus: Bool
+
+	var body: some View {
+		let repo = live.repos.first { model.root == $0 || model.root.hasPrefix($0 + "/") } ?? live.repos.first ?? ""
+		let empty = model.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+		VStack(alignment: .leading, spacing: 8) {
+			HStack(spacing: 8) {
+				Image(systemName: "plus.bubble").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				Text("New request").font(.system(size: 14, weight: .semibold))
+				Text(model.short(repo)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+				Spacer(minLength: 8)
+				Icon(name: "xmark", tip: "Close, esc") { model.requesting = false }
+			}
+			TextField("What is wanted, in your own words; the first line is the title", text: $model.request, axis: .vertical)
+				.textFieldStyle(.plain).font(.system(size: 13)).lineLimit(3...12).focused($focus)
+				.onSubmit { model.take(repo, model.wanted, model.layer, model.request) }
+				.padding(8)
+				.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focus ? Ink.accent : Ink.line, lineWidth: 1))
+			HStack(spacing: 5) {
+				ForEach(["feature", "bug"], id: \.self) { kind in
+					Pill(title: kind, on: model.wanted == kind) { model.wanted = kind }
+				}
+				Rectangle().fill(Ink.line).frame(width: 1, height: 14).padding(.horizontal, 3)
+				ForEach(Board.domains, id: \.0) { domain in
+					Pill(title: domain.0, on: model.layer == domain.0) { model.layer = domain.0 }
+				}
+				Spacer(minLength: 8)
+				Button(action: { model.take(repo, model.wanted, model.layer, model.request) }) {
+					HStack(spacing: 6) {
+						Image(systemName: "paperplane.fill").font(.system(size: 11))
+						Text("Take").font(.system(size: 12, weight: .medium))
+						Text("↵").font(.system(size: 10, weight: .medium, design: .monospaced))
+							.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.18)))
+					}
+					.foregroundStyle(Color.white).padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
+					.background(Capsule().fill(Ink.accent))
+				}
+				.buttonStyle(.plain).focusable(false).disabled(empty || repo.isEmpty).opacity(empty || repo.isEmpty ? 0.5 : 1).tip("Write the task file and tell the session of this project")
+			}
+		}
+		.padding(14)
+		.foregroundStyle(Ink.fg)
+		.focusEffectDisabled()
+		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+		.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
+		.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
+		.frame(maxWidth: 760)
+		.onAppear { focus = true }
 	}
 }
 
@@ -4733,6 +4913,31 @@ struct Marked: View {
 	}
 }
 
+struct Splitter: View {
+	@ObservedObject var model: Model
+	let key: String
+	let total: CGFloat
+	var down = false
+	@State private var from: Double?
+
+	var body: some View {
+		Rectangle().fill(Color.clear).frame(width: down ? nil : 6, height: down ? 8 : nil).frame(maxWidth: down ? .infinity : nil, maxHeight: down ? nil : .infinity).contentShape(Rectangle())
+			.overlay(Capsule().fill(Color.white.opacity(0.18)).frame(width: down ? 28 : 2, height: down ? 2 : 28))
+			.onHover { over in
+				if over { (down ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).push() } else { NSCursor.pop() }
+			}
+			.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+				let start = from ?? model.splits[key] ?? 0.5
+				from = start
+				model.splits[key] = min(0.8, max(0.2, start + Double((down ? drag.translation.height : drag.translation.width) / max(total, 1))))
+			}.onEnded { _ in
+				from = nil
+				model.store(key, String(format: "%.3f", model.splits[key] ?? 0.5))
+			})
+			.tip("Drag to resize; the split is remembered")
+	}
+}
+
 struct Feedback: View {
 	@ObservedObject var model: Model
 
@@ -4792,11 +4997,35 @@ struct Feedback: View {
 				.fixedSize(horizontal: false, vertical: true)
 			}
 			VStack(spacing: 4) {
+				if model.amending, let hunk, let step {
+					TextEditor(text: $model.amended).font(.system(size: 12, design: .monospaced)).scrollContentBackground(.hidden)
+						.frame(minHeight: 70, maxHeight: 260).padding(4)
+						.background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.25)))
+						.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.accent.opacity(0.5), lineWidth: 1))
+					HStack(spacing: 6) {
+						Text("The proposed lines \(hunk.line) to \(hunk.end) of " + model.short(step.path) + ". Apply writes them into the plan, and the change is cut again.").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+						Spacer(minLength: 6)
+						Pill(title: "Cancel", on: false) { model.amending = false }
+						Pill(title: "Apply", on: true) { model.amend(model.amended) }
+					}
+				}
 				Draft(pulse: model.pulse, hint: review ? "Comment on \(hunk?.label ?? ""), it goes with accept or reject" : model.sheeted ? "Ask Claude Code about the selected lines, or this change when nothing is selected" : "Ask Claude Code about the selected lines, or tell it what to change there", deep: model.deep)
 				HStack(spacing: 2) {
 					if model.sheeted {
 						Icon(name: "chevron.up", tip: "Previous change, ⌥↑") { model.walk(false) }
 						Icon(name: "chevron.down", tip: "Next change, ⌥↓") { model.walk(true) }
+					}
+					if let hunk, let step, hunk.side == "proposed", !step.proposed.isEmpty {
+						Icon(name: "pencil.line", on: model.amending, tip: "Edit the proposed lines of \(hunk.label) right here") {
+							if model.amending {
+								model.amending = false
+							} else {
+								let lines = ((try? String(contentsOfFile: step.proposed, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+								model.amended = hunk.line >= 1 && hunk.line <= lines.count ? lines[(hunk.line - 1)..<min(hunk.end, lines.count)].joined(separator: "\n") : ""
+								model.amending = true
+							}
+						}
+						.padding(.leading, 8)
 					}
 					if hunk != nil {
 						Toggles {
@@ -5278,6 +5507,43 @@ struct Shell: View {
 		.padding(6)
 	}
 
+	func panes(_ coding: Bool, _ wide: CGFloat) -> some View {
+		let both: Bool = coding && model.preview && model.mode == "both"
+		let twinned: Bool = coding && model.twinned
+		let across: CGFloat = max(wide - 6, 1)
+		let left: CGFloat? = twinned && !both ? across * CGFloat(model.splits["split.sides"] ?? 0.5) : nil
+		let middle: CGFloat? = both && !twinned ? across * CGFloat(model.splits["split.preview"] ?? 0.5) : nil
+		return HStack(spacing: both && twinned ? 6 : 0) {
+			Native(view: twin).frame(width: left).frame(maxWidth: twinned ? .infinity : 0, maxHeight: .infinity)
+				.clipShape(RoundedRectangle(cornerRadius: 10))
+				.opacity(coding && model.twinned ? 1 : 0)
+			if twinned, !both {
+				Splitter(model: model, key: "split.sides", total: across)
+			}
+			Native(view: pad).frame(width: middle).frame(maxWidth: coding && !(model.preview && model.mode == "preview") ? .infinity : 0, maxHeight: .infinity)
+				.clipShape(RoundedRectangle(cornerRadius: 10))
+				.opacity(coding && !(model.preview && model.mode == "preview") ? 1 : 0)
+				.overlay(alignment: .bottomTrailing) {
+					if coding, !(model.preview && model.mode == "preview") {
+						Zoomer(pulse: model.pulse, model: model)
+					}
+				}
+			if both, !twinned {
+				Splitter(model: model, key: "split.preview", total: across)
+			}
+			Stage(sight: model.sight, web: web).frame(maxWidth: !coding || (model.preview && model.mode != "code") ? .infinity : 0, maxHeight: .infinity)
+				.clipShape(RoundedRectangle(cornerRadius: 10))
+				.opacity(!coding || (model.preview && model.mode != "code") ? 1 : 0)
+				.overlay(alignment: .bottomTrailing) {
+					if !coding || (model.preview && model.mode != "code") {
+						Enlarger(sight: model.sight, model: model)
+					}
+				}
+		}
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1).opacity(coding && model.preview && model.mode == "both" ? 0 : 1))
+		.shadow(color: .black.opacity(0.4), radius: 9, y: 2)
+	}
+
 	var body: some View {
 		let coding = !model.file.isEmpty && model.media.isEmpty
 		return 		VStack(spacing: 0) {
@@ -5355,7 +5621,7 @@ struct Shell: View {
 				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
 			}
 			.padding(.trailing, 8)
-			.frame(height: 34)
+			.frame(height: 26)
 			HStack(spacing: 0) {
 				if model.side {
 					VStack(spacing: 0) {
@@ -5438,21 +5704,9 @@ struct Shell: View {
 				VStack(spacing: 0) {
 					VStack(spacing: 6) {
 						ZStack {
-							HStack(spacing: coding && model.preview && model.mode == "both" || (coding && model.twinned) ? 6 : 0) {
-								Native(view: twin).frame(maxWidth: coding && model.twinned ? .infinity : 0, maxHeight: .infinity)
-									.clipShape(RoundedRectangle(cornerRadius: 10))
-									.opacity(coding && model.twinned ? 1 : 0)
-								Native(view: pad).frame(maxWidth: coding && !(model.preview && model.mode == "preview") ? .infinity : 0, maxHeight: .infinity)
-									.clipShape(RoundedRectangle(cornerRadius: 10))
-									.opacity(coding && !(model.preview && model.mode == "preview") ? 1 : 0)
-								Stage(sight: model.sight, web: web).frame(maxWidth: !coding || (model.preview && model.mode != "code") ? .infinity : 0, maxHeight: .infinity)
-									.clipShape(RoundedRectangle(cornerRadius: 10))
-									.opacity(!coding || (model.preview && model.mode != "code") ? 1 : 0)
-							}
-							.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1).opacity(coding && model.preview && model.mode == "both" ? 0 : 1))
-							.shadow(color: .black.opacity(0.4), radius: 9, y: 2)
+							GeometryReader { area in panes(coding, area.size.width) }
 							.opacity(model.boardOpen || model.sheeted ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.sheeted)
-							if !model.boardOpen, coding || model.sheeted {
+							if !model.boardOpen, model.sheeted {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
 							if model.sheeted, !model.boardOpen {
@@ -5468,7 +5722,7 @@ struct Shell: View {
 							Feedback(model: model)
 						}
 					}
-					.padding(EdgeInsets(top: 6, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
+					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
 					HStack(spacing: 10) {
 						if !model.status.isEmpty {
 							Label(model.status, systemImage: "info.circle").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .medium)).lineLimit(1)
@@ -5530,6 +5784,12 @@ struct Shell: View {
 				ZStack {
 					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.talk = nil }
 					Talking(model: model).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
+				}
+			}
+			if model.requesting {
+				ZStack {
+					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.requesting = false }
+					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
 			}
 			if model.setOpen {
@@ -6487,6 +6747,80 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
+	func amend(_ text: String) {
+		guard model.reviewing else { return }
+		let hunk = model.hunks[model.hunk]
+		let step = model.steps[hunk.change]
+		guard hunk.side == "proposed", var lines = (try? String(contentsOfFile: step.proposed, encoding: .utf8))?.components(separatedBy: "\n"), hunk.line >= 1, hunk.line <= lines.count else {
+			model.status = "the proposed lines of " + hunk.label + " were not read"
+			return
+		}
+		lines.replaceSubrange((hunk.line - 1)..<min(hunk.end, lines.count), with: text.components(separatedBy: "\n"))
+		do {
+			try lines.joined(separator: "\n").write(toFile: step.proposed, atomically: true, encoding: .utf8)
+		} catch {
+			model.status = "not written: " + error.localizedDescription
+			return
+		}
+		model.amending = false
+		var raw = body["changes"] as? [[String: Any]] ?? []
+		if step.id < raw.count {
+			raw[step.id]["edited"] = true
+			body["changes"] = raw
+		}
+		if let data = try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+			try? data.write(to: URL(fileURLWithPath: model.plan), options: .atomic)
+		}
+		model.hunks = []
+		model.hunk = -1
+		load(plan: model.plan)
+		model.status = "change \(hunk.change + 1): the proposed lines are yours, cut again"
+	}
+
+	func alert(_ title: String, _ body: String) {
+		let center = UNUserNotificationCenter.current()
+		center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+			guard granted else { return }
+			let content = UNMutableNotificationContent()
+			content.title = title
+			content.body = body
+			center.add(UNNotificationRequest(identifier: title, content: content, trigger: nil))
+		}
+	}
+
+	func take(_ repo: String, _ kind: String, _ domain: String, _ words: String) {
+		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !repo.isEmpty, !text.isEmpty else { return }
+		let title = String((text.split(separator: "\n").first ?? "").prefix(90))
+		let slug = title.lowercased().unicodeScalars.map { $0.isASCII && CharacterSet.alphanumerics.contains($0) ? String($0) : " " }.joined().split(separator: " ").prefix(6).joined(separator: "-")
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks take \"$3\" \"$4\" \"$5\" \"$6\" \"$7\"", "take", repo, cli, title, slug.isEmpty ? "request" : slug, kind, domain, text])
+			let lines = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").map(String.init)
+			DispatchQueue.main.async {
+				self.model.status = lines.first ?? "slybar tasks did not run"
+				guard ran.code == 0, lines.count > 1 else { return }
+				self.model.requesting = false
+				self.model.request = ""
+				self.stream()
+				if let agent = self.model.agents.first(where: { $0.dir == repo && !$0.socket.isEmpty }) {
+					self.model.answer(agent, "New task from Slyed, " + kind + ", " + domain + ": " + lines[1] + "\nRead it, run slybar tasks next, and stop every task it names on a stop: line before anything else.")
+				}
+			}
+		}
+	}
+
+	func aim(_ repo: String, _ domain: String) {
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks focus \"$3\"", "focus", repo, cli, domain])
+			DispatchQueue.main.async {
+				self.model.status = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "slybar tasks did not run"
+				self.stream()
+			}
+		}
+	}
+
 	func held(_ agent: Agent) -> [String] {
 		let first = String(decoding: git(agent.dir, ["worktree", "list", "--porcelain"]).out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
 		guard first.hasPrefix("worktree ") else { return [] }
@@ -6981,6 +7315,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			chords[name] = chord(given[name] as? String ?? usual) ?? chord(usual)
 		}
 		zooms = given.filter { $0.key.hasPrefix("zoom.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+		model.splits = given.filter { $0.key.hasPrefix("split.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+		sheet.split = model.splits["split.review"] ?? 0.5
+		sheet.needsDisplay = true
 		pad.tints = ["read", "edited", "wrote"].enumerated().map { n, key in (given[key] as? String).flatMap { Int($0.dropFirst(), radix: 16) } ?? [0x56a8f5, 0xef8221, 0x6aab73][n] }
 		pad.gutter?.needsDisplay = true
 		model.hidden = Set(["agents", "meters", "stats", "warp"].filter { given[$0] as? Bool == false })
@@ -7346,11 +7683,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func zoom(_ side: Bool, _ step: Double) {
+	func zoom(_ side: Bool, _ step: Double, _ shown: Bool = false) {
 		if side {
 			model.scale = step == 0 ? 1.1 : min(2, max(0.7, model.scale + step * 1.1))
 			UserDefaults.standard.set(model.scale, forKey: "scale")
-		} else if model.sheeted || (model.media.isEmpty && !model.file.isEmpty && !(model.preview && model.mode == "preview")) {
+		} else if !shown, model.sheeted || (model.media.isEmpty && !model.file.isEmpty && !(model.preview && model.mode == "preview")) {
 			let next = step == 0 ? model.zoomed * 0.8 : min(3, max(0.5, sheet.scale + step))
 			zooms[kind(model.file)] = next
 			keep(kind(model.file), next)
@@ -7391,6 +7728,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					return
 				}
 				self.model.set = found
+				self.model.splits = found.filter { $0.key.hasPrefix("split.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+				self.sheet.split = self.model.splits["split.review"] ?? 0.5
+				self.sheet.needsDisplay = true
 				let number = (found[key] as? NSNumber)?.doubleValue ?? 0
 				if key == "width" {
 					self.model.width = number
@@ -7773,17 +8113,18 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let start = primaries
 		let wired = worktrees
 		let due = Date().timeIntervalSince(listed) > 30
+		let root = model.root
 		reader.async {
 			let fm = FileManager.default
 			func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 			var tops = start
 			var repos: [String] = []
-			for agent in agents where !agent.dir.isEmpty {
-				if tops[agent.dir] == nil {
-					let common = trim(String(decoding: git(agent.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).out, as: UTF8.self))
-					tops[agent.dir] = common.hasSuffix("/.git") ? String(common.dropLast(5)) : ""
+			for dir in [root] + agents.map(\.dir) where !dir.isEmpty {
+				if tops[dir] == nil {
+					let common = trim(String(decoding: git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).out, as: UTF8.self))
+					tops[dir] = common.hasSuffix("/.git") ? String(common.dropLast(5)) : ""
 				}
-				if let top = tops[agent.dir], !top.isEmpty, !repos.contains(top) {
+				if let top = tops[dir], !top.isEmpty, !repos.contains(top) {
 					repos.append(top)
 				}
 			}
@@ -7901,7 +8242,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 								asked = value.split(separator: ",").count
 							}
 						}
-						card = Card(id: path, repo: repo, number: fields["id"] ?? "", title: fields["title"] ?? name, kind: fields["type"] ?? "", status: fields["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
+						card = Card(id: path, repo: repo, number: fields["id"] ?? "", title: fields["title"] ?? name, kind: fields["type"] ?? "", domain: fields["domain"] ?? "", status: fields["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
 							tree: fields["tree"] ?? "", session: fields["session"] ?? "", updated: stamp.date(from: fields["updated_at"] ?? "") ?? changed, questions: asked)
 					}
 					kept[path] = (changed, card)
@@ -7911,6 +8252,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 			cards.sort { $0.updated > $1.updated }
+			var focus: [String: String] = [:]
+			for repo in repos {
+				focus[repo] = trim(String(decoding: fm.contents(atPath: repo + "/.claude/tasks/focus") ?? Data(), as: UTF8.self))
+			}
 			DispatchQueue.main.async {
 				self.streaming = false
 				self.streamed = fresh
@@ -7925,6 +8270,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 				if self.model.live.feeds != feeds {
 					self.model.live.feeds = feeds
+				}
+				if self.model.live.focus != focus {
+					self.model.live.focus = focus
+				}
+				if self.model.live.repos != repos {
+					self.model.live.repos = repos
+				}
+				let trees = Dictionary(self.worktrees.map { ($0.value, $0.key) }) { first, _ in first }
+				if self.model.live.trees != trees {
+					self.model.live.trees = trees
 				}
 			}
 		}
@@ -8048,6 +8403,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 			DispatchQueue.main.async {
+				let before = Dictionary(self.model.agents.map { ($0.id, $0.state) }) { first, _ in first }
+				for agent in agents where agent.state == "blocked" && before[agent.id] != nil && before[agent.id] != "blocked" {
+					self.alert(agent.name + " is blocked", agent.why)
+				}
 				self.model.agents = agents
 				self.parsed = fresh
 				if self.seeking {
@@ -8059,7 +8418,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 				self.model.meters = meters
 				func share(_ id: String) -> Double { (Double(meters.first { $0.id == id }?.value ?? "") ?? 0) / 100 }
-				self.model.sight.vitals = "cpu \(Int(share("cpu") * 100))% · memory \(Int(share("mem") * 100))% · \(agents.filter { $0.status == "busy" }.count) busy agents"
+				self.model.sight.vitals = "cpu \(Int(share("cpu") * 100))% · memory \(Int(share("mem") * 100))% · \(agents.filter { $0.state == "working" }.count) working, \(agents.filter { $0.state == "blocked" }.count) blocked agents"
 				self.model.account = account
 			}
 		}
@@ -8459,7 +8818,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.pulse.draft = ""
 				return nil
 			}
-			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
+			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || self.model.amending || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
+			if self.model.requesting {
+				self.model.requesting = false
+				return nil
+			}
+			if self.model.amending {
+				self.model.amending = false
+				return nil
+			}
 			if self.model.talk != nil {
 				self.model.talk = nil
 				return nil
@@ -8505,11 +8872,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.audit = { [unowned self] in self.audit($0) }
 		model.converse = { [unowned self] in self.converse($0, $1, $2, $3) }
 		model.openKit = { [unowned self] in self.kitPanel(nil) }
+		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
+		model.aim = { [unowned self] in self.aim($0, $1) }
+		model.amend = { [unowned self] in self.amend($0) }
+		sheet.resized = { [unowned self] part in
+			self.model.splits["split.review"] = part
+			self.store("split.review", String(format: "%.3f", part))
+		}
 		model.walk = { [unowned self] in self.walk($0) }
 		model.get = { [unowned self] in self.index.get($0, $1, $2) }
 		model.getSymbols = { [unowned self] in self.index.getSymbols($0, $1, $2) }
 		model.look = { [unowned self] in self.look($0) }
 		model.magnify = { [unowned self] in self.zoom(false, $0) }
+		model.enlarge = { [unowned self] in self.zoom(false, $0, true) }
 		model.remark = { [unowned self] in
 			self.model.noting = true
 			DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.model.pulse.focus += 1 }
