@@ -18,6 +18,12 @@ enum Guard {
 		var texts = [fields["content"], fields["new_string"], fields["new_source"]].compactMap { $0 as? String }
 		texts += (fields["edits"] as? [Json] ?? []).compactMap { $0["new_string"] as? String }
 		let bytes = texts.reduce(0) { $0 + $1.utf8.count }
+		if !gemini, event == "SessionStart" || event == "UserPromptSubmit" || event == "Stop" || (event == "PreToolUse" && tool == "AskUserQuestion") {
+			if let said = Memory.hook(event, input) {
+				Base.say(said)
+			}
+			guard event == "SessionStart" else { return 0 }
+		}
 		if event == "PreToolUse", tool == "ExitPlanMode", let reason = Review.gate(sid) {
 			Base.say(deny(reason))
 			return 0

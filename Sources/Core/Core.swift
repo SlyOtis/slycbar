@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Core {
-	static let usage = "usage: slybar open|state|refresh [email]|use <email>|login|forget <email>|resources|scan|diagnose|free <target>...|warp [email] [display]|changes <path> [display]|impact [display|live|fill]|widget|edit <path> [line] [end]|review <plan.json|-> [status|wait [seconds]|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|agents <command>|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity]|status|install|guard|statusline|space <command>"
+	static let usage = "usage: slybar open|state|refresh [email]|use <email>|login|forget <email>|resources|scan|diagnose|free <target>...|warp [email] [display]|changes <path> [display]|impact [display|live|fill]|widget|edit <path> [line] [end]|review <plan.json|-> [status|wait [seconds]|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|agents <command>|memory <command>|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity]|status|install|guard|statusline|space <command>"
 
 	public static func run(_ args: [String]) -> Int32 {
 		Base.prepare()
@@ -30,6 +30,7 @@ public enum Core {
 		case "plugin": return Tools.plugin(rest)
 		case "tasks": return Tasks.run(rest)
 		case "agents": return Agents.run(rest)
+		case "memory": return Memory.run(rest)
 		case "guard": return Guard.run()
 		case "install": return Install.install()
 		default: return Base.fail(usage, 2)
