@@ -88,6 +88,7 @@ final class Model: ObservableObject {
 	@Published var refreshing: Set<String> = []
 	@Published var going: Set<String> = []
 	@Published var closed: [String: Bool] = ["accounts": UserDefaults.standard.bool(forKey: "closed.accounts"), "resources": UserDefaults.standard.bool(forKey: "closed.resources")]
+	@Published var sort = UserDefaults.standard.string(forKey: "sort.resources") ?? ""
 	@Published var tip: Tip?
 	@Published var now = Date()
 	@Published var height = 0.0
@@ -102,6 +103,11 @@ final class Model: ObservableObject {
 	func free(_ targets: [String]) {
 		going.formUnion(targets)
 		send(.free(targets))
+	}
+
+	func order(_ name: String) {
+		sort = sort == name ? "" : name
+		UserDefaults.standard.set(sort, forKey: "sort.resources")
 	}
 }
 
@@ -444,18 +450,21 @@ struct Accounts: View {
 
 struct Tile: View {
 	let check: Reading.Check
+	let active: Bool
+	let action: () -> Void
 
 	var body: some View {
 		let disk = check.name == "disk"
+		let all = ((try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()))?[.systemSize] as? NSNumber)?.doubleValue ?? 0
 		VStack(spacing: 4) {
 			HStack(alignment: .firstTextBaseline) {
-				Text(disk ? "disk free" : check.name).foregroundStyle(Ink.dim)
+				Text(check.name).foregroundStyle(active ? Ink.fg : Ink.dim)
 				Spacer(minLength: 4)
-				Text(disk ? "\(Int((check.value / 1024).rounded()))G" : num(check.value) + "%")
+				Text(disk ? "\(Int((check.value / 1024).rounded()))G left" : num(check.value) + "%")
 					.font(.system(size: 14, weight: .bold)).foregroundStyle(disk && check.over ? Ink.bad : Ink.fg)
 			}
 			if disk {
-				Track(part: check.over ? 1 : 0, color: Ink.bad)
+				Track(part: all > 0 ? max(0, 1 - check.value * 1048576 / all) : 0, color: check.over ? Ink.bad : Ink.ok)
 			} else {
 				Track(part: check.value / 100, color: check.over ? Ink.bad : tone(check.value * 90 / max(1, check.limit)) ?? Ink.ok)
 			}
@@ -464,6 +473,10 @@ struct Tile: View {
 		.monospacedDigit()
 		.padding(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
 		.background(RoundedRectangle(cornerRadius: 8).fill(Ink.hover))
+		.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? Ink.dim : Color.clear, lineWidth: 1))
+		.contentShape(RoundedRectangle(cornerRadius: 8))
+		.onTapGesture(perform: action)
+		.help(active ? "Sorted by \(check.name), click to clear" : "Sort the list by \(check.name)")
 		.frame(maxWidth: .infinity)
 	}
 }
@@ -612,6 +625,7 @@ struct Listed: View {
 	@ObservedObject var model: Model
 	let rows: [Reading.Row]
 	let space: Bool
+	var by = ""
 
 	struct Part: Identifiable {
 		let id: String
@@ -628,12 +642,22 @@ struct Listed: View {
 				parts.append(Part(id: name, rows: [row]))
 			}
 		}
-		return parts
+		guard space ? by == "disk" : by == "cpu" || by == "mem" else { return parts }
+		let sum: (Part) -> Double = { part in
+			let key = self.key(kind(part.id, space))
+			return part.rows.reduce(0) { $0 + key($1) }
+		}
+		return parts.sorted { sum($0) > sum($1) }
+	}
+
+	func key(_ type: String) -> (Reading.Row) -> Double {
+		let cpu = !space && (by == "cpu" || (by != "mem" && type == "cpu"))
+		return { cpu ? $0.cpu ?? 0 : $0.kb ?? 0 }
 	}
 
 	func section(_ part: Part) -> some View {
 		let type = kind(part.id, space)
-		let key: (Reading.Row) -> Double = { type == "cpu" ? $0.cpu ?? 0 : $0.kb ?? 0 }
+		let key = self.key(type)
 		let rows = part.rows.sorted { key($0) > key($1) }
 		let most = max(1, rows.first.map(key) ?? 0)
 		let kb = size(rows.reduce(0) { $0 + ($1.kb ?? 0) })
@@ -679,7 +703,9 @@ struct Resources: View {
 	var body: some View {
 		let space = model.reading.space
 		Panel(model: model, id: "resources", title: "Resource management", panel: Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.13)) {
-			Pill(title: space?.scanning == true ? "scanning…" : "scan space") { model.send(.space) }.help("Scan the disk for what can go")
+			if space?.scanning == true {
+				Text("scanning…").foregroundStyle(Ink.dim)
+			}
 		} content: {
 			if model.closed["resources"] != true {
 				VStack(alignment: .leading, spacing: 4) {
@@ -687,16 +713,21 @@ struct Resources: View {
 						HStack(spacing: 5) {
 							ForEach(["cpu", "mem", "disk"], id: \.self) { name in
 								if let check = r.check.first(where: { $0.name == name }) {
-									Tile(check: check)
+									Tile(check: check, active: model.sort == name) { model.order(name) }
 								}
 							}
 						}
 						let agents = Int(r.agents ?? 0)
 						Text("\(agents) claude \(agents == 1 ? "session" : "sessions") running").font(.system(size: 10)).foregroundStyle(Ink.dim)
-						Listed(model: model, rows: r.rows, space: false)
+						if model.sort != "disk" {
+							Listed(model: model, rows: r.rows, space: false, by: model.sort)
+						}
 						if let space, !space.rows.isEmpty {
-							Listed(model: model, rows: space.rows, space: true)
+							Listed(model: model, rows: space.rows, space: true, by: model.sort)
 							Text("space scanned \(ago(model.now.timeIntervalSince1970 - (space.at ?? 0))) ago").font(.system(size: 10)).foregroundStyle(Ink.dim)
+						}
+						if model.sort == "disk" {
+							Listed(model: model, rows: r.rows, space: false, by: model.sort)
 						}
 					} else {
 						Text("No reading yet").foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(10)
