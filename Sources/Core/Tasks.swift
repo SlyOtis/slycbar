@@ -2,7 +2,7 @@ import Foundation
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade"
+	static let usage = "usage: slybar tasks board|next|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -199,6 +199,7 @@ enum Tasks {
 		case "pass": return pass()
 		case "ask": return ask(rest)
 		case "answer": return answer(rest)
+		case "questions": return questions(rest)
 		case "ready": return ready()
 		case "land": return land(rest)
 		case "close": return close(rest.first ?? "stop")
@@ -544,6 +545,48 @@ enum Tasks {
 		put(file, "id", get(file, "id"))
 		Base.say("task \(args[0]): \(args[1]) answered")
 		return 0
+	}
+
+	static func questions(_ args: [String]) -> Int32 {
+		let path = Base.cache + "/plans/questions-" + name + "/plan.json"
+		switch args.first ?? "" {
+		case "status", "wait":
+			return Review.review([path] + args)
+		case "":
+			var asked: [Json] = []
+			for file in files() {
+				var seen = 0
+				var open = false
+				for line in Base.read(file).components(separatedBy: "\n") {
+					if line == "---" {
+						seen += 1
+						if seen > 1 { break }
+						continue
+					}
+					guard seen == 1 else { continue }
+					if line == "questions:" {
+						open = true
+					} else if open, line.hasPrefix("  - \""), line.hasSuffix("\""), let cut = line.range(of: ": ") {
+						asked.append(["label": String(line.dropFirst(5)[..<cut.lowerBound]), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": String(line[cut.upperBound...].dropLast()), "status": "pending", "answer": ""])
+					} else if open {
+						open = false
+					}
+				}
+			}
+			guard !asked.isEmpty else {
+				Base.say("no open questions on \(name)")
+				return 3
+			}
+			let round = (Base.json(path)["round"] as? Int ?? 0) + 1
+			try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+			let found = Review.session()
+			Base.write(path, Base.text(["title": "Questions of \(name)", "dir": main, "session": found["sessionId"] ?? "", "state": "open", "round": round, "questions": asked] as Json, pretty: true))
+			guard Review.show(path) == 0 else { return Base.fail("Slyed did not open the questions") }
+			Base.say("\(asked.count) open questions on \(name), at \(path)")
+			return 0
+		default:
+			return Base.fail(usage, 2)
+		}
 	}
 
 	static func ready() -> Int32 {

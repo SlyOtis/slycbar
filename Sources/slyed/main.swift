@@ -91,11 +91,14 @@ func tools() -> [String: String] {
 	return env
 }
 
-func call(_ path: String, _ args: [String]) -> (code: Int32, out: Data) {
+func call(_ path: String, _ args: [String], dir: String? = nil) -> (code: Int32, out: Data) {
 	let task = Process()
 	let pipe = Pipe()
 	task.executableURL = URL(fileURLWithPath: path)
 	task.arguments = args
+	if let dir {
+		task.currentDirectoryURL = URL(fileURLWithPath: dir)
+	}
 	task.environment = tools()
 	task.standardOutput = pipe
 	task.standardError = FileHandle.nullDevice
@@ -1123,6 +1126,9 @@ final class Model: ObservableObject {
 	@Published var step = -1
 	@Published var hunks: [Hunk] = []
 	@Published var hunk = -1
+	@Published var questions: [Question] = []
+	@Published var question = -1
+	var openQuestions: () -> Void = {}
 	@Published var region = ""
 	@Published var comparing = ""
 	@Published var remarks: [Note] = []
@@ -1145,9 +1151,10 @@ final class Model: ObservableObject {
 	var inquire: (String) -> Void = { _ in }
 	var unmark: () -> Void = {}
 
-	var decided: Int { hunks.filter { $0.on && $0.status != "pending" }.count }
-	var aimed: Int { hunks.filter { $0.on }.count }
+	var decided: Int { hunks.filter { $0.on && $0.status != "pending" }.count + questions.filter { $0.status != "pending" }.count }
+	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
 	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
+	var questioning: Bool { !plan.isEmpty && question >= 0 && question < questions.count }
 
 	func follow(_ url: URL) -> OpenURLAction.Result {
 		let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -4155,6 +4162,26 @@ struct Step: Identifiable {
 	}
 }
 
+struct Question: Identifiable {
+	let id: Int
+	let label: String
+	let task: String
+	let kind: String
+	let domain: String
+	let title: String
+	let text: String
+	var status = "pending"
+	var answer = ""
+
+	var tint: Color {
+		status == "answered" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "skipped" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim
+	}
+
+	var mark: String {
+		status == "answered" ? "checkmark.circle.fill" : status == "skipped" ? "forward.circle.fill" : "circle.dashed"
+	}
+}
+
 struct Act: View {
 	let name: String
 	let tip: String
@@ -6440,11 +6467,74 @@ struct Splitter: View {
 	}
 }
 
+struct QuestionsPanel: View {
+	@ObservedObject var model: Model
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 0) {
+			HStack(spacing: 8) {
+				Image(systemName: "questionmark.bubble").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				Text(model.heading).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+				Text("\(model.questions.filter { $0.status == "pending" }.count) open of \(model.questions.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+				Spacer(minLength: 6)
+				Icon(name: "chevron.up", tip: "Previous question, ⌥↑") { model.walk(false) }
+				Icon(name: "chevron.down", tip: "Next question, ⌥↓") { model.walk(true) }
+				Icon(name: "xmark", tip: "Close the questions") { model.leave() }
+			}
+			.padding(.horizontal, 12).padding(.vertical, 8)
+			Rectangle().fill(Ink.line).frame(height: 1)
+			ScrollViewReader { proxy in
+				ScrollView {
+					VStack(alignment: .leading, spacing: 6) {
+						ForEach(model.questions) { asked in
+							let current = asked.id == model.question
+							VStack(alignment: .leading, spacing: 4) {
+								HStack(spacing: 7) {
+									Image(systemName: asked.mark).font(.system(size: 12)).foregroundStyle(asked.tint)
+									Text(asked.label).font(.system(size: 12, weight: .bold)).monospacedDigit()
+									Text("#" + asked.task).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+									Text(asked.kind).font(.system(size: 11)).foregroundStyle(Ink.dim)
+									Text(asked.domain.isEmpty ? "no domain" : asked.domain).font(.system(size: 11)).foregroundStyle(Ink.dim)
+									Text(asked.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
+									Spacer(minLength: 2)
+								}
+								Markdown(text: asked.text, base: model.folder).frame(maxWidth: .infinity, alignment: .leading)
+								if !asked.answer.isEmpty {
+									HStack(alignment: .firstTextBaseline, spacing: 6) {
+										Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10)).foregroundStyle(asked.tint)
+										Text(asked.answer).font(.system(size: 12)).foregroundStyle(Ink.dim).textSelection(.enabled)
+									}
+								}
+							}
+							.padding(10)
+							.frame(maxWidth: .infinity, alignment: .leading)
+							.background(RoundedRectangle(cornerRadius: 8).fill(current ? Ink.hover : Color.clear))
+							.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+							.contentShape(Rectangle())
+							.onTapGesture { model.visit(asked.id) }
+							.id(asked.id)
+						}
+					}
+					.padding(12)
+				}
+				.scrollIndicators(.visible)
+				.onChange(of: model.question) { _, at in
+					withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
+				}
+			}
+		}
+		.foregroundStyle(Ink.fg)
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+	}
+}
+
 struct Feedback: View {
 	@ObservedObject var model: Model
 
 	var body: some View {
-		if model.reviewing || model.sheeted || model.noting {
+		if model.reviewing || model.sheeted || model.noting || model.questioning {
 			card
 		}
 	}
@@ -6452,6 +6542,7 @@ struct Feedback: View {
 	var card: some View {
 		let hunk = model.reviewing ? model.hunks[model.hunk] : nil
 		let step = hunk.map { model.steps[$0.change] }
+		let asked = model.questioning ? model.questions[model.question] : nil
 		return VStack(alignment: .leading, spacing: 6) {
 			HStack(spacing: 7) {
 				if let hunk, let step {
@@ -6463,6 +6554,15 @@ struct Feedback: View {
 						.textSelection(.enabled)
 					Spacer(minLength: 6)
 					Counts(added: step.added, removed: step.removed)
+					Text(model.phase + (model.round > 1 ? " · round \(model.round)" : "") + " · \(model.decided)/\(model.aimed)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
+						.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover))
+				} else if let asked {
+					Image(systemName: asked.mark).font(.system(size: 12)).foregroundStyle(asked.tint)
+					Text(asked.label).font(.system(size: 13, weight: .bold)).monospacedDigit()
+					Text("\(model.question + 1) of \(model.questions.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+					Text(asked.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+					Text(["#" + asked.task, asked.kind, asked.domain].filter { $0 != "#" && !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+					Spacer(minLength: 6)
 					Text(model.phase + (model.round > 1 ? " · round \(model.round)" : "") + " · \(model.decided)/\(model.aimed)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
 						.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover))
 				} else {
@@ -6478,6 +6578,14 @@ struct Feedback: View {
 						Icon(name: "xmark", tip: "Close") { model.noting = false }
 					}
 				}
+			}
+			if let asked {
+				ScrollView {
+					Markdown(text: asked.text, base: model.folder).frame(maxWidth: .infinity, alignment: .leading)
+				}
+				.scrollIndicators(.never)
+				.frame(maxHeight: 120)
+				.fixedSize(horizontal: false, vertical: true)
 			}
 			if let hunk, !hunk.why.isEmpty {
 				HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -6498,15 +6606,21 @@ struct Feedback: View {
 				.fixedSize(horizontal: false, vertical: true)
 			}
 			VStack(spacing: 4) {
-				Draft(pulse: model.pulse, hint: hunk != nil ? "Comment on \(hunk?.label ?? ""), it goes with accept or reject" : model.sheeted ? "Ask Claude Code about the selected lines, or this change when nothing is selected" : "Ask Claude Code about the selected lines, or tell it what to change there", deep: model.deep)
+				Draft(pulse: model.pulse, hint: asked != nil ? "Answer \(asked?.label ?? ""), it is written with slybar tasks answer" : hunk != nil ? "Comment on \(hunk?.label ?? ""), it goes with accept or reject" : model.sheeted ? "Ask Claude Code about the selected lines, or this change when nothing is selected" : "Ask Claude Code about the selected lines, or tell it what to change there", deep: model.deep)
 				HStack(spacing: 2) {
 					if model.sheeted {
 						Icon(name: "chevron.up", tip: "Previous change, ⌥↑") { model.walk(false) }
 						Icon(name: "chevron.down", tip: "Next change, ⌥↓") { model.walk(true) }
 					}
-					Marked(pulse: model.pulse, model: model, aim: hunk != nil ? "" : model.sheeted ? "the change in focus" : "the line under the cursor").padding(.leading, 8)
+					if asked == nil {
+						Marked(pulse: model.pulse, model: model, aim: hunk != nil ? "" : model.sheeted ? "the change in focus" : "the line under the cursor").padding(.leading, 8)
+					}
 					Spacer(minLength: 6)
-					if let hunk {
+					if let asked {
+						Verdict(accept: false, on: asked.status == "skipped", tip: "Skip \(asked.label), it stays open on the task, ⌥↩") { model.judge(model.question, "rejected") }
+							.padding(.trailing, 6)
+						Verdict(accept: true, on: asked.status == "answered", tip: "Answer \(asked.label) with the text in the field, ⌘↩") { model.judge(model.question, "accepted") }
+					} else if let hunk {
 						Verdict(accept: false, on: false, tip: "Ask Claude Code about the selected lines, or this change, with the text in the field", symbol: "questionmark") {
 							model.inquire(model.pulse.draft)
 							model.pulse.draft = ""
@@ -6920,21 +7034,24 @@ struct Shell: View {
 							Text(set.title).font(.system(size: 12 * model.scale, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
 							Text([set.repo, set.agent].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1)
 							if current {
-								let accepted = model.steps.filter { $0.status == "accepted" }.count
-								let rejected = model.steps.filter { $0.status == "rejected" }.count
+								let accepted = model.questions.isEmpty ? model.steps.filter { $0.status == "accepted" }.count : model.questions.filter { $0.status == "answered" }.count
+								let rejected = model.questions.isEmpty ? model.steps.filter { $0.status == "rejected" }.count : model.questions.filter { $0.status == "skipped" }.count
+								let total = model.questions.isEmpty ? model.steps.count : model.questions.count
 								let notes = model.steps.reduce(0) { $0 + $1.notes.count } + model.remarks.count
 								HStack(spacing: 6) {
 									Text(model.phase + (model.round > 1 ? " \(model.round)" : ""))
-									Counts(added: model.steps.reduce(0) { $0 + $1.added }, removed: model.steps.reduce(0) { $0 + $1.removed })
+									if model.questions.isEmpty {
+										Counts(added: model.steps.reduce(0) { $0 + $1.added }, removed: model.steps.reduce(0) { $0 + $1.removed })
+									}
 									Text("\(accepted)").foregroundStyle(Color(red: 0.42, green: 0.78, blue: 0.56))
 									Text("\(rejected)").foregroundStyle(Color(red: 1, green: 0.49, blue: 0.43))
-									Text("\(model.steps.count - accepted - rejected) pending")
+									Text("\(total - accepted - rejected) pending")
 									if notes > 0 {
 										Label("\(notes)", systemImage: "text.bubble").labelStyle(.titleAndIcon).foregroundStyle(Ink.accent)
 									}
 								}
 								.font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
-								.tip("\(model.steps.count) changes in \(Set(model.steps.map { $0.path }).count) files, \(accepted) accepted, \(rejected) rejected, \(notes) comments")
+								.tip(model.questions.isEmpty ? "\(model.steps.count) changes in \(Set(model.steps.map { $0.path }).count) files, \(accepted) accepted, \(rejected) rejected, \(notes) comments" : "\(total) questions, \(accepted) answered, \(rejected) skipped")
 							}
 						}
 						Spacer(minLength: 2)
@@ -6975,6 +7092,21 @@ struct Shell: View {
 				Label("\(model.remarks.count) on the plan", systemImage: model.remarks.contains { $0.question } ? "questionmark.bubble" : "text.bubble").labelStyle(.titleAndIcon)
 					.font(.system(size: 11 * model.scale)).foregroundStyle(Ink.accent).padding(.horizontal, 4)
 					.tip(model.remarks.map { ($0.question ? "? " : "") + $0.text }.joined(separator: "\n"))
+			}
+			ForEach(model.questions) { asked in
+				HStack(spacing: 5) {
+					Image(systemName: asked.mark).font(.system(size: 10 * model.scale)).foregroundStyle(asked.tint)
+					Text(asked.label).monospacedDigit().foregroundStyle(Ink.dim)
+					Text(asked.title).foregroundStyle(asked.id == model.question ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
+					Spacer(minLength: 2)
+					Text("#" + asked.task).font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
+				}
+				.font(.system(size: 12 * model.scale))
+				.padding(.horizontal, 4).padding(.vertical, 2)
+				.background(RoundedRectangle(cornerRadius: 6).fill(asked.id == model.question ? Ink.hover : Color.clear))
+				.contentShape(Rectangle())
+				.onTapGesture { model.visit(asked.id) }
+				.tip(asked.text)
 			}
 			ForEach(Array(model.steps.enumerated()), id: \.element.id) { at, step in
 				HStack(spacing: 5) {
@@ -7153,6 +7285,9 @@ struct Shell: View {
 							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the current lines left and the proposed right") { model.look("sides") }
 						}
 					}
+				if !model.repo.isEmpty {
+					Icon(name: "questionmark.bubble", on: model.questioning, tip: "Questions: every open question of this repository, to go through one by one") { model.openQuestions() }
+				}
 				if !model.plan.isEmpty {
 					Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
 				}
@@ -7273,7 +7408,7 @@ struct Shell: View {
 					VStack(spacing: 6) {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
-							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted)
+							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || model.questioning ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !model.questioning)
 							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
@@ -7281,6 +7416,9 @@ struct Shell: View {
 								Native(view: sheet).frame(maxWidth: .infinity, maxHeight: .infinity)
 									.clipShape(RoundedRectangle(cornerRadius: 10))
 									.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+							}
+							if model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+								QuestionsPanel(model: model).transition(.opacity)
 							}
 							if model.boardOpen {
 								Board(model: model, live: model.live).transition(.opacity)
@@ -7292,7 +7430,7 @@ struct Shell: View {
 								MemoryPanel(model: model, recall: model.recall).transition(.opacity)
 							}
 						}
-						if model.reviewing || model.sheeted || model.noting, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+						if model.reviewing || model.sheeted || model.noting || model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							Feedback(model: model)
 						}
 					}
@@ -7668,6 +7806,31 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.status = "the plan at " + model.short(path) + " is not readable json"
 			return
 		}
+		if let asked = read["questions"] as? [[String: Any]] {
+			let again = model.plan == path
+			let held = model.question
+			if !again {
+				leave()
+			}
+			body = read
+			stamped = stamp(path)
+			model.questions = asked.enumerated().map { at, row in
+				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "")
+			}
+			model.plan = path
+			model.heading = read["title"] as? String ?? (path as NSString).lastPathComponent
+			model.phase = read["state"] as? String ?? "open"
+			model.round = read["round"] as? Int ?? 1
+			model.folder = read["dir"] as? String ?? ""
+			model.side = true
+			model.boardOpen = false
+			model.kitOpen = false
+			model.memoryOpen = false
+			turn(again && held >= 0 && held < model.questions.count ? held : model.questions.firstIndex { $0.status == "pending" } ?? 0)
+			return
+		}
+		model.questions = []
+		model.question = -1
 		let fresh = model.plan != path
 		let kept = fresh ? [] : model.steps
 		let held = fresh ? -1 : model.hunk
@@ -8006,7 +8169,84 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		draw()
 	}
 
+	func openQuestions() {
+		let repo = model.repo
+		guard !repo.isEmpty else {
+			model.status = "no repository is open, its board holds the questions"
+			return
+		}
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let ran = call(cli, ["tasks", "questions"], dir: repo)
+			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			DispatchQueue.main.async {
+				if ran.code != 0 {
+					self.model.status = said.isEmpty ? "slybar tasks questions failed on " + (repo as NSString).lastPathComponent : said
+				}
+			}
+		}
+	}
+
+	func turn(_ at: Int) {
+		guard at >= 0, at < model.questions.count else { return }
+		model.question = at
+		model.pulse.draft = model.questions[at].answer
+		model.sheeted = false
+		win.title = model.questions[at].label + " " + model.questions[at].title
+	}
+
+	func rule(_ at: Int, _ status: String) {
+		guard at >= 0, at < model.questions.count else { return }
+		guard model.questions[at].status != "answered" else {
+			model.status = model.questions[at].label + " is answered and written to task " + model.questions[at].task
+			return
+		}
+		let text = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		let asked = model.questions[at]
+		let next = {
+			self.persist()
+			guard let more = self.model.questions.indices.first(where: { $0 > at && self.model.questions[$0].status == "pending" }) ?? self.model.questions.indices.first(where: { self.model.questions[$0].status == "pending" }) else {
+				self.finish()
+				return
+			}
+			self.turn(more)
+		}
+		if status == "skipped" {
+			model.questions[at].status = model.questions[at].status == "skipped" ? "pending" : "skipped"
+			if model.questions[at].status == "pending" {
+				persist()
+				return
+			}
+			next()
+			return
+		}
+		guard !text.isEmpty else {
+			model.status = "write the answer to " + asked.label + " first"
+			return
+		}
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let folder = model.folder
+		DispatchQueue.global().async {
+			let ran = call(cli, ["tasks", "answer", asked.task, asked.label, text], dir: folder)
+			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			DispatchQueue.main.async {
+				guard ran.code == 0, self.model.questions.indices.contains(at), self.model.questions[at].label == asked.label else {
+					self.model.status = said.isEmpty ? "slybar tasks answer failed for " + asked.label : said
+					return
+				}
+				self.model.questions[at].status = "answered"
+				self.model.questions[at].answer = text
+				self.model.status = said
+				next()
+			}
+		}
+	}
+
 	func judge(_ at: Int, _ status: String) {
+		if model.questioning {
+			rule(at, status == "accepted" ? "answered" : "skipped")
+			return
+		}
 		guard at >= 0, at < model.hunks.count else { return }
 		let text = at == model.hunk ? model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines) : model.hunks[at].text
 		model.hunks[at].status = model.hunks[at].status == status && model.hunks[at].text == text ? "pending" : status
@@ -8031,6 +8271,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func walk(_ forward: Bool) {
+		if model.questioning {
+			let next = model.question + (forward ? 1 : -1)
+			if model.questions.indices.contains(next) {
+				turn(next)
+			} else {
+				model.status = forward ? "this is the last question" : "this is the first question"
+			}
+			return
+		}
 		if !model.comparing.isEmpty {
 			let next = sheet.current + (forward ? 1 : -1)
 			if next >= 0, next < sheet.hunks.count {
@@ -8196,7 +8445,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func finish() {
-		let approved = model.hunks.allSatisfy { !$0.on || $0.status == "accepted" }
+		let approved = model.hunks.allSatisfy { !$0.on || $0.status == "accepted" } && model.questions.allSatisfy { $0.status == "answered" }
 		for at in model.hunks.indices {
 			model.hunks[at].sent = true
 		}
@@ -8215,7 +8464,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			$0["sent"] = stamp
 		}
 		annotate()
-		let said = body["live"] as? Bool == true ? relay() : approved ? "every change is accepted, the review is back with Claude Code" : "the review is back with Claude Code"
+		let said = body["live"] as? Bool == true ? relay() : approved ? (model.questions.isEmpty ? "every change is accepted, the review is back with Claude Code" : "every question is answered, the review is back with Claude Code") : "the review is back with Claude Code"
 		note("comments.log", "review " + state + " " + model.plan)
 		leave()
 		model.status = said
@@ -8761,6 +9010,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		body["changes"] = raw
 		body["comments"] = model.remarks.map(entry)
+		if !model.questions.isEmpty {
+			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer] as [String: Any] }
+		}
 		also(&body)
 		let plan = model.plan
 		let body = self.body
@@ -9081,6 +9333,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.folder = ""
 			model.pulse.draft = ""
 			model.hunks = []
+			model.questions = []
+			model.question = -1
 			body = [:]
 		}
 		model.step = -1
@@ -10794,19 +11048,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				withAnimation(.easeOut(duration: 0.2)) { self.model.whole.toggle() }
 				return nil
 			}
-			if self.model.reviewing, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen {
+			if self.model.reviewing || self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen {
 				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
 				if held == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.walk(event.keyCode == 125)
 					return nil
 				}
-				if self.struck("ask", event) {
+				if self.model.reviewing, self.struck("ask", event) {
 					self.ask(self.model.pulse.draft)
 					self.model.pulse.draft = ""
 					return nil
 				}
 				if self.struck("accept", event) || self.struck("reject", event) {
-					self.judge(self.model.hunk, self.struck("reject", event) ? "rejected" : "accepted")
+					self.judge(self.model.reviewing ? self.model.hunk : self.model.question, self.struck("reject", event) ? "rejected" : "accepted")
 					return nil
 				}
 			}
@@ -10868,12 +11122,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			return nil
 		}
 		model.decide = { [unowned self] in self.decide($0) }
-		model.visit = { [unowned self] change in self.seek(self.model.hunks.firstIndex { $0.change == change } ?? -1) }
+		model.visit = { [unowned self] change in self.model.questioning ? self.turn(change) : self.seek(self.model.hunks.firstIndex { $0.change == change } ?? -1) }
 		model.judge = { [unowned self] in self.judge($0, $1) }
 		model.audit = { [unowned self] in self.audit($0) }
 		model.converse = { [unowned self] in self.converse($0, $1, $2, $3) }
 		model.openKit = { [unowned self] in self.kitPanel(nil) }
 		model.openMemory = { [unowned self] in self.memoryPanel(nil) }
+		model.openQuestions = { [unowned self] in self.openQuestions() }
 		model.recall.load = { [unowned self] in self.loadMemory() }
 		model.recall.seek = { [unowned self] in self.seekMemory() }
 		model.recall.save = { [unowned self] in self.saveMemory() }

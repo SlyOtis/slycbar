@@ -177,7 +177,7 @@ enum Review {
 		let decided = rows.filter { ($0["status"] as? String ?? "pending") != "pending" }.count
 		let hunks = (path as NSString).deletingLastPathComponent + "/hunks.jsonl"
 		return ["plan": path, "title": plan["title"] ?? "", "state": plan["state"] ?? "open", "round": plan["round"] ?? 1, "session": plan["session"] ?? "", "decided": decided, "pending": rows.count - decided,
-			"comments": plan["comments"] ?? [], "run": plan["run"] ?? NSNull(), "changes": rows, "focus": plan["focus"] ?? [], "groups": plan["groups"] ?? [], "view": plan["view"] ?? "sides", "hunks": FileManager.default.fileExists(atPath: hunks) ? hunks : NSNull()]
+			"comments": plan["comments"] ?? [], "run": plan["run"] ?? NSNull(), "changes": rows, "focus": plan["focus"] ?? [], "groups": plan["groups"] ?? [], "view": plan["view"] ?? "sides", "questions": plan["questions"] ?? [], "hunks": FileManager.default.fileExists(atPath: hunks) ? hunks : NSNull()]
 	}
 
 	static func wait(_ path: String, _ seconds: Int) -> Json {
