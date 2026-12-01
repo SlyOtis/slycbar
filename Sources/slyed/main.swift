@@ -964,7 +964,6 @@ final class Model: ObservableObject {
 	@Published var media = ""
 	@Published var sheeted = false
 	@Published var twinned = false
-	@Published var inquiring = false
 	@Published var noting = false
 	@Published var mode = "both"
 	@Published var pane = ""
@@ -1037,6 +1036,8 @@ final class Model: ObservableObject {
 	@Published var waiting: [Waiting] = []
 	@Published var folded = false
 	var reopen: (String) -> Void = { _ in }
+	var rereview: (String) -> Void = { _ in }
+	var judgeAll: (String, String) -> Void = { _, _ in }
 	@Published var splits: [String: Double] = [:]
 	var openKit: () -> Void = {}
 	@Published var memoryOpen = false
@@ -6413,7 +6414,6 @@ struct Feedback: View {
 	var card: some View {
 		let hunk = model.reviewing ? model.hunks[model.hunk] : nil
 		let step = hunk.map { model.steps[$0.change] }
-		let review = hunk != nil && !model.inquiring
 		return VStack(alignment: .leading, spacing: 6) {
 			HStack(spacing: 7) {
 				if let hunk, let step {
@@ -6460,22 +6460,15 @@ struct Feedback: View {
 				.fixedSize(horizontal: false, vertical: true)
 			}
 			VStack(spacing: 4) {
-				Draft(pulse: model.pulse, hint: review ? "Comment on \(hunk?.label ?? ""), it goes with accept or reject" : model.sheeted ? "Ask Claude Code about the selected lines, or this change when nothing is selected" : "Ask Claude Code about the selected lines, or tell it what to change there", deep: model.deep)
+				Draft(pulse: model.pulse, hint: hunk != nil ? "Comment on \(hunk?.label ?? ""), it goes with accept or reject" : model.sheeted ? "Ask Claude Code about the selected lines, or this change when nothing is selected" : "Ask Claude Code about the selected lines, or tell it what to change there", deep: model.deep)
 				HStack(spacing: 2) {
 					if model.sheeted {
 						Icon(name: "chevron.up", tip: "Previous change, ⌥↑") { model.walk(false) }
 						Icon(name: "chevron.down", tip: "Next change, ⌥↓") { model.walk(true) }
 					}
-					if hunk != nil {
-						Toggles {
-							Icon(name: "checklist", on: !model.inquiring, tip: "Review: the text is a comment that goes with accept or reject") { model.inquiring = false }
-							Icon(name: "questionmark.bubble", on: model.inquiring, tip: "Ask: the text is a question to Claude Code and no verdict is given") { model.inquiring = true }
-						}
-						.padding(.leading, 8)
-					}
 					Marked(pulse: model.pulse, model: model, aim: hunk != nil ? "" : model.sheeted ? "the change in focus" : "the line under the cursor").padding(.leading, 8)
 					Spacer(minLength: 6)
-					if let hunk, review {
+					if let hunk {
 						Verdict(accept: false, on: false, tip: "Ask Claude Code about the selected lines, or this change, with the text in the field", symbol: "questionmark") {
 							model.inquire(model.pulse.draft)
 							model.pulse.draft = ""
@@ -6921,6 +6914,12 @@ struct Shell: View {
 						}
 					}
 					.tip(set.title + ", \(set.pending) to decide" + (current ? "; click folds it" : "; click opens it"))
+					.contextMenu {
+						Button("Re-review…") { model.rereview(set.id) }
+						Divider()
+						Button("Decline All") { model.judgeAll(set.id, "rejected") }
+						Button("Approve All") { model.judgeAll(set.id, "accepted") }
+					}
 					if open {
 						detail
 					}
@@ -7615,6 +7614,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	let writer = DispatchQueue(label: "no.slytech.slyed.plan", qos: .utility)
 	var bands: [(String, [Int])] = []
 	var order: [Int] = []
+	var deferred: (String, () -> Void)?
 
 	func stamp(_ path: String) -> Date {
 		(try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
@@ -7740,12 +7740,18 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					: bands.map { band in Sheet.Section(title: band.0, detail: "\(band.1.count) " + (band.1.count == 1 ? "change" : "changes"), added: band.1.reduce(0) { $0 + found[$1].added }, removed: band.1.reduce(0) { $0 + found[$1].removed }, ids: band.1) }
 				self.order = bands.isEmpty ? Array(found.indices) : bands.flatMap { $0.1 }
 				self.drawn = false
+				let then = self.deferred?.0 == path ? self.deferred?.1 : nil
+				self.deferred = nil
 				guard !found.isEmpty else {
 					self.model.status = "the plan changes nothing against the files on disk"
 					return
 				}
 				if missed {
 					self.model.status = "the focus names no hunk of this plan, every hunk is shown"
+				}
+				if let then {
+					then()
+					return
 				}
 				let start = self.order.first { found[$0].on && found[$0].status == "pending" } ?? self.order.first { found[$0].on } ?? 0
 				if fresh {
@@ -8165,6 +8171,64 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		note("comments.log", "review " + state + " " + model.plan)
 		leave()
 		model.status = said
+	}
+
+	func within(_ plan: String, _ run: @escaping () -> Void) {
+		if plan == model.plan, !model.hunks.isEmpty {
+			run()
+			return
+		}
+		deferred = (plan, run)
+		load(plan: plan)
+	}
+
+	func judgeAll(_ plan: String, _ status: String) {
+		within(plan) {
+			for at in self.model.hunks.indices where self.model.hunks[at].status == "pending" {
+				self.model.hunks[at].status = status
+				self.model.hunks[at].sent = false
+			}
+			for change in self.model.steps.indices {
+				let marks = self.model.hunks.filter { $0.change == change }.map { $0.status }
+				self.model.steps[change].status = marks.contains("rejected") ? "rejected" : marks.allSatisfy { $0 == "accepted" } ? "accepted" : "pending"
+			}
+			self.persist()
+			self.finish()
+		}
+	}
+
+	func rereview(_ plan: String) {
+		let alert = NSAlert()
+		alert.messageText = "Re-review"
+		alert.informativeText = "What the session is to look at again. It revises the plan and puts it up for review again."
+		alert.addButton(withTitle: "Send")
+		alert.addButton(withTitle: "Cancel")
+		let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+		alert.accessoryView = field
+		alert.window.initialFirstResponder = field
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		let asked = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !asked.isEmpty else {
+			model.status = "write the prompt first"
+			return
+		}
+		within(plan) {
+			let sid = self.body["session"] as? String ?? ""
+			let message = "Re-review requested from Slyed of the review \"" + self.model.heading + "\" at " + plan + ". " + asked + "\nRevise the plan as a whole on this, put every change up again with review_open and that plan path, and wait with review_wait."
+			self.model.remarks.append(Note(id: self.model.remarks.count, side: "plan", line: 0, end: 0, text: asked, sent: true))
+			self.persist {
+				$0["state"] = "sent"
+				$0["sent"] = ISO8601DateFormatter().string(from: Date())
+			}
+			slyed.copy(message)
+			note("comments.log", "review rereview " + plan)
+			self.leave()
+			guard let agent = self.model.agents.first(where: { $0.sid == sid }), !agent.socket.isEmpty else {
+				self.model.status = "the session is gone, the re-review is copied"
+				return
+			}
+			self.model.status = self.post(agent.socket, message) ? "re-review sent to " + agent.name : "not sent to " + agent.name + ", the re-review is copied"
+		}
 	}
 
 	func audit(_ agent: Agent) {
@@ -10624,12 +10688,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					self.walk(event.keyCode == 125)
 					return nil
 				}
-				if self.struck("ask", event) || (self.model.inquiring && self.struck("accept", event)) {
+				if self.struck("ask", event) {
 					self.ask(self.model.pulse.draft)
 					self.model.pulse.draft = ""
 					return nil
 				}
-				if !self.model.inquiring, self.struck("accept", event) || self.struck("reject", event) {
+				if self.struck("accept", event) || self.struck("reject", event) {
 					self.judge(self.model.hunk, self.struck("reject", event) ? "rejected" : "accepted")
 					return nil
 				}
@@ -10706,6 +10770,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
 		model.reopen = { [unowned self] in self.load(plan: $0) }
+		model.rereview = { [unowned self] in self.rereview($0) }
+		model.judgeAll = { [unowned self] in self.judgeAll($0, $1) }
 		sheet.amend = { [unowned self] in self.amend($0, $1, $2, $3) }
 		sheet.resized = { [unowned self] part in
 			self.model.splits["split.review"] = part
