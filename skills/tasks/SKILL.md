@@ -63,6 +63,29 @@ An agent's own definition states how it works (reads before acting, no `.md` wri
 3. A doc change of any task is a brief to `docs`, with the paths and the facts; it records each file under `## Docs` in the task file.
 4. A brief names the files it changes, the rule files that own them, the pattern to copy with file and line, and the contract it must not break, and nothing from another task.
 
+## Who does what
+
+| Surface or step | Owner | Code or AI |
+|---|---|---|
+| Taking in, labelling, queue, focus, `next`, `board`, `ready`, `land`, `close`, `audit`, `upgrade` | `slybar tasks` | code only |
+| Cutting a tree, serving a branch, the removal lines | `slybar tasks tree`, `serve` | code only |
+| The gate, a route or table lookup, a scope of tests, any repo script | the repo's justfile and `.claude/skills/*/scripts` | code only |
+| The same edit in many files | `bash <this skill>/scripts/bulk.sh` | code only, the expression is the only judgment |
+| Grouping, trace, scope, split, reading a diff, the report | `task` agent | AI |
+| One surface's code (its folder, language or contract) | the specialist `slyed-init` wrote for it | AI |
+| A test that proves what was added | `tester` | AI |
+| Every `.md` and markup file, `.nimpress` page, instruction file, with its review in Slyed | `docs` agent | AI |
+| What is built and what the user reads | the user, in Slyed | the user |
+
+An agent's own definition states how it works (reads before acting, no `.md` writes outside `docs`, no trailer, no deploy words, one task per brief, bulk edits by script, turn budget); a hook that refuses it is a defect in the definition.
+
+## Briefs
+
+1. One brief per surface and per task. Two tasks are never in one brief, and a brief never spans two repositories or two unrelated areas; the second task is launched when the first has returned and been committed.
+2. The same change across many files is a `bulk.sh` run (dry run, then `-w`), never one Edit per file; the brief names the expression, not the files one by one.
+3. A doc change of any task is a brief to `docs`, with the paths and the facts; it records each file under `## Docs` in the task file.
+4. A brief names the files it changes, the rule files that own them, the pattern to copy with file and line, and the contract it must not break, and nothing from another task.
+
 ## The queue
 
 1. The order is the domain in focus, then `frontend`, `data`, `access`, `backend`; inside a domain bugs before features, then the lower id. What the user sees comes first so it can be looked at while the layers behind it are built.

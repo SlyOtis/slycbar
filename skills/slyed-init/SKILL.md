@@ -21,7 +21,7 @@ The generic part of the tasks system ships with the plugin. This skill writes th
    - `images`: paths whose change needs an image under `.claude/tasks/<id>/` before `slybar tasks ready` passes.
    - `stop`: commands `slybar tasks close` runs when the work is closed.
    - `remove`: commands `slybar tasks close remove` runs in their place when what they stopped is to go too.
-2. `.claude/agents/task.md`, the orchestrator of one unit of work, and one specialist agent per surface the repo has.
+2. `.claude/agents/task.md`, the orchestrator of one unit of work, `.claude/agents/docs.md`, the only writer of markdown and markup documentation, and one specialist agent per surface the repo has. Each is rendered from `templates/` by `scripts/agents.sh`.
 3. A repo skill for each procedure the repo has that no plugin skill covers.
 
 ## Process
@@ -29,8 +29,8 @@ The generic part of the tasks system ships with the plugin. This skill writes th
 1. `bash <this skill's base directory>/scripts/facts.sh` prints the justfile recipes, the surfaces by folder and file type, the agents and skills already there, and the proposed facts. `facts.sh write` writes the facts file when none exists; an existing one is edited in place.
 2. Read the repo's `CLAUDE.md` and its rules before writing an agent: an agent restates none of them, it points to them.
 3. One specialist per surface with its own language, tooling or contract, named for the surface. A surface with fewer than a handful of files gets no agent of its own.
-4. Each agent file is written as the `agent-markdown` skill says: a description that says what it owns and when it is launched, the contract it must not break, the mechanism it must reuse, the gate it runs, and what it returns. `model` and `effort` are set to the least that does the job; the orchestrator traces and delegates and writes no application code.
-5. The `task` agent groups tasks into as few worktrees as the work allows, hands each surface to its specialist, holds each diff to its task's scope, and returns per task `merged` or `stopped`, with every worktree removal command as a `remove:` line.
+4. `bash <this skill's base directory>/scripts/agents.sh task|docs|specialist <name>` writes the agent from its template with the working rules (`templates/rules.md`) already in it, and lists the placeholders left: description, owned paths, rule files, gate, lookup scripts. Those are filled from the repo and nothing else in the template is reworded, so an agent states in its own text what the hooks enforce. Each agent file is written as the `agent-markdown` skill says: a description that says what it owns and when it is launched, the contract it must not break, the mechanism it must reuse, the gate it runs, and what it returns. `model` and `effort` are set to the least that does the job; the orchestrator traces and delegates and writes no application code.
+5. The `task` agent groups tasks into as few worktrees as the work allows, hands each surface to its specialist and every documentation change to `docs`, one brief per surface and per task, never two tasks in one brief, a bulk edit by `bulk.sh`, holds each diff to its task's scope, and returns per task `merged` or `stopped`, with every worktree removal command as a `remove:` line.
 6. Everything deterministic an agent would otherwise spell out is a script beside the skill that owns it.
 
 ## Verification
