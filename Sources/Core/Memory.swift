@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum Memory {
-	static let usage = "usage: slybar memory search <terms|/regexp/> [--c domain] [--top 8] [--depth 1|2] [--min 0] [--json] [--store path|--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--k tag,tag] [--session id]|update <ref> [--q text] [--a text] [--c domain] [--k tag,tag]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|merge-driver %O %A %B|open [store]; show, list, domains, sessions, store, update and drop take --store <path>"
+	static let usage = "usage: slybar memory search <terms|/regexp/> [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store path|--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--k tag,tag] [--session id]|update <ref> [--q text] [--a text] [--c domain] [--k tag,tag]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|merge-driver %O %A %B|open [store]; show, list, domains, sessions, store, update and drop take --store <path>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product"]
 	static let global = Base.env["MEMORY_GLOBAL"] ?? Base.claude + "/memory.jsonl"
 	static let state = Base.env["MEMORY_STATE"] ?? Base.claude + "/state/memory"
@@ -137,7 +137,7 @@ enum Memory {
 			let word = args[at]
 			if word.hasPrefix("--"), word.count > 2 {
 				let key = String(word.dropFirst(2))
-				if key == "json" || key == "all" {
+				if key == "json" || key == "all" || key == "strong" {
 					named[key] = "true"
 					at += 1
 					continue
@@ -298,7 +298,7 @@ enum Memory {
 		return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }.prefix(limit).map(\.key)
 	}
 
-	static func rank(_ files: [(file: String, mark: String)], _ words: String, patterns: [String] = [], c: String = "", depth: Int = 2, top: Int = 8, min: Double = 0, limit: Int = 12) -> [Hit] {
+	static func rank(_ files: [(file: String, mark: String)], _ words: String, patterns: [String] = [], c: String = "", depth: Int = 2, top: Int = 8, min: Double = 0, limit: Int = 12, strong: Bool = false) -> [Hit] {
 		var seenTerm: Set<String> = []
 		let list: [(value: String, pattern: NSRegularExpression?)] = (patterns + terms(words, limit)).compactMap { word in
 			if word.hasPrefix("/"), word.hasSuffix("/"), word.count > 2 {
@@ -333,6 +333,30 @@ enum Memory {
 			}
 		}
 		let total = Double(pool.count)
+		if strong {
+			func stems(_ text: String) -> Set<String> {
+				Set(terms(text, Int.max).map { $0.count > 4 && $0.hasSuffix("s") && !$0.hasSuffix("ss") ? String($0.dropLast()) : $0 })
+			}
+			let lines = words.split(separator: "\n").map { stems(String($0)) }.filter { !$0.isEmpty }
+			let own = pool.map { stems($0.row.q) }
+			var df: [String: Int] = [:]
+			own.forEach { $0.forEach { df[$0, default: 0] += 1 } }
+			func weight(_ word: String) -> Double { log((total + 1) / Double(df[word] ?? 1)) }
+			var strongest: [Hit] = []
+			for (at, item) in pool.enumerated() {
+				let rare = own[at].filter { Double(df[$0] ?? 0) <= total * 0.02 }
+				let whole = rare.reduce(0.0) { $0 + weight($1) }
+				guard whole > 0 else { continue }
+				let best = lines.map { line in rare.filter { line.contains($0) } }
+					.filter { $0.count >= 3 }
+					.map { $0.reduce(0.0) { $0 + weight($1) } }
+					.filter { $0 / whole >= 0.5 }
+					.max()
+				guard let best, best >= min else { continue }
+				strongest.append(Hit(row: item.row, file: item.file, ref: item.ref, score: (best * 10).rounded() / 10, via: nil))
+			}
+			return Array(strongest.sorted { $0.score != $1.score ? $0.score > $1.score : $0.row.t > $1.row.t }.prefix(top))
+		}
 		var matched: [(at: Int, h: [Int])] = []
 		for (at, item) in pool.enumerated() {
 			let q = item.row.q.lowercased()
@@ -380,7 +404,7 @@ enum Memory {
 		let files = scope(named, dir)
 		guard !files.isEmpty else { return Base.fail("memory: no store in this repo") }
 		guard !patterns.isEmpty || !terms(words, 12).isEmpty else { return Base.fail(usage, 2) }
-		let hits = rank(files, words, patterns: patterns, c: named["c"] ?? "", depth: Int(named["depth"] ?? "") ?? 2, top: Int(named["top"] ?? "") ?? 8, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12)
+		let hits = rank(files, words, patterns: patterns, c: named["c"] ?? "", depth: Int(named["depth"] ?? "") ?? 2, top: Int(named["top"] ?? "") ?? 8, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12, strong: named["strong"] != nil)
 		if named["json"] != nil {
 			hits.forEach { Base.say(json($0)) }
 			return 0
@@ -984,10 +1008,10 @@ enum Memory {
 		if !prompt.hasPrefix("/"), prompt.count >= 12, !files.isEmpty {
 			let seenFile = state + "/" + sid + ".seen"
 			let seen = Set(Base.read(seenFile).split(separator: "\n").map(String.init))
-			let fresh = rank(files, prompt).filter { !seen.contains($0.ref) }.prefix(3)
+			let fresh = rank(files, prompt, min: 14, strong: true).filter { !seen.contains($0.ref) }.prefix(2)
 			if !fresh.isEmpty {
 				Base.write(seenFile, Base.read(seenFile) + fresh.map(\.ref).joined(separator: "\n") + "\n")
-				parts.append(String(("memory, nearest first; a record that answers the prompt is the answer, named by its ref:\n" + fresh.map { "\($0.ref)  \($0.row.c ?? "-")  \($0.row.q)\n    \($0.row.a)" }.joined(separator: "\n")).prefix(3000)))
+				parts.append(String(("memory, nearest first; a record that answers the prompt is the answer, named by its ref:\n" + fresh.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")).prefix(3000)))
 			}
 		}
 		return context("UserPromptSubmit", parts.joined(separator: "\n\n"))
@@ -1011,9 +1035,9 @@ enum Memory {
 		Base.write(seenFile, Base.read(seenFile) + keys.joined(separator: "\n") + "\n")
 		let files = scope([:], dir)
 		guard !files.isEmpty else { return nil }
-		let hits = rank(files, fresh.joined(separator: "\n"), depth: 1, top: 4, min: 45, limit: 20)
+		let hits = rank(files, fresh.joined(separator: "\n"), top: 2, min: 14, strong: true)
 		guard !hits.isEmpty else { return nil }
-		let reason = "memory holds records near what is about to be asked. Read them. A record that answers a question is the answer: follow it, name its ref, and do not ask that question. What none of them answers is asked again unchanged and goes through.\n\n" + hits.map { "\($0.ref)  \($0.row.q)\n    \($0.row.a)" }.joined(separator: "\n")
+		let reason = "memory holds records near what is about to be asked. Read them. A record that answers a question is the answer: follow it, name its ref, and do not ask that question. What none of them answers is asked again unchanged and goes through.\n\n" + hits.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")
 		if event == "PreToolUse" {
 			return Base.text(["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason]] as Json)
 		}
