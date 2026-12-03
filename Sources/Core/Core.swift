@@ -32,6 +32,7 @@ public enum Core {
 		case "agents": return Agents.run(rest)
 		case "memory": return Memory.run(rest)
 		case "index": return Index.run(rest)
+		case "improve": return Improve.run(rest)
 		case "guard": return Guard.run()
 		case "compress": return Compress.run(rest)
 		case "install": return Install.install()
