@@ -163,10 +163,21 @@ struct Resolver {
 			}
 			return (nil, nil, first == "crate" || first == "self" || first == "super" ? raw : first)
 		case "shell":
-			guard !raw.contains("$") else { return (nil, nil, raw) }
-			let near = Index.dir(from) == "." ? raw : Index.dir(from) + "/" + raw
-			if let normal = Resolver.normal(near), let id = ids[normal] { return (id, nil, nil) }
-			if let normal = Resolver.normal(raw), let id = ids[normal] { return (id, nil, nil) }
+			var path = raw
+			if path.hasPrefix("${"), let close = path.firstIndex(of: "}") {
+				path = String(path[path.index(after: close)...])
+			} else if path.hasPrefix("$") {
+				path = String(path.dropFirst().drop { $0.isLetter || $0.isNumber || $0 == "_" })
+			}
+			let leading = path != raw
+			if leading {
+				guard path.hasPrefix("/") else { return (nil, nil, raw) }
+				path = String(path.dropFirst())
+			}
+			guard !path.contains("$") else { return (nil, nil, raw) }
+			for base in leading ? Index.ancestors(Index.dir(from)) + ["."] : [Index.dir(from), "."] {
+				if let normal = Resolver.normal(base == "." ? path : base + "/" + path), let id = ids[normal] { return (id, nil, nil) }
+			}
 			return (nil, nil, raw)
 		default:
 			return (nil, nil, raw)
@@ -312,14 +323,15 @@ enum Index {
 			var id: Int
 			var file: Int
 			var dir: String
+			var member: Bool
 		}
 		var info: [Int: (dir: String, language: String)] = [:]
 		for row in store.rows("SELECT id, path, language FROM files") {
 			info[row.int(0)] = (dir(row.text(1)), row.text(2))
 		}
 		var defs: [String: [Def]] = [:]
-		for row in store.rows("SELECT s.id, s.file_id, s.name, f.language FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind IN (\(named))") {
-			defs[Parse.group(row.text(3)) + ":" + row.text(2), default: []].append(Def(id: row.int(0), file: row.int(1), dir: info[row.int(1)]?.dir ?? ""))
+		for row in store.rows("SELECT s.id, s.file_id, s.name, f.language, s.container IS NOT NULL FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind IN (\(named))") {
+			defs[Parse.group(row.text(3)) + ":" + row.text(2), default: []].append(Def(id: row.int(0), file: row.int(1), dir: info[row.int(1)]?.dir ?? "", member: row.int(4) == 1))
 		}
 		var viaFile: [Int: Set<Int>] = [:]
 		var viaDir: [Int: Set<String>] = [:]
@@ -328,18 +340,20 @@ enum Index {
 			if row.has(2) { viaDir[row.int(0), default: []].insert(row.text(2)) }
 		}
 		var updates: [[Any?]] = []
-		for row in store.rows("SELECT id, file_id, name, symbol_id FROM refs") {
-			guard let here = info[row.int(1)], let all = defs[Parse.group(here.language) + ":" + row.text(2)] else {
+		for row in store.rows("SELECT id, file_id, name, symbol_id, qualified FROM refs") {
+			guard let here = info[row.int(1)], var all = defs[Parse.group(here.language) + ":" + row.text(2)] else {
 				if row.has(3) { updates.append([nil, row.int(0)]) }
 				continue
 			}
 			func only(_ list: [Def]) -> Int? { list.count == 1 ? list[0].id : nil }
+			func reached(_ def: Def) -> Bool {
+				viaFile[row.int(1)]?.contains(def.file) == true || (viaDir[row.int(1)]?.contains { def.dir == $0 || (here.language != "go" && def.dir.hasPrefix($0 + "/")) } == true)
+			}
+			if row.int(4) == 1 { all = all.filter { $0.member || reached($0) } }
 			var picked: Int?
 			let sameFile = all.filter { $0.file == row.int(1) }
 			let sameDir = all.filter { $0.dir == here.dir }
-			let imported = all.filter { def in
-				viaFile[row.int(1)]?.contains(def.file) == true || (viaDir[row.int(1)]?.contains { def.dir == $0 || (here.language != "go" && def.dir.hasPrefix($0 + "/")) } == true)
-			}
+			let imported = all.filter(reached)
 			if !sameFile.isEmpty {
 				picked = only(sameFile)
 			} else if !imported.isEmpty {

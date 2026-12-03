@@ -200,6 +200,52 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	""")
 	#expect(names(shell, "function") == ["build", "deploy-it"])
 	#expect(shell.imports.map(\.raw) == ["./lib.sh"])
+
+	let nested = parse("scripts/hurl.sh", """
+	count="$(grep -cE '^(GET|POST) ' "$file")"
+	cat <<'EOF'
+	it's "open
+	EOF
+	size=$(wc -c < "$file" | tr -d ' ')
+	out="$(run_one "$file")"
+	bash "$here/lib.sh" do_thing
+	""")
+	let view = String(decoding: nested.view, as: UTF8.self).components(separatedBy: "\n")
+	#expect(view[2].trimmingCharacters(in: .whitespaces).isEmpty)
+	#expect(view[5].contains("run_one"))
+	#expect(view[6].contains("do_thing"))
+	#expect(nested.imports.map(\.raw) == ["$here/lib.sh"])
+}
+
+@Test func indexResolvesMembersAndShellCalls() throws {
+	let fm = FileManager.default
+	let root = NSTemporaryDirectory() + "slycbar-members-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: root) }
+	func put(_ path: String, _ text: String) {
+		try? fm.createDirectory(atPath: (root + "/" + path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		fm.createFile(atPath: root + "/" + path, contents: Data(text.utf8))
+	}
+	put("web/a.ts", "export function value() { return 1 }\n")
+	put("web/b.ts", "export const y = (globalThis as any).value\n")
+	put("web/c.ts", "import * as a from './a'\nexport const z = a.value()\n")
+	put("web/d.ts", "export class Box {\n\tcount() { return 1 }\n}\n")
+	put("web/e.ts", "export const n = (b: any) => b.count()\n")
+	put("scripts/lib.sh", "do_thing() {\n\techo x\n}\nusage() {\n\techo lib\n}\n\"$@\"\n")
+	put("scripts/other.sh", "usage() {\n\techo other\n}\n")
+	put("scripts/run.sh", "here=\"$(dirname \"$0\")\"\nsource \"$here/lib.sh\"\nout=\"$(do_thing)\"\nbash \"$here/lib.sh\" usage\n")
+
+	_ = try #require(Index.refresh(root, full: true))
+	let store = try #require(Index.open(root))
+	func target(_ path: String, _ name: String) -> [String] {
+		store.rows("SELECT coalesce(t.path, '-') FROM refs r JOIN files f ON f.id = r.file_id LEFT JOIN symbols s ON s.id = r.symbol_id LEFT JOIN files t ON t.id = s.file_id WHERE f.path = ? AND r.name = ? ORDER BY r.line", [path, name]).map { $0.text(0) }
+	}
+	#expect(target("web/b.ts", "value") == ["-"])
+	#expect(target("web/c.ts", "value") == ["web/a.ts"])
+	#expect(target("web/e.ts", "count") == ["web/d.ts"])
+	#expect(target("scripts/run.sh", "do_thing") == ["scripts/lib.sh"])
+	#expect(target("scripts/run.sh", "usage") == ["scripts/lib.sh"])
+	let unused = store.rows("SELECT s.name FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.unused = 1 AND f.path = 'scripts/lib.sh'")
+	#expect(unused.isEmpty)
 }
 
 @Test func storeMigratesOnce() throws {

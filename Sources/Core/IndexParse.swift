@@ -173,12 +173,10 @@ enum Parse {
 	static func mask(_ bytes: [UInt8], _ language: String) -> (code: [UInt8], plain: [UInt8]) {
 		let slashes = ["go", "ts", "js", "vue", "svelte", "swift", "rust"].contains(language)
 		let block = slashes || language == "sql"
-		let hash = language == "shell"
 		let dash = language == "sql"
 		let nested = language == "swift" || language == "rust"
 		let rust = language == "rust"
 		let swift = language == "swift"
-		let shell = language == "shell"
 		let sql = language == "sql"
 		let go = language == "go"
 		var quotes: [UInt8] = [34, 39]
@@ -202,10 +200,112 @@ enum Parse {
 			}
 		}
 		var i = 0
+		if language == "shell" {
+			var stack: [UInt8] = []
+			var heredocs: [(word: [UInt8], strip: Bool)] = []
+			while i < n {
+				let c = bytes[i]
+				let next: UInt8 = i + 1 < n ? bytes[i + 1] : 0
+				if stack.last == 34 {
+					if c == 92 {
+						blank(i, min(i + 2, n), false)
+						i += 2
+					} else if c == 34 {
+						stack.removeLast()
+						i += 1
+					} else if c == 36, next == 40 {
+						stack.append(41)
+						i += 2
+					} else if c == 96 {
+						stack.append(96)
+						i += 1
+					} else {
+						blank(i, i + 1, false)
+						i += 1
+					}
+					continue
+				}
+				if c == 10, !heredocs.isEmpty {
+					var j = i + 1
+					for doc in heredocs {
+						while j < n {
+							var end = j
+							while end < n, bytes[end] != 10 { end += 1 }
+							var from = j
+							while doc.strip, from < end, bytes[from] == 9 { from += 1 }
+							if bytes[from..<end].elementsEqual(doc.word) {
+								j = end
+								break
+							}
+							blank(j, end, false)
+							j = end + 1
+						}
+					}
+					heredocs = []
+					i = min(j, n)
+					continue
+				}
+				if c == 92 {
+					i += 2
+					continue
+				}
+				if c == 35, i == 0 || [32, 9, 10, 59, 38, 124, 40].contains(bytes[i - 1]) {
+					var j = i
+					while j < n, bytes[j] != 10 { j += 1 }
+					blank(i, j, true)
+					i = j
+					continue
+				}
+				if c == 39 {
+					let escaped = i > 0 && bytes[i - 1] == 36
+					var j = i + 1
+					while j < n, bytes[j] != 39 { j += escaped && bytes[j] == 92 ? 2 : 1 }
+					blank(i + 1, min(j, n), false)
+					i = j + 1
+					continue
+				}
+				if c == 34 {
+					stack.append(34)
+					i += 1
+					continue
+				}
+				if c == 96 {
+					if stack.last == 96 { stack.removeLast() } else { stack.append(96) }
+					i += 1
+					continue
+				}
+				if c == 36, next == 40 {
+					stack.append(i + 2 < n && bytes[i + 2] == 40 ? 43 : 41)
+					i += 2
+					continue
+				}
+				if c == 40, !stack.isEmpty {
+					stack.append(40)
+				} else if c == 41, stack.last == 40 || stack.last == 41 || stack.last == 43 {
+					stack.removeLast()
+				} else if c == 60, next == 60, i + 2 < n, bytes[i + 2] != 60, i == 0 || bytes[i - 1] != 60, !stack.contains(43) {
+					var j = i + 2
+					let strip = j < n && bytes[j] == 45
+					if strip { j += 1 }
+					while j < n, bytes[j] == 32 || bytes[j] == 9 { j += 1 }
+					while j < n, bytes[j] == 39 || bytes[j] == 34 || bytes[j] == 92 { j += 1 }
+					let start = j
+					while j < n, Cursor.ident(bytes[j]) || bytes[j] == 45 { j += 1 }
+					if j > start, !(bytes[start] >= 48 && bytes[start] <= 57) {
+						heredocs.append((Array(bytes[start..<j]), strip))
+						while j < n, bytes[j] == 39 || bytes[j] == 34 { j += 1 }
+						i = j
+						continue
+					}
+				}
+				i += 1
+			}
+			return (code, plain)
+		}
 		while i < n {
 			let c = bytes[i]
 			let next: UInt8 = i + 1 < n ? bytes[i + 1] : 0
-			if (slashes && c == 47 && next == 47) || (dash && c == 45 && next == 45) || (hash && c == 35 && (i == 0 || [32, 9, 10, 59, 38, 124, 40].contains(bytes[i - 1]))) {
+			if (slashes && c == 47 && next == 47) || (dash && c == 45 && next == 45) {
 				var j = i
 				while j < n, bytes[j] != 10 { j += 1 }
 				blank(i, j, true)
@@ -276,8 +376,8 @@ enum Parse {
 				continue
 			}
 			if quotes.contains(c) {
-				let raw = (go && c == 96) || (shell && c == 39) || sql
-				let lined = c != 96 && !shell && !sql
+				let raw = (go && c == 96) || sql
+				let lined = c != 96 && !sql
 				var j = i + 1
 				while j < n {
 					if bytes[j] == 92, !raw {
@@ -601,6 +701,7 @@ enum Parse {
 	static let rustUse = cache(#"\buse\s+([^;]*?);"#, [.dotMatchesLineSeparators])
 	static let rustMod = cache(#"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;"#, [.anchorsMatchLines])
 	static let sqlCreate = cache(#"\bcreate\s+(?:or\s+replace\s+)?(?:unique\s+)?(?:(?:temp|temporary|unlogged|global|local|recursive)\s+)*(table|function|procedure|view|materialized\s+view|type|domain)\s+(?:if\s+not\s+exists\s+)?((?:"[^"]+"|[\w$]+)(?:\s*\.\s*(?:"[^"]+"|[\w$]+))*)"#, [.caseInsensitive])
+	static let shellRun = cache(#"(?:^|[\s;&|(`])(?:bash|sh|zsh)\s+(?:-[A-Za-z]+\s+)*["']?([^\s"';|&)]+\.(?:sh|bash|zsh))"#)
 	static let scriptStart = Array("<script".utf8)
 	static let swiftTarget = cache(#"\.(?:target|executableTarget|testTarget|plugin|macro|binaryTarget|systemLibrary)\(\s*name:\s*"([^"]+)""#)
 
@@ -947,6 +1048,9 @@ enum Parse {
 			parsed.symbols = declare(code, plain) { line, br in shell(line, br) }
 			for (at, line) in plain.enumerated() {
 				let trimmed = String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+				for found in shellRun.matches(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)) {
+					parsed.imports.append(Imp(raw: (trimmed as NSString).substring(with: found.range(at: 1)), line: at + 1))
+				}
 				guard trimmed.hasPrefix("source ") || trimmed.hasPrefix(". ") else { continue }
 				let arg = trimmed.drop { $0 != " " }.trimmingCharacters(in: .whitespaces)
 				let target = arg.components(separatedBy: " ")[0].trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))

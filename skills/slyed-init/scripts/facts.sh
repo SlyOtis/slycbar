@@ -40,4 +40,9 @@ if [ "$mode" = "write" ]; then
     mkdir -p "$main/.claude"
     printf '%s\n' "$found" > "$file"
     echo "facts: written"
+    if ! command -v slybar >/dev/null 2>&1; then
+        echo "facts: slybar is not on PATH, the index is not built" >&2
+        exit 1
+    fi
+    slybar index
 fi
