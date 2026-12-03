@@ -319,3 +319,48 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	let last = try #require(Index.refresh(root))
 	#expect(last.removed == 1)
 }
+
+@Test func manifestDependencies() {
+	let mod = parse("go.mod", "module example.com/app\n\ngo 1.22\n\nrequire github.com/labstack/echo/v4 v4.12.0\n\nrequire (\n\tgithub.com/uptrace/bun v1.2.5 // indirect\n)\n")
+	#expect(mod.deps.map { "\($0.name)@\($0.version):\($0.line)" } == ["github.com/labstack/echo/v4@v4.12.0:5", "github.com/uptrace/bun@v1.2.5:8"])
+	let npm = parse("web/package.json", "{\n  \"name\": \"web\",\n  \"dependencies\": {\n    \"vue\": \"^3.5.0\"\n  },\n  \"devDependencies\": {\n    \"vite\": \"6.0.1\"\n  }\n}\n")
+	#expect(npm.deps.map { "\($0.name)@\($0.version):\($0.line)" } == ["vue@^3.5.0:4", "vite@6.0.1:7"])
+	let cargo = parse("Cargo.toml", "[package]\nname = \"tool\"\n\n[dependencies]\nserde = { version = \"1.0\", features = [\"derive\"] }\nanyhow = \"1\"\n")
+	#expect(cargo.deps.map { "\($0.name)@\($0.version)" } == ["serde@1.0", "anyhow@1"])
+	let swift = parse("Package.swift", "let package = Package(name: \"x\", dependencies: [\n\t.package(url: \"https://github.com/ChimeHQ/SwiftTreeSitter\", from: \"0.25.0\"),\n\t.package(url: \"https://github.com/tree-sitter/tree-sitter-go.git\", exact: \"0.23.1\"),\n])\n")
+	#expect(swift.deps.map { "\($0.name)@\($0.version):\($0.line)" } == ["SwiftTreeSitter@0.25.0:2", "tree-sitter-go@0.23.1:3"])
+}
+
+@Test func importUsesAndSharedLiterals() {
+	let go = parse("internal/a.go", """
+	package a
+
+	import (
+		"os"
+		"github.com/labstack/echo/v4"
+		db "example.com/app/internal/db"
+	)
+
+	func Run() {
+		e := echo.New()
+		e.Use(echo.Logger())
+		key := os.Getenv("NIMP_TOKEN")
+		_ = db.Open(key, 3600, "it's here")
+	}
+	""")
+	#expect(go.imports.map(\.uses) == [1, 2, 1])
+	#expect(go.literals.map { "\($0.kind):\($0.value):\($0.line)" } == ["string:NIMP_TOKEN:12", "number:3600:13", "string:it's here:13"])
+	let ts = parse("web/src/b.ts", """
+	import {
+		ref,
+		computed as made,
+	} from 'vue'
+	import Thing from './thing'
+	// const skipped = 'comment'
+	const a = ref(1)
+	const b = made(() => a.value + ref(2))
+	export const c = new Thing('vue')
+	""")
+	#expect(ts.imports.map(\.uses) == [3, 1])
+	#expect(ts.literals.map(\.value) == ["vue"])
+}

@@ -13,6 +13,20 @@ struct Sym {
 struct Imp {
 	var raw: String
 	var line: Int
+	var uses = 0
+}
+
+struct Dep {
+	var source: String
+	var name: String
+	var version: String
+	var line: Int
+}
+
+struct Lit {
+	var kind: String
+	var value: String
+	var line: Int
 }
 
 struct Parsed {
@@ -20,6 +34,8 @@ struct Parsed {
 	var lines: Int
 	var symbols: [Sym] = []
 	var imports: [Imp] = []
+	var deps: [Dep] = []
+	var literals: [Lit] = []
 	var view: [UInt8] = []
 }
 
@@ -703,6 +719,7 @@ enum Parse {
 	static let sqlCreate = cache(#"\bcreate\s+(?:or\s+replace\s+)?(?:unique\s+)?(?:(?:temp|temporary|unlogged|global|local|recursive)\s+)*(table|function|procedure|view|materialized\s+view|type|domain)\s+(?:if\s+not\s+exists\s+)?((?:"[^"]+"|[\w$]+)(?:\s*\.\s*(?:"[^"]+"|[\w$]+))*)"#, [.caseInsensitive])
 	static let shellRun = cache(#"(?:^|[\s;&|(`])(?:bash|sh|zsh)\s+(?:-[A-Za-z]+\s+)*["']?([^\s"';|&)]+\.(?:sh|bash|zsh))"#)
 	static let scriptStart = Array("<script".utf8)
+	static let swiftPackage = cache(#"\.package\([^)]*?url:\s*"([^"]+)"[^"]*"([^"]*)""#)
 	static let swiftTarget = cache(#"\.(?:target|executableTarget|testTarget|plugin|macro|binaryTarget|systemLibrary)\(\s*name:\s*"([^"]+)""#)
 
 	static func starts(_ text: NSString) -> [Int] {
@@ -867,27 +884,69 @@ enum Parse {
 		switch language {
 		case "gomod":
 			let text = String(decoding: bytes, as: UTF8.self)
-			for (at, line) in text.components(separatedBy: "\n").enumerated() where line.hasPrefix("module ") {
-				let module = line.dropFirst(7).trimmingCharacters(in: .whitespaces)
-				parsed.symbols.append(Sym(kind: "module", name: module, container: nil, line: at + 1, end: at + 1, exported: true, signature: line))
+			var requiring = false
+			for (at, line) in text.components(separatedBy: "\n").enumerated() {
+				if line.hasPrefix("module ") {
+					let module = line.dropFirst(7).trimmingCharacters(in: .whitespaces)
+					parsed.symbols.append(Sym(kind: "module", name: module, container: nil, line: at + 1, end: at + 1, exported: true, signature: line))
+				}
+				var body = (line.components(separatedBy: "//").first ?? "").trimmingCharacters(in: .whitespaces)
+				if requiring {
+					if body.hasPrefix(")") {
+						requiring = false
+						continue
+					}
+				} else if body.hasPrefix("require") {
+					body = body.dropFirst(7).trimmingCharacters(in: .whitespaces)
+					if body.hasPrefix("(") {
+						requiring = true
+						continue
+					}
+				} else {
+					continue
+				}
+				let parts = body.split(whereSeparator: { $0 == " " || $0 == "\t" })
+				if parts.count >= 2 { parsed.deps.append(Dep(source: "go.mod", name: String(parts[0]), version: String(parts[1]), line: at + 1)) }
 			}
 			return parsed
 		case "cargo":
 			let text = String(decoding: bytes, as: UTF8.self)
 			var inPackage = false
+			var inDeps = false
 			for (at, line) in text.components(separatedBy: "\n").enumerated() {
 				let trimmed = line.trimmingCharacters(in: .whitespaces)
-				if trimmed.hasPrefix("[") { inPackage = trimmed == "[package]" }
+				if trimmed.hasPrefix("[") {
+					inPackage = trimmed == "[package]"
+					inDeps = trimmed.hasSuffix("dependencies]")
+					continue
+				}
 				if inPackage, trimmed.hasPrefix("name"), let quote = trimmed.firstIndex(of: "\"") {
 					let module = trimmed[trimmed.index(after: quote)...].prefix { $0 != "\"" }
 					parsed.symbols.append(Sym(kind: "module", name: String(module), container: nil, line: at + 1, end: at + 1, exported: true, signature: trimmed))
 				}
+				if inDeps, !trimmed.hasPrefix("#"), let eq = trimmed.firstIndex(of: "=") {
+					let name = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
+					var rest = trimmed[trimmed.index(after: eq)...]
+					if let found = rest.range(of: "version") { rest = rest[found.upperBound...] }
+					let version = rest.drop { $0 != "\"" }.dropFirst().prefix { $0 != "\"" }
+					if !name.isEmpty { parsed.deps.append(Dep(source: "Cargo.toml", name: name, version: String(version), line: at + 1)) }
+				}
 			}
 			return parsed
 		case "npm":
-			if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let module = object["name"] as? String {
-				let at = String(decoding: bytes, as: UTF8.self).components(separatedBy: "\n").firstIndex { $0.contains("\"name\"") } ?? 0
-				parsed.symbols.append(Sym(kind: "module", name: module, container: nil, line: at + 1, end: at + 1, exported: true, signature: "package.json name"))
+			if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+				let lines = String(decoding: bytes, as: UTF8.self).components(separatedBy: "\n")
+				if let module = object["name"] as? String {
+					let at = lines.firstIndex { $0.contains("\"name\"") } ?? 0
+					parsed.symbols.append(Sym(kind: "module", name: module, container: nil, line: at + 1, end: at + 1, exported: true, signature: "package.json name"))
+				}
+				for key in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] {
+					guard let all = object[key] as? [String: Any] else { continue }
+					for (name, version) in all.sorted(by: { $0.key < $1.key }) {
+						let at = lines.firstIndex { $0.contains("\"" + name + "\"") } ?? 0
+						parsed.deps.append(Dep(source: "package.json", name: name, version: version as? String ?? "", line: at + 1))
+					}
+				}
 			}
 			return parsed
 		default:
@@ -993,6 +1052,11 @@ enum Parse {
 					let at = line(table, found.range.location)
 					parsed.symbols.append(Sym(kind: "module", name: text.substring(with: found.range(at: 1)), container: nil, line: at, end: at, exported: true, signature: signature(plain[at - 1])))
 				}
+				for found in swiftPackage.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+					var package = (text.substring(with: found.range(at: 1)) as NSString).lastPathComponent
+					if package.hasSuffix(".git") { package = String(package.dropLast(4)) }
+					parsed.deps.append(Dep(source: "Package.swift", name: package, version: text.substring(with: found.range(at: 2)), line: line(table, found.range.location)))
+				}
 			}
 		case "rust":
 			var syms = declare(code, plain) { line, br in rust(line, br) }
@@ -1059,7 +1123,127 @@ enum Parse {
 		default:
 			break
 		}
+		let bound = parsed.imports.map { bindings($0, language, plain) }
+		let importing = Set(bound.flatMap(\.lines))
+		if !parsed.imports.isEmpty {
+			let counted = counts(parsed.view, Set(bound.flatMap(\.names)), importing, dotted: language == "go")
+			for at in parsed.imports.indices {
+				parsed.imports[at].uses = bound[at].names.reduce(0) { $0 + (counted[$1] ?? 0) }
+			}
+		}
+		if language != "sql" {
+			parsed.literals = literals(codeBytes, plainBytes, language, importing)
+		}
 		return parsed
+	}
+
+	static func bindings(_ imp: Imp, _ language: String, _ plain: [[UInt8]]) -> (names: [String], lines: [Int]) {
+		guard imp.line >= 1, imp.line <= plain.count else { return ([], []) }
+		func text(_ at: Int) -> String { String(decoding: plain[at - 1], as: UTF8.self) }
+		func words(_ text: String) -> [String] { text.split(whereSeparator: { !Cursor.ident($0.asciiValue ?? 128) }).map(String.init) }
+		switch language {
+		case "go":
+			let line = text(imp.line)
+			if let quote = line.firstIndex(of: "\""), let alias = words(String(line[..<quote])).filter({ $0 != "import" }).last {
+				return (alias == "_" ? [] : [alias], [imp.line])
+			}
+			var parts = imp.raw.split(separator: "/").map(String.init)
+			if parts.count > 1, let last = parts.last, last.hasPrefix("v"), Int(last.dropFirst()) != nil { parts.removeLast() }
+			var name = parts.last ?? imp.raw
+			if let dot = name.firstIndex(of: ".") { name = String(name[..<dot]) }
+			if name.hasPrefix("go-") { name = String(name.dropFirst(3)) }
+			return ([name.replacingOccurrences(of: "-", with: "_")], [imp.line])
+		case "ts", "js", "vue", "svelte":
+			var start = imp.line
+			while start > 1, imp.line - start < 40, !text(start).contains("import"), !text(start).contains("require") { start -= 1 }
+			var end = imp.line
+			while end < plain.count, end - imp.line < 40, !text(end).contains("from"), !text(end).contains("require"), !text(end).contains("import(") { end += 1 }
+			let joined = (start...end).map(text).joined(separator: " ")
+			var head = ""
+			if let from = joined.range(of: "from", options: .backwards) {
+				head = String(joined[..<from.lowerBound])
+			} else if joined.contains("require"), let eq = joined.firstIndex(of: "=") {
+				head = String(joined[..<eq])
+			}
+			var out: [String] = []
+			for word in words(head) {
+				if word == "as" {
+					if !out.isEmpty { out.removeLast() }
+					continue
+				}
+				if ["import", "export", "type", "typeof", "default", "const", "let", "var", "require"].contains(word) { continue }
+				out.append(word)
+			}
+			return (out, Array(start...end))
+		case "rust":
+			let last = imp.raw.components(separatedBy: "::").last ?? ""
+			guard !imp.raw.hasPrefix("mod "), last != "self", !last.isEmpty, last.utf8.allSatisfy(Cursor.ident) else { return ([], [imp.line]) }
+			return ([last], [imp.line])
+		default:
+			return ([], [imp.line])
+		}
+	}
+
+	static func counts(_ view: [UInt8], _ wanted: Set<String>, _ skip: Set<Int>, dotted: Bool) -> [String: Int] {
+		guard let longest = wanted.map(\.utf8.count).max() else { return [:] }
+		var out: [String: Int] = [:]
+		var line = 1
+		var i = 0
+		let n = view.count
+		while i < n {
+			let c = view[i]
+			if c == 10 {
+				line += 1
+				i += 1
+				continue
+			}
+			guard Cursor.ident(c) else {
+				i += 1
+				continue
+			}
+			let start = i
+			while i < n, Cursor.ident(view[i]) { i += 1 }
+			if i - start > longest || skip.contains(line) || (start > 0 && view[start - 1] == 46) || (dotted && !(i < n && view[i] == 46)) { continue }
+			let name = String(decoding: view[start..<i], as: UTF8.self)
+			if wanted.contains(name) { out[name, default: 0] += 1 }
+		}
+		return out
+	}
+
+	static func literals(_ code: [UInt8], _ plain: [UInt8], _ language: String, _ skip: Set<Int>) -> [Lit] {
+		let quotes: Set<UInt8> = ["go", "ts", "js", "vue", "svelte"].contains(language) ? [34, 39, 96] : language == "swift" || language == "rust" ? [34] : [34, 39]
+		var out: [Lit] = []
+		var line = 1
+		var i = 0
+		let n = min(code.count, plain.count)
+		while i < n, out.count < 4000 {
+			let c = plain[i]
+			if c == 10 {
+				line += 1
+				i += 1
+				continue
+			}
+			if quotes.contains(c), code[i] == c {
+				var j = i + 1
+				while j < n, plain[j] != c, plain[j] != 10 { j += plain[j] == 92 && j + 1 < n && plain[j + 1] != 10 ? 2 : 1 }
+				let closed = j < n && plain[j] == c
+				if closed, j - i - 1 >= 2, j - i - 1 <= 120, !skip.contains(line) {
+					let value = String(decoding: plain[(i + 1)..<j], as: UTF8.self)
+					if value.contains(where: { $0.isLetter || $0.isNumber }) { out.append(Lit(kind: "string", value: value, line: line)) }
+				}
+				i = closed ? j + 1 : i + 1
+				continue
+			}
+			if code[i] >= 48, code[i] <= 57, i == 0 || (!Cursor.ident(code[i - 1]) && code[i - 1] != 46) {
+				var j = i
+				while j < n, Cursor.ident(code[j]) || (code[j] == 46 && j + 1 < n && code[j + 1] >= 48 && code[j + 1] <= 57) { j += 1 }
+				if j - i >= 2, !skip.contains(line) { out.append(Lit(kind: "number", value: String(decoding: code[i..<j], as: UTF8.self), line: line)) }
+				i = j
+				continue
+			}
+			i += 1
+		}
+		return out
 	}
 
 	struct Names {

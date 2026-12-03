@@ -1,5 +1,6 @@
 import AppKit
 import UserNotifications
+import Charts
 import Combine
 import Network
 import SQLite3
@@ -884,6 +885,9 @@ final class Model: ObservableObject {
 	@Published var graph = false
 	@Published var whole = false
 	@Published var atlas = ""
+	@Published var inspected = ""
+	@Published var graphAim = ""
+	@Published var indexed = 0
 	@Published var setOpen = false
 	@Published var set: [String: Any] = [:]
 	var store: (String, String) -> Void = { _, _ in }
@@ -1169,6 +1173,39 @@ final class Model: ObservableObject {
 		}
 		lower(true)
 		whole = true
+	}
+
+	func indexNow(_ path: String) {
+		let dir = (path as NSString).deletingLastPathComponent
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		status = "indexing " + (projectRoot(path) as NSString).lastPathComponent
+		DispatchQueue.global().async {
+			let ran = slyed.call(cli, ["index"], dir: dir)
+			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			DispatchQueue.main.async {
+				self.status = said.isEmpty ? "slybar index failed in " + dir : said
+				self.indexed += 1
+			}
+		}
+	}
+
+	func inspect(_ path: String) {
+		boardOpen = false
+		kitOpen = false
+		memoryOpen = false
+		inspected = inspected == path ? "" : path
+	}
+
+	func aim(_ root: String, _ relative: String, _ symbol: Int) {
+		inspected = ""
+		graphAim = root + "\t" + relative + "\t\(symbol)\t\(Date().timeIntervalSince1970)"
+		if atlas != root {
+			chart(root)
+		} else if !boardOpen {
+			board()
+			lower(true)
+			whole = true
+		}
 	}
 	@Published var asking: Agent?
 	var answer: (Agent, String) -> Void = { _, _ in }
@@ -1514,6 +1551,10 @@ struct Ops: View {
 			if dir {
 				Button("Go Into This Folder") { model.enter(path) }
 				Button("Open as a Project") { model.ask(path) }
+			} else {
+				Button("Index Now") { model.indexNow(path) }
+				Button(model.inspected == path ? "Hide Function Graph" : "Inspect Function Graph") { model.inspect(path) }
+				Divider()
 			}
 			Button("Rename…") { model.rename(path) }
 			Button("Duplicate") { model.duplicate(path) }
@@ -5449,6 +5490,16 @@ struct Orbit: View {
 		code.lay(code.far, code.center)
 		lens = code.shown
 		home = ("atlas\t" + model.atlas + "\t\(Date().timeIntervalSince1970)", code.center, code.far)
+		aim()
+	}
+
+	func aim() {
+		let parts = model.graphAim.components(separatedBy: "\t")
+		guard parts.count >= 3, parts[0] == model.atlas, let file = code.files.values.first(where: { $0.path == parts[0] + "/" + parts[1] }) else { return }
+		code.lay(2.5, file.at)
+		lens = code.shown
+		home = ("aim\t" + model.graphAim, file.at, 2.5)
+		over = parts[2] == "0" ? file.id : "y:" + parts[2]
 	}
 
 	func zoomed(_ far: CGFloat, _ aim: SCNVector3) {
@@ -5474,6 +5525,14 @@ struct Orbit: View {
 						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
 					}
 					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
+					if spot.id.hasPrefix("f:") || spot.id.hasPrefix("y:") {
+						HStack(spacing: 14) {
+							ForEach(code.series(spot.id), id: \.0) { entry in
+								Spark(title: entry.0, values: entry.1, tint: Color(nsColor: spot.color))
+							}
+						}
+						.padding(.leading, 15).padding(.top, 4)
+					}
 				}
 				Spacer(minLength: 0)
 				HStack(spacing: 12) {
@@ -5500,6 +5559,7 @@ struct Orbit: View {
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear { chart() }
 		.onChange(of: model.atlas) { chart() }
+		.onChange(of: model.graphAim) { aim() }
 	}
 }
 
@@ -5533,6 +5593,7 @@ extension Orbit {
 		var pairs: [(String, String, Int)] = []
 		var work: [(String, String)] = []
 		var placed: [String: Place] = [:]
+		var sparks: [String: [(String, [Int])]] = [:]
 		var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
 
 		deinit {
@@ -5607,6 +5668,7 @@ extension Orbit {
 			pairs = []
 			work = []
 			placed = [:]
+			sparks = [:]
 			laid = ([], [])
 			guard !root.isEmpty else { return }
 			let started = Date()
@@ -5786,6 +5848,22 @@ extension Orbit {
 			shown = "\(Code.names[level]) · \(list.count) shown · \(String(format: "%.0f", Date().timeIntervalSince(started) * 1000)) ms · scroll for " + (level < 3 ? Code.names[level + 1] : "files")
 		}
 
+		func series(_ id: String) -> [(String, [Int])] {
+			if let known = sparks[id] { return known }
+			var out: [(String, [Int])] = []
+			let key = String(id.dropFirst(2))
+			if id.hasPrefix("f:") {
+				out.append(("commits per week", Inspection.weeks(Inspection.commits(root, key))))
+				out.append(("task changes per week", Inspection.weeks(texts("SELECT at FROM task_changes WHERE path = ?", [key]).compactMap { Inspection.stamp($0[0]) })))
+				out.append(("refs in by index run", texts(Inspection.runs, [key]).map { Int($0[0]) ?? 0 }.reversed()))
+			} else if id.hasPrefix("y:") {
+				out.append(("task changes per week", Inspection.weeks(texts(Inspection.symbolChanges, [key]).compactMap { Inspection.stamp($0[0]) })))
+				out.append(("refs per file", texts("SELECT count(*) FROM refs WHERE symbol_id = ? GROUP BY file_id ORDER BY 1 DESC LIMIT 24", [key]).map { Int($0[0]) ?? 0 }))
+			}
+			sparks[id] = out
+			return out
+		}
+
 		func read(_ id: String) -> String {
 			guard let place = placed[id] else { return "" }
 			var lines = [place.title, place.detail]
@@ -5803,6 +5881,340 @@ extension Orbit {
 			}
 			return lines.filter { !$0.isEmpty }.joined(separator: "\n")
 		}
+	}
+}
+
+func projectRoot(_ path: String) -> String {
+	var folder: ObjCBool = false
+	let dir = FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : (path as NSString).deletingLastPathComponent
+	let top = String(decoding: git(dir, ["rev-parse", "--show-toplevel"]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+	return top.isEmpty ? dir : top
+}
+
+struct Spark: View {
+	let title: String
+	let values: [Int]
+	var tint = Ink.accent
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 2) {
+			Text(title + " · \(values.reduce(0, +))").font(.system(size: 9.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+			Chart(Array(values.enumerated()), id: \.offset) { entry in
+				AreaMark(x: .value("at", entry.offset), y: .value("count", entry.element)).foregroundStyle(tint.opacity(0.22))
+				LineMark(x: .value("at", entry.offset), y: .value("count", entry.element)).foregroundStyle(tint).lineStyle(StrokeStyle(lineWidth: 1.3))
+			}
+			.chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden)
+			.frame(width: 132, height: 26)
+		}
+	}
+}
+
+struct Inspection {
+	struct Link: Identifiable {
+		var id: String
+		var title: String
+		var path: String
+		var line: Int
+		var count: Int
+		var symbol: Int
+	}
+
+	struct Symbol: Identifiable {
+		var id: Int
+		var kind: String
+		var name: String
+		var line: Int
+		var refs: Int
+		var files: Int
+		var unused: Bool
+		var callers: [Link] = []
+		var calls: [Link] = []
+		var changes: [Int] = []
+	}
+
+	struct Value: Identifiable {
+		var id: String
+		var kind: String
+		var value: String
+		var lines: String
+		var places: Int
+		var files: Int
+		var elsewhere: [Link] = []
+	}
+
+	struct Dependency: Identifiable {
+		var id: String
+		var name: String
+		var version: String
+		var manifest: String
+		var line: Int
+		var here: Int
+		var files: Int
+		var uses: Int
+	}
+
+	static let runs = "SELECT coalesce(u.refs_in, 0) FROM index_runs r LEFT JOIN index_run_uses u ON u.run_id = r.id AND u.path = ? WHERE r.id IN (SELECT DISTINCT run_id FROM index_run_uses) ORDER BY r.id DESC LIMIT 30"
+	static let symbolChanges = "SELECT c.at FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN symbols s ON s.name = x.name JOIN files f ON f.id = s.file_id AND f.path = c.path WHERE s.id = ?"
+	static let named = "'function','method','type','component','table','view','sql_function'"
+
+	var root = ""
+	var relative = ""
+	var problem = ""
+	var symbols: [Symbol] = []
+	var constants: [Symbol] = []
+	var values: [Value] = []
+	var dependencies: [Dependency] = []
+	var commits: [Int] = []
+	var changes: [Int] = []
+	var refs: [Int] = []
+	var tasks: [Link] = []
+	var millis = 0.0
+
+	static func stamp(_ text: String) -> Double? {
+		if let date = ISO8601DateFormatter().date(from: text) { return date.timeIntervalSince1970 }
+		let day = DateFormatter()
+		day.dateFormat = "yyyy-MM-dd"
+		return day.date(from: String(text.prefix(10)))?.timeIntervalSince1970
+	}
+
+	static func weeks(_ stamps: [Double], _ count: Int = 26) -> [Int] {
+		var out = [Int](repeating: 0, count: count)
+		let now = Date().timeIntervalSince1970
+		for stamp in stamps {
+			let back = Int((now - stamp) / 604800)
+			if back >= 0, back < count { out[count - 1 - back] += 1 }
+		}
+		return out
+	}
+
+	static func commits(_ root: String, _ relative: String) -> [Double] {
+		String(decoding: git(root, ["log", "--since=26 weeks ago", "--format=%ct", "--", relative]).out, as: UTF8.self).split(separator: "\n").compactMap { Double($0) }
+	}
+
+	static func load(_ path: String) -> Inspection {
+		let started = Date()
+		var out = Inspection()
+		out.root = projectRoot(path)
+		out.relative = path.hasPrefix(out.root + "/") ? String(path.dropFirst(out.root.count + 1)) : (path as NSString).lastPathComponent
+		let database = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? out.root + "/.claude/slycbar.db"
+		var db: OpaquePointer?
+		guard FileManager.default.fileExists(atPath: database), sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+			sqlite3_close(db)
+			out.problem = "no index at " + database + ", Index Now builds it"
+			return out
+		}
+		defer { sqlite3_close(db) }
+		sqlite3_busy_timeout(db, 2000)
+		func rows(_ sql: String, _ args: [String] = []) -> [[String]] {
+			var found: [[String]] = []
+			each(db, sql, args) { found.append($0) }
+			return found
+		}
+		guard let file = rows("SELECT id FROM files WHERE path = ?", [out.relative]).first?.first else {
+			out.problem = out.relative + " is not in the index, Index Now adds it"
+			return out
+		}
+		let n = { (text: String) in Int(text) ?? 0 }
+		var callers: [Int: [Link]] = [:]
+		var calls: [Int: [Link]] = [:]
+		var changed: [Int: [Double]] = [:]
+		for row in rows("SELECT r.symbol_id, c.id, coalesce(c.container || '.', '') || c.name, f.path, c.line, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id JOIN symbols s ON s.id = r.symbol_id WHERE s.file_id = ? GROUP BY r.symbol_id, c.id ORDER BY 6 DESC", [file]) {
+			callers[n(row[0]), default: []].append(Link(id: "c\(row[0]):\(row[1])", title: row[2], path: row[3], line: n(row[4]), count: n(row[5]), symbol: n(row[1])))
+		}
+		for row in rows("SELECT r.caller_id, t.id, coalesce(t.container || '.', '') || t.name, f.path, t.line, count(*) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files f ON f.id = t.file_id JOIN symbols s ON s.id = r.caller_id WHERE s.file_id = ? GROUP BY r.caller_id, t.id ORDER BY 6 DESC", [file]) {
+			calls[n(row[0]), default: []].append(Link(id: "t\(row[0]):\(row[1])", title: row[2], path: row[3], line: n(row[4]), count: n(row[5]), symbol: n(row[1])))
+		}
+		for row in rows("SELECT s.id, f.path, min(r.line), count(*) FROM refs r JOIN files f ON f.id = r.file_id JOIN symbols s ON s.id = r.symbol_id WHERE s.file_id = ? AND s.kind = 'const' GROUP BY s.id, f.path ORDER BY 4 DESC", [file]) {
+			calls[n(row[0]), default: []].append(Link(id: "u\(row[0]):\(row[1])", title: row[1], path: row[1], line: n(row[2]), count: n(row[3]), symbol: 0))
+		}
+		for row in rows("SELECT s.id, c.at FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN symbols s ON s.name = x.name AND s.file_id = ? WHERE c.path = ?", [file, out.relative]) {
+			if let at = stamp(row[1]) { changed[n(row[0]), default: []].append(at) }
+		}
+		for row in rows("SELECT s.id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, coalesce(u.refs, 0), coalesce(u.files, 0), coalesce(u.unused, 0) FROM symbols s LEFT JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id = ? AND s.kind IN (\(named), 'const') ORDER BY s.line", [file]) {
+			let id = n(row[0])
+			let symbol = Symbol(id: id, kind: row[1], name: row[2], line: n(row[3]), refs: n(row[4]), files: n(row[5]), unused: row[6] == "1", callers: callers[id] ?? [], calls: calls[id] ?? [], changes: weeks(changed[id] ?? []))
+			if row[1] == "const" { out.constants.append(symbol) } else { out.symbols.append(symbol) }
+		}
+		for row in rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.kind = l.kind AND u.value = l.value WHERE l.file_id = ? GROUP BY l.kind, l.value ORDER BY u.files DESC, u.places DESC LIMIT 60", [file]) {
+			let elsewhere = rows("SELECT f.path, l.line FROM literals l JOIN files f ON f.id = l.file_id WHERE l.kind = ? AND l.value = ? AND l.file_id != ? ORDER BY f.path LIMIT 6", [row[0], row[1], file]).map { Link(id: $0[0] + ":" + $0[1], title: $0[0], path: $0[0], line: n($0[1]), count: 1, symbol: 0) }
+			out.values.append(Value(id: row[0] + ":" + row[1], kind: row[0], value: row[1], lines: row[2], places: n(row[3]), files: n(row[4]), elsewhere: elsewhere))
+		}
+		for row in rows("SELECT d.name, d.version, m.path, d.line, i.uses, coalesce(u.files, 0), coalesce(u.uses, 0) FROM imports i JOIN dependencies d ON d.id = i.dependency_id JOIN files m ON m.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE i.file_id = ? ORDER BY u.files DESC", [file]) {
+			out.dependencies.append(Dependency(id: row[0] + row[2], name: row[0], version: row[1], manifest: row[2], line: n(row[3]), here: n(row[4]), files: n(row[5]), uses: n(row[6])))
+		}
+		for row in rows("SELECT i.to_module, i.uses, (SELECT count(DISTINCT o.file_id) FROM imports o WHERE o.to_module = i.to_module), (SELECT coalesce(sum(o.uses), 0) FROM imports o WHERE o.to_module = i.to_module) FROM imports i WHERE i.file_id = ? AND i.to_module IS NOT NULL AND i.dependency_id IS NULL", [file]) {
+			out.dependencies.append(Dependency(id: "std:" + row[0], name: row[0], version: "", manifest: "", line: 0, here: n(row[1]), files: n(row[2]), uses: n(row[3])))
+		}
+		for row in rows("SELECT DISTINCT t.slug, t.file FROM task_changes c JOIN tasks t ON t.id = c.task_id WHERE c.path = ? ORDER BY t.id DESC", [out.relative]) {
+			out.tasks.append(Link(id: row[1], title: row[0], path: ".claude/tasks/" + row[1], line: 1, count: 0, symbol: 0))
+		}
+		out.commits = weeks(commits(out.root, out.relative))
+		out.changes = weeks(rows("SELECT at FROM task_changes WHERE path = ?", [out.relative]).compactMap { stamp($0[0]) })
+		out.refs = rows(runs, [out.relative]).map { n($0[0]) }.reversed()
+		out.millis = Date().timeIntervalSince(started) * 1000
+		return out
+	}
+}
+
+struct FunctionGraph: View {
+	@ObservedObject var model: Model
+	let path: String
+	@State private var seen = Inspection()
+	@State private var open: Set<Int> = []
+	@State private var loading = true
+
+	func load() {
+		loading = true
+		let path = path
+		DispatchQueue.global().async {
+			let found = Inspection.load(path)
+			DispatchQueue.main.async {
+				seen = found
+				open = found.symbols.count <= 12 ? Set(found.symbols.map(\.id)) : []
+				loading = false
+				model.status = (found.relative as NSString).lastPathComponent + String(format: " function graph opened in %.0f ms", found.millis)
+			}
+		}
+	}
+
+	func head(_ title: String) -> some View {
+		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)
+	}
+
+	func go(_ relative: String, _ line: Int) {
+		model.inspected = ""
+		model.jump(seen.root + "/" + relative, line)
+	}
+
+	func graph(_ relative: String, _ symbol: Int) -> some View {
+		Button { model.aim(seen.root, relative, symbol) } label: {
+			Image(systemName: "scope").font(.system(size: 10)).foregroundStyle(Ink.dim)
+		}
+		.buttonStyle(.plain).tip("Move the code graph to it")
+	}
+
+	func link(_ mark: String, _ item: Inspection.Link) -> some View {
+		HStack(spacing: 6) {
+			Text(mark).font(.system(size: 10)).foregroundStyle(Ink.dim).frame(width: 12)
+			Button { go(item.path, item.line) } label: {
+				HStack(spacing: 6) {
+					Text(item.title).font(.system(size: 11.5)).foregroundStyle(Ink.fg).lineLimit(1)
+					Text(item.path + ":\(item.line)").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+				}
+			}
+			.buttonStyle(.plain)
+			if item.count > 1 {
+				Text("\(item.count)×").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+			}
+			if item.symbol > 0 {
+				graph(item.path, item.symbol)
+			}
+		}
+		.padding(.leading, 22)
+	}
+
+	func row(_ symbol: Inspection.Symbol) -> some View {
+		VStack(alignment: .leading, spacing: 3) {
+			HStack(spacing: 6) {
+				Image(systemName: open.contains(symbol.id) ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10, height: 16)
+					.contentShape(Rectangle())
+					.onTapGesture { if open.contains(symbol.id) { open.remove(symbol.id) } else { open.insert(symbol.id) } }
+				Text(symbol.kind).font(.system(size: 9.5)).foregroundStyle(Color(nsColor: Orbit.tint("symbol"))).frame(width: 58, alignment: .leading)
+				Button { go(seen.relative, symbol.line) } label: {
+					Text(symbol.name).font(.system(size: 12, weight: .medium)).foregroundStyle(symbol.unused ? Ink.dim : Ink.fg).lineLimit(1)
+				}
+				.buttonStyle(.plain)
+				Text(":\(symbol.line)").font(.system(size: 10)).foregroundStyle(Ink.dim)
+				graph(seen.relative, symbol.id)
+				Spacer(minLength: 8)
+				Text("\(symbol.refs) refs · \(symbol.files) files · \(symbol.callers.count) in · \(symbol.calls.count) out" + (symbol.unused ? " · unused" : "")).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+				if symbol.changes.contains(where: { $0 > 0 }) {
+					Spark(title: "tasks", values: symbol.changes)
+				}
+			}
+			if open.contains(symbol.id) {
+				ForEach(symbol.callers) { link("←", $0) }
+				ForEach(symbol.calls) { link(symbol.kind == "const" ? "·" : "→", $0) }
+			}
+		}
+	}
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 8) {
+			HStack(spacing: 8) {
+				Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.accent)
+				Text(seen.relative.isEmpty ? (path as NSString).lastPathComponent : seen.relative).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.head)
+				Text(loading ? "reading the index" : seen.problem.isEmpty ? String(format: "%d functions and types · %d constants · %d shared values · %d dependencies · %.0f ms", seen.symbols.count, seen.constants.count, seen.values.count, seen.dependencies.count, seen.millis) : seen.problem)
+					.font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+				Spacer(minLength: 8)
+				Button("Index Now") { model.indexNow(path) }.controlSize(.small)
+				Button("Code Graph") { model.aim(seen.root, seen.relative, 0) }.controlSize(.small)
+				Button { model.inspected = "" } label: { Image(systemName: "xmark").font(.system(size: 11)) }.buttonStyle(.plain).tip("Close the function graph")
+			}
+			HStack(spacing: 18) {
+				Spark(title: "commits per week", values: seen.commits)
+				Spark(title: "task changes per week", values: seen.changes, tint: Color(nsColor: Orbit.tint("task")))
+				Spark(title: "refs in by index run", values: seen.refs, tint: Color(nsColor: Orbit.tint("file")))
+			}
+			ScrollView {
+				LazyVStack(alignment: .leading, spacing: 4) {
+					head("functions and types \(seen.symbols.count)")
+					ForEach(seen.symbols) { row($0) }
+					head("constants and variables \(seen.constants.count)")
+					ForEach(seen.constants) { row($0) }
+					head("shared values \(seen.values.count)")
+					ForEach(seen.values) { value in
+						VStack(alignment: .leading, spacing: 2) {
+							HStack(spacing: 6) {
+								Text(value.kind).font(.system(size: 9.5)).foregroundStyle(Ink.dim).frame(width: 68, alignment: .leading)
+								Button { go(seen.relative, Int(value.lines.split(separator: ",").first ?? "") ?? 1) } label: {
+									Text(value.kind == "string" ? "\"" + value.value + "\"" : value.value).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.fg).lineLimit(1)
+								}
+								.buttonStyle(.plain)
+								Text("at " + value.lines).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+								Spacer(minLength: 8)
+								Text("\(value.places) places in \(value.files) files").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+							}
+							ForEach(value.elsewhere) { link("·", $0) }
+						}
+					}
+					head("dependencies \(seen.dependencies.count)")
+					if !seen.dependencies.isEmpty {
+						Chart(seen.dependencies) { dep in
+							BarMark(x: .value("files", dep.files), y: .value("dependency", dep.name)).foregroundStyle(Color(nsColor: Orbit.tint(dep.manifest.isEmpty ? "package" : "module")))
+						}
+						.chartXAxisLabel("files importing it, repo wide")
+						.frame(height: CGFloat(seen.dependencies.count) * 18 + 30)
+					}
+					ForEach(seen.dependencies) { dep in
+						HStack(spacing: 6) {
+							Text(dep.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+							Text(dep.version).font(.system(size: 10)).foregroundStyle(Ink.dim)
+							if dep.manifest.isEmpty {
+								Text("no manifest, standard library or undeclared").font(.system(size: 10)).foregroundStyle(Ink.dim)
+							} else {
+								Button { go(dep.manifest, dep.line) } label: {
+									Text(dep.manifest + ":\(dep.line)").font(.system(size: 10)).foregroundStyle(Ink.accent)
+								}
+								.buttonStyle(.plain)
+							}
+							Spacer(minLength: 8)
+							Text("\(dep.here) uses here · \(dep.files) files · \(dep.uses) uses repo wide").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+						}
+					}
+					head("tasks \(seen.tasks.count)")
+					ForEach(seen.tasks) { link("#", $0) }
+				}
+				.padding(.bottom, 12)
+			}
+		}
+		.padding(12)
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+		.background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .windowBackgroundColor)))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.onAppear { load() }
+		.onChange(of: path) { load() }
+		.onChange(of: model.indexed) { load() }
 	}
 }
 
@@ -7867,6 +8279,9 @@ struct Shell: View {
 							}
 							if model.memoryOpen {
 								MemoryPanel(model: model, recall: model.recall).transition(.opacity)
+							}
+							if !model.inspected.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+								FunctionGraph(model: model, path: model.inspected).transition(.opacity)
 							}
 						}
 						if model.reviewing || model.sheeted || model.noting || model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {

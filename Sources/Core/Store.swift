@@ -295,6 +295,53 @@ final class Store {
 		ALTER TABLE task_questions ADD COLUMN why TEXT NOT NULL DEFAULT '';
 		ALTER TABLE task_questions ADD COLUMN shape TEXT NOT NULL DEFAULT 'text';
 		ALTER TABLE task_questions ADD COLUMN choices TEXT NOT NULL DEFAULT '';
+		""",
+		"""
+		CREATE TABLE dependencies (
+			id INTEGER PRIMARY KEY,
+			file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+			source TEXT NOT NULL,
+			name TEXT NOT NULL,
+			version TEXT NOT NULL,
+			line INTEGER NOT NULL
+		);
+		CREATE INDEX dependencies_name ON dependencies(name);
+		CREATE INDEX dependencies_file ON dependencies(file_id);
+		ALTER TABLE imports ADD COLUMN uses INTEGER NOT NULL DEFAULT 0;
+		ALTER TABLE imports ADD COLUMN dependency_id INTEGER REFERENCES dependencies(id) ON DELETE SET NULL;
+		CREATE INDEX imports_dependency ON imports(dependency_id);
+		CREATE TABLE literals (
+			id INTEGER PRIMARY KEY,
+			file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			value TEXT NOT NULL,
+			line INTEGER NOT NULL
+		);
+		CREATE INDEX literals_value ON literals(value);
+		CREATE INDEX literals_file ON literals(file_id);
+		CREATE TABLE dependency_uses (
+			dependency_id INTEGER PRIMARY KEY,
+			files INTEGER NOT NULL,
+			imports INTEGER NOT NULL,
+			uses INTEGER NOT NULL
+		);
+		CREATE TABLE literal_uses (
+			kind TEXT NOT NULL,
+			value TEXT NOT NULL,
+			places INTEGER NOT NULL,
+			files INTEGER NOT NULL,
+			PRIMARY KEY (kind, value)
+		) WITHOUT ROWID;
+		CREATE TABLE index_run_uses (
+			run_id INTEGER NOT NULL,
+			path TEXT NOT NULL,
+			refs_in INTEGER NOT NULL,
+			used_by INTEGER NOT NULL,
+			importers INTEGER NOT NULL,
+			PRIMARY KEY (run_id, path)
+		) WITHOUT ROWID;
+		CREATE INDEX index_run_uses_path ON index_run_uses(path);
+		UPDATE files SET hash = '', mtime = 0;
 		"""
 	]
 
