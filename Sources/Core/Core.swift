@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Core {
-	static let usage = "usage: slybar open|state|refresh [email]|use <email>|login|forget <email>|resources|scan|diagnose|free <target>...|warp [email] [display]|changes <path> [display]|impact [display|live|fill]|widget|edit <path> [line] [end]|review <plan.json|-> [status|wait [seconds]|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|agents <command>|memory <command>|index <command>|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity]|status|install|guard|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]|statusline|space <command>"
+	static let usage = "usage: slybar open|state|refresh [email]|use <email>|login|forget <email>|resources|scan|diagnose|free <target>...|warp [email] [display]|changes <path> [display]|impact [display|live|fill]|widget|edit <path> [line] [end]|review <plan.json|-> [status|wait [seconds]|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|agents <command>|memory <command>|index <command>|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity]|status|install|guard|improve [--since <days>] [--plan]|improve history|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]|statusline|space <command>"
 
 	public static func run(_ args: [String]) -> Int32 {
 		Base.prepare()

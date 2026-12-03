@@ -89,3 +89,18 @@ import Testing
 	let columns = Set(store.rows("SELECT name FROM pragma_table_info('task_questions')").map { $0.text(0) })
 	#expect(columns.isSuperset(of: ["why", "shape", "choices"]))
 }
+
+@Test func mutantsFlipOneOperator() {
+	#expect(Tasks.flipped("if a == b && c {")?.line == "if a != b && c {")
+	#expect(Tasks.flipped("if a == b && c {")?.name == "== to !=")
+	#expect(Tasks.flipped("return x >= 3")?.line == "return x < 3")
+	#expect(Tasks.flipped("guard !done else {")?.line == "guard done else {")
+	#expect(Tasks.flipped("let a = b") == nil)
+}
+
+@Test func mutantSpotsAreAddedSourceLines() {
+	let diff = "diff --git a/src/a.go b/src/a.go\n--- a/src/a.go\n+++ b/src/a.go\n@@ -3,0 +4,2 @@\n+one\n+two\n@@ -9 +11 @@\n-old\n+new\ndiff --git a/src/a_test.go b/src/a_test.go\n+++ b/src/a_test.go\n@@ -1 +1 @@\n+t\n+++ b/README.md\n@@ -1 +1 @@\n+r"
+	let found = Tasks.spots(diff)
+	#expect(found.map(\.path) == ["src/a.go", "src/a.go", "src/a.go"])
+	#expect(found.map(\.line) == [4, 5, 11])
+}

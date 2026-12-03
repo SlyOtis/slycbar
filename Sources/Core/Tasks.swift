@@ -2,7 +2,7 @@ import Foundation
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope]|cost [id]|agents|wait [id|status|all] [seconds]"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope]|cost [id]|agents|wait [id|status|all] [seconds]|regrade [days]|fanout <id> <n>|mutate <id> [most]"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -212,7 +212,12 @@ enum Tasks {
 		case "ask": return ask(rest)
 		case "answer": return answer(rest)
 		case "questions": return questions(rest)
-		case "report": return Reports.report(rest)
+		case "report":
+			if rest.count >= 4, rest[1] == "put", rest[3] == "done", let code = graded(rest[0]) { return code }
+			return Reports.report(rest)
+		case "regrade": return regrade(rest)
+		case "fanout": return fanout(rest)
+		case "mutate": return mutate(rest)
 		case "reports": return Reports.index(rest)
 		case "ready": return ready()
 		case "land": return land(rest)
@@ -374,6 +379,9 @@ enum Tasks {
 		}
 		if idle() {
 			Base.say("clear: no task is doing, in review or in testing, the board holds every task")
+		}
+		if Improve.due(main) {
+			Base.say(Improve.start(main) ? "improve: started in the background for \(name), the report lands in \(Improve.state(main))/<time>.txt, slybar improve history lists it" : "improve: due for \(name) and did not start")
 		}
 		return 0
 	}
@@ -572,17 +580,7 @@ enum Tasks {
 			return 2
 		}
 		let others = Array(args.dropFirst())
-		for one in [id] + others {
-			guard let held = find(one) else { return missing(one) }
-			if items(held, "scope").isEmpty {
-				Base.say("task \(one): declares no scope; slybar tasks scope \(one) <path ...> lists the paths it owns, the authority serve, next and brief read")
-				return 3
-			}
-			if store()?.rows("SELECT 1 FROM task_sections WHERE task_id = ? AND heading = 'Trace' LIMIT 1", [row(held)]).isEmpty ?? true {
-				Base.say("task \(one): no Trace section; slybar tasks section \(one) Trace writes it from stdin")
-				return 3
-			}
-		}
+		if let code = unready([id] + others) { return code }
 		var tree = checkout(branch)
 		let existed = !tree.isEmpty
 		if !existed {
@@ -652,6 +650,282 @@ enum Tasks {
 		return 0
 	}
 
+	static func unready(_ ids: [String]) -> Int32? {
+		for one in ids {
+			guard let held = find(one) else { return missing(one) }
+			if items(held, "scope").isEmpty {
+				Base.say("task \(one): declares no scope; slybar tasks scope \(one) <path ...> lists the paths it owns, the authority serve, next and brief read")
+				return 3
+			}
+			if store()?.rows("SELECT 1 FROM task_sections WHERE task_id = ? AND heading = 'Trace' LIMIT 1", [row(held)]).isEmpty ?? true {
+				Base.say("task \(one): no Trace section; slybar tasks section \(one) Trace writes it from stdin")
+				return 3
+			}
+		}
+		return nil
+	}
+
+	static func fanout(_ args: [String]) -> Int32 {
+		guard facts["fanout"] as? Bool == true else { return Base.fail("fanout: off for \(name), .claude/slyed.json turns it on with \"fanout\": true", 2) }
+		guard args.count == 2, let count = Int(args[1]), (2...6).contains(count) else { return Base.fail("usage: slybar tasks fanout <id> <n>, n from 2 to 6", 2) }
+		let id = args[0]
+		guard let file = find(id) else { return missing(id) }
+		let branch = get(file, "tree")
+		guard !branch.isEmpty else {
+			Base.say("task \(id): no branch in its tree line")
+			return 2
+		}
+		guard items(file, "fanout").isEmpty else {
+			Base.say("task \(id): already fanned out to " + items(file, "fanout").joined(separator: " "))
+			return 3
+		}
+		guard checkout(branch).isEmpty else {
+			Base.say("task \(id): \(branch) is already checked out at \(checkout(branch)), a fanned task starts from no tree")
+			return 3
+		}
+		if let code = unready([id]) { return code }
+		git(["fetch", "-q", "origin", "main"])
+		if !exists(dev) {
+			git(["branch", "-q", dev, "origin/main"])
+			Base.say("branch: \(dev) cut from origin/main")
+		}
+		let tail = branch.split(separator: "/", maxSplits: 1).last.map(String.init) ?? branch
+		let stem = (main as NSString).deletingLastPathComponent + "/" + name + "-" + String(tail.drop { $0.isNumber }.drop { $0 == "-" })
+		var made: [String] = []
+		for k in 1...count {
+			let attempt = branch + "-\(k)"
+			let tree = stem + "-\(k)"
+			guard git(["worktree", "add", "-q", "-b", attempt, tree, dev]).code == 0 else { return Base.fail("fanout: \(tree) was not cut on \(attempt)", 4) }
+			link(tree).forEach(Base.say)
+			for command in facts["cut"] as? [String] ?? [] {
+				shell(command, tree, ["MAIN": main, "TREE": tree])
+			}
+			Base.say("tree \(k): \(tree) on \(attempt) from \(dev)")
+			made.append(attempt)
+		}
+		if get(file, "base").isEmpty {
+			put(file, "base", git(["rev-parse", dev]).out)
+		}
+		put(file, "fanout", "[" + made.joined(separator: ", ") + "]")
+		put(file, "status", "doing")
+		Base.say("task \(id): doing in \(count) trees; slybar tasks gate \(id) gates each, slybar tasks serve \(id) takes the one that passed with the smallest diff")
+		return 0
+	}
+
+	static func spread(_ file: String, _ branch: String) -> Int {
+		let base = get(file, "base")
+		return git(["diff", "--numstat", (base.isEmpty ? dev : base) + "..." + branch]).out.split(separator: "\n").reduce(0) { sum, line in
+			let cols = line.split(separator: "\t")
+			return sum + (cols.count >= 2 ? (Int(cols[0]) ?? 0) + (Int(cols[1]) ?? 0) : 0)
+		}
+	}
+
+	static func fanGate(_ file: String, _ attempts: [String]) -> Int32 {
+		var passed = 0
+		for (at, attempt) in attempts.enumerated() {
+			let tree = checkout(attempt)
+			guard !tree.isEmpty else {
+				Base.say("attempt \(at + 1) \(attempt): no tree")
+				continue
+			}
+			guard dirty(tree).isEmpty else {
+				Base.say("attempt \(at + 1) \(attempt): uncommitted changes, not gated")
+				continue
+			}
+			let head = git(["rev-parse", "HEAD"], tree).out
+			guard let ran = locked("\(gating) in \((tree as NSString).lastPathComponent)", { execute(tree) }) else { return Base.fail("gate: another gate has held the lock for thirty minutes", 4) }
+			let status = ran.code == 0 ? "passed" : "failed"
+			record(file, gating, ran.code, "code", head, ran.out, status)
+			Base.say("attempt \(at + 1) \(attempt): \(status), exit \(ran.code), \(spread(file, attempt)) lines changed, at \(head.prefix(9))")
+			if ran.code == 0 { passed += 1 }
+		}
+		return passed > 0 ? 0 : 1
+	}
+
+	static func pick(_ file: String) -> Int32? {
+		let id = get(file, "id")
+		let attempts = items(file, "fanout")
+		var passed: [(branch: String, lines: Int)] = []
+		for attempt in attempts where exists(attempt) {
+			let head = git(["rev-parse", attempt]).out
+			if store()?.rows("SELECT 1 FROM task_gates WHERE task_id = ? AND ran = ? AND head = ? AND status = 'passed' LIMIT 1", [row(file), gating, head]).isEmpty == false {
+				passed.append((attempt, spread(file, attempt)))
+			}
+		}
+		guard let chosen = passed.min(by: { $0.lines < $1.lines }) else {
+			Base.say("task \(id): no attempt of \(attempts.joined(separator: " ")) passed the gate at its head; slybar tasks gate \(id), nothing served")
+			return 3
+		}
+		put(file, "tree", chosen.branch)
+		put(file, "fanout", "")
+		Base.say("fanout: task \(id) takes \(chosen.branch), gate passed with \(chosen.lines) lines changed, the smallest of \(passed.count) that passed")
+		let others = attempts.filter { $0 != chosen.branch }
+		if !others.isEmpty { Base.say("the other attempts go") }
+		for other in others {
+			let tree = checkout(other)
+			if !tree.isEmpty { Base.say("  git -C \"\(main)\" worktree remove \"\(tree)\"") }
+			if exists(other) { Base.say("  git -C \"\(main)\" branch -D \(other)") }
+		}
+		return nil
+	}
+
+	static func regrade(_ args: [String]) -> Int32 {
+		guard facts["regrade"] as? Bool == true else { return Base.fail("regrade: off for \(name), .claude/slyed.json turns it on with \"regrade\": true", 2) }
+		let days = args.isEmpty ? 7 : Int(args[0]) ?? 0
+		guard args.count <= 1, days > 0 else { return Base.fail("usage: slybar tasks regrade [days]", 2) }
+		guard !gating.isEmpty else { return Base.fail("regrade: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\"", 2) }
+		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database(main)) does not open", 4) }
+		let since = Date().addingTimeInterval(-Double(days) * 86400)
+		let ran = "regrade " + gating
+		var count = 0
+		var failed = 0
+		for file in files() {
+			guard let at = finished(file), at >= since else { continue }
+			count += 1
+			let id = get(file, "id")
+			let sha = store.rows("SELECT commit_sha FROM task_changes WHERE task_id = ? ORDER BY at DESC, id DESC LIMIT 1", [row(file)]).first?.text(0) ?? items(file, "commits").last ?? ""
+			guard !sha.isEmpty else {
+				Base.say("\(id)\tno commit recorded, skipped")
+				continue
+			}
+			let short = String(sha.prefix(9))
+			guard git(["cat-file", "-e", sha + "^{commit}"]).code == 0 else {
+				Base.say("\(id)\t\(short) is not in this history, skipped")
+				continue
+			}
+			if let held = store.rows("SELECT status FROM task_gates WHERE task_id = ? AND ran = ? AND head = ? ORDER BY id DESC LIMIT 1", [row(file), ran, sha]).first {
+				Base.say("\(id)\t\(short)\t\(ran): already \(held.text(0))")
+				if held.text(0) != "passed" { failed += 1 }
+				continue
+			}
+			var result: (code: Int32, out: String) = (0, "")
+			guard locked("regrade of task \(id) at \(short)", { detached(id, "regrade", sha) { result = execute($0) } }) == true else {
+				Base.say("\(id)\t\(short)\tnot run, no detached worktree or the gate lock was held thirty minutes")
+				continue
+			}
+			let status = result.code == 0 ? "passed" : "failed"
+			record(file, ran, result.code, "code", sha, result.out, status)
+			if result.code != 0 { failed += 1 }
+			Base.say("\(id)\t\(short)\t\(ran): \(status), exit \(result.code)")
+		}
+		Base.say(count == 0 ? "regrade: no task done in the last \(days) days" : "regrade: \(count) tasks done in the last \(days) days, \(failed) fail at their last commit")
+		return failed > 0 ? 1 : 0
+	}
+
+	static let flips = [(" == ", " != ", "== to !="), (" != ", " == ", "!= to =="), (" && ", " || ", "&& to ||"), (" || ", " && ", "|| to &&"), (" < ", " >= ", "< to >="), (" >= ", " < ", ">= to <")]
+
+	static func flipped(_ line: String) -> (line: String, name: String)? {
+		for (from, to, named) in flips {
+			if let at = line.range(of: from) { return (line.replacingCharacters(in: at, with: to), named) }
+		}
+		guard let at = line.range(of: "[( ]![A-Za-z_(]", options: .regularExpression) else { return nil }
+		let found = line[at]
+		return (line.replacingCharacters(in: at, with: String(found.prefix(1)) + String(found.suffix(1))), "drop !")
+	}
+
+	static func spots(_ diff: String) -> [(path: String, line: Int)] {
+		var out: [(String, Int)] = []
+		var path = ""
+		var line = 0
+		for text in diff.components(separatedBy: "\n") {
+			if text.hasPrefix("+++ ") {
+				path = text.hasPrefix("+++ b/") ? String(text.dropFirst(6)) : ""
+			} else if text.hasPrefix("@@") {
+				let added = text.split(separator: " ").dropFirst(2).first ?? ""
+				line = max((Int(added.dropFirst().split(separator: ",").first ?? "") ?? 0) - 1, 0)
+			} else if text.hasPrefix("+") {
+				line += 1
+				if !path.isEmpty, !tested(path), path.range(of: "\\.(rs|go|ts|js|svelte|vue|swift|sh)$", options: .regularExpression) != nil {
+					out.append((path, line))
+				}
+			} else if !text.hasPrefix("-") {
+				line += 1
+			}
+		}
+		return out
+	}
+
+	static func mutate(_ args: [String]) -> Int32 {
+		guard facts["mutate"] as? Bool == true else { return Base.fail("mutate: off for \(name), .claude/slyed.json turns it on with \"mutate\": true", 2) }
+		let most = args.count == 2 ? Int(args[1]) ?? 0 : 8
+		guard (1...2).contains(args.count), most > 0 else { return Base.fail("usage: slybar tasks mutate <id> [most mutants, 8]", 2) }
+		let id = args[0]
+		guard let file = find(id) else { return missing(id) }
+		guard !gating.isEmpty else { return Base.fail("mutate: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\", so nothing can say a mutant is caught", 2) }
+		let branch = get(file, "tree")
+		guard !branch.isEmpty, exists(branch) else {
+			Base.say("task \(id): no branch \(branch) to mutate")
+			return 3
+		}
+		let base = get(file, "base").isEmpty ? git(["merge-base", dev, branch]).out : get(file, "base")
+		let found = spots(git(["diff", "-U0", "--no-renames", base, branch]).out)
+		guard !found.isEmpty else {
+			Base.say("task \(id): changes no source line a test could cover")
+			return 0
+		}
+		let head = git(["rev-parse", branch]).out
+		var tried = 0
+		var clean = true
+		var survived: [String] = []
+		let made = locked("mutate of task \(id) at \(head.prefix(9))") {
+			detached(id, "mutate", head) { path in
+				guard execute(path).code == 0 else {
+					clean = false
+					return
+				}
+				for spot in found where tried < most {
+					let full = path + "/" + spot.path
+					let before = Base.read(full)
+					var lines = before.components(separatedBy: "\n")
+					guard spot.line >= 1, spot.line <= lines.count, let flip = flipped(lines[spot.line - 1]) else { continue }
+					lines[spot.line - 1] = flip.line
+					Base.write(full, lines.joined(separator: "\n"))
+					tried += 1
+					let passed = execute(path).code == 0
+					Base.write(full, before)
+					if passed { survived.append("\(spot.path):\(spot.line) \(flip.name): no test fails") }
+				}
+			}
+		}
+		guard made == true else { return Base.fail("mutate: no detached worktree at \(head.prefix(9)) or the gate lock was held thirty minutes", 4) }
+		guard clean else {
+			Base.say("task \(id): the gate fails at \(head.prefix(9)) before any mutation, nothing to probe")
+			return 3
+		}
+		record(file, "mutate " + gating, survived.isEmpty ? 0 : 1, "code", head, survived.joined(separator: "\n"), survived.isEmpty ? "passed" : "survived")
+		Base.say("task \(id): \(tried) mutants on the changed lines at \(head.prefix(9)), \(survived.count) survived")
+		survived.forEach { Base.say("  " + $0) }
+		return survived.isEmpty ? 0 : 1
+	}
+
+	static func graded(_ id: String) -> Int32? {
+		guard facts["grade"] as? Bool == true, let file = find(id), ["l", "xl"].contains(get(file, "size")), let store = store() else { return nil }
+		let branch = get(file, "tree")
+		let held = !branch.isEmpty && exists(branch)
+		var changed: Set<String> = []
+		if held {
+			let base = get(file, "base")
+			changed.formUnion(git(["diff", "--name-only", base.isEmpty ? git(["merge-base", dev, branch]).out : base, branch]).out.split(separator: "\n").map(String.init))
+			let tree = checkout(branch)
+			if !tree.isEmpty { changed.formUnion(dirty(tree).map { String($0.dropFirst(3)) }) }
+		}
+		var checks: [(line: String, touched: Bool)] = store.rows("SELECT n, path, line, symbol, what FROM task_steps WHERE task_id = ? ORDER BY n", [row(file)]).map { s in
+			("step \(s.int(0)) \(s.text(1)):\(s.int(2)) \(s.text(3).isEmpty ? "-" : s.text(3)) \(s.text(4))", changed.contains(s.text(1)))
+		}
+		checks += items(file, "scope").map { entry in ("scope \(entry)", changed.contains { owned([entry], $0) }) }
+		guard !checks.isEmpty else {
+			Base.say("grade: task \(id) is size \(get(file, "size")) and holds no steps and no scope to hold the diff to; slybar tasks steps \(id), done refused")
+			return 3
+		}
+		let untouched = checks.filter { !$0.touched }
+		record(file, "grade", untouched.isEmpty ? 0 : 1, "scope", held ? git(["rev-parse", branch]).out : "", checks.map { ($0.touched ? "touched " : "untouched ") + $0.line }.joined(separator: "\n"), untouched.isEmpty ? "passed" : "failed")
+		Base.say("grade: \(checks.count - untouched.count) of \(checks.count) steps and scope entries touched by the diff of \(branch.isEmpty ? "no branch" : branch)")
+		guard !untouched.isEmpty else { return nil }
+		untouched.forEach { Base.say("  untouched " + $0.line) }
+		Base.say("grade: done refused; touch each in the diff, or report another state saying why")
+		return 3
+	}
+
 	static func serve(_ args: [String]) -> Int32 {
 		var ids = args
 		if ids.isEmpty {
@@ -659,6 +933,7 @@ enum Tasks {
 		}
 		for id in ids {
 			guard let file = find(id) else { return missing(id) }
+			if !items(file, "fanout").isEmpty, let code = pick(file) { return code }
 			let work = get(file, "tree")
 			guard !work.isEmpty else {
 				Base.say("task \(id): no branch in its tree line, nothing served")
@@ -1755,7 +2030,7 @@ enum Tasks {
 		guard !gating.isEmpty, let store = store() else { return "" }
 		let ids = files().filter { get($0, "tree") == work }.map { String(row($0)) }.joined(separator: ", ")
 		let head = git(["rev-parse", work]).out
-		guard let last = store.rows("SELECT status, head FROM task_gates WHERE ran = ? AND task_id IN (\(ids)) ORDER BY id DESC LIMIT 1", [gating]).first else { return "the gate has not run on \(work)" }
+		guard let last = store.rows("SELECT status, head FROM task_gates WHERE ran = ? AND task_id IN (\(ids)) ORDER BY head = ? DESC, id DESC LIMIT 1", [gating, head]).first else { return "the gate has not run on \(work)" }
 		if last.text(0) != "passed" { return "the last gate on \(work) is \(last.text(0))" }
 		if last.text(1) != head { return "the gate is stale: passed at \(last.text(1).prefix(9)) and \(work) is at \(head.prefix(9))" }
 		return ""
@@ -1773,6 +2048,8 @@ enum Tasks {
 		let id = args[0]
 		guard let file = find(id) else { return missing(id) }
 		guard !gating.isEmpty else { return Base.fail("gate: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\"", 2) }
+		let attempts = items(file, "fanout")
+		if !attempts.isEmpty { return fanGate(file, attempts) }
 		let branch = get(file, "tree")
 		let tree = branch.isEmpty ? "" : checkout(branch)
 		guard !tree.isEmpty else {
