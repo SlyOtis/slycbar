@@ -2,7 +2,7 @@ import Foundation
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade"
+	static let usage = "usage: slybar tasks board|next|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -200,6 +200,8 @@ enum Tasks {
 		case "ask": return ask(rest)
 		case "answer": return answer(rest)
 		case "questions": return questions(rest)
+		case "report": return Reports.report(rest)
+		case "reports": return Reports.index(rest)
 		case "ready": return ready()
 		case "land": return land(rest)
 		case "close": return close(rest.first ?? "stop")
@@ -225,6 +227,10 @@ enum Tasks {
 		}
 	}
 
+	static func idle() -> Bool {
+		!queue().contains { ["doing", "review", "testing"].contains(get($0.file, "status")) }
+	}
+
 	static func next() -> Int32 {
 		Base.say("focus: " + focused())
 		Base.say("queue")
@@ -233,7 +239,6 @@ enum Tasks {
 		var others = 0
 		var papers = 0
 		var running: [(Int, String)] = []
-		var out = 0
 		for entry in queue() {
 			let file = entry.file
 			let state = get(file, "status")
@@ -248,9 +253,6 @@ enum Tasks {
 			if state == "draft", chosen.isEmpty, domain != "documentation" || others == 0 {
 				chosen = id
 				front = entry.at
-			}
-			if ["doing", "review", "testing"].contains(state) {
-				out += 1
 			}
 			if state == "doing" {
 				let session = get(file, "session")
@@ -271,7 +273,7 @@ enum Tasks {
 		if papers > 0, others > 0 {
 			Base.say("held: \(papers) documentation, until the \(others) other open are done")
 		}
-		if out == 0 {
+		if idle() {
 			Base.say("clear: no task is doing, in review or in testing, the board holds every task")
 		}
 		return 0
@@ -463,6 +465,9 @@ enum Tasks {
 			}
 			put(file, "status", "testing")
 			Base.say("task \(id): \(work) merged into \(dev), testing")
+		}
+		if FileManager.default.fileExists(atPath: Index.database(main)), let summary = Index.refresh(main) {
+			Base.say(Index.report(summary))
 		}
 		_ = pass()
 		unneeded()

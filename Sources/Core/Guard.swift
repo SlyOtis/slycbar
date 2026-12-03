@@ -19,7 +19,7 @@ enum Guard {
 		texts += (fields["edits"] as? [Json] ?? []).compactMap { $0["new_string"] as? String }
 		let bytes = texts.reduce(0) { $0 + $1.utf8.count }
 		if !gemini, event == "SessionStart" || event == "UserPromptSubmit" || event == "Stop" || (event == "PreToolUse" && tool == "AskUserQuestion") {
-			if let said = Memory.hook(event, input) {
+			if let said = Context.hook(event, tool, input, Memory.hook(event, input)) {
 				Base.say(said)
 			}
 			guard event == "SessionStart" else { return 0 }
@@ -51,6 +51,9 @@ enum Guard {
 				Review.snap(sid, path, nil)
 				return 0
 			}
+		}
+		if event == "PostToolUse", let said = Context.hook(event, tool, input, nil) {
+			Base.say(said)
 		}
 		if event == "PostToolUse", !path.isEmpty {
 			Review.snap(sid, path, Review.why(input["transcript_path"] as? String ?? "", input["tool_use_id"] as? String ?? "", path))

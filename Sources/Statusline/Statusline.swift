@@ -441,6 +441,10 @@ final class Bar {
 			}
 			cell("context", pct + "%" + size, n >= 80 ? 160 : n >= 50 ? 136 : 34, "R", "ctx", pct + "%")
 		}
+		if !v("sid").isEmpty, Sys.file(cache + "/context/" + v("sid")) {
+			let signal = Sys.text(cache + "/context/" + v("sid"))
+			cell("session", signal.isEmpty ? "" : signal + " now", 160, "R", "ses")
+		}
 		if live {
 			let part = scanned.split(separator: " ", maxSplits: 2).map { String($0) }
 			if part.isEmpty {

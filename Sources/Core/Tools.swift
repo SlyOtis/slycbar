@@ -26,7 +26,7 @@ enum Tools {
 	}
 
 	static let defaults: Json = ["font": "Liga Roboto Mono", "ligatures": true, "smoothing": true, "traces": true, "accent": "#b4632f", "read": "#56a8f5", "edited": "#ef8221", "wrote": "#6aab73",
-		"agents": true, "meters": true, "stats": true, "warp": true, "chat": true, "graph": false, "width": 214.0, "scale": 1.1, "split.preview": 0.5, "split.sides": 0.5, "split.review": 0.5, "split.board": 0.5, "zoom": 1.2, "accept": "cmd+return", "reject": "opt+return", "ask": "ctrl+return"]
+		"context.compact": 400000.0, "context.clear": 150000.0, "agents": true, "meters": true, "stats": true, "warp": true, "chat": true, "graph": false, "width": 214.0, "scale": 1.1, "split.preview": 0.5, "split.sides": 0.5, "split.review": 0.5, "split.board": 0.5, "zoom": 1.2, "accept": "cmd+return", "reject": "opt+return", "ask": "ctrl+return"]
 
 	static func settings(_ args: [String]) -> Int32 {
 		var stored = Base.json(Base.settings)
