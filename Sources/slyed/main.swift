@@ -128,6 +128,20 @@ func taskRows(_ main: String) -> [[String: String]] {
 	return order.compactMap { found[$0] }
 }
 
+func taskFocus(_ main: String) -> String {
+	let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? main + "/.claude/slycbar.db"
+	var db: OpaquePointer?
+	guard FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+		sqlite3_close(db)
+		return ""
+	}
+	defer { sqlite3_close(db) }
+	sqlite3_busy_timeout(db, 2000)
+	var focus = ""
+	each(db, "SELECT coalesce(to_value, '') FROM task_board_revisions WHERE key = 'focus' ORDER BY id DESC LIMIT 1") { focus = $0[0] }
+	return focus
+}
+
 func call(_ path: String, _ args: [String], dir: String? = nil) -> (code: Int32, out: Data) {
 	let task = Process()
 	let pipe = Pipe()
@@ -4630,6 +4644,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 		let live: Bool
 		let label: String
 		let target: String
+		var font: CGFloat = 0
 	}
 
 	let world = SCNNode()
@@ -4830,7 +4845,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 		face.addChildNode(halo(spot))
 		face.addChildNode(body(spot))
 		if !spot.label.isEmpty {
-			let tag = plate(spot.label, spot.kind == "session" ? 0.36 : Orbit.code.contains(spot.kind) || spot.id.hasPrefix("f:") ? min(0.24, max(0.03, spot.size * 1.4)) : 0.24, 40, NSColor(white: 0.72, alpha: 1), "~label")
+			let tag = plate(spot.label, spot.font > 0 ? spot.font : spot.kind == "session" ? 0.36 : Orbit.code.contains(spot.kind) || spot.id.hasPrefix("f:") ? min(0.24, max(0.03, spot.size * 1.4)) : 0.24, 40, NSColor(white: 0.72, alpha: 1), "~label")
 			tag.position = SCNVector3(spot.size * 2 + 0.08, 0, 0)
 			face.addChildNode(tag)
 		}
@@ -4892,7 +4907,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 
 	func show(_ list: [Spot], _ links: [(String, String)], _ flashes: [String: String]) {
 		let sign = list.map { spot in
-			[spot.id, spot.label, spot.live ? "1" : "0", String(format: "%.2f,%.2f,%.2f,%.2f", spot.at.x, spot.at.y, spot.at.z, spot.size), spot.color.description].joined(separator: "\u{1f}")
+			[spot.id, spot.label, spot.live ? "1" : "0", String(format: "%.2f,%.2f,%.2f,%.2f,%.3f", spot.at.x, spot.at.y, spot.at.z, spot.size, spot.font), spot.color.description].joined(separator: "\u{1f}")
 		}.joined(separator: "\n") + links.map { $0.0 + ">" + $0.1 }.joined(separator: "\n") + flashes.values.sorted().joined()
 		guard sign != self.sign else { return }
 		self.sign = sign
@@ -4905,7 +4920,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 					move.timingMode = .easeInEaseOut
 					node.runAction(move, forKey: "move")
 				}
-				if old.color != spot.color || old.size != spot.size || old.label != spot.label || old.live != spot.live {
+				if old.color != spot.color || old.size != spot.size || old.label != spot.label || old.font != spot.font || old.live != spot.live {
 					dress(node, spot)
 				}
 			} else {
@@ -5745,12 +5760,20 @@ extension Orbit {
 				}
 				labeled = 80
 			}
-			let named = Set(list.sorted { $0.weight > $1.weight }.prefix(labeled).map(\.id))
+			let font: CGFloat = 0.013 * [self.far, 12, 5.5, 2.5][level]
+			var boxes: [CGRect] = []
+			var named: Set<String> = []
+			for place in list.sorted(by: { $0.weight > $1.weight }) where named.count < labeled {
+				let box = CGRect(x: place.at.x + place.size * 2 + 0.08, y: place.at.y - font * 0.6, width: font * (0.42 * CGFloat(place.label.count) + 0.25), height: font * 1.2)
+				guard !boxes.contains(where: { $0.intersects(box) }) else { continue }
+				boxes.append(box)
+				named.insert(place.id)
+			}
 			placed = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 			laid = (list.map { place in
 				let tint = Orbit.tint(place.kind)
 				let color = place.detail.hasSuffix("unused") ? tint.blended(withFraction: 0.6, of: .gray) ?? tint : tint
-				return Galaxy.Spot(id: place.id, kind: place.kind, title: place.title, detail: place.detail, color: color, size: place.size, at: place.at, live: false, label: named.contains(place.id) ? place.label : "", target: place.path)
+				return Galaxy.Spot(id: place.id, kind: place.kind, title: place.title, detail: place.detail, color: color, size: place.size, at: place.at, live: false, label: named.contains(place.id) ? place.label : "", target: place.path, font: font)
 			}, links)
 			shown = "\(Code.names[level]) · \(list.count) shown · \(String(format: "%.0f", Date().timeIntervalSince(started) * 1000)) ms · scroll for " + (level < 3 ? Code.names[level + 1] : "files")
 		}
@@ -10720,7 +10743,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			cards.sort { $0.updated > $1.updated }
 			var focus: [String: String] = [:]
 			for repo in repos {
-				focus[repo] = trim(String(decoding: fm.contents(atPath: repo + "/.claude/tasks/focus") ?? Data(), as: UTF8.self))
+				focus[repo] = taskFocus(repo)
 			}
 			var commits: [Commit] = []
 			let ago = RelativeDateTimeFormatter()
