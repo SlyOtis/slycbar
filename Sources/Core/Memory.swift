@@ -461,7 +461,7 @@ enum Memory {
 		guard root(dir) != nil else { return "" }
 		let stores = scope([:], dir).map { counts($0.file) }
 		return (stores + ["""
-		Memory holds the user's answers and rulings. A record that answers a question is the answer: follow it and name its ref.
+		Memory holds the user's answers and rulings. A record may be outdated: fresh evidence from the code wins over it. One that still holds is followed and named by its ref.
 		Before deciding a name, a shape, a tool or a workflow, and before asking the user anything, search:
 		  slybar memory search <terms|/regexp/> [--c domain]
 		A question memory already answers is never put to the user.
@@ -1011,7 +1011,7 @@ enum Memory {
 			let fresh = rank(files, prompt, min: 14, strong: true).filter { !seen.contains($0.ref) }.prefix(2)
 			if !fresh.isEmpty {
 				Base.write(seenFile, Base.read(seenFile) + fresh.map(\.ref).joined(separator: "\n") + "\n")
-				parts.append(String(("memory, nearest first; a record that answers the prompt is the answer, named by its ref:\n" + fresh.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")).prefix(3000)))
+				parts.append(String(("memory, nearest first, recalled from earlier work and possibly outdated; fresh evidence from the code wins over a record, and one that holds is named by its ref:\n" + fresh.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")).prefix(3000)))
 			}
 		}
 		return context("UserPromptSubmit", parts.joined(separator: "\n\n"))
@@ -1037,7 +1037,7 @@ enum Memory {
 		guard !files.isEmpty else { return nil }
 		let hits = rank(files, fresh.joined(separator: "\n"), top: 2, min: 14, strong: true)
 		guard !hits.isEmpty else { return nil }
-		let reason = "memory holds records near what is about to be asked. Read them. A record that answers a question is the answer: follow it, name its ref, and do not ask that question. What none of them answers is asked again unchanged and goes through.\n\n" + hits.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")
+		let reason = "memory holds records near what is about to be asked. Read them. A record may be outdated and fresh evidence from the code wins over it; one that still answers a question is followed, named by its ref, and that question is not asked. What none of them answers is asked again unchanged and goes through.\n\n" + hits.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")
 		if event == "PreToolUse" {
 			return Base.text(["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason]] as Json)
 		}
