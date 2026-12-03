@@ -19,5 +19,12 @@ import Testing
 	#expect(Context.size(fx + "/none.jsonl") == 0)
 	#expect(Context.limit("context.compact") > Context.limit("context.clear"))
 	#expect(Context.limit("context.clear") > 0)
-	#expect(Reports.file("12", 3).hasSuffix("/12/reports/3.md"))
+	let parsed = Tasks.front("---\nid: 12\nquestions:\n  - \"Q1: which way\"\ntitle: T\n---\n\nwords\n\n## Trace\n\nx\n")
+	#expect(parsed.fields.map(\.key) == ["id", "questions", "title"])
+	#expect(parsed.fields[1].value == "  - \"Q1: which way\"")
+	#expect(parsed.body == "\nwords\n\n## Trace\n\nx\n")
+	let store = try #require(Store(fx + "/x.db"))
+	#expect(store.exec("INSERT INTO tasks (id, slug, file, words, created_at) VALUES (12, 'a', '12-a.md', 'words', 't')"))
+	#expect(store.exec("INSERT INTO task_notes (task_id, n, agent, state, commit_sha, line, body, at) VALUES (12, 1, 'go', 'done', '', 'one', 'full', 't')"))
+	#expect(!store.exec("INSERT INTO task_notes (task_id, n, agent, state, commit_sha, line, body, at) VALUES (12, 1, 'go', 'done', '', 'one', 'full', 't')"))
 }

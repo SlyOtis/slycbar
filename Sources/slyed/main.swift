@@ -91,6 +91,38 @@ func tools() -> [String: String] {
 	return env
 }
 
+func taskRows(_ main: String) -> [[String: String]] {
+	let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? main + "/.claude/slycbar.db"
+	var db: OpaquePointer?
+	guard FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+		sqlite3_close(db)
+		return []
+	}
+	defer { sqlite3_close(db) }
+	sqlite3_busy_timeout(db, 2000)
+	func each(_ sql: String, _ body: ([String]) -> Void) {
+		var statement: OpaquePointer?
+		guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
+		defer { sqlite3_finalize(statement) }
+		while sqlite3_step(statement) == SQLITE_ROW {
+			body((0..<sqlite3_column_count(statement)).map { sqlite3_column_text(statement, $0).map { String(cString: $0) } ?? "" })
+		}
+	}
+	var order: [String] = []
+	var found: [String: [String: String]] = [:]
+	each("SELECT t.id, t.file, f.key, f.value FROM tasks t LEFT JOIN task_fields f ON f.task_id = t.id ORDER BY t.id") { row in
+		if found[row[0]] == nil {
+			order.append(row[0])
+			found[row[0]] = ["id": row[0], "path": main + "/.claude/tasks/" + row[1], "asked": "0"]
+		}
+		if !row[2].isEmpty { found[row[0]]?[row[2]] = row[3] }
+	}
+	each("SELECT task_id, count(*) FROM task_questions WHERE answer IS NULL GROUP BY task_id") { row in
+		found[row[0]]?["asked"] = row[1]
+	}
+	return order.compactMap { found[$0] }
+}
+
 func call(_ path: String, _ args: [String], dir: String? = nil) -> (code: Int32, out: Data) {
 	let task = Process()
 	let pipe = Pipe()
@@ -8593,7 +8625,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		slyed.copy(message)
 		if let holder = model.agents.first(where: { $0.sid == sid }), !rejected.isEmpty {
 			let body = lines.filter { $0.hasPrefix("rejected ") }.map { "- " + $0 }.joined(separator: "\n")
-			DispatchQueue.global().async { self.held(holder).forEach { self.minute($0, "Review", body) } }
+			DispatchQueue.global().async { self.minute(self.held(holder), "Review", body) }
 		}
 		guard let agent = model.agents.first(where: { $0.sid == sid }), !agent.socket.isEmpty else { return "the session is gone, the review is copied" }
 		return post(agent.socket, message) ? "the review is sent to " + agent.name : "not sent to " + agent.name + ", the review is copied"
@@ -8722,23 +8754,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func held(_ agent: Agent) -> [String] {
+	func held(_ agent: Agent) -> (main: String, ids: [String]) {
 		let first = String(decoding: git(agent.dir, ["worktree", "list", "--porcelain"]).out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
-		guard first.hasPrefix("worktree ") else { return [] }
-		let dir = String(first.dropFirst(9)) + "/.claude/tasks"
-		return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".md") }.map { dir + "/" + $0 }.filter { path in
-			String(decoding: (FileManager.default.contents(atPath: path) ?? Data()).prefix(3000), as: UTF8.self).split(separator: "\n").contains { $0 == "session: " + agent.name }
-		}
+		guard first.hasPrefix("worktree ") else { return ("", []) }
+		let main = String(first.dropFirst(9))
+		return (main, taskRows(main).filter { $0["session"] == agent.name }.compactMap { $0["id"] })
 	}
 
-	func minute(_ file: String, _ heading: String, _ body: String) {
-		var text = decode(file)
-		guard !text.isEmpty, !body.isEmpty else { return }
-		if !text.contains("\n## " + heading + "\n") {
-			text += (text.hasSuffix("\n") ? "" : "\n") + "\n## " + heading + "\n\n"
+	func minute(_ held: (main: String, ids: [String]), _ heading: String, _ body: String) {
+		guard !body.isEmpty else { return }
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		for id in held.ids {
+			_ = call("/bin/bash", ["-c", "cd \"$1\" && printf '%s\\n' \"$4\" | \"$2\" tasks section \"$3\" \"$5\"", "section", held.main, cli, id, body, heading])
 		}
-		text += body + "\n"
-		try? text.write(toFile: file, atomically: true, encoding: .utf8)
 	}
 
 	func loadKit() {
@@ -8749,13 +8777,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			var kit = Model.Kit()
 			kit.top = base
 			kit.file = dir + "/memory.jsonl"
-			func number(_ name: String) -> Int { Int(name.prefix { $0.isNumber }) ?? 0 }
-			for name in ((try? fm.contentsOfDirectory(atPath: dir + "/tasks")) ?? []).filter({ $0.hasSuffix(".md") }).sorted(by: { number($0) > number($1) }) {
-				let rows = String(decoding: (fm.contents(atPath: dir + "/tasks/" + name) ?? Data()).prefix(4000), as: UTF8.self).split(separator: "\n")
-				func field(_ key: String) -> String {
-					rows.first { $0.hasPrefix(key + ":") }.map { String($0.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces) } ?? ""
-				}
-				kit.tasks.append((dir + "/tasks/" + name, field("id"), field("title"), field("status")))
+			for task in taskRows(base).reversed() {
+				kit.tasks.append((task["path"] ?? "", task["id"] ?? "", task["title"] ?? "", task["status"] ?? ""))
 			}
 			kit.agents = ((try? fm.contentsOfDirectory(atPath: dir + "/agents")) ?? []).filter { $0.hasSuffix(".md") }.sorted().map { dir + "/agents/" + $0 }
 			kit.skills = ((try? fm.contentsOfDirectory(atPath: dir + "/skills")) ?? []).sorted().map { dir + "/skills/" + $0 + "/SKILL.md" }.filter { fm.fileExists(atPath: $0) }
@@ -8806,7 +8829,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let fm = FileManager.default
 			var stores = lines(["stores", "--json"]).map { MemoStore(id: $0["store"] as? String ?? "", repo: $0["repo"] as? String ?? "", label: $0["label"] as? String ?? "", rows: $0["rows"] as? Int ?? 0) }.filter { $0.rows > 0 }
 			let ids = Set(stores.map(\.id))
-			var boards: [String: [String]] = [:]
+			var boards: [String: [[String: String]]] = [:]
 			for at in stores.indices {
 				let link = String(decoding: fm.contents(atPath: stores[at].repo + "/.git") ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 				guard link.hasPrefix("gitdir: "), let cut = link.range(of: "/.git/worktrees/") else { continue }
@@ -8816,14 +8839,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				let branch = head.hasPrefix("ref: refs/heads/") ? String(head.dropFirst(16)) : (stores[at].repo as NSString).lastPathComponent
 				let number = String((branch as NSString).lastPathComponent.prefix { $0.isNumber })
 				if boards[main] == nil {
-					boards[main] = (try? fm.contentsOfDirectory(atPath: main + "/.claude/tasks")) ?? []
+					boards[main] = taskRows(main)
 				}
-				var title = ""
-				if !number.isEmpty, let name = boards[main]?.first(where: { $0.hasPrefix(number + "-") && $0.hasSuffix(".md") }), let handle = FileHandle(forReadingAtPath: main + "/.claude/tasks/" + name) {
-					let text = String(decoding: handle.readData(ofLength: 4000), as: UTF8.self)
-					handle.closeFile()
-					title = text.split(separator: "\n").first { $0.hasPrefix("title:") }.map { $0.dropFirst(6).trimmingCharacters(in: CharacterSet(charactersIn: "\"' \t")) } ?? ""
-				}
+				let title = boards[main]?.first { $0["id"] == number }?["title"] ?? ""
 				stores[at].parent = main + "/.claude/memory.jsonl"
 				stores[at].task = title.isEmpty ? branch : "#" + number + " " + title
 			}
@@ -10200,7 +10218,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		streaming = true
 		let agents = model.agents
 		let known = streamed
-		let had = carded
 		let start = primaries
 		let wired = worktrees
 		let due = Date().timeIntervalSince(listed) > 30
@@ -10313,42 +10330,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			var kept: [String: (Date, Card)] = [:]
 			let stamp = ISO8601DateFormatter()
 			for repo in repos {
-				let dir = repo + "/.claude/tasks"
-				for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".md") {
-					let path = dir + "/" + name
-					let changed = (try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
-					var card: Card
-					if let hit = had[path], hit.0 == changed {
-						card = hit.1
-					} else {
-						guard let handle = FileHandle(forReadingAtPath: path) else { continue }
-						let text = String(decoding: handle.readData(ofLength: 16000), as: UTF8.self)
-						handle.closeFile()
-						var fields: [String: String] = [:]
-						var asked = 0
-						var key = ""
-						for (at, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-							if at == 0 {
-								if line != "---" { break }
-								continue
-							}
-							if line == "---" { break }
-							if line.hasPrefix("- ") || line.hasPrefix("  - ") {
-								if key == "questions" { asked += 1 }
-								continue
-							}
-							guard let colon = line.firstIndex(of: ":"), !line.hasPrefix(" ") else { continue }
-							key = String(line[..<colon])
-							let value = trim(String(line[line.index(after: colon)...]))
-							fields[key] = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-							if key == "questions", value.hasPrefix("["), value != "[]" {
-								asked = value.split(separator: ",").count
-							}
-						}
-						card = Card(id: path, repo: repo, number: fields["id"] ?? "", title: fields["title"] ?? name, kind: fields["type"] ?? "", domain: fields["domain"] ?? "", status: fields["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
-							tree: fields["tree"] ?? "", session: fields["session"] ?? "", updated: stamp.date(from: fields["updated_at"] ?? "") ?? changed, questions: asked)
-					}
-					kept[path] = (changed, card)
+				for task in taskRows(repo) {
+					let path = task["path"] ?? ""
+					let updated = stamp.date(from: task["updated_at"] ?? "") ?? .distantPast
+					let card = Card(id: path, repo: repo, number: task["id"] ?? "", title: task["title"] ?? (path as NSString).lastPathComponent, kind: task["type"] ?? "", domain: task["domain"] ?? "", status: task["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
+						tree: task["tree"] ?? "", session: task["session"] ?? "", updated: updated, questions: Int(task["asked"] ?? "") ?? 0)
+					kept[path] = (updated, card)
 					cards.append(card)
 				}
 			}
@@ -11009,7 +10996,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let ruled = agent.questions.map { $0.components(separatedBy: "\t") }.filter { $0.count > 1 && text.range(of: "\\b" + $0[0] + "\\b", options: [.regularExpression, .caseInsensitive]) != nil }
 			if !ruled.isEmpty {
 				let body = ruled.map { "- " + $0[0] + ": " + $0[1] + "\n  " + text.replacingOccurrences(of: "\n", with: " ") }.joined(separator: "\n")
-				DispatchQueue.global().async { self.held(agent).forEach { self.minute($0, "Answers", body) } }
+				DispatchQueue.global().async { self.minute(self.held(agent), "Answers", body) }
 			}
 			if self.model.talk?.agent?.id == agent.id {
 				self.model.talk?.lines.append("**You** " + text)

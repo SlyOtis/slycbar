@@ -1,31 +1,20 @@
 import Foundation
 
 enum Reports {
-	static func dir(_ id: String) -> String {
-		Tasks.board + "/" + id + "/reports"
-	}
-
 	static func numbers(_ id: String) -> [Int] {
-		((try? FileManager.default.contentsOfDirectory(atPath: dir(id))) ?? []).compactMap { $0.hasSuffix(".md") ? Int($0.dropLast(3)) : nil }.sorted()
-	}
-
-	static func file(_ id: String, _ n: Int) -> String {
-		dir(id) + "/\(n).md"
-	}
-
-	static func head(_ path: String, _ key: String) -> String {
-		Tasks.get(path, key)
+		(Tasks.store()?.rows("SELECT n FROM task_notes WHERE task_id = ? ORDER BY n", [Int(id) ?? -1]) ?? []).map { $0.int(0) }
 	}
 
 	static func put(_ id: String, _ args: [String]) -> Int32 {
 		guard args.count >= 4 else { return Base.fail("usage: slybar tasks report <id> put <agent> <state> <commit|-> \"<one sentence>\" with the full report on stdin", 2) }
 		let body = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !body.isEmpty else { return Base.fail("report: the full report is read from stdin and it is empty", 2) }
+		guard let store = Tasks.store(), let task = Int(id) else { return Tasks.missing(id) }
 		let n = (numbers(id).last ?? 0) + 1
 		let sentence = args[3...].joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
 		let commit = args[2] == "-" ? "" : args[2]
-		try? FileManager.default.createDirectory(atPath: dir(id), withIntermediateDirectories: true)
-		Base.write(file(id, n), "---\nagent: \(args[0])\nstate: \(args[1])\ncommit: \(commit)\ntime: \(Tasks.stamp())\nline: \(sentence)\n---\n\n" + body + "\n")
+		store.exec("INSERT INTO task_notes (task_id, n, agent, state, commit_sha, line, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [task, n, args[0], args[1], commit, sentence, body, Tasks.stamp()])
+		Tasks.revise(task, "note", nil, "\(n) \(args[1])", by: args[0])
 		Base.say("#\(id) \(args[1]) \(commit.isEmpty ? "-" : String(commit.prefix(9))) \(sentence) (slybar tasks report \(id) \(n))")
 		return 0
 	}
@@ -34,22 +23,18 @@ enum Reports {
 		guard let id = args.first, Tasks.find(id) != nil else { return Tasks.missing(args.first ?? "") }
 		if args.count > 1, args[1] == "put" { return put(id, Array(args.dropFirst(2))) }
 		let all = numbers(id)
-		guard let n = args.count > 1 ? Int(args[1]) : all.last, all.contains(n) else { return Base.fail("task \(id): no such report, held: " + (all.isEmpty ? "none" : all.map(String.init).joined(separator: " ")), 2) }
-		Base.say(Base.read(file(id, n)).trimmingCharacters(in: .whitespacesAndNewlines))
+		guard let n = args.count > 1 ? Int(args[1]) : all.last, all.contains(n), let note = Tasks.store()?.rows("SELECT agent, state, commit_sha, at, line, body FROM task_notes WHERE task_id = ? AND n = ?", [Int(id) ?? -1, n]).first else { return Base.fail("task \(id): no such report, held: " + (all.isEmpty ? "none" : all.map(String.init).joined(separator: " ")), 2) }
+		Base.say("---\nagent: \(note.text(0))\nstate: \(note.text(1))\ncommit: \(note.text(2))\ntime: \(note.text(3))\nline: \(note.text(4))\n---\n\n" + note.text(5))
 		return 0
 	}
 
 	static func index(_ args: [String]) -> Int32 {
+		let wanted = Set(args.compactMap { Int($0) })
 		var found = 0
-		for entry in Tasks.files() {
-			let id = Tasks.get(entry, "id")
-			guard !id.isEmpty, args.isEmpty || args.contains(id) else { continue }
-			for n in numbers(id) {
-				let path = file(id, n)
-				let commit = head(path, "commit")
-				Base.say("\(id)\t\(n)\t\(head(path, "agent"))\t\(head(path, "time"))\t\(commit.isEmpty ? "-" : String(commit.prefix(9)))\t\(head(path, "state"))\t\(head(path, "line"))")
-				found += 1
-			}
+		for note in Tasks.store()?.rows("SELECT task_id, n, agent, at, commit_sha, state, line FROM task_notes ORDER BY task_id, n") ?? [] where wanted.isEmpty || wanted.contains(note.int(0)) {
+			let commit = note.text(4)
+			Base.say("\(note.int(0))\t\(note.int(1))\t\(note.text(2))\t\(note.text(3))\t\(commit.isEmpty ? "-" : String(commit.prefix(9)))\t\(note.text(5))\t\(note.text(6))")
+			found += 1
 		}
 		if found == 0 { Base.say("reports: none") }
 		return 0

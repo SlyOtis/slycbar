@@ -210,7 +210,7 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	#expect(first.version == Store.migrations.count)
 	#expect(first.exec("INSERT INTO files (path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)", ["a.go", "go", "h", 1, 2.5, 3, "t"]))
 	#expect(first.rows("SELECT path, mtime FROM files").first?.text(0) == "a.go")
-	let more = Store.migrations + ["CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"]
+	let more = Store.migrations + ["CREATE TABLE extra (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"]
 	let second = try #require(Store(path, migrations: more))
 	#expect(second.version == more.count)
 	#expect(second.rows("SELECT count(*) FROM files").first?.int(0) == 1)

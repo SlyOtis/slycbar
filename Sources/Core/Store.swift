@@ -72,6 +72,104 @@ final class Store {
 			imports INTEGER NOT NULL,
 			refs INTEGER NOT NULL
 		);
+		""",
+		"""
+		CREATE TABLE index_run_files (
+			run_id INTEGER NOT NULL REFERENCES index_runs(id) ON DELETE CASCADE,
+			path TEXT NOT NULL,
+			change TEXT NOT NULL
+		);
+		CREATE INDEX index_run_files_run ON index_run_files(run_id);
+		CREATE INDEX index_run_files_path ON index_run_files(path);
+		CREATE TABLE tasks (
+			id INTEGER PRIMARY KEY,
+			slug TEXT NOT NULL,
+			file TEXT NOT NULL,
+			words TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		);
+		CREATE TABLE task_fields (
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			key TEXT NOT NULL,
+			value TEXT NOT NULL,
+			place INTEGER NOT NULL,
+			PRIMARY KEY (task_id, key)
+		);
+		CREATE INDEX task_fields_value ON task_fields(key, value);
+		CREATE TABLE task_revisions (
+			id INTEGER PRIMARY KEY,
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			agent TEXT NOT NULL,
+			at TEXT NOT NULL,
+			key TEXT NOT NULL,
+			from_value TEXT,
+			to_value TEXT
+		);
+		CREATE INDEX task_revisions_task ON task_revisions(task_id, id);
+		CREATE TABLE task_questions (
+			id INTEGER PRIMARY KEY,
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			label TEXT NOT NULL,
+			text TEXT NOT NULL,
+			asked_by TEXT NOT NULL,
+			asked_at TEXT NOT NULL,
+			answer TEXT,
+			answered_by TEXT,
+			answered_at TEXT
+		);
+		CREATE INDEX task_questions_task ON task_questions(task_id, label);
+		CREATE TABLE task_sections (
+			id INTEGER PRIMARY KEY,
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			heading TEXT NOT NULL,
+			body TEXT NOT NULL,
+			agent TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX task_sections_task ON task_sections(task_id, heading);
+		CREATE TABLE task_notes (
+			id INTEGER PRIMARY KEY,
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			agent TEXT NOT NULL,
+			state TEXT NOT NULL,
+			commit_sha TEXT NOT NULL,
+			line TEXT NOT NULL,
+			body TEXT NOT NULL,
+			at TEXT NOT NULL,
+			UNIQUE (task_id, n)
+		);
+		CREATE TABLE task_changes (
+			id INTEGER PRIMARY KEY,
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			commit_sha TEXT NOT NULL,
+			author TEXT NOT NULL,
+			at TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			path TEXT NOT NULL,
+			added INTEGER NOT NULL,
+			removed INTEGER NOT NULL,
+			UNIQUE (task_id, commit_sha, path)
+		);
+		CREATE INDEX task_changes_path ON task_changes(path);
+		CREATE TABLE task_change_symbols (
+			change_id INTEGER NOT NULL REFERENCES task_changes(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			line INTEGER NOT NULL,
+			end_line INTEGER NOT NULL
+		);
+		CREATE INDEX task_change_symbols_change ON task_change_symbols(change_id);
+		CREATE INDEX task_change_symbols_name ON task_change_symbols(name);
+		CREATE TABLE task_links (
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			rel TEXT NOT NULL,
+			target TEXT NOT NULL,
+			commit_sha TEXT NOT NULL,
+			at TEXT NOT NULL,
+			PRIMARY KEY (task_id, rel, target)
+		);
+		CREATE INDEX task_links_target ON task_links(rel, target);
 		"""
 	]
 

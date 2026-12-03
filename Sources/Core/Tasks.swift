@@ -2,7 +2,7 @@ import Foundation
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade"
+	static let usage = "usage: slybar tasks board|next|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -24,70 +24,71 @@ enum Tasks {
 		Int(name.prefix { $0.isNumber }) ?? 0
 	}
 
-	static func files() -> [String] {
+	static let fields = ["id", "parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images"]
+	private static var opened: Store?
+
+	static func store(_ create: Bool = false) -> Store? {
+		if let opened { return opened }
+		let path = Index.database(main)
+		let existed = FileManager.default.fileExists(atPath: path)
+		guard !main.isEmpty, existed || create, let made = Store(path) else { return nil }
+		if !existed, Base.env["SLYCBAR_INDEX"] == nil { Index.exclude(main) }
+		opened = made
+		return made
+	}
+
+	static var agent: String {
+		Base.env["SLYCBAR_AGENT"].flatMap { $0.isEmpty ? nil : $0 } ?? "session"
+	}
+
+	static func row(_ file: String) -> Int {
+		number((file as NSString).lastPathComponent)
+	}
+
+	static func disk() -> [String] {
 		((try? FileManager.default.contentsOfDirectory(atPath: board)) ?? []).filter { name in
 			let digits = name.prefix { $0.isNumber }
 			return !digits.isEmpty && name.dropFirst(digits.count).hasPrefix("-") && name.hasSuffix(".md")
 		}.sorted { number($0) < number($1) }.map { board + "/" + $0 }
 	}
 
+	static func files() -> [String] {
+		(store()?.rows("SELECT file FROM tasks ORDER BY id") ?? []).map { board + "/" + $0.text(0) }
+	}
+
 	static func find(_ id: String) -> String? {
-		if id.hasPrefix("/") {
-			return FileManager.default.fileExists(atPath: id) ? id : nil
-		}
-		return files().first { ($0 as NSString).lastPathComponent.hasPrefix(id + "-") }
+		let task = id.hasPrefix("/") ? row(id) : Int(id) ?? -1
+		return store()?.rows("SELECT file FROM tasks WHERE id = ?", [task]).first.map { board + "/" + $0.text(0) }
 	}
 
 	static func missing(_ id: String) -> Int32 {
-		Base.fail("task \(id): no file under .claude/tasks", 2)
+		Base.fail("task \(id): not in the task store \(Index.database(main)), slybar tasks upgrade takes .claude/tasks in", 2)
 	}
 
 	static func get(_ file: String, _ key: String) -> String {
-		var seen = 0
-		for line in Base.read(file).components(separatedBy: "\n") {
-			if line == "---" {
-				seen += 1
-				if seen > 1 { break }
-				continue
-			}
-			if seen == 1, line.hasPrefix(key + ":") {
-				return String(line.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces)
-			}
-		}
-		return ""
+		store()?.rows("SELECT value FROM task_fields WHERE task_id = ? AND key = ?", [row(file), key]).first?.text(0) ?? ""
 	}
 
 	static func stamp() -> String {
 		ISO8601DateFormatter().string(from: Date())
 	}
 
+	static func revise(_ task: Int, _ key: String, _ from: String?, _ to: String?, by: String = agent) {
+		store()?.exec("INSERT INTO task_revisions (task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)", [task, by, stamp(), key, from, to])
+	}
+
+	static func set(_ store: Store, _ task: Int, _ key: String, _ value: String) {
+		store.exec("INSERT INTO task_fields (task_id, key, value, place) VALUES (?, ?, ?, (SELECT coalesce(max(place), -1) + 1 FROM task_fields WHERE task_id = ?)) ON CONFLICT (task_id, key) DO UPDATE SET value = excluded.value", [task, key, value, task])
+	}
+
 	static func put(_ file: String, _ key: String, _ value: String) {
-		var lines = Base.read(file).components(separatedBy: "\n")
-		let row = value.isEmpty ? key + ":" : key + ": " + value
-		var seen = 0
-		var found = false
-		var kind = -1
-		for (at, line) in lines.enumerated() {
-			if line == "---" {
-				seen += 1
-				if seen > 1 { break }
-				continue
-			}
-			guard seen == 1 else { continue }
-			if line.hasPrefix(key + ":") {
-				lines[at] = row
-				found = true
-			} else if line.hasPrefix("updated_at:") {
-				lines[at] = "updated_at: " + stamp()
-			}
-			if line.hasPrefix("type:") {
-				kind = at
-			}
-		}
-		if !found, kind >= 0 {
-			lines.insert(row, at: kind + 1)
-		}
-		Base.write(file, lines.joined(separator: "\n"))
+		guard let store = store() else { return }
+		let task = row(file)
+		let was = store.rows("SELECT value FROM task_fields WHERE task_id = ? AND key = ?", [task, key]).first?.text(0)
+		guard was != value else { return }
+		set(store, task, key, value)
+		set(store, task, "updated_at", stamp())
+		revise(task, key, was, value)
 	}
 
 	static func slug(_ file: String) -> String {
@@ -220,6 +221,8 @@ enum Tasks {
 			guard let file = find(rest[0]) else { return missing(rest[0]) }
 			Base.say(file)
 			return 0
+		case "section": return section(rest)
+		case "show": return show(rest)
 		case "rebranch": return rebranch(rest)
 		case "audit": return audit()
 		case "upgrade": return upgrade()
@@ -302,18 +305,25 @@ enum Tasks {
 		guard args.count >= 4 else { return Base.fail("usage: slybar tasks take \"<title>\" <slug> <feature|bug> <" + domains.joined(separator: "|") + "> [words]", 2) }
 		let (title, slug, kind, domain) = (args[0], args[1], args[2], args[3])
 		if let code = named(kind, domain) { return code }
+		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database(main)) does not open", 4) }
 		try? FileManager.default.createDirectory(atPath: board, withIntermediateDirectories: true)
-		if let held = files().first(where: { Tasks.slug($0) == slug }) {
+		if let held = (files() + disk()).first(where: { Tasks.slug($0) == slug }) {
 			Base.say("task: \((held as NSString).lastPathComponent) already holds \(slug)")
 			return 3
 		}
-		let id = (files().last.map { number(($0 as NSString).lastPathComponent) } ?? 0) + 1
-		let file = "\(board)/\(id)-\(slug).md"
+		let id = max(store.rows("SELECT coalesce(max(id), 0) FROM tasks").first?.int(0) ?? 0, disk().last.map(row) ?? 0) + 1
+		let name = "\(id)-\(slug).md"
+		let file = board + "/" + name
+		let words = args.dropFirst(4).joined(separator: " ")
 		let now = stamp()
-		let rows = ["---", "id: \(id)", "parent:", "depends: []", "relations: []", "title: \(title)", "type: \(kind)", "domain: \(domain)", "size:", "status: draft", "tree: \(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
-			"session:", "review:", "blocked_from:", "retries:", "github:", "assignee: \(git(["config", "user.name"]).out)", "description:", "tags: []", "scope: []", "repos: []", "skills: []", "base:", "commits: []",
-			"created_at: \(now)", "updated_at: \(now)", "questions: []", "images: []", "---", "", args.dropFirst(4).joined(separator: " "), ""]
-		Base.write(file, rows.joined(separator: "\n"))
+		let values = ["id": String(id), "depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
+			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "created_at": now, "updated_at": now, "images": "[]"]
+		Base.write(file, (["# " + title] + (words.isEmpty ? [] : ["", words])).joined(separator: "\n") + "\n")
+		store.transaction {
+			store.exec("INSERT INTO tasks (id, slug, file, words, created_at) VALUES (?, ?, ?, ?, ?)", [id, slug, name, words, now])
+			store.many("INSERT INTO task_fields (task_id, key, value, place) VALUES (?, ?, ?, ?)", fields.enumerated().map { [id, $0.element, values[$0.element] ?? "", $0.offset] })
+		}
+		revise(id, "take", nil, title)
 		Base.say("task \(id): \(kind), \(domain), \(title)")
 		Base.say(file)
 		return next()
@@ -469,6 +479,13 @@ enum Tasks {
 		if FileManager.default.fileExists(atPath: Index.database(main)), let summary = Index.refresh(main) {
 			Base.say(Index.report(summary))
 		}
+		let head = git(["rev-parse", "HEAD"]).out
+		for id in ids {
+			guard let file = find(id) else { continue }
+			let made = changes(file, get(file, "tree"))
+			graph(file, head)
+			Base.say("task \(id): \(made) changed files recorded, graph at \(head.prefix(9))")
+		}
 		_ = pass()
 		unneeded()
 		for entry in facts["after"] as? [Json] ?? [] {
@@ -502,18 +519,15 @@ enum Tasks {
 
 	static func ask(_ args: [String]) -> Int32 {
 		guard args.count >= 3 else { return Base.fail("usage: slybar tasks ask <id> <Q<n>> <words>", 2) }
-		guard let file = find(args[0]) else { return missing(args[0]) }
-		let mark = "  - \"" + args[1] + ": "
-		var lines = Base.read(file).components(separatedBy: "\n")
-		if lines.contains(where: { $0.hasPrefix(mark) }) {
+		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
+		let task = row(file)
+		if !store.rows("SELECT 1 FROM task_questions WHERE task_id = ? AND label = ? AND answer IS NULL", [task, args[1]]).isEmpty {
 			Base.say("task \(args[0]): \(args[1]) is already open")
 			return 3
 		}
-		let row = mark + args.dropFirst(2).joined(separator: " ").replacingOccurrences(of: "\"", with: "'") + "\""
-		guard let at = lines.firstIndex(where: { $0 == "questions: []" || $0 == "questions:" }) else { return Base.fail("task \(args[0]): no questions line in its frontmatter", 2) }
-		lines[at] = "questions:"
-		lines.insert(row, at: at + 1)
-		Base.write(file, lines.joined(separator: "\n"))
+		let text = args.dropFirst(2).joined(separator: " ")
+		store.exec("INSERT INTO task_questions (task_id, label, text, asked_by, asked_at) VALUES (?, ?, ?, ?, ?)", [task, args[1], text, agent, stamp()])
+		revise(task, "question", nil, args[1] + ": " + text)
 		put(file, "status", "blocked")
 		put(file, "blocked_from", args[1])
 		Base.say("task \(args[0]): \(args[1]) open, blocked")
@@ -522,32 +536,19 @@ enum Tasks {
 
 	static func answer(_ args: [String]) -> Int32 {
 		guard args.count >= 3 else { return Base.fail("usage: slybar tasks answer <id> <Q<n>> <words>", 2) }
-		guard let file = find(args[0]) else { return missing(args[0]) }
-		let mark = "  - \"" + args[1] + ": "
-		var lines = Base.read(file).components(separatedBy: "\n")
-		guard let at = lines.firstIndex(where: { $0.hasPrefix(mark) && $0.hasSuffix("\"") }) else {
+		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
+		let task = row(file)
+		guard let asked = store.rows("SELECT id FROM task_questions WHERE task_id = ? AND label = ? AND answer IS NULL", [task, args[1]]).first else {
 			Base.say("task \(args[0]): \(args[1]) is not open")
 			return 3
 		}
-		let asked = String(lines[at].dropFirst(mark.count).dropLast())
-		lines.remove(at: at)
-		let open = lines.contains { $0.hasPrefix("  - \"") }
-		if !open, let head = lines.firstIndex(of: "questions:") {
-			lines[head] = "questions: []"
-		}
-		while lines.last == "" {
-			lines.removeLast()
-		}
-		if !lines.contains("## Answers") {
-			lines += ["", "## Answers", ""]
-		}
-		lines += ["- \(args[1]): \(asked)", "  " + args.dropFirst(2).joined(separator: " "), ""]
-		Base.write(file, lines.joined(separator: "\n"))
-		if !open {
+		let words = args.dropFirst(2).joined(separator: " ")
+		store.exec("UPDATE task_questions SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ?", [words, agent, stamp(), asked.int(0)])
+		revise(task, "answer", nil, args[1] + ": " + words)
+		if store.rows("SELECT 1 FROM task_questions WHERE task_id = ? AND answer IS NULL", [task]).isEmpty {
 			put(file, "blocked_from", "")
 			put(file, "status", "draft")
 		}
-		put(file, "id", get(file, "id"))
 		Base.say("task \(args[0]): \(args[1]) answered")
 		return 0
 	}
@@ -559,24 +560,9 @@ enum Tasks {
 			return Review.review([path] + args)
 		case "":
 			var asked: [Json] = []
-			for file in files() {
-				var seen = 0
-				var open = false
-				for line in Base.read(file).components(separatedBy: "\n") {
-					if line == "---" {
-						seen += 1
-						if seen > 1 { break }
-						continue
-					}
-					guard seen == 1 else { continue }
-					if line == "questions:" {
-						open = true
-					} else if open, line.hasPrefix("  - \""), line.hasSuffix("\""), let cut = line.range(of: ": ") {
-						asked.append(["label": String(line.dropFirst(5)[..<cut.lowerBound]), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": String(line[cut.upperBound...].dropLast()), "status": "pending", "answer": ""])
-					} else if open {
-						open = false
-					}
-				}
+			for open in store()?.rows("SELECT task_id, label, text FROM task_questions WHERE answer IS NULL ORDER BY task_id, id") ?? [] {
+				guard let file = find(String(open.int(0))) else { continue }
+				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": open.text(2), "status": "pending", "answer": ""])
 			}
 			guard !asked.isEmpty else {
 				Base.say("no open questions on \(name)")
@@ -621,13 +607,13 @@ enum Tasks {
 				Base.say("task \(id): \(work) is not merged into \(dev) at its newest commit")
 				lacking = true
 			}
-			let text = Base.read(file).components(separatedBy: "\n")
-			if !text.contains("## Result") {
-				Base.say("task \(id): no ## Result in the task file")
+			let result = (store()?.rows("SELECT body FROM task_sections WHERE task_id = ? AND heading = 'Result'", [row(file)]) ?? []).map { $0.text(0) }
+			if result.isEmpty {
+				Base.say("task \(id): no Result section in the store")
 				lacking = true
 			}
-			if !text.contains(where: { $0.hasPrefix("served: ") }) {
-				Base.say("task \(id): no served: line from the tester under ## Result")
+			if !result.contains(where: { $0.components(separatedBy: "\n").contains { $0.hasPrefix("served: ") } }) {
+				Base.say("task \(id): no served: line from the tester in its Result section")
 				lacking = true
 			}
 			let base = get(file, "base")
@@ -783,23 +769,201 @@ enum Tasks {
 		return 0
 	}
 
-	static func upgrade() -> Int32 {
-		var renamed = 0
-		var bare: [String] = []
-		for file in files() {
-			if get(file, "type") == "fix" {
-				var lines = Base.read(file).components(separatedBy: "\n")
-				if let at = lines.firstIndex(of: "type: fix") {
-					lines[at] = "type: bug"
-					Base.write(file, lines.joined(separator: "\n"))
-					renamed += 1
+	static func front(_ text: String) -> (fields: [(key: String, value: String)], body: String) {
+		let lines = text.components(separatedBy: "\n")
+		guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return ([], text) }
+		var fields: [(key: String, value: String)] = []
+		for line in lines[1..<end] {
+			if line.hasPrefix(" ") || line.hasPrefix("-"), !fields.isEmpty {
+				fields[fields.count - 1].value += (fields[fields.count - 1].value.isEmpty ? "" : "\n") + line
+			} else if let colon = line.firstIndex(of: ":") {
+				fields.append((String(line[..<colon]), String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)))
+			}
+		}
+		return (fields, lines[(end + 1)...].joined(separator: "\n"))
+	}
+
+	static func section(_ args: [String]) -> Int32 {
+		guard args.count >= 2 else { return Base.fail("usage: slybar tasks section <id> <heading> with the section read from stdin", 2) }
+		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
+		let body = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !body.isEmpty else { return Base.fail("section: the section is read from stdin and it is empty", 2) }
+		let heading = args.dropFirst().joined(separator: " ")
+		store.exec("INSERT INTO task_sections (task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, ?)", [row(file), heading, body, agent, stamp()])
+		revise(row(file), "section", nil, heading)
+		Base.say("task \(args[0]): \(heading) written by \(agent)")
+		return 0
+	}
+
+	static func show(_ args: [String]) -> Int32 {
+		guard let id = args.first else { return Base.fail("usage: slybar tasks show <id>", 2) }
+		guard let file = find(id), let store = store() else { return missing(id) }
+		let task = row(file)
+		func list(_ title: String, _ lines: [String]) {
+			Base.say(title)
+			(lines.isEmpty ? ["  none"] : lines).forEach(Base.say)
+		}
+		func indent(_ text: String) -> String {
+			text.components(separatedBy: "\n").map { "    " + $0 }.joined(separator: "\n")
+		}
+		list("definition", store.rows("SELECT key, value FROM task_fields WHERE task_id = ? ORDER BY place", [task]).map { "  \($0.text(0)): \($0.text(1))" })
+		list("words, " + file, store.rows("SELECT words FROM tasks WHERE id = ?", [task]).map { indent($0.text(0)) })
+		list("questions", store.rows("SELECT label, text, asked_by, asked_at, answer, answered_by, answered_at FROM task_questions WHERE task_id = ? ORDER BY id", [task]).map { q in
+			"  \(q.text(0))\t\(q.text(2))\t\(q.text(3))\t\(q.text(1))" + (q.has(4) ? "\n    answered by \(q.text(5)) at \(q.text(6)): \(q.text(4))" : "\n    open")
+		})
+		list("sections", store.rows("SELECT heading, agent, at, body FROM task_sections WHERE task_id = ? ORDER BY id", [task]).map { "  ## \($0.text(0))\t\($0.text(1))\t\($0.text(2))\n" + indent($0.text(3)) })
+		list("notes", store.rows("SELECT n, agent, at, state, commit_sha, line FROM task_notes WHERE task_id = ? ORDER BY n", [task]).map { "  \($0.int(0))\t\($0.text(1))\t\($0.text(2))\t\($0.text(3))\t\($0.text(4).isEmpty ? "-" : String($0.text(4).prefix(9)))\t\($0.text(5))" })
+		list("changes", store.rows("SELECT id, commit_sha, at, author, path, added, removed, subject FROM task_changes WHERE task_id = ? ORDER BY at, id", [task]).map { c in
+			(["  \(c.text(1).prefix(9))\t\(c.text(2))\t\(c.text(3))\t\(c.text(4))\t+\(c.int(5)) -\(c.int(6))\t\(c.text(7))"] + store.rows("SELECT kind, name, line, end_line FROM task_change_symbols WHERE change_id = ? ORDER BY line", [c.int(0)]).map { "    \($0.text(0)) \($0.text(1))\t\(c.text(4)):\($0.int(2))-\($0.int(3))" }).joined(separator: "\n")
+		})
+		list("graph", store.rows("SELECT rel, target, commit_sha, at FROM task_links WHERE task_id = ? ORDER BY rel, target", [task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2).prefix(9))\t\($0.text(3))" })
+		list("revisions", store.rows("SELECT at, agent, key, from_value, to_value FROM task_revisions WHERE task_id = ? ORDER BY id", [task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2))\t\($0.has(3) ? $0.text(3) : "-") -> \($0.has(4) ? $0.text(4) : "-")" })
+		return 0
+	}
+
+	static func changes(_ file: String, _ work: String) -> Int {
+		guard let store = store(), !work.isEmpty else { return 0 }
+		let task = row(file)
+		let base = get(file, "base")
+		var count = 0
+		for line in git(["log", "--no-merges", "--format=%H%x09%an%x09%aI%x09%s", (base.isEmpty ? "origin/main" : base) + ".." + work]).out.split(separator: "\n") {
+			let parts = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+			guard parts.count == 4, store.rows("SELECT 1 FROM task_changes WHERE task_id = ? AND commit_sha = ? LIMIT 1", [task, parts[0]]).isEmpty else { continue }
+			var hunks: [String: [(start: Int, end: Int)]] = [:]
+			var path = ""
+			for diff in git(["show", "-U0", "--no-renames", "--format=", parts[0]]).out.split(separator: "\n") {
+				if diff.hasPrefix("+++ ") {
+					path = diff.hasPrefix("+++ b/") ? String(diff.dropFirst(6)) : ""
+					continue
+				}
+				guard diff.hasPrefix("@@ "), !path.isEmpty, let plus = diff.split(separator: " ").dropFirst(2).first, plus.hasPrefix("+") else { continue }
+				let span = plus.dropFirst().split(separator: ",").compactMap { Int($0) }
+				guard let start = span.first else { continue }
+				hunks[path, default: []].append((start, start + max(span.count > 1 ? span[1] : 1, 1) - 1))
+			}
+			store.transaction {
+				for stat in git(["show", "--numstat", "--no-renames", "--format=", parts[0]]).out.split(separator: "\n") {
+					let cols = stat.split(separator: "\t", maxSplits: 2).map(String.init)
+					guard cols.count == 3 else { continue }
+					store.exec("INSERT OR IGNORE INTO task_changes (task_id, commit_sha, author, at, subject, path, added, removed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [task, parts[0], parts[1], parts[2], parts[3], cols[2], Int(cols[0]) ?? 0, Int(cols[1]) ?? 0])
+					let change = store.last
+					var seen: Set<String> = []
+					var symbols: [[Any?]] = []
+					for hunk in hunks[cols[2]] ?? [] {
+						for found in store.rows("SELECT s.kind, coalesce(s.container || '.', '') || s.name, s.line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.path = ? AND s.kind IN ('function','method','type','const','component') AND s.line <= ? AND s.end_line >= ? ORDER BY s.line", [cols[2], hunk.end, hunk.start]) where seen.insert(found.text(1) + ":\(found.int(2))").inserted {
+							symbols.append([change, found.text(0), found.text(1), found.int(2), found.int(3)])
+						}
+					}
+					store.many("INSERT INTO task_change_symbols (change_id, kind, name, line, end_line) VALUES (?, ?, ?, ?, ?)", symbols)
+					count += 1
 				}
 			}
+		}
+		if count > 0 {
+			revise(task, "changes", nil, "\(count) changed files from \(work)")
+		}
+		return count
+	}
+
+	static func graph(_ file: String, _ head: String) {
+		guard let store = store() else { return }
+		let task = row(file)
+		let now = stamp()
+		var links: [[Any?]] = []
+		for rel in ["parent", "depends", "relations"] {
+			for target in get(file, rel).filter({ !"[]\"' ".contains($0) }).split(separator: ",") where !target.isEmpty {
+				links.append([task, rel, String(target), head, now])
+			}
+		}
+		links += store.rows("SELECT DISTINCT path FROM task_changes WHERE task_id = ?", [task]).map { [task, "file", $0.text(0), head, now] }
+		store.transaction {
+			store.exec("DELETE FROM task_links WHERE task_id = ?", [task])
+			store.many("INSERT OR IGNORE INTO task_links (task_id, rel, target, commit_sha, at) VALUES (?, ?, ?, ?, ?)", links)
+		}
+	}
+
+	static func upgrade() -> Int32 {
+		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database(main)) does not open", 4) }
+		var taken = 0
+		var held = 0
+		var renamed = 0
+		for path in disk() {
+			let name = (path as NSString).lastPathComponent
+			let task = number(name)
+			guard store.rows("SELECT 1 FROM tasks WHERE id = ?", [task]).isEmpty else {
+				held += 1
+				continue
+			}
+			let parsed = front(Base.read(path))
+			var values = parsed.fields.filter { $0.key != "questions" }
+			if let at = values.firstIndex(where: { $0.key == "type" && $0.value == "fix" }) {
+				values[at].value = "bug"
+				renamed += 1
+			}
+			if !values.contains(where: { $0.key == "id" }) {
+				values.insert(("id", String(task)), at: 0)
+			}
+			let at = values.first { $0.key == "updated_at" }?.value ?? stamp()
+			let open: [(String, String)] = (parsed.fields.first { $0.key == "questions" }?.value ?? "").components(separatedBy: "\n").compactMap { line in
+				let item = line.trimmingCharacters(in: .whitespaces)
+				guard item.hasPrefix("- ") else { return nil }
+				let text = item.dropFirst(2).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+				guard let cut = text.range(of: ": ") else { return nil }
+				return (String(text[..<cut.lowerBound]), String(text[cut.upperBound...]))
+			}
+			var words: [String] = []
+			var sections: [(heading: String, lines: [String])] = []
+			for line in parsed.body.components(separatedBy: "\n") {
+				if line.hasPrefix("## ") {
+					sections.append((String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces), []))
+				} else if sections.isEmpty {
+					words.append(line)
+				} else {
+					sections[sections.count - 1].lines.append(line)
+				}
+			}
+			var answered: [(label: String, text: String, answer: String)] = []
+			for section in sections where section.heading == "Answers" {
+				for line in section.lines {
+					if line.hasPrefix("- "), let cut = line.range(of: ": ") {
+						answered.append((String(line[line.index(line.startIndex, offsetBy: 2)..<cut.lowerBound]), String(line[cut.upperBound...]), ""))
+					} else if line.hasPrefix("  "), !answered.isEmpty {
+						let last = answered.count - 1
+						answered[last].answer += (answered[last].answer.isEmpty ? "" : "\n") + line.trimmingCharacters(in: .whitespaces)
+					}
+				}
+			}
+			let kept = sections.filter { $0.heading != "Answers" || answered.isEmpty }
+			let notes = ((try? FileManager.default.contentsOfDirectory(atPath: board + "/\(task)/reports")) ?? []).compactMap { entry -> [Any?]? in
+				guard entry.hasSuffix(".md"), let n = Int(entry.dropLast(3)) else { return nil }
+				let note = front(Base.read(board + "/\(task)/reports/" + entry))
+				func field(_ key: String) -> String { note.fields.first { $0.key == key }?.value ?? "" }
+				return [task, n, field("agent"), field("state"), field("commit"), field("line"), note.body.trimmingCharacters(in: .whitespacesAndNewlines), field("time")]
+			}
+			store.transaction {
+				store.exec("INSERT INTO tasks (id, slug, file, words, created_at) VALUES (?, ?, ?, ?, ?)", [task, slug(path), name, words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), values.first { $0.key == "created_at" }?.value ?? at])
+				store.many("INSERT OR IGNORE INTO task_fields (task_id, key, value, place) VALUES (?, ?, ?, ?)", values.enumerated().map { [task, $0.element.key, $0.element.value, $0.offset] })
+				store.many("INSERT INTO task_questions (task_id, label, text, asked_by, asked_at) VALUES (?, ?, ?, 'upgrade', ?)", open.map { [task, $0.0, $0.1, at] })
+				store.many("INSERT INTO task_questions (task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at) VALUES (?, ?, ?, 'upgrade', ?, ?, 'upgrade', ?)", answered.map { [task, $0.label, $0.text, at, $0.answer, at] })
+				store.many("INSERT INTO task_sections (task_id, heading, body, agent, at) VALUES (?, ?, ?, 'upgrade', ?)", kept.map { [task, $0.heading, $0.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at] })
+				store.many("INSERT INTO task_notes (task_id, n, agent, state, commit_sha, line, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", notes)
+			}
+			revise(task, "upgrade", nil, name, by: "upgrade")
+			taken += 1
+		}
+		for file in files() where get(file, "type") == "fix" {
+			put(file, "type", "bug")
+			renamed += 1
+		}
+		Base.say("store: \(store.path)")
+		Base.say("taken: \(taken) task files into the store, \(held) were already there; the files are left as they are")
+		var bare: [String] = []
+		for file in files() {
 			if get(file, "status") != "done", get(file, "domain").isEmpty {
 				bare.append("  \(get(file, "id"))\t\(get(file, "type"))\t\(get(file, "title"))")
 			}
 		}
-		Base.say("kind: \(renamed) task files moved from fix to bug")
+		Base.say("kind: \(renamed) tasks moved from fix to bug in the store")
 		Base.say("no domain: \(bare.count) open, each takes slybar tasks label <id> <feature|bug> <domain>")
 		bare.forEach(Base.say)
 		return 0
@@ -851,9 +1015,8 @@ enum Tasks {
 				found.append(ahead == "0" ? (landed == "0" ? "all on origin/main" : "all on \(dev), not pushed") : "\(ahead) not on \(dev)")
 				found.append("last " + git(["log", "-1", "--format=%cs", branch]).out)
 			}
-			let text = Base.read(file).components(separatedBy: "\n")
-			if text.contains("## Result") { found.append("has a result") }
-			let asked = text.filter { $0.hasPrefix("  - \"Q") }.count
+			if !(store()?.rows("SELECT 1 FROM task_sections WHERE task_id = ? AND heading = 'Result'", [row(file)]) ?? []).isEmpty { found.append("has a result") }
+			let asked = store()?.rows("SELECT count(*) FROM task_questions WHERE task_id = ? AND answer IS NULL", [row(file)]).first?.int(0) ?? 0
 			if asked > 0 { found.append("\(asked) open questions") }
 			Base.say("  \(get(file, "id"))\t\(state)\t\(branch.isEmpty ? "-" : branch)\t\(found.joined(separator: ", "))\t\(get(file, "title"))")
 		}
@@ -898,6 +1061,7 @@ enum Tasks {
 		for name in ((try? fm.contentsOfDirectory(atPath: main + "/.claude")) ?? []).sorted() where name.hasSuffix(".tmp") || name == "board.jsonl" || name == "lcp.json" {
 			left.append("  .claude/\(name)\t" + (name.hasSuffix(".tmp") ? "temporary file" : "file of the old system"))
 		}
+		for path in disk() where find(path) == nil { left.append("  .claude/tasks/\((path as NSString).lastPathComponent)\ttask file not in the store, slybar tasks upgrade takes it in") }
 		if !fm.fileExists(atPath: main + "/.claude/slyed.json") { left.append("  .claude/slyed.json\tmissing, the slyed-init skill writes it") }
 		(left.isEmpty ? ["  nothing"] : left).forEach(Base.say)
 		return 0

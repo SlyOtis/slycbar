@@ -409,9 +409,11 @@ enum Index {
 		let stamp = ISO8601DateFormatter().string(from: started)
 		var changedIds: [Int: Parsed] = [:]
 		var changedPaths: [Int: String] = [:]
+		var moved: [[Any?]] = []
 		store.transaction {
 			for path in known.keys where !present.contains(path) {
 				store.exec("DELETE FROM files WHERE id = ?", [known[path]!.id])
+				moved.append([path, "removed"])
 				summary.removed += 1
 			}
 			for (at, job) in jobs.enumerated() {
@@ -430,10 +432,12 @@ enum Index {
 					store.exec("DELETE FROM refs WHERE file_id = ?", [id])
 					store.exec("UPDATE files SET language = ?, hash = ?, size = ?, mtime = ?, lines = ?, indexed_at = ? WHERE id = ?", [parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp, id])
 					summary.changed += 1
+					moved.append([job.path, "changed"])
 				} else {
 					store.exec("INSERT INTO files (path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [job.path, parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp])
 					id = store.last
 					summary.added += 1
+					moved.append([job.path, "added"])
 				}
 				store.many("INSERT INTO symbols (file_id, kind, name, container, line, end_line, exported, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", parsed.symbols.map { [id, $0.kind, $0.name, $0.container, $0.line, $0.end, $0.exported, $0.signature] })
 				store.many("INSERT INTO imports (file_id, raw, line) VALUES (?, ?, ?)", parsed.imports.map { [id, $0.raw, $0.line] })
@@ -494,6 +498,8 @@ enum Index {
 			summary.seconds = Date().timeIntervalSince(started)
 			let sha = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
 			store.exec("INSERT INTO index_runs (commit_sha, started_at, seconds, files, added, changed, removed, symbols, imports, refs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [sha, stamp, summary.seconds, summary.files, summary.added, summary.changed, summary.removed, summary.symbols, summary.imports, summary.refs])
+			let run = store.last
+			store.many("INSERT INTO index_run_files (run_id, path, change) VALUES (?, ?, ?)", moved.map { [run] + $0 })
 		}
 		return summary
 	}

@@ -101,10 +101,9 @@ enum Agents {
 	static func held(_ one: One) -> String {
 		let top = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: one.dir).out.split(separator: "\n").first.map(String.init) ?? ""
 		guard top.hasPrefix("worktree ") else { return "" }
-		let board = String(top.dropFirst(9)) + "/.claude/tasks"
-		return ((try? FileManager.default.contentsOfDirectory(atPath: board)) ?? []).filter { $0.hasSuffix(".md") }.filter { name in
-			Base.read(board + "/" + name).prefix(3000).split(separator: "\n").contains { $0 == "session: " + one.name }
-		}.map { String($0.prefix { $0.isNumber }) }.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }.joined(separator: " ")
+		let path = Index.database(String(top.dropFirst(9)))
+		guard FileManager.default.fileExists(atPath: path), let store = Store(path) else { return "" }
+		return store.rows("SELECT task_id FROM task_fields WHERE key = 'session' AND value = ? ORDER BY task_id", [one.name]).map { String($0.int(0)) }.joined(separator: " ")
 	}
 
 	static func post(_ path: String, _ text: String) -> Bool {
