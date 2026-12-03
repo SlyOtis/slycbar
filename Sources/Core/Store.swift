@@ -230,6 +230,17 @@ final class Store {
 			PRIMARY KEY (a_id, b_id)
 		) WITHOUT ROWID;
 		CREATE INDEX file_pairs_b ON file_pairs(b_id);
+		""",
+		"""
+		CREATE TABLE task_board_revisions (
+			id INTEGER PRIMARY KEY,
+			key TEXT NOT NULL,
+			agent TEXT NOT NULL,
+			at TEXT NOT NULL,
+			from_value TEXT,
+			to_value TEXT
+		);
+		CREATE INDEX task_board_revisions_key ON task_board_revisions(key, id);
 		"""
 	]
 

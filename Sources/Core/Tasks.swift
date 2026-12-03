@@ -2,7 +2,7 @@ import Foundation
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade"
+	static let usage = "usage: slybar tasks board|next|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words]|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -163,7 +163,14 @@ enum Tasks {
 	}
 
 	static func focused() -> String {
-		Base.read(board + "/focus").split(separator: "\n").first.map(String.init) ?? ""
+		store()?.rows("SELECT to_value FROM task_board_revisions WHERE key = 'focus' ORDER BY id DESC LIMIT 1").first?.text(0) ?? ""
+	}
+
+	static func putFocus(_ value: String?, by: String = agent) {
+		guard let store = store(true) else { return }
+		let was = store.rows("SELECT to_value FROM task_board_revisions WHERE key = 'focus' ORDER BY id DESC LIMIT 1").first
+		guard was == nil ? value != nil : was?.text(0) != (value ?? "") else { return }
+		store.exec("INSERT INTO task_board_revisions (key, agent, at, from_value, to_value) VALUES ('focus', ?, ?, ?, ?)", [by, stamp(), was.flatMap { $0[0] as? String }, value])
 	}
 
 	static func place(_ file: String) -> Int {
@@ -226,6 +233,8 @@ enum Tasks {
 		case "rebranch": return rebranch(rest)
 		case "audit": return audit()
 		case "upgrade": return upgrade()
+		case "backfill": return backfill()
+		case "brief": return brief(rest)
 		default: return Base.fail(usage, 2)
 		}
 	}
@@ -288,15 +297,14 @@ enum Tasks {
 			Base.say("focus: " + focused())
 			return 0
 		case "none":
-			try? FileManager.default.removeItem(atPath: board + "/focus")
+			putFocus(nil)
 			Base.say("focus: none")
 			return 0
 		case "documentation":
 			return Base.fail("focus: documentation runs last and is never the focus", 2)
 		default:
 			guard domains.contains(domain) else { return Base.fail("usage: slybar tasks focus [" + domains.dropLast().joined(separator: "|") + "|none]", 2) }
-			try? FileManager.default.createDirectory(atPath: board, withIntermediateDirectories: true)
-			Base.write(board + "/focus", domain + "\n")
+			putFocus(domain)
 			return next()
 		}
 	}
@@ -482,7 +490,9 @@ enum Tasks {
 		let head = git(["rev-parse", "HEAD"]).out
 		for id in ids {
 			guard let file = find(id) else { continue }
-			let made = changes(file, get(file, "tree"))
+			let work = get(file, "tree")
+			let base = get(file, "base")
+			let made = changes(file, [(base.isEmpty ? "origin/main" : base) + ".." + work], work)
 			graph(file, head)
 			Base.say("task \(id): \(made) changed files recorded, graph at \(head.prefix(9))")
 		}
@@ -821,12 +831,211 @@ enum Tasks {
 		return 0
 	}
 
-	static func changes(_ file: String, _ work: String) -> Int {
-		guard let store = store(), !work.isEmpty else { return 0 }
+	static func globs(_ rule: String) -> [String] {
+		let raw = front(Base.read(rule)).fields.first { $0.key == "paths" }?.value ?? ""
+		return raw.components(separatedBy: CharacterSet(charactersIn: "[],\n")).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " -\"'")) }.filter { !$0.isEmpty }
+	}
+
+	static func covers(_ globs: [String], _ path: String) -> Bool {
+		globs.contains { $0.hasSuffix("/**") ? path.hasPrefix(String($0.dropLast(2))) : fnmatch($0, path, 0) == 0 }
+	}
+
+	static func brief(_ args: [String]) -> Int32 {
+		var rest = args
+		var role = ""
+		if let at = rest.firstIndex(of: "--for"), at + 1 < rest.count {
+			role = rest[at + 1] == "task" ? "" : rest[at + 1]
+			rest.removeSubrange(at...(at + 1))
+		}
+		guard let id = rest.first else { return Base.fail("usage: slybar tasks brief <id> [--for <agent>]", 2) }
+		guard let file = find(id), let store = store() else { return missing(id) }
 		let task = row(file)
-		let base = get(file, "base")
+		let limit = 8000
+		var size = 0
+		var full = false
+		func say(_ line: String) {
+			let line = line.count > 240 ? String(line.prefix(239)) + "…" : line
+			guard !full, size + line.utf8.count + 1 <= limit else {
+				full = true
+				return
+			}
+			Base.say(line)
+			size += line.utf8.count + 1
+		}
+		func first(_ text: String) -> String {
+			text.components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }?.trimmingCharacters(in: .whitespaces) ?? ""
+		}
+		func marks(_ count: Int) -> String {
+			count == 0 ? "NULL" : Array(repeating: "?", count: count).joined(separator: ", ")
+		}
+		let words = store.rows("SELECT words FROM tasks WHERE id = ?", [task]).first?.text(0) ?? ""
+		let asked = store.rows("SELECT label, text, answer FROM task_questions WHERE task_id = ? ORDER BY answer IS NOT NULL, id", [task])
+		let sections = store.rows("SELECT heading, body, agent FROM task_sections WHERE task_id = ? ORDER BY id", [task])
+		let text = ([get(file, "title"), words] + asked.flatMap { [$0.text(1), $0.text(2)] }).joined(separator: "\n")
+		var tokens: [String] = []
+		for raw in (text + "\n" + sections.filter { $0.text(0).hasPrefix("Scope") }.map { $0.text(1) }.joined(separator: "\n")).components(separatedBy: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-:").inverted) {
+			let token = (raw.split(separator: ":").first.map(String.init) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "./-"))
+			if token.count >= 3, !tokens.contains(token) { tokens.append(token) }
+		}
+		let paths = tokens.filter { $0.contains("/") && $0.contains(".") }
+		let names = tokens.filter { token in !token.contains("/") && !token.contains(".") && text.contains(token) && (token.contains("_") || zip(token, token.dropFirst()).contains { $0.isLowercase && $1.isUppercase } || (token.first?.isUppercase ?? false) && token.dropFirst().contains { $0.isLowercase } && token.count >= 6) }
+		let nouns = Memory.terms(text, 8).filter { noun in !names.contains { $0.lowercased() == noun } && !noun.contains("/") && !noun.contains(".") }
+		var scope: [String] = []
+		func add(_ path: String) {
+			if !path.isEmpty, !scope.contains(path) { scope.append(path) }
+		}
+		get(file, "scope").filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init).forEach(add)
+		var code: [(line: String, path: String)] = []
+		for path in paths {
+			for f in store.rows("SELECT f.path, coalesce(u.used_by, 0), coalesce(u.importers, 0), coalesce(u.tasks, 0), coalesce(u.commits, 0) FROM files f LEFT JOIN file_uses u ON u.file_id = f.id WHERE f.path = ?1 OR f.path LIKE '%/' || ?1 LIMIT 1", [path]) {
+				code.append(("  file \(f.text(0))\tused by \(f.int(1)) files, imported by \(f.int(2)), \(f.int(3)) tasks, \(f.int(4)) commits", f.text(0)))
+				add(f.text(0))
+			}
+		}
+		store.rows("SELECT path FROM task_changes WHERE task_id = ? GROUP BY path ORDER BY count(*) DESC LIMIT 12", [task]).forEach { add($0.text(0)) }
+		let symbol = "SELECT s.kind, coalesce(s.container || '.', '') || s.name, f.path, s.line, coalesce(u.refs, 0), coalesce(u.files, 0), coalesce(u.tasks, 0) FROM symbols s JOIN files f ON f.id = s.file_id LEFT JOIN symbol_uses u ON u.symbol_id = s.id"
+		func symbols(_ rows: [Row], scoped: Bool) {
+			for s in rows {
+				code.append(("  \(s.text(0)) \(s.text(1))\t\(s.text(2)):\(s.int(3))\t\(s.int(4)) refs in \(s.int(5)) files, \(s.int(6)) tasks", s.text(2)))
+				if scoped { add(s.text(2)) }
+			}
+		}
+		for name in names {
+			let hits = store.rows(symbol + " WHERE s.name = ? AND s.kind NOT IN ('package', 'module') ORDER BY coalesce(u.refs, 0) DESC LIMIT 3", [name])
+			symbols(hits, scoped: true)
+			if hits.isEmpty, let used = store.rows("SELECT count(*), count(DISTINCT r.file_id), (SELECT f.path || ':' || r2.line FROM refs r2 JOIN files f ON f.id = r2.file_id WHERE r2.name = ?1 ORDER BY f.path LIMIT 1) FROM refs r WHERE r.name = ?1", [name]).first, used.int(0) > 0 {
+				code.append(("  name \(name)\t\(used.int(0)) refs in \(used.int(1)) files, first \(used.text(2))", String(used.text(2).split(separator: ":").first ?? "")))
+			}
+		}
+		for noun in nouns {
+			symbols(store.rows(symbol + " WHERE lower(s.name) IN (?1, ?1 || 's') AND s.kind IN ('function', 'method', 'type', 'table', 'component', 'sql_function') ORDER BY coalesce(u.refs, 0) DESC LIMIT 2", [noun]), scoped: false)
+		}
+		let rules = ((try? FileManager.default.contentsOfDirectory(atPath: main + "/.claude/rules")) ?? []).filter { $0.hasSuffix(".md") }.sorted().map { (name: ".claude/rules/" + $0, globs: globs(main + "/.claude/rules/" + $0)) }
+		var mine = rules
+		var reach: [String] = []
+		if !role.isEmpty {
+			let defined = Base.read(main + "/.claude/agents/" + role + ".md")
+			guard !defined.isEmpty else { return Base.fail("brief: no agent \(role) in .claude/agents", 2) }
+			mine = rules.filter { defined.contains(($0.name as NSString).lastPathComponent) }
+			reach = mine.flatMap(\.globs)
+		}
+		let cut = role.isEmpty ? scope : scope.filter { covers(reach, $0) }
+		say("task \(id)\t\(get(file, "type"))\t\(get(file, "domain"))\t\(get(file, "status"))\t\(get(file, "tree"))\t\(get(file, "title"))")
+		say("base \(get(file, "base").prefix(9))\tgithub \(get(file, "github").isEmpty ? "-" : issue(file))\tparent \(get(file, "parent"))\tdepends \(get(file, "depends"))\trelations \(get(file, "relations"))\tcreated \(get(file, "created_at"))")
+		say(role.isEmpty ? "for: the orchestrator, the whole task" : "for: \(role), \(cut.count) of \(scope.count) scope files, the rules it names")
+		say("words")
+		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(12).forEach { say("  " + $0) }
+		let open = asked.filter { !$0.has(2) }
+		if !open.isEmpty {
+			say("questions open")
+			open.forEach { say("  \($0.text(0)): \($0.text(1))") }
+		}
+		let settled = asked.filter { $0.has(2) }
+		if !settled.isEmpty {
+			say("questions answered")
+			for q in settled {
+				say("  \(q.text(0)) Q: \(q.text(1))")
+				say("    A: " + q.text(2))
+			}
+		}
+		let review = sections.filter { $0.text(0).hasPrefix("Review") }
+		if !review.isEmpty {
+			say("review rejections")
+			review.forEach { section in section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(8).forEach { say("  " + $0) } }
+		}
+		if ["doing", "review", "testing", "blocked"].contains(get(file, "status")) {
+			let results = sections.filter { $0.text(0).hasPrefix("Result") }.map { "  ## \($0.text(0)) by \($0.text(2)): " + first($0.text(1)) } + store.rows("SELECT n, agent, state, line FROM task_notes WHERE task_id = ? ORDER BY n DESC LIMIT 3", [task]).map { "  report \($0.int(0)) \($0.text(1)) \($0.text(2)): \($0.text(3))" }
+			if !results.isEmpty {
+				say("results waiting")
+				results.forEach(say)
+			}
+		}
+		var landed: [String] = []
+		for number in [id] + (get(file, "github").isEmpty ? [] : [issue(file)]) {
+			landed += git(["log", "--oneline", "-5", "-E", "--grep", "#\(number)([^0-9]|$)", dev]).out.split(separator: "\n").map(String.init)
+		}
+		if !cut.isEmpty, !get(file, "created_at").isEmpty {
+			landed += git(["log", "--oneline", "-5", "--since=" + get(file, "created_at"), dev, "--"] + cut).out.split(separator: "\n").map(String.init)
+		}
+		var seen: Set<String> = []
+		landed = landed.filter { seen.insert($0).inserted }
+		if !landed.isEmpty {
+			say("landed")
+			landed.prefix(8).forEach { say("  " + $0) }
+		}
+		say("scope")
+		if cut.isEmpty { say("  none found") }
+		cut.prefix(12).forEach { say("  " + $0) }
+		var instructions = rules.filter { rule in mine.contains { $0.name == rule.name } && (rule.globs.isEmpty ? !role.isEmpty : cut.contains { covers(rule.globs, $0) }) }.map(\.name)
+		for path in cut {
+			var dir = (path as NSString).deletingLastPathComponent
+			while true {
+				for name in ["AGENTS.md", "CLAUDE.md"] {
+					let found = dir.isEmpty ? name : dir + "/" + name
+					if !instructions.contains(found), FileManager.default.fileExists(atPath: main + "/" + found) { instructions.append(found) }
+				}
+				if dir.isEmpty { break }
+				dir = (dir as NSString).deletingLastPathComponent
+			}
+		}
+		say("instructions")
+		say("  " + (instructions.isEmpty ? "none" : instructions.joined(separator: " ")))
+		let shown = role.isEmpty ? code : code.filter { covers(reach, $0.path) }
+		say("code, for " + (paths + names + nouns).joined(separator: " "))
+		if shown.isEmpty { say("  none in the index") }
+		shown.prefix(16).forEach { say($0.line) }
+		let touched = store.rows("SELECT c.task_id, c.commit_sha, c.at, c.path, coalesce(group_concat(DISTINCT x.name), '') FROM task_changes c LEFT JOIN task_change_symbols x ON x.change_id = c.id WHERE c.task_id != ? AND (c.path IN (\(marks(cut.count))) OR c.id IN (SELECT change_id FROM task_change_symbols WHERE name IN (\(marks(names.count))))) GROUP BY c.id ORDER BY c.at DESC LIMIT 10", [task] + cut.map { $0 as Any? } + names.map { $0 as Any? })
+		if !touched.isEmpty {
+			say("touched before")
+			var told: Set<Int> = []
+			for c in touched {
+				say("  #\(c.int(0)) \(c.text(1).prefix(9)) \(c.text(2).prefix(10)) \(c.text(3))" + (c.text(4).isEmpty ? "" : " " + c.text(4)))
+				if told.insert(c.int(0)).inserted, let result = store.rows("SELECT body FROM task_sections WHERE task_id = ? AND heading LIKE 'Result%' ORDER BY id DESC LIMIT 1", [c.int(0)]).first {
+					say("    result: " + first(result.text(0)))
+				}
+			}
+		}
+		var related: [(id: Int, why: String)] = []
+		for link in store.rows("SELECT rel, target FROM task_links WHERE task_id = ? AND rel IN ('parent', 'depends', 'relations') UNION SELECT rel, CAST(task_id AS TEXT) FROM task_links WHERE target = ? AND rel IN ('parent', 'depends', 'relations')", [task, String(task)]) {
+			if let other = Int(link.text(1)), other != task, !related.contains(where: { $0.id == other }) { related.append((other, link.text(0))) }
+		}
+		if !related.isEmpty {
+			say("related")
+			for other in related.prefix(6) {
+				guard let path = find(String(other.id)) else { continue }
+				say("  #\(other.id) \(get(path, "status")) \(get(path, "title"))\t\(other.why)")
+				for s in store.rows("SELECT heading, body FROM task_sections WHERE task_id = ? ORDER BY heading LIKE 'Result%' DESC, id DESC LIMIT 3", [other.id]) {
+					say("    ## \(s.text(0)): " + first(s.text(1)))
+				}
+				for n in store.rows("SELECT n, agent, state, line FROM task_notes WHERE task_id = ? ORDER BY n DESC LIMIT 2", [other.id]) {
+					say("    report \(n.int(0)) \(n.text(1)) \(n.text(2)): \(n.text(3))")
+				}
+			}
+		}
+		let hits = Memory.rank(Memory.scope([:], main), text, top: 3)
+		if !hits.isEmpty {
+			say("memory")
+			for hit in hits {
+				say("  [\(Memory.number(hit.score))] \(hit.ref) Q " + hit.row.q)
+				say("    A " + hit.row.a)
+			}
+		}
+		say("commits")
+		for path in cut.prefix(4) {
+			let log = git(["log", "-2", "--format=%h %cs %s", dev, "--", path]).out
+			guard !log.isEmpty else { continue }
+			say("  " + path)
+			log.split(separator: "\n").forEach { say("    " + $0) }
+		}
+		Base.say("brief: \(size) bytes" + (full ? ", cut at \(limit)" : ""))
+		return 0
+	}
+
+	static func changes(_ file: String, _ revisions: [String], _ from: String) -> Int {
+		guard let store = store(), !revisions.isEmpty, !from.isEmpty else { return 0 }
+		let task = row(file)
 		var count = 0
-		for line in git(["log", "--no-merges", "--format=%H%x09%an%x09%aI%x09%s", (base.isEmpty ? "origin/main" : base) + ".." + work]).out.split(separator: "\n") {
+		for line in git(["log", "--no-merges", "--format=%H%x09%an%x09%aI%x09%s"] + revisions).out.split(separator: "\n") {
 			let parts = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
 			guard parts.count == 4, store.rows("SELECT 1 FROM task_changes WHERE task_id = ? AND commit_sha = ? LIMIT 1", [task, parts[0]]).isEmpty else { continue }
 			var hunks: [String: [(start: Int, end: Int)]] = [:]
@@ -860,7 +1069,7 @@ enum Tasks {
 			}
 		}
 		if count > 0 {
-			revise(task, "changes", nil, "\(count) changed files from \(work)")
+			revise(task, "changes", nil, "\(count) changed files from \(from)")
 		}
 		return count
 	}
@@ -966,6 +1175,82 @@ enum Tasks {
 		Base.say("kind: \(renamed) tasks moved from fix to bug in the store")
 		Base.say("no domain: \(bare.count) open, each takes slybar tasks label <id> <feature|bug> <domain>")
 		bare.forEach(Base.say)
+		if store.rows("SELECT 1 FROM task_board_revisions WHERE key = 'focus' LIMIT 1").isEmpty, let held = Base.read(board + "/focus").split(separator: "\n").first.map(String.init), domains.contains(held) {
+			putFocus(held, by: "upgrade")
+			Base.say("focus: \(held) taken from .claude/tasks/focus into the store, the file is read no more")
+		}
+		return backfill()
+	}
+
+	static func merged(_ subject: String) -> String? {
+		for lead in ["Merge branch '", "Merge remote-tracking branch 'origin/"] where subject.hasPrefix(lead) {
+			return subject.dropFirst(lead.count).split(separator: "'", maxSplits: 1).first.map(String.init)
+		}
+		guard subject.hasPrefix("Merge pull request #"), let from = subject.range(of: " from ") else { return nil }
+		let source = subject[from.upperBound...].split(separator: " ", maxSplits: 1).first ?? ""
+		return source.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init)
+	}
+
+	static func backfill() -> Int32 {
+		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database(main)) does not open", 4) }
+		let empty = files().filter { store.rows("SELECT 1 FROM task_changes WHERE task_id = ? LIMIT 1", [row($0)]).isEmpty }
+		guard !empty.isEmpty else {
+			Base.say("backfill: every task holds change records")
+			return 0
+		}
+		var merges: [String: [(String, String)]] = [:]
+		for line in git(["log", "--merges", "--format=%P%x09%s", dev]).out.split(separator: "\n") {
+			let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+			let parents = (parts.first ?? "").split(separator: " ").map(String.init)
+			guard parts.count == 2, parents.count >= 2, let branch = merged(parts[1]) else { continue }
+			merges[branch, default: []].append((parents[0], parents[1]))
+		}
+		let subjects: [(sha: String, at: Int, subject: String)] = git(["log", "--no-merges", "--format=%H%x09%ct%x09%s", dev]).out.split(separator: "\n").compactMap { line in
+			let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+			guard parts.count == 3, parts[2].contains("#") else { return nil }
+			return (parts[0], Int(parts[1]) ?? 0, parts[2])
+		}
+		let counted = "SELECT count(DISTINCT task_id || ' ' || commit_sha), count(*) FROM task_changes"
+		let before = store.rows(counted).first
+		let head = git(["rev-parse", dev]).out
+		var found = 0
+		var none: [String] = []
+		for file in empty {
+			let id = get(file, "id")
+			let branch = get(file, "tree")
+			let base = get(file, "base")
+			let created = ISO8601DateFormatter().date(from: get(file, "created_at")).map { Int($0.timeIntervalSince1970) } ?? 0
+			let since = max(created, base.isEmpty ? 0 : Int(git(["log", "-1", "--format=%ct", base]).out) ?? 0)
+			let window = "--since=" + ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(since)))
+			var shas: [String] = []
+			if !branch.isEmpty {
+				for ref in ["refs/heads/" + branch, "refs/remotes/origin/" + branch] where git(["rev-parse", "--verify", "-q", ref]).code == 0 {
+					shas += git(["rev-list", "--no-merges", "--first-parent", window, (base.isEmpty ? dev : base) + ".." + ref]).out.split(separator: "\n").map(String.init)
+				}
+				for (left, right) in merges[branch] ?? [] {
+					shas += git(["rev-list", "--no-merges", "--first-parent", window, left + ".." + right]).out.split(separator: "\n").map(String.init)
+				}
+			}
+			let numbers = (get(file, "github").isEmpty ? [] : [issue(file)]) + (branch.contains("/\(id)-") ? [id] : [])
+			for commit in subjects where commit.at >= since && numbers.contains(where: { number in commit.subject.components(separatedBy: "#" + number).dropFirst().contains { !($0.first?.isNumber ?? false) } }) {
+				shas.append(commit.sha)
+			}
+			var seen: Set<String> = []
+			shas = shas.filter { !$0.isEmpty && seen.insert($0).inserted }
+			guard !shas.isEmpty, changes(file, ["--no-walk"] + shas, "history") > 0 else {
+				none.append(id)
+				continue
+			}
+			graph(file, head)
+			found += 1
+		}
+		let after = store.rows(counted).first
+		Base.say("backfill: \(empty.count) tasks without change records, \(found) now hold them")
+		Base.say("commits: \((after?.int(0) ?? 0) - (before?.int(0) ?? 0)) task commits, \((after?.int(1) ?? 0) - (before?.int(1) ?? 0)) changed files recorded")
+		Base.say("nothing found: \(none.count)" + (none.isEmpty ? "" : ", " + none.joined(separator: " ")))
+		if found > 0, let summary = Index.refresh(main) {
+			Base.say(Index.report(summary))
+		}
 		return 0
 	}
 
