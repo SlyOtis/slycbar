@@ -244,6 +244,14 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	#expect(goImport.first?.text(0) == "internal/db")
 	let tsImport = store.rows("SELECT t.path FROM imports i JOIN files f ON f.id = i.file_id JOIN files t ON t.id = i.to_file_id WHERE f.path = 'web/a.ts'")
 	#expect(tsImport.first?.text(0) == "web/b.ts")
+	func counts(_ sql: String) -> [Int] {
+		guard let row = store.rows(sql).first else { return [] }
+		return row.indices.map { row.int($0) }
+	}
+	#expect(counts("SELECT u.refs, u.files, u.callers, u.outside FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id WHERE s.name = 'GetThing'") == [1, 1, 1, 1])
+	#expect(counts("SELECT u.importers, u.used_by, u.refs_in FROM file_uses u JOIN files f ON f.id = u.file_id WHERE f.path = 'internal/db/db.go'") == [1, 1, 1])
+	#expect(counts("SELECT used_by, refs_in, importers, files FROM dir_uses WHERE dir = 'internal'") == [1, 1, 1, 1])
+	#expect(counts("SELECT count(*) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE a.path = 'web/a.ts' AND b.path = 'web/b.ts' AND l.imports = 1") == [1])
 
 	let again = try #require(Index.refresh(root))
 	#expect(again.added == 0 && again.changed == 0 && again.removed == 0)
@@ -254,6 +262,8 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	#expect(third.changed == 1 && third.added == 1)
 	let more = store.rows("SELECT f.path, r.line FROM refs r JOIN files f ON f.id = r.file_id WHERE r.name = 'GetThing' ORDER BY f.path, r.line")
 	#expect(more.map { $0.text(0) + ":" + String($0.int(1)) } == ["cmd/main.go:6", "internal/db/db.go:5"])
+	#expect(counts("SELECT u.refs, u.files, u.callers, u.outside FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id WHERE s.name = 'GetThing'") == [2, 2, 2, 1])
+	#expect(counts("SELECT u.calls FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id WHERE s.name = 'GetOther'") == [1])
 
 	put("cmd/main.go", "package main\n\nfunc main() {\n\t_ = GetOther()\n}\n")
 	_ = try #require(Index.refresh(root))

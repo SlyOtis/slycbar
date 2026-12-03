@@ -91,6 +91,19 @@ func tools() -> [String: String] {
 	return env
 }
 
+func each(_ db: OpaquePointer?, _ sql: String, _ args: [String] = [], _ body: ([String]) -> Void) {
+	var statement: OpaquePointer?
+	guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
+	defer { sqlite3_finalize(statement) }
+	let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+	for (at, arg) in args.enumerated() {
+		sqlite3_bind_text(statement, Int32(at + 1), arg, -1, transient)
+	}
+	while sqlite3_step(statement) == SQLITE_ROW {
+		body((0..<sqlite3_column_count(statement)).map { sqlite3_column_text(statement, $0).map { String(cString: $0) } ?? "" })
+	}
+}
+
 func taskRows(_ main: String) -> [[String: String]] {
 	let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? main + "/.claude/slycbar.db"
 	var db: OpaquePointer?
@@ -100,24 +113,16 @@ func taskRows(_ main: String) -> [[String: String]] {
 	}
 	defer { sqlite3_close(db) }
 	sqlite3_busy_timeout(db, 2000)
-	func each(_ sql: String, _ body: ([String]) -> Void) {
-		var statement: OpaquePointer?
-		guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
-		defer { sqlite3_finalize(statement) }
-		while sqlite3_step(statement) == SQLITE_ROW {
-			body((0..<sqlite3_column_count(statement)).map { sqlite3_column_text(statement, $0).map { String(cString: $0) } ?? "" })
-		}
-	}
 	var order: [String] = []
 	var found: [String: [String: String]] = [:]
-	each("SELECT t.id, t.file, f.key, f.value FROM tasks t LEFT JOIN task_fields f ON f.task_id = t.id ORDER BY t.id") { row in
+	each(db, "SELECT t.id, t.file, f.key, f.value FROM tasks t LEFT JOIN task_fields f ON f.task_id = t.id ORDER BY t.id") { row in
 		if found[row[0]] == nil {
 			order.append(row[0])
 			found[row[0]] = ["id": row[0], "path": main + "/.claude/tasks/" + row[1], "asked": "0"]
 		}
 		if !row[2].isEmpty { found[row[0]]?[row[2]] = row[3] }
 	}
-	each("SELECT task_id, count(*) FROM task_questions WHERE answer IS NULL GROUP BY task_id") { row in
+	each(db, "SELECT task_id, count(*) FROM task_questions WHERE answer IS NULL GROUP BY task_id") { row in
 		found[row[0]]?["asked"] = row[1]
 	}
 	return order.compactMap { found[$0] }
@@ -864,6 +869,7 @@ final class Model: ObservableObject {
 	@Published var scope = ""
 	@Published var graph = false
 	@Published var whole = false
+	@Published var atlas = ""
 	@Published var setOpen = false
 	@Published var set: [String: Any] = [:]
 	var store: (String, String) -> Void = { _, _ in }
@@ -1136,6 +1142,19 @@ final class Model: ObservableObject {
 		graph = on
 		store("graph", on ? "true" : "false")
 		stream()
+	}
+
+	func chart(_ path: String) {
+		guard atlas != path else {
+			atlas = ""
+			return
+		}
+		atlas = path
+		if !boardOpen {
+			board()
+		}
+		lower(true)
+		whole = true
 	}
 	@Published var asking: Agent?
 	var answer: (Agent, String) -> Void = { _, _ in }
@@ -1471,6 +1490,7 @@ struct Ops: View {
 					Button(model.short(parent)) { model.climb(parent) }
 				}
 			}
+			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
 				Button("Close This Project") { model.drop(path) }
@@ -4633,6 +4653,8 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 	var hover: (String) -> Void = { _ in }
 	var pick: (String) -> Void = { _ in }
 	var read: (Spot) -> String = { _ in "" }
+	var moved: (CGFloat, SCNVector3) -> Void = { _, _ in }
+	var homed = ""
 	let strand: SCNMaterial = {
 		let material = SCNMaterial()
 		material.lightingModel = .constant
@@ -4699,6 +4721,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 		eye.position = SCNVector3(aim.x + level * sin(yaw), aim.y + high, aim.z + level * cos(yaw))
 		eye.look(at: aim)
 		reveal()
+		moved(far, aim)
 	}
 
 	override func viewDidMoveToWindow() {
@@ -4807,7 +4830,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 		face.addChildNode(halo(spot))
 		face.addChildNode(body(spot))
 		if !spot.label.isEmpty {
-			let tag = plate(spot.label, spot.kind == "session" ? 0.36 : 0.24, 40, NSColor(white: 0.72, alpha: 1), "~label")
+			let tag = plate(spot.label, spot.kind == "session" ? 0.36 : Orbit.code.contains(spot.kind) || spot.id.hasPrefix("f:") ? min(0.24, max(0.03, spot.size * 1.4)) : 0.24, 40, NSColor(white: 0.72, alpha: 1), "~label")
 			tag.position = SCNVector3(spot.size * 2 + 0.08, 0, 0)
 			face.addChildNode(tag)
 		}
@@ -4843,7 +4866,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 			let y: CGFloat = p.y - at.y
 			let z: CGFloat = p.z - at.z
 			let gap = (x * x + y * y + z * z).squareRoot()
-			if gap < 6 {
+			if gap < min(6, far * 0.6) {
 				close.append((id, gap))
 			}
 		}
@@ -4860,7 +4883,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 			let text = read(spot)
 			guard !text.isEmpty else { continue }
 			let lines = CGFloat(min(text.split(separator: "\n", omittingEmptySubsequences: false).count, 18))
-			let block = plate(text, 0.11 * max(lines, 1), 22, NSColor(white: 0.86, alpha: 1), "~text")
+			let block = plate(text, 0.11 * max(lines, 1) * min(1, far / 10), 22, NSColor(white: 0.86, alpha: 1), "~text")
 			block.position = SCNVector3(spot.size * 2 + 0.08, -0.2, 0)
 			face.addChildNode(block)
 		}
@@ -5077,6 +5100,8 @@ struct Graph: NSViewRepresentable {
 	let hover: (String) -> Void
 	let pick: (String) -> Void
 	let read: (Galaxy.Spot) -> String
+	var home: (String, SCNVector3, CGFloat)? = nil
+	var moved: (CGFloat, SCNVector3) -> Void = { _, _ in }
 
 	func makeNSView(context: Context) -> Galaxy {
 		let view = Galaxy(frame: .zero, options: nil)
@@ -5088,7 +5113,14 @@ struct Graph: NSViewRepresentable {
 		view.hover = hover
 		view.pick = pick
 		view.read = read
+		view.moved = moved
 		view.show(spots, links, flashes)
+		if let home, home.0 != view.homed {
+			view.homed = home.0
+			view.aim = home.1
+			view.far = home.2
+			view.place()
+		}
 	}
 
 	static func dismantleNSView(_ view: Galaxy, coordinator: ()) {
@@ -5110,13 +5142,17 @@ struct Orbit: View {
 	@ObservedObject var live: Live
 	let cards: [Card]
 	@State private var over = ""
-	static let kinds: [(String, String, Int)] = [("session", "sessions", 0xf2a66b), ("agent", "agents", 0xd5b778), ("task", "tasks", 0x56a8f5), ("commit", "commits", 0x57c1c8), ("file", "files", 0x6aab73), ("tool", "tools", 0x2aacb8), ("skill", "skills", 0xc9a26d), ("search", "searches", 0xff7eb6)]
+	@State private var code = Code()
+	@State private var lens = ""
+	@State private var home: (String, SCNVector3, CGFloat)?
+	static let kinds: [(String, String, Int)] = [("session", "sessions", 0xf2a66b), ("agent", "agents", 0xd5b778), ("task", "tasks", 0x56a8f5), ("commit", "commits", 0x57c1c8), ("file", "files", 0x6aab73), ("tool", "tools", 0x2aacb8), ("skill", "skills", 0xc9a26d), ("search", "searches", 0xff7eb6), ("module", "modules", 0xe06c75), ("package", "packages", 0xb48ead), ("symbol", "symbols", 0xe5c07b)]
+	static let code: Set<String> = ["module", "package", "symbol"]
 
 	static func tint(_ kind: String) -> NSColor {
 		Sheet.tone(kinds.first { $0.0 == kind }?.2 ?? 0x9aa0a8)
 	}
 
-	static func lay(_ agents: [Agent], _ feeds: [Feed], _ cards: [Card], _ commits: [Commit], _ trees: [String: String], _ repos: [String], _ moves: [Move]) -> ([Galaxy.Spot], [(String, String)], [String: String]) {
+	static func lay(_ agents: [Agent], _ feeds: [Feed], _ cards: [Card], _ commits: [Commit], _ trees: [String: String], _ repos: [String], _ moves: [Move], code: ([Galaxy.Spot], [(String, String)]) = ([], [])) -> ([Galaxy.Spot], [(String, String)], [String: String]) {
 		func hash(_ text: String) -> CGFloat {
 			var mixed: UInt64 = 1469598103934665603
 			for byte in text.utf8 {
@@ -5127,8 +5163,12 @@ struct Orbit: View {
 		var spots: [Galaxy.Spot] = []
 		var links: [(String, String)] = []
 		var at: [String: SCNVector3] = [:]
+		for spot in code.0 where at[spot.id] == nil {
+			spots.append(spot)
+			at[spot.id] = spot.at
+		}
 		func put(_ spot: Galaxy.Spot) {
-			guard at[spot.id] == nil, spots.count < 420 else { return }
+			guard at[spot.id] == nil, spots.count < 420 + code.0.count else { return }
 			spots.append(spot)
 			at[spot.id] = spot.at
 		}
@@ -5273,6 +5313,14 @@ struct Orbit: View {
 				links.append((owner, id))
 			}
 		}
+		for link in code.1 {
+			if link.0.hasPrefix("c?") {
+				let sha = link.0.dropFirst(2)
+				if let commit = shown.first(where: { !$0.id.isEmpty && sha.hasPrefix($0.id) }) { links.append(("c:" + commit.repo + ":" + commit.id, link.1)) }
+			} else {
+				links.append(link)
+			}
+		}
 		var once: Set<String> = []
 		links = links.filter { at[$0.0] != nil && at[$0.1] != nil && once.insert($0.0 + ">" + $0.1).inserted }
 		var flashes: [String: String] = [:]
@@ -5310,13 +5358,22 @@ struct Orbit: View {
 				model.compare(commit.id + "^")
 				model.status = commit.id + " · " + commit.subject + " · \(commit.files.count) files"
 			}
+		case "y:":
+			if let place = code.placed[id] {
+				model.boardOpen = false
+				model.jump(place.path, place.line)
+			}
+		case "d:":
+			if let place = code.placed[id] {
+				home = (id + "\t\(Date().timeIntervalSince1970)", place.at, place.kind == "module" ? 12 : 6)
+			}
 		case "o:", "k:", "q:", "m:":
 			let owner = key.components(separatedBy: "\t")[0]
 			if let feed = live.feeds.first(where: { $0.id == owner }) {
 				model.converse(model.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "")
 			}
 		default:
-			let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves).0
+			let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid).0
 			if let path = laid.first(where: { $0.id == id })?.target, FileManager.default.fileExists(atPath: path) {
 				model.boardOpen = false
 				model.jump(path, nil)
@@ -5342,8 +5399,11 @@ struct Orbit: View {
 			guard let commit = live.commits.first(where: { $0.repo + ":" + $0.id == key }) else { return spot.title }
 			let message = String(decoding: git(commit.repo, ["log", "-1", "--format=%B", commit.id]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			return ((message.isEmpty ? commit.subject : message).split(separator: "\n").prefix(6).map(String.init) + commit.files.prefix(10).map { "· " + $0 }).joined(separator: "\n")
+		case "y:", "d:":
+			return code.read(spot.id)
 		case "f:":
-			return head(spot.target, 14)
+			let counts = code.read(spot.id)
+			return counts.isEmpty ? head(spot.target, 14) : counts + "\n" + head(spot.target, 8)
 		case "s:":
 			return String((model.agents.first { $0.sid == key }?.last ?? "").prefix(900)).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).joined(separator: "\n")
 		case "a:":
@@ -5359,12 +5419,30 @@ struct Orbit: View {
 		}
 	}
 
+	func chart() {
+		code.open(model.atlas)
+		lens = code.shown
+		guard !model.atlas.isEmpty else { return }
+		code.lay(code.far, code.center)
+		lens = code.shown
+		home = ("atlas\t" + model.atlas + "\t\(Date().timeIntervalSince1970)", code.center, code.far)
+	}
+
+	func zoomed(_ far: CGFloat, _ aim: SCNVector3) {
+		guard !model.atlas.isEmpty, code.key(far, aim) != code.key else { return }
+		DispatchQueue.main.async {
+			guard code.key(far, aim) != code.key else { return }
+			code.lay(far, aim)
+			lens = code.shown
+		}
+	}
+
 	var body: some View {
-		let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves)
+		let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid)
 		let counted = Dictionary(grouping: laid.0, by: \.kind).mapValues(\.count)
 		let spot = laid.0.first { $0.id == over }
 		ZStack(alignment: .topLeading) {
-			Graph(spots: laid.0, links: laid.1, flashes: laid.2, hover: { over = $0 }, pick: pick, read: read)
+			Graph(spots: laid.0, links: laid.1, flashes: laid.2, hover: { over = $0 }, pick: pick, read: read, home: home, moved: zoomed)
 			VStack(alignment: .leading, spacing: 0) {
 				if let spot {
 					HStack(spacing: 7) {
@@ -5383,6 +5461,9 @@ struct Orbit: View {
 						}
 					}
 					Spacer(minLength: 8)
+					if !model.atlas.isEmpty {
+						Text(lens).foregroundStyle(Ink.fg)
+					}
 					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, come close to read, click opens, ⌘↵ fills the window").foregroundStyle(Ink.dim.opacity(0.7))
 				}
 				.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
@@ -5394,6 +5475,303 @@ struct Orbit: View {
 		.clipShape(RoundedRectangle(cornerRadius: 10))
 		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.onAppear { chart() }
+		.onChange(of: model.atlas) { chart() }
+	}
+}
+
+extension Orbit {
+	final class Code {
+		struct Place {
+			var id: String
+			var kind: String
+			var title: String
+			var label: String
+			var detail: String
+			var at: SCNVector3
+			var size: CGFloat
+			var weight: Int
+			var path: String
+			var line: Int?
+		}
+
+		static let names = ["modules", "packages", "files", "symbols"]
+		static let named = "'function','method','type','const','component','table','view','sql_function'"
+		var root = ""
+		var db: OpaquePointer?
+		var key = ""
+		var shown = ""
+		var center = SCNVector3(0, -14, 0)
+		var far: CGFloat = 40
+		var modules: [Place] = []
+		var packages: [Place] = []
+		var files: [Int: Place] = [:]
+		var counts: [Int: Int] = [:]
+		var pairs: [(String, String, Int)] = []
+		var work: [(String, String)] = []
+		var placed: [String: Place] = [:]
+		var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
+
+		deinit {
+			sqlite3_close(db)
+		}
+
+		func rows(_ sql: String, _ args: [String] = []) -> [[Int]] {
+			var out: [[Int]] = []
+			each(db, sql, args) { out.append($0.map { Int($0) ?? 0 }) }
+			return out
+		}
+
+		func texts(_ sql: String, _ args: [String] = []) -> [[String]] {
+			var out: [[String]] = []
+			each(db, sql, args) { out.append($0) }
+			return out
+		}
+
+		static func level(_ far: CGFloat) -> Int {
+			far >= 16 ? 0 : far >= 8 ? 1 : far >= 3.5 ? 2 : 3
+		}
+
+		static func module(_ dir: String) -> String {
+			let parts = dir.split(separator: "/")
+			return parts.count <= 2 ? dir : parts.prefix(2).joined(separator: "/")
+		}
+
+		static func grow(_ base: CGFloat, _ step: CGFloat, _ count: Int) -> CGFloat {
+			base + step * log2(1 + CGFloat(count))
+		}
+
+		static func pack(_ radii: [CGFloat]) -> ([CGPoint], CGFloat) {
+			let order = radii.indices.sorted { radii[$0] > radii[$1] }
+			var out = [CGPoint](repeating: .zero, count: radii.count)
+			var done: [(CGPoint, CGFloat)] = []
+			var angle: CGFloat = 0
+			var reach: CGFloat = 0
+			var bound: CGFloat = 0
+			for index in order {
+				let radius = radii[index]
+				var point = CGPoint.zero
+				if let first = done.first {
+					reach = max(reach, first.1 + radius + 0.02)
+					var tries = 0
+					while true {
+						point = CGPoint(x: reach * cos(angle), y: reach * sin(angle))
+						if !done.contains(where: { hypot($0.0.x - point.x, $0.0.y - point.y) < $0.1 + radius + 0.02 }) { break }
+						let step = max(radius, 0.01) * 0.6 / max(reach, radius)
+						angle += step
+						reach += (2 * radius + 0.02) * step / (2 * .pi)
+						tries += 1
+						if tries % 300 == 0 { reach += radius }
+					}
+				}
+				out[index] = point
+				done.append((point, radius))
+				bound = max(bound, hypot(point.x, point.y) + radius)
+			}
+			return (out, bound)
+		}
+
+		func open(_ root: String) {
+			sqlite3_close(db)
+			db = nil
+			self.root = root
+			key = ""
+			shown = ""
+			modules = []
+			packages = []
+			files = [:]
+			counts = [:]
+			pairs = []
+			work = []
+			placed = [:]
+			laid = ([], [])
+			guard !root.isEmpty else { return }
+			let started = Date()
+			let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? root + "/.claude/slycbar.db"
+			guard FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+				shown = "no index at " + path + ", run slybar index in " + root
+				return
+			}
+			sqlite3_busy_timeout(db, 2000)
+			guard (rows("SELECT count(*) FROM symbol_uses").first?.first ?? 0) > 0 else {
+				shown = "no usage counts in " + path + ", run slybar index in " + root
+				return
+			}
+			struct File {
+				var id: Int
+				var path: String
+				var dir: String
+				var used: Int
+				var line: String
+				var count: Int
+			}
+			var byDir: [String: [File]] = [:]
+			for row in texts("SELECT f.id, f.path, f.dir, coalesce(u.used_by, 0), coalesce(u.refs_in, 0), coalesce(u.importers, 0), coalesce(u.uses, 0), coalesce(u.unused, 0), coalesce(u.tasks, 0), (SELECT count(*) FROM symbols s WHERE s.file_id = f.id AND s.kind IN (\(Code.named))) FROM files f LEFT JOIN file_uses u ON u.file_id = f.id") {
+				let n = row.map { Int($0) ?? 0 }
+				let line = "used by \(n[3]) files (\(n[4]) refs) · imported by \(n[5]) · uses \(n[6]) files · \(n[7]) unused · \(n[8]) tasks"
+				byDir[row[2], default: []].append(File(id: n[0], path: row[1], dir: row[2], used: n[3] + n[5], line: line, count: n[9]))
+			}
+			var stats: [String: String] = [:]
+			var used: [String: Int] = [:]
+			for row in texts("SELECT dir, files, symbols, used_by, refs_in, uses, importers, unused, tasks FROM dir_uses") {
+				let n = row.map { Int($0) ?? 0 }
+				stats[row[0]] = "\(n[1]) files · \(n[2]) symbols · used by \(n[3]) files outside (\(n[4]) refs) · uses \(n[5]) · imported by \(n[6]) · \(n[7]) unused · \(n[8]) tasks"
+				used[row[0]] = n[3] + n[6]
+			}
+			let grouped = Dictionary(grouping: byDir.keys, by: Code.module)
+			var moduleRadii: [CGFloat] = []
+			var inner: [(String, [(String, CGPoint, CGFloat, [(File, CGPoint, CGFloat)])])] = []
+			for module in grouped.keys.sorted() {
+				var made: [(String, CGPoint, CGFloat, [(File, CGPoint, CGFloat)])] = []
+				var radii: [CGFloat] = []
+				for dir in grouped[module]!.sorted() {
+					let list = byDir[dir]!.sorted { $0.path < $1.path }
+					let sizes = list.map { Code.grow(0.03, 0.022, $0.used) }
+					let (points, bound) = Code.pack(zip(list, sizes).map { max($1 * 1.8, 0.06 + 0.05 * sqrt(CGFloat($0.count))) })
+					made.append((dir, .zero, bound + 0.12, list.indices.map { (list[$0], points[$0], sizes[$0]) }))
+					radii.append(bound + 0.12)
+				}
+				let (points, bound) = Code.pack(radii)
+				for at in made.indices { made[at].1 = points[at] }
+				inner.append((module, made))
+				moduleRadii.append(bound + 0.35)
+			}
+			let (spots, bound) = Code.pack(moduleRadii)
+			center = SCNVector3(0, -4 - bound, 0)
+			far = min(88, max(20, bound * 2.4))
+			for (at, entry) in inner.enumerated() {
+				let module = entry.0
+				let middle = SCNVector3(center.x + spots[at].x, center.y + spots[at].y, center.z)
+				let name = module == "." ? (root as NSString).lastPathComponent : module
+				modules.append(Place(id: "d:" + module, kind: "module", title: name, label: name, detail: stats[module] ?? "", at: middle, size: Code.grow(0.22, 0.07, used[module] ?? 0), weight: used[module] ?? 0, path: root + "/" + module))
+				for (dir, point, _, list) in entry.1 {
+					let spot = SCNVector3(middle.x + point.x, middle.y + point.y, middle.z)
+					let short = dir == module ? (dir as NSString).lastPathComponent : String(dir.dropFirst(module.count + 1))
+					packages.append(Place(id: "d:" + dir, kind: "package", title: dir, label: short, detail: stats[dir] ?? "", at: spot, size: Code.grow(0.1, 0.04, used[dir] ?? 0), weight: used[dir] ?? 0, path: root + "/" + dir))
+					for (file, offset, size) in list {
+						let name = (file.path as NSString).lastPathComponent
+						files[file.id] = Place(id: "f:" + file.path, kind: "file", title: name, label: name, detail: file.line, at: SCNVector3(spot.x + offset.x, spot.y + offset.y, spot.z), size: size, weight: file.used, path: root + "/" + file.path)
+						counts[file.id] = file.count
+					}
+				}
+			}
+			for row in texts("SELECT a.dir, b.dir, sum(l.refs + l.imports) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE a.dir != b.dir GROUP BY a.dir, b.dir ORDER BY 3 DESC") {
+				pairs.append((row[0], row[1], Int(row[2]) ?? 0))
+			}
+			for row in texts("SELECT DISTINCT f.dir, t.file FROM task_changes c JOIN files f ON f.path = c.path JOIN tasks t ON t.id = c.task_id") {
+				work.append((row[0], root + "/.claude/tasks/" + row[1]))
+			}
+			shown = String(format: "opened in %.0f ms", Date().timeIntervalSince(started) * 1000)
+		}
+
+		func key(_ far: CGFloat, _ aim: SCNVector3) -> String {
+			let level = Code.level(far)
+			guard level >= 2 else { return "\(level)" }
+			let grid = max(0.3, far * 0.3)
+			return "\(level):\(Int(log2(far) * 2)):\(Int((aim.x / grid).rounded())):\(Int((aim.y / grid).rounded()))"
+		}
+
+		func lay(_ far: CGFloat, _ aim: SCNVector3) {
+			guard db != nil else { return }
+			let started = Date()
+			let level = Code.level(far)
+			key = key(far, aim)
+			var list: [Place] = []
+			var links: [(String, String)] = []
+			var labeled = 40
+			func gap(_ at: SCNVector3) -> CGFloat {
+				let x: CGFloat = at.x - aim.x
+				let y: CGFloat = at.y - aim.y
+				return (x * x + y * y).squareRoot()
+			}
+			func near(_ cap: Int) -> [Int] {
+				let reach: CGFloat = far * 0.9
+				let close: [(Int, CGFloat)] = files.map { ($0.key, gap($0.value.at)) }.filter { $0.1 < reach }
+				return close.sorted { $0.1 < $1.1 }.prefix(cap).map(\.0)
+			}
+			switch level {
+			case 0:
+				list = modules
+				var sum: [String: Int] = [:]
+				for pair in pairs {
+					let from = Code.module(pair.0), to = Code.module(pair.1)
+					if from != to { sum[from + "\t" + to, default: 0] += pair.2 }
+				}
+				links = sum.sorted { $0.value > $1.value }.prefix(250).map { entry in
+					let ends = entry.key.components(separatedBy: "\t")
+					return ("d:" + ends[0], "d:" + ends[1])
+				}
+				links += work.map { ("t:" + $0.1, "d:" + Code.module($0.0)) }
+				labeled = list.count
+			case 1:
+				list = packages
+				links = pairs.prefix(400).map { ("d:" + $0.0, "d:" + $0.1) } + work.map { ("t:" + $0.1, "d:" + $0.0) }
+				labeled = 60
+			case 2:
+				let ids = near(600)
+				list = ids.compactMap { files[$0] }
+				let joined = ids.map(String.init).joined(separator: ",")
+				for row in rows("SELECT from_id, to_id FROM file_links WHERE from_id IN (\(joined)) AND to_id IN (\(joined)) ORDER BY refs + imports DESC LIMIT 900") {
+					if let from = files[row[0]], let to = files[row[1]] { links.append((from.id, to.id)) }
+				}
+				for row in texts("SELECT f.path, t.file, c.commit_sha FROM task_changes c JOIN files f ON f.path = c.path JOIN tasks t ON t.id = c.task_id WHERE f.id IN (\(joined))") {
+					links.append(("t:" + root + "/.claude/tasks/" + row[1], "f:" + row[0]))
+					links.append(("c?" + row[2], "f:" + row[0]))
+				}
+				labeled = 60
+			default:
+				let ids = near(40)
+				list = ids.compactMap { files[$0] }
+				let joined = ids.map(String.init).joined(separator: ",")
+				var index: [Int: Int] = [:]
+				var symbols: [Int] = []
+				for row in texts("SELECT s.id, s.file_id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, u.refs, u.files, u.callers, u.calls, u.tasks, u.unused FROM symbols s JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id IN (\(joined)) AND s.kind IN (\(Code.named)) ORDER BY s.file_id, s.line") {
+					let n = row.map { Int($0) ?? 0 }
+					guard let file = files[n[1]] else { continue }
+					let k = index[n[1], default: 0]
+					index[n[1]] = k + 1
+					let turn = CGFloat(k) * 2.39996
+					let reach = 0.05 * sqrt(CGFloat(k) + 1)
+					list.append(Place(id: "y:\(n[0])", kind: "symbol", title: row[3], label: row[3], detail: "\(row[2]) · \(n[5]) refs from \(n[6]) files in \(n[7]) callers · calls \(n[8]) · \(n[9]) tasks" + (n[10] == 1 ? " · unused" : ""),
+						at: SCNVector3(file.at.x + reach * cos(turn), file.at.y + reach * sin(turn), file.at.z + 0.02), size: Code.grow(0.012, 0.007, n[5]), weight: n[5], path: file.path, line: n[4]))
+					symbols.append(n[0])
+				}
+				let all = symbols.map(String.init).joined(separator: ",")
+				for row in rows("SELECT caller_id, symbol_id FROM refs WHERE caller_id IN (\(all)) AND symbol_id IN (\(all)) AND caller_id != symbol_id GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 900") {
+					links.append(("y:\(row[0])", "y:\(row[1])"))
+				}
+				for row in texts("SELECT DISTINCT s.id, t.file FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.id = c.task_id JOIN files f ON f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE s.id IN (\(all))") {
+					links.append(("t:" + root + "/.claude/tasks/" + row[1], "y:" + row[0]))
+				}
+				labeled = 80
+			}
+			let named = Set(list.sorted { $0.weight > $1.weight }.prefix(labeled).map(\.id))
+			placed = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+			laid = (list.map { place in
+				let tint = Orbit.tint(place.kind)
+				let color = place.detail.hasSuffix("unused") ? tint.blended(withFraction: 0.6, of: .gray) ?? tint : tint
+				return Galaxy.Spot(id: place.id, kind: place.kind, title: place.title, detail: place.detail, color: color, size: place.size, at: place.at, live: false, label: named.contains(place.id) ? place.label : "", target: place.path)
+			}, links)
+			shown = "\(Code.names[level]) · \(list.count) shown · \(String(format: "%.0f", Date().timeIntervalSince(started) * 1000)) ms · scroll for " + (level < 3 ? Code.names[level + 1] : "files")
+		}
+
+		func read(_ id: String) -> String {
+			guard let place = placed[id] else { return "" }
+			var lines = [place.title, place.detail]
+			switch place.kind {
+			case "symbol":
+				let symbol = String(id.dropFirst(2))
+				lines += texts("SELECT f.path, count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE r.symbol_id = ? GROUP BY f.path ORDER BY 2 DESC LIMIT 6", [symbol]).map { "· " + $0[0] + "  " + $0[1] }
+				lines += texts("SELECT coalesce(c.container || '.', '') || c.name, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id WHERE r.symbol_id = ? GROUP BY c.id ORDER BY 2 DESC LIMIT 4", [symbol]).map { "← " + $0[0] + "  " + $0[1] }
+			case "file":
+				let path = String(id.dropFirst(2))
+				lines += texts("SELECT a.path, l.refs FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE b.path = ? ORDER BY l.refs DESC LIMIT 6", [path]).map { "· " + $0[0] + "  " + $0[1] }
+			default:
+				let dir = String(id.dropFirst(2))
+				lines += texts("SELECT a.dir, sum(l.refs) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.refs > 0 AND (b.dir = ?1 OR b.dir LIKE ?1 || '/%') AND NOT (a.dir = ?1 OR a.dir LIKE ?1 || '/%') GROUP BY a.dir ORDER BY 2 DESC LIMIT 6", [dir]).map { "· " + $0[0] + "  " + $0[1] }
+			}
+			return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+		}
 	}
 }
 

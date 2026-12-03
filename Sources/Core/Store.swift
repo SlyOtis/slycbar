@@ -170,6 +170,66 @@ final class Store {
 			PRIMARY KEY (task_id, rel, target)
 		);
 		CREATE INDEX task_links_target ON task_links(rel, target);
+		""",
+		"""
+		ALTER TABLE files ADD COLUMN dir TEXT GENERATED ALWAYS AS (coalesce(nullif(rtrim(rtrim(path, replace(path, '/', '')), '/'), ''), '.')) VIRTUAL;
+		CREATE INDEX files_dir ON files(dir);
+		ALTER TABLE refs ADD COLUMN caller_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL;
+		CREATE INDEX refs_caller ON refs(caller_id);
+		CREATE INDEX task_changes_commit ON task_changes(commit_sha);
+		ALTER TABLE index_runs ADD COLUMN task_changes INTEGER NOT NULL DEFAULT 0;
+		CREATE TABLE symbol_uses (
+			symbol_id INTEGER PRIMARY KEY,
+			refs INTEGER NOT NULL,
+			files INTEGER NOT NULL,
+			callers INTEGER NOT NULL,
+			outside INTEGER NOT NULL,
+			calls INTEGER NOT NULL,
+			tasks INTEGER NOT NULL,
+			unused INTEGER NOT NULL
+		);
+		CREATE INDEX symbol_uses_refs ON symbol_uses(refs);
+		CREATE TABLE file_uses (
+			file_id INTEGER PRIMARY KEY,
+			importers INTEGER NOT NULL,
+			imports INTEGER NOT NULL,
+			refs_in INTEGER NOT NULL,
+			refs_out INTEGER NOT NULL,
+			used_by INTEGER NOT NULL,
+			uses INTEGER NOT NULL,
+			unused INTEGER NOT NULL,
+			tasks INTEGER NOT NULL,
+			commits INTEGER NOT NULL
+		);
+		CREATE TABLE dir_uses (
+			dir TEXT PRIMARY KEY,
+			depth INTEGER NOT NULL,
+			files INTEGER NOT NULL,
+			symbols INTEGER NOT NULL,
+			refs_in INTEGER NOT NULL,
+			refs_out INTEGER NOT NULL,
+			used_by INTEGER NOT NULL,
+			uses INTEGER NOT NULL,
+			importers INTEGER NOT NULL,
+			unused INTEGER NOT NULL,
+			tasks INTEGER NOT NULL
+		);
+		CREATE TABLE file_links (
+			from_id INTEGER NOT NULL,
+			to_id INTEGER NOT NULL,
+			refs INTEGER NOT NULL,
+			imports INTEGER NOT NULL,
+			PRIMARY KEY (from_id, to_id)
+		) WITHOUT ROWID;
+		CREATE INDEX file_links_to ON file_links(to_id);
+		CREATE TABLE file_pairs (
+			a_id INTEGER NOT NULL,
+			b_id INTEGER NOT NULL,
+			tasks INTEGER NOT NULL,
+			commits INTEGER NOT NULL,
+			PRIMARY KEY (a_id, b_id)
+		) WITHOUT ROWID;
+		CREATE INDEX file_pairs_b ON file_pairs(b_id);
 		"""
 	]
 
