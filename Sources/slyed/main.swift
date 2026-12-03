@@ -1194,6 +1194,7 @@ final class Model: ObservableObject {
 	@Published var questions: [Question] = []
 	@Published var question = -1
 	var openQuestions: () -> Void = {}
+	var respond: (Int, String) -> Void = { _, _ in }
 	@Published var region = ""
 	@Published var comparing = ""
 	@Published var remarks: [Note] = []
@@ -4238,6 +4239,13 @@ struct Question: Identifiable {
 	let text: String
 	var status = "pending"
 	var answer = ""
+	var why = ""
+	var shape = "text"
+	var choices: [String] = []
+
+	var picks: [String] {
+		shape == "yes-no" ? ["yes", "no"] : choices
+	}
 
 	var tint: Color {
 		status == "answered" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "skipped" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim
@@ -6921,6 +6929,16 @@ struct QuestionsPanel: View {
 									Spacer(minLength: 2)
 								}
 								Markdown(text: asked.text, base: model.folder).frame(maxWidth: .infinity, alignment: .leading)
+								if !asked.why.isEmpty {
+									Text(asked.why).font(.system(size: 11)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+								}
+								if asked.status == "pending", !asked.picks.isEmpty {
+									HStack(spacing: 6) {
+										ForEach(asked.picks, id: \.self) { pick in
+											Button(pick) { model.respond(asked.id, pick) }.buttonStyle(.bordered).controlSize(.small)
+										}
+									}
+								}
 								if !asked.answer.isEmpty {
 									HStack(alignment: .firstTextBaseline, spacing: 6) {
 										Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10)).foregroundStyle(asked.tint)
@@ -8236,7 +8254,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			body = read
 			stamped = stamp(path)
 			model.questions = asked.enumerated().map { at, row in
-				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "")
+				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [])
 			}
 			model.plan = path
 			model.heading = read["title"] as? String ?? (path as NSString).lastPathComponent
@@ -11505,6 +11523,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.openKit = { [unowned self] in self.kitPanel(nil) }
 		model.openMemory = { [unowned self] in self.memoryPanel(nil) }
 		model.openQuestions = { [unowned self] in self.openQuestions() }
+		model.respond = { [unowned self] at, pick in
+			self.turn(at)
+			self.model.pulse.draft = pick
+			self.rule(at, "answered")
+		}
 		model.recall.load = { [unowned self] in self.loadMemory() }
 		model.recall.seek = { [unowned self] in self.seekMemory() }
 		model.recall.save = { [unowned self] in self.saveMemory() }

@@ -2,7 +2,7 @@ import Foundation
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words>|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope]|cost [id]|agents|wait [id|status|all] [seconds]"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -89,6 +89,7 @@ enum Tasks {
 		set(store, task, key, value)
 		set(store, task, "updated_at", stamp())
 		revise(task, key, was, value)
+		if key == "status" { settle(file) }
 	}
 
 	static func slug(_ file: String) -> String {
@@ -238,6 +239,10 @@ enum Tasks {
 		case "upgrade": return upgrade()
 		case "backfill": return backfill()
 		case "brief": return brief(rest)
+		case "gate": return gate(rest)
+		case "cost": return cost(rest)
+		case "agents": return roster()
+		case "wait": return watch(rest)
 		default: return Base.fail(usage, 2)
 		}
 	}
@@ -393,10 +398,16 @@ enum Tasks {
 
 	static func take(_ given: [String]) -> Int32 {
 		let anyway = given.contains("--anyway")
-		let args = given.filter { $0 != "--anyway" }
-		guard args.count >= 4 else { return Base.fail("usage: slybar tasks take \"<title>\" <slug> <feature|bug> <" + domains.joined(separator: "|") + "> [words] [--anyway]", 2) }
+		var args = given.filter { $0 != "--anyway" }
+		var size = ""
+		if let at = args.firstIndex(of: "--size"), at + 1 < args.count {
+			size = args[at + 1]
+			args.removeSubrange(at...(at + 1))
+		}
+		guard args.count >= 4 else { return Base.fail("usage: slybar tasks take \"<title>\" <slug> <feature|bug> <" + domains.joined(separator: "|") + "> [words] [--size s|m|l|xl] [--anyway]", 2) }
 		let (title, slug, kind, domain) = (args[0], args[1], args[2], args[3])
 		if let code = named(kind, domain) { return code }
+		if !size.isEmpty, sized(size) == nil { return Base.fail("size: \(size) is none of " + sizes.joined(separator: " "), 2) }
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database(main)) does not open", 4) }
 		try? FileManager.default.createDirectory(atPath: board, withIntermediateDirectories: true)
 		if let held = (files() + disk()).first(where: { Tasks.slug($0) == slug }) {
@@ -425,7 +436,7 @@ enum Tasks {
 		let file = board + "/" + name
 		let words = args.dropFirst(4).joined(separator: " ")
 		let now = stamp()
-		let values = ["id": String(id), "depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
+		let values = ["id": String(id), "depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
 			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "created_at": now, "updated_at": now, "images": "[]"]
 		Base.write(file, (["# " + title] + (words.isEmpty ? [] : ["", words])).joined(separator: "\n") + "\n")
 		store.transaction {
@@ -440,12 +451,14 @@ enum Tasks {
 	}
 
 	static func label(_ args: [String]) -> Int32 {
-		guard args.count == 3 else { return Base.fail("usage: slybar tasks label <id> <feature|bug> <" + domains.joined(separator: "|") + ">", 2) }
+		guard args.count == 3 || args.count == 4 else { return Base.fail("usage: slybar tasks label <id> <feature|bug> <" + domains.joined(separator: "|") + "> [" + sizes.joined(separator: "|") + "]", 2) }
 		if let code = named(args[1], args[2]) { return code }
+		if args.count == 4, sized(args[3]) == nil { return Base.fail("size: \(args[3]) is none of " + sizes.joined(separator: " "), 2) }
 		guard let file = find(args[0]) else { return missing(args[0]) }
 		put(file, "type", args[1])
 		put(file, "domain", args[2])
-		Base.say("task \(args[0]): \(args[1]), \(args[2])")
+		if args.count == 4 { put(file, "size", args[3]) }
+		Base.say("task \(args[0]): \(args[1]), \(args[2])" + (args.count == 4 ? ", size \(args[3])" : ""))
 		return 0
 	}
 
@@ -614,31 +627,7 @@ enum Tasks {
 				git(["read-tree", "-mu", "HEAD"], tree)
 				Base.say("sparse: only \(kept.joined(separator: " ")) checked out")
 			}
-			if facts["links"] == nil {
-				let heavy = git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]).out.split(separator: "\n").map(String.init).filter { $0.range(of: "(^|/)(node_modules|vendor|target|\\.venv)/$", options: .regularExpression) != nil }.map { String($0.dropLast()) }
-				for dir in heavy where !FileManager.default.fileExists(atPath: tree + "/" + dir) {
-					try? FileManager.default.createDirectory(atPath: ((tree + "/" + dir) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-					try? FileManager.default.createSymbolicLink(atPath: tree + "/" + dir, withDestinationPath: main + "/" + dir)
-					Base.say("\(dir): the primary checkout's, linked and excluded")
-				}
-				let raw = git(["rev-parse", "--git-path", "info/exclude"], tree).out
-				let exclude = raw.hasPrefix("/") ? raw : tree + "/" + raw
-				let held = Base.read(exclude)
-				let absent = heavy.map { "/" + $0 }.filter { !held.components(separatedBy: "\n").contains($0) }
-				if !absent.isEmpty {
-					try? FileManager.default.createDirectory(atPath: (exclude as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-					Base.write(exclude, held + (held.isEmpty || held.hasSuffix("\n") ? "" : "\n") + absent.joined(separator: "\n") + "\n")
-				}
-			}
-			for link in facts["links"] as? [String] ?? [] {
-				if FileManager.default.fileExists(atPath: main + "/" + link) {
-					try? FileManager.default.createDirectory(atPath: ((tree + "/" + link) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-					try? FileManager.default.createSymbolicLink(atPath: tree + "/" + link, withDestinationPath: main + "/" + link)
-					Base.say("\(link): the primary checkout's")
-				} else {
-					Base.say("\(link): none on the primary checkout")
-				}
-			}
+			link(tree).forEach(Base.say)
 			for command in facts["cut"] as? [String] ?? [] {
 				shell(command, tree, ["MAIN": main, "TREE": tree])
 				Base.say("cut: \(command)")
@@ -647,6 +636,7 @@ enum Tasks {
 			if get(file, "base").isEmpty {
 				put(file, "base", git(["merge-base", "HEAD", dev], tree).out)
 			}
+			baseline(file, get(file, "base"))
 			put(file, "status", "doing")
 			Base.say("task \(id): doing")
 		}
@@ -684,6 +674,11 @@ enum Tasks {
 			if !stray.isEmpty {
 				Base.say("task \(id): \(work) commits files outside the scope of its tree's tasks, nothing served")
 				stray.forEach { Base.say("  " + $0) }
+				return 3
+			}
+			let state = git(["merge-base", "--is-ancestor", work, dev]).code == 0 ? "" : gated(work)
+			if !state.isEmpty {
+				Base.say("task \(id): \(state); a pass counts only at the HEAD it ran on, slybar tasks gate \(id), nothing served")
 				return 3
 			}
 		}
@@ -755,8 +750,36 @@ enum Tasks {
 		return 0
 	}
 
-	static func ask(_ args: [String]) -> Int32 {
-		guard args.count >= 3 else { return Base.fail("usage: slybar tasks ask <id> <Q<n>> <words>", 2) }
+	@discardableResult
+	static func question(_ file: String, _ text: String, _ why: String, _ shape: String, _ choices: [String], label: String? = nil) -> String {
+		guard let store = store() else { return "" }
+		let task = row(file)
+		let label = label ?? "Q" + String((store.rows("SELECT label FROM task_questions WHERE task_id = ?", [task]).compactMap { Int($0.text(0).dropFirst()) }.max() ?? 0) + 1)
+		store.exec("INSERT INTO task_questions (task_id, label, text, asked_by, asked_at, why, shape, choices) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [task, label, text, agent, stamp(), why, shape, choices.joined(separator: "|")])
+		revise(task, "question", nil, label + ": " + text)
+		put(file, "status", "blocked")
+		put(file, "blocked_from", label)
+		return label
+	}
+
+	static func ask(_ given: [String]) -> Int32 {
+		var args = given
+		func flag(_ name: String) -> String? {
+			guard let at = args.firstIndex(of: name), at + 1 < args.count else { return nil }
+			let value = args[at + 1]
+			args.removeSubrange(at...(at + 1))
+			return value
+		}
+		let why = flag("--why") ?? ""
+		let shape = flag("--shape") ?? "text"
+		let choices = (flag("--choices") ?? "").split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+		let anyway = args.contains("--anyway")
+		args.removeAll { $0 == "--anyway" }
+		guard args.count >= 3 else { return Base.fail("usage: slybar tasks ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]", 2) }
+		guard ["text", "yes-no", "choice"].contains(shape) else { return Base.fail("ask: --shape \(shape) is not a shape, it is text, yes-no or choice", 2) }
+		if shape == "choice", choices.count < 2 { return Base.fail("ask: --shape choice needs --choices with at least two entries, \"a|b\"", 2) }
+		if shape != "choice", !choices.isEmpty { return Base.fail("ask: --choices belongs to --shape choice, and the shape is \(shape)", 2) }
+		guard why.split(separator: " ").count >= 6 else { return Base.fail("ask: --why says in at least six words what cannot be decided without the answer", 2) }
 		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
 		let task = row(file)
 		if !store.rows("SELECT 1 FROM task_questions WHERE task_id = ? AND label = ? AND answer IS NULL", [task, args[1]]).isEmpty {
@@ -764,11 +787,22 @@ enum Tasks {
 			return 3
 		}
 		let text = args.dropFirst(2).joined(separator: " ")
-		store.exec("INSERT INTO task_questions (task_id, label, text, asked_by, asked_at) VALUES (?, ?, ?, ?, ?)", [task, args[1], text, agent, stamp()])
-		revise(task, "question", nil, args[1] + ": " + text)
-		put(file, "status", "blocked")
-		put(file, "blocked_from", args[1])
+		let answered = store.rows("SELECT task_id, label, text, answer FROM task_questions WHERE answer IS NOT NULL").map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
+		let held = Memory.rank(Memory.scope([:], main), text, top: 3, strong: true).map { (ref: $0.ref, q: $0.row.q, a: $0.row.a, score: alike(text, $0.row.q)) }
+		let near = (answered + held).sorted { $0.score > $1.score }
+		if !anyway, let same = near.first, same.score >= 0.85 {
+			Base.say("answered before as \(same.ref), \(Memory.number(same.score)) alike, so it is not asked again:")
+			Base.say("  Q " + same.q)
+			Base.say("  A " + same.a)
+			Base.say("slybar tasks ask ... --anyway asks it all the same")
+			return 3
+		}
+		question(file, text, why, shape, choices, label: args[1])
 		Base.say("task \(args[0]): \(args[1]) open, blocked")
+		if !near.isEmpty {
+			Base.say("answered before")
+			near.prefix(4).forEach { Base.say("  \($0.ref)  \(Memory.number($0.score))  Q \($0.q)\n    A \($0.a)") }
+		}
 		return 0
 	}
 
@@ -798,9 +832,9 @@ enum Tasks {
 			return Review.review([path] + args)
 		case "":
 			var asked: [Json] = []
-			for open in store()?.rows("SELECT task_id, label, text FROM task_questions WHERE answer IS NULL ORDER BY task_id, id") ?? [] {
+			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices FROM task_questions WHERE answer IS NULL ORDER BY task_id, id") ?? [] {
 				guard let file = find(String(open.int(0))) else { continue }
-				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": open.text(2), "status": "pending", "answer": ""])
+				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": "pending", "answer": ""])
 			}
 			guard !asked.isEmpty else {
 				Base.say("no open questions on \(name)")
@@ -1151,6 +1185,12 @@ enum Tasks {
 		say("task \(id)\t\(get(file, "type"))\t\(get(file, "domain"))\t\(get(file, "status"))\t\(get(file, "tree"))\t\(get(file, "title"))")
 		say("base \(get(file, "base").prefix(9))\tgithub \(get(file, "github").isEmpty ? "-" : issue(file))\tparent \(get(file, "parent"))\tdepends \(get(file, "depends"))\trelations \(get(file, "relations"))\tcreated \(get(file, "created_at"))")
 		say(role.isEmpty ? "for: the orchestrator, the whole task" : "for: \(role), \(cut.count) of \(scope.count) scope files, the rules it names")
+		if let budget = sized(get(file, "size")) {
+			say("budget: " + (["\(budget.turns) turns", budget.model, budget.effort].filter { !$0.isEmpty }.joined(separator: ", ")))
+			say("partial: at \(budget.turns * 4 / 5) turns, stop and hand back partial: with what remains")
+		} else {
+			say("budget: no size, slybar tasks label \(id) <feature|bug> <domain> <" + sizes.joined(separator: "|") + ">")
+		}
 		say("words")
 		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(12).forEach { say("  " + $0) }
 		let open = asked.filter { !$0.has(2) }
@@ -1172,7 +1212,7 @@ enum Tasks {
 			review.forEach { section in section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(8).forEach { say("  " + $0) } }
 		}
 		if ["doing", "review", "testing", "blocked"].contains(get(file, "status")) {
-			let results = sections.filter { $0.text(0).hasPrefix("Result") }.map { "  ## \($0.text(0)) by \($0.text(2)): " + first($0.text(1)) } + store.rows("SELECT n, agent, state, line FROM task_notes WHERE task_id = ? ORDER BY n DESC LIMIT 3", [task]).map { "  report \($0.int(0)) \($0.text(1)) \($0.text(2)): \($0.text(3))" }
+			let results = sections.filter { $0.text(0).hasPrefix("Result") }.map { "  ## \($0.text(0)) by \($0.text(2)): " + first($0.text(1)) } + store.rows("SELECT n, agent, state, line FROM task_notes WHERE task_id = ? ORDER BY n DESC LIMIT 3", [task]).map { "  report \($0.int(0)) \($0.text(1)) \($0.text(2)): \($0.text(3))" } + store.rows("SELECT ran, status, exit, cause, head, output FROM task_gates WHERE task_id = ? ORDER BY id DESC LIMIT 3", [task]).map { "  gate \($0.text(1)) exit \($0.int(2)) \($0.text(3)) at \($0.text(4).prefix(9)), \($0.text(0)): " + ($0.text(5).components(separatedBy: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "") }
 			if !results.isEmpty {
 				say("results waiting")
 				results.forEach(say)
@@ -1583,5 +1623,424 @@ enum Tasks {
 		if !fm.fileExists(atPath: main + "/.claude/slyed.json") { left.append("  .claude/slyed.json\tmissing, the slyed-init skill writes it") }
 		(left.isEmpty ? ["  nothing"] : left).forEach(Base.say)
 		return 0
+	}
+
+	static func link(_ tree: String) -> [String] {
+		var said: [String] = []
+		if facts["links"] == nil {
+			let heavy = git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]).out.split(separator: "\n").map(String.init).filter { $0.range(of: "(^|/)(node_modules|vendor|target|\\.venv)/$", options: .regularExpression) != nil }.map { String($0.dropLast()) }
+			for dir in heavy where !FileManager.default.fileExists(atPath: tree + "/" + dir) {
+				try? FileManager.default.createDirectory(atPath: ((tree + "/" + dir) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+				try? FileManager.default.createSymbolicLink(atPath: tree + "/" + dir, withDestinationPath: main + "/" + dir)
+				said.append("\(dir): the primary checkout's, linked and excluded")
+			}
+			let raw = git(["rev-parse", "--git-path", "info/exclude"], tree).out
+			let exclude = raw.hasPrefix("/") ? raw : tree + "/" + raw
+			let held = Base.read(exclude)
+			let absent = heavy.map { "/" + $0 }.filter { !held.components(separatedBy: "\n").contains($0) }
+			if !absent.isEmpty {
+				try? FileManager.default.createDirectory(atPath: (exclude as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+				Base.write(exclude, held + (held.isEmpty || held.hasSuffix("\n") ? "" : "\n") + absent.joined(separator: "\n") + "\n")
+			}
+		}
+		for one in facts["links"] as? [String] ?? [] {
+			if FileManager.default.fileExists(atPath: main + "/" + one) {
+				try? FileManager.default.createDirectory(atPath: ((tree + "/" + one) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+				try? FileManager.default.createSymbolicLink(atPath: tree + "/" + one, withDestinationPath: main + "/" + one)
+				said.append("\(one): the primary checkout's")
+			} else {
+				said.append("\(one): none on the primary checkout")
+			}
+		}
+		return said
+	}
+
+	static let sizes = ["s", "m", "l", "xl"]
+
+	static func sized(_ size: String) -> (turns: Int, model: String, effort: String)? {
+		let turns = ["s": 30, "m": 60, "l": 100, "xl": 150]
+		guard let fallback = turns[size] else { return nil }
+		let held = (facts["sizes"] as? Json)?[size] as? Json ?? [:]
+		return ((held["turns"] as? Int) ?? fallback, held["model"] as? String ?? "", held["effort"] as? String ?? "")
+	}
+
+	static var gating: String { facts["gate"] as? String ?? "" }
+
+	static func locked<T>(_ what: String, _ body: () -> T) -> T? {
+		let common = git(["rev-parse", "--git-common-dir"]).out
+		let lock = (common.hasPrefix("/") ? common : main + "/" + common) + "/slycbar-gate.lock"
+		var waited = 0
+		while (try? FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)) == nil {
+			let pid = Int32(Base.read(lock + "/pid").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+			if pid > 0, kill(pid, 0) != 0 {
+				try? FileManager.default.removeItem(atPath: lock)
+				continue
+			}
+			if waited == 0 { Base.say("waiting on " + Base.read(lock + "/what").trimmingCharacters(in: .whitespacesAndNewlines)) }
+			waited += 1
+			if waited >= 1800 { return nil }
+			sleep(1)
+		}
+		Base.write(lock + "/pid", String(getpid()))
+		Base.write(lock + "/what", what)
+		defer { try? FileManager.default.removeItem(atPath: lock) }
+		return body()
+	}
+
+	static func execute(_ dir: String) -> (code: Int32, out: String) {
+		let ran = Base.run("/bin/bash", ["-c", "exec 2>&1; " + gating], dir: dir)
+		return (ran.code, ran.out.components(separatedBy: "\n").suffix(30).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+	}
+
+	static func detached(_ id: String, _ kind: String, _ base: String, _ body: (String) -> Void) -> Bool {
+		let path = NSTemporaryDirectory() + "slycbar-\(kind)-\(name)-\(id)"
+		git(["worktree", "remove", "--force", path])
+		git(["worktree", "prune"])
+		guard git(["worktree", "add", "-q", "--detach", path, base]).code == 0 else { return false }
+		_ = link(path)
+		body(path)
+		git(["worktree", "remove", "--force", path])
+		return true
+	}
+
+	static func record(_ file: String, _ ran: String, _ exit: Int32, _ cause: String, _ head: String, _ output: String, _ status: String) {
+		store()?.exec("INSERT INTO task_gates (task_id, ran, exit, cause, head, output, status, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [row(file), ran, Int(exit), cause, head, output, status, stamp()])
+		revise(row(file), "gate", nil, "\(status) exit \(exit) \(cause) at \(head.prefix(9)), \(ran)")
+	}
+
+	static func baseline(_ file: String, _ base: String) {
+		guard !gating.isEmpty, !base.isEmpty else { return }
+		let id = get(file, "id")
+		var result: (code: Int32, out: String) = (0, "")
+		let made = locked("baseline \(gating) of task \(id) at \(base.prefix(9))") { detached(id, "baseline", base) { result = execute($0) } }
+		guard made == true else {
+			Base.say("baseline: not run, no detached worktree at \(base.prefix(9)) or the gate lock was held thirty minutes")
+			return
+		}
+		record(file, "baseline " + gating, result.code, result.code == 0 ? "code" : "env", base, result.out, result.code == 0 ? "passed" : "failed")
+		Base.say("baseline: \(gating) \(result.code == 0 ? "passes" : "fails, exit \(result.code); a later failure is env, not code,") at \(base.prefix(9))")
+	}
+
+	static func tested(_ path: String) -> Bool {
+		path.range(of: "(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\\.[A-Za-z]+$|_test\\.go$|tests?\\.swift$", options: [.regularExpression, .caseInsensitive]) != nil
+	}
+
+	static func prove(_ file: String, _ tree: String) -> (ok: Bool, line: String) {
+		let base = get(file, "base")
+		guard !base.isEmpty else { return (false, "unproved: a bug with no base sha, so the gate cannot show its test fails before the fix") }
+		let changed = (git(["diff", "--name-only", base], tree).out + "\n" + git(["ls-files", "--others", "--exclude-standard"], tree).out).split(separator: "\n").map(String.init)
+		let tests = Array(Set(changed.filter { tested($0) && FileManager.default.fileExists(atPath: tree + "/" + $0) })).sorted()
+		guard !tests.isEmpty else { return (false, "unproved: the diff since \(base.prefix(9)) adds or changes no test; add the test that fails before the fix and passes after it") }
+		var failed = false
+		let made = locked("prove \(gating) of task \(get(file, "id")) at \(base.prefix(9))") {
+			detached(get(file, "id"), "prove", base) { path in
+				for test in tests {
+					try? FileManager.default.createDirectory(atPath: ((path + "/" + test) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+					try? FileManager.default.removeItem(atPath: path + "/" + test)
+					try? FileManager.default.copyItem(atPath: tree + "/" + test, toPath: path + "/" + test)
+				}
+				failed = execute(path).code != 0
+			}
+		}
+		guard made == true else { return (false, "unproved: no detached worktree at \(base.prefix(9)) or the gate lock was held thirty minutes") }
+		let named = tests.joined(separator: ", ")
+		return failed ? (true, "proved: on \(base.prefix(9)) without the fix the gate fails with \(named), and it passes now") : (false, "unproved: with the fix taken out the gate still passes on \(base.prefix(9)), \(named) reproduce nothing; make the test fail without the fix")
+	}
+
+	static func failedAtBase(_ file: String) -> Bool {
+		store()?.rows("SELECT status FROM task_gates WHERE task_id = ? AND ran = ? ORDER BY id DESC LIMIT 1", [row(file), "baseline " + gating]).first?.text(0) == "failed"
+	}
+
+	static func gated(_ work: String) -> String {
+		guard !gating.isEmpty, let store = store() else { return "" }
+		let ids = files().filter { get($0, "tree") == work }.map { String(row($0)) }.joined(separator: ", ")
+		let head = git(["rev-parse", work]).out
+		guard let last = store.rows("SELECT status, head FROM task_gates WHERE ran = ? AND task_id IN (\(ids)) ORDER BY id DESC LIMIT 1", [gating]).first else { return "the gate has not run on \(work)" }
+		if last.text(0) != "passed" { return "the last gate on \(work) is \(last.text(0))" }
+		if last.text(1) != head { return "the gate is stale: passed at \(last.text(1).prefix(9)) and \(work) is at \(head.prefix(9))" }
+		return ""
+	}
+
+	static func gate(_ given: [String]) -> Int32 {
+		var args = given
+		var cause = "code"
+		if let at = args.firstIndex(of: "--cause"), at + 1 < args.count {
+			cause = args[at + 1]
+			args.removeSubrange(at...(at + 1))
+		}
+		guard args.count == 1 else { return Base.fail("usage: slybar tasks gate <id> [--cause code|env|data|scope]", 2) }
+		guard ["code", "env", "data", "scope"].contains(cause) else { return Base.fail("gate: --cause \(cause) is none of code env data scope", 2) }
+		let id = args[0]
+		guard let file = find(id) else { return missing(id) }
+		guard !gating.isEmpty else { return Base.fail("gate: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\"", 2) }
+		let branch = get(file, "tree")
+		let tree = branch.isEmpty ? "" : checkout(branch)
+		guard !tree.isEmpty else {
+			Base.say("task \(id): no tree checked out on \(branch.isEmpty ? "no branch" : branch); slybar tasks tree \(id) cuts it")
+			return 3
+		}
+		let head = git(["rev-parse", "HEAD"], tree).out
+		guard let ran = locked("\(gating) in \((tree as NSString).lastPathComponent)", { execute(tree) }) else { return Base.fail("gate: another gate has held the lock for thirty minutes", 4) }
+		let told = ran.code != 0 && cause == "code" && failedAtBase(file) ? "env" : cause
+		var status = ran.code == 0 ? "passed" : "failed"
+		var proved = ""
+		if ran.code == 0, get(file, "type") == "bug" {
+			let check = prove(file, tree)
+			proved = check.line
+			if !check.ok { status = "unproved" }
+		}
+		record(file, gating, ran.code, told, head, ran.out, status)
+		if !ran.out.isEmpty { Base.say(ran.out) }
+		Base.say("gate: \(status), exit \(ran.code), cause \(told), at \(head.prefix(9)) in \(tree)" + (told == "env" && cause == "code" ? ", it failed at base as well" : ""))
+		if !proved.isEmpty { Base.say(proved) }
+		if status == "failed", told == "code" { return retried(file) }
+		return status == "passed" ? 0 : status == "unproved" ? 3 : 1
+	}
+
+	static func retried(_ file: String) -> Int32 {
+		let id = get(file, "id")
+		let coded = (store()?.rows("SELECT output FROM task_gates WHERE task_id = ? AND ran = ? AND cause = 'code' AND status = 'failed' ORDER BY id DESC LIMIT 2", [row(file), gating]) ?? []).map { $0.text(0) }
+		let most = facts["retries"] as? Int ?? 3
+		let spent = (Int(get(file, "retries")) ?? 0) + 1
+		if coded.count == 2, !coded[0].isEmpty, coded[0] == coded[1] {
+			let label = question(file, "How should task \(id) go on when the same failure came back twice?", "the two newest code results carry the same output, so the next retry would meet it again", "text", [])
+			put(file, "retries", "")
+			Base.say("task \(id): failed the same way twice, blocked on \(label); its answer returns it to draft")
+			return 3
+		}
+		if spent > most {
+			let label = question(file, "How should task \(id) go on now that its \(most) retries are spent?", "it failed \(most) times with cause code and every output is recorded in its gate results", "text", [])
+			put(file, "retries", "")
+			Base.say("task \(id): spent its \(most) retries, blocked on \(label); its answer returns it to draft")
+			return 3
+		}
+		put(file, "retries", String(spent))
+		Base.say("retries: \(spent) of \(most) spent")
+		return 1
+	}
+
+	struct Spent {
+		var input = 0
+		var output = 0
+		var cacheWrite = 0
+		var cacheRead = 0
+		var turns = 0
+		var tokens: Int { input + output + cacheWrite + cacheRead }
+
+		mutating func add(_ other: Spent) {
+			input += other.input
+			output += other.output
+			cacheWrite += other.cacheWrite
+			cacheRead += other.cacheRead
+			turns += other.turns
+		}
+	}
+
+	struct Outcome {
+		var used: [(agent: String, model: String, spent: Spent)] = []
+		var seconds: Int?
+		var gateRuns = 0
+		var gateFirst = ""
+		var reopens = 0
+		var rejections = 0
+		var added = 0
+		var removed = 0
+		var firstPass: Bool?
+
+		var total: Spent { used.reduce(into: Spent()) { $0.add($1.spent) } }
+	}
+
+	static let projects: [String] = {
+		let prefix = main.map { $0 == "/" || $0 == "." ? "-" : String($0) }.joined()
+		return ((try? FileManager.default.contentsOfDirectory(atPath: Base.claude + "/projects")) ?? []).filter { $0.hasPrefix(prefix) }.map { Base.claude + "/projects/" + $0 }
+	}()
+
+	static let logs: [(id: String, type: String, log: String, head: String, from: Date, to: Date)] = {
+		let fm = FileManager.default
+		var found: [(String, String, String, String, Date, Date)] = []
+		for project in projects {
+			for session in (try? fm.contentsOfDirectory(atPath: project)) ?? [] {
+				let dir = project + "/" + session + "/subagents"
+				for meta in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where meta.hasSuffix(".meta.json") {
+					let log = dir + "/" + String(meta.dropLast(10)) + ".jsonl"
+					guard let type = Base.json(dir + "/" + meta)["agentType"] as? String, let held = try? fm.attributesOfItem(atPath: log) else { continue }
+					let head = String(decoding: FileHandle(forReadingAtPath: log)?.readData(ofLength: 4096) ?? Data(), as: UTF8.self)
+					found.append((String(meta.dropFirst(6).dropLast(10)), type, log, head, held[.creationDate] as? Date ?? .distantPast, held[.modificationDate] as? Date ?? .distantFuture))
+				}
+			}
+		}
+		return found
+	}()
+
+	private static var parsed: [String: [String: Spent]] = [:]
+
+	static func usage(_ log: String, _ from: Date? = nil, _ to: Date? = nil) -> [String: Spent] {
+		if from == nil, to == nil, let held = parsed[log] { return held }
+		let iso = ISO8601DateFormatter()
+		iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+		var seen: Set<String> = []
+		var out: [String: Spent] = [:]
+		for line in Base.read(log).split(separator: "\n") where line.contains("\"usage\"") && line.contains("\"assistant\"") {
+			guard let entry = Base.parse(String(line)), entry["type"] as? String == "assistant", let message = entry["message"] as? Json, let used = message["usage"] as? Json else { continue }
+			if let at = (entry["timestamp"] as? String).flatMap(iso.date) {
+				if let from, at < from { continue }
+				if let to, at > to { continue }
+			}
+			guard seen.insert(message["id"] as? String ?? UUID().uuidString).inserted else { continue }
+			let model = message["model"] as? String ?? "unknown"
+			guard model != "<synthetic>" else { continue }
+			var one = out[model, default: Spent()]
+			one.add(Spent(input: used["input_tokens"] as? Int ?? 0, output: used["output_tokens"] as? Int ?? 0, cacheWrite: used["cache_creation_input_tokens"] as? Int ?? 0, cacheRead: used["cache_read_input_tokens"] as? Int ?? 0, turns: 1))
+			out[model] = one
+		}
+		if from == nil, to == nil {
+			parsed[log] = out
+		}
+		return out
+	}
+
+	static func named(_ file: String) -> [String] {
+		let session = get(file, "session")
+		let noted = (store()?.rows("SELECT DISTINCT agent FROM task_notes WHERE task_id = ?", [row(file)]) ?? []).map { $0.text(0) }
+		let own = session.isEmpty || UUID(uuidString: session) != nil ? [] : [logs.first { $0.id == session }?.type ?? session]
+		return Array(Set(noted + own)).sorted()
+	}
+
+	static func outcome(_ file: String) -> Outcome {
+		var made = Outcome()
+		guard let store = store() else { return made }
+		let task = row(file)
+		let id = get(file, "id")
+		let iso = ISO8601DateFormatter()
+		let doing = store.rows("SELECT min(at) FROM task_revisions WHERE task_id = ? AND key = 'status' AND to_value = 'doing'", [task]).first?.text(0) ?? ""
+		let from = iso.date(from: doing) ?? iso.date(from: get(file, "created_at"))
+		let to = finished(file)
+		if let from, let to, to >= from { made.seconds = Int(to.timeIntervalSince(from)) }
+		let session = get(file, "session")
+		if UUID(uuidString: session) != nil {
+			for project in projects where FileManager.default.fileExists(atPath: project + "/" + session + ".jsonl") {
+				made.used += usage(project + "/" + session + ".jsonl", from, to).map { ("session", $0.key, $0.value) }
+			}
+		}
+		let names = Set(named(file))
+		let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+		for log in logs where log.id == session || names.contains(log.type) && (from.map { log.to >= $0 } ?? true) && (to.map { log.from <= $0 } ?? true) {
+			guard log.id == session || log.head.contains(stem) || log.head.range(of: "(task |#|tasks/)\(id)([^0-9]|$)", options: .regularExpression) != nil else { continue }
+			made.used += usage(log.log).map { (log.type, $0.key, $0.value) }
+		}
+		let gates = store.rows("SELECT status FROM task_gates WHERE task_id = ? AND ran = ? ORDER BY id", [task, gating])
+		made.gateRuns = gates.count
+		made.gateFirst = gates.first?.text(0) ?? ""
+		made.reopens = store.rows("SELECT count(*) FROM task_revisions WHERE task_id = ? AND key = 'status' AND from_value IN ('testing', 'done') AND to_value IN ('draft', 'doing', 'review', 'blocked')", [task]).first?.int(0) ?? 0
+		made.rejections = store.rows("SELECT (SELECT count(*) FROM task_sections WHERE task_id = ?1 AND heading LIKE 'Review%') + (SELECT count(*) FROM task_revisions WHERE task_id = ?1 AND key = 'review' AND to_value = 'changes')", [task]).first?.int(0) ?? 0
+		let lines = store.rows("SELECT coalesce(sum(added), 0), coalesce(sum(removed), 0) FROM task_changes WHERE task_id = ?", [task]).first
+		made.added = lines?.int(0) ?? 0
+		made.removed = lines?.int(1) ?? 0
+		if get(file, "status") == "done" { made.firstPass = made.reopens == 0 && made.rejections == 0 && !["failed", "unproved"].contains(made.gateFirst) }
+		return made
+	}
+
+	static func settle(_ file: String) {
+		guard let store = store() else { return }
+		let task = row(file)
+		let made = outcome(file)
+		var grouped: [String: (agent: String, model: String, spent: Spent)] = [:]
+		for one in made.used {
+			grouped[one.agent + "\t" + one.model, default: (one.agent, one.model, Spent())].spent.add(one.spent)
+		}
+		store.transaction {
+			store.exec("INSERT INTO task_outcomes (task_id, seconds, turns, gate_runs, gate_first, reopens, rejections, lines_added, lines_removed, first_pass, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task_id) DO UPDATE SET seconds = excluded.seconds, turns = excluded.turns, gate_runs = excluded.gate_runs, gate_first = excluded.gate_first, reopens = excluded.reopens, rejections = excluded.rejections, lines_added = excluded.lines_added, lines_removed = excluded.lines_removed, first_pass = excluded.first_pass, at = excluded.at", [task, made.seconds, made.total.turns, made.gateRuns, made.gateFirst, made.reopens, made.rejections, made.added, made.removed, made.firstPass, stamp()])
+			store.exec("DELETE FROM task_outcome_models WHERE task_id = ?", [task])
+			store.many("INSERT INTO task_outcome_models (task_id, agent, model, input, output, cache_write, cache_read, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", grouped.values.map { [task, $0.agent, $0.model, $0.spent.input, $0.spent.output, $0.spent.cacheWrite, $0.spent.cacheRead, $0.spent.turns] })
+		}
+	}
+
+	static func cost(_ args: [String]) -> Int32 {
+		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database(main)) does not open", 4) }
+		let chosen: [String]
+		if let id = args.first {
+			guard let file = find(id) else { return missing(id) }
+			chosen = [file]
+		} else {
+			chosen = files()
+		}
+		let kept = Set(store.rows("SELECT task_id FROM task_outcomes").map { $0.int(0) })
+		Base.say("task\tstatus\tsize\tin\tout\tcache_write\tcache_read\tturns\tseconds\tgates\tfirst_gate\treopens\trejections\tlines\tfirst_pass\tstored")
+		var sum = Spent()
+		for file in chosen {
+			let made = outcome(file)
+			let all = made.total
+			sum.add(all)
+			let size = get(file, "size")
+			Base.say("\(get(file, "id"))\t\(get(file, "status"))\t\(size.isEmpty ? "-" : size)\t\(all.input)\t\(all.output)\t\(all.cacheWrite)\t\(all.cacheRead)\t\(all.turns)\t\(made.seconds.map(String.init) ?? "-")\t\(made.gateRuns)\t\(made.gateFirst.isEmpty ? "-" : made.gateFirst)\t\(made.reopens)\t\(made.rejections)\t+\(made.added) -\(made.removed)\t\(made.firstPass.map { $0 ? "yes" : "no" } ?? "-")\t\(kept.contains(row(file)) ? "yes" : "no")")
+			if args.first != nil {
+				for one in made.used.sorted(by: { $0.spent.tokens > $1.spent.tokens }) {
+					Base.say("  \(one.agent)\t\(one.model)\tin \(one.spent.input)\tout \(one.spent.output)\tcache_write \(one.spent.cacheWrite)\tcache_read \(one.spent.cacheRead)\tturns \(one.spent.turns)")
+				}
+			}
+		}
+		Base.say("total: \(chosen.count) tasks, in \(sum.input), out \(sum.output), cache_write \(sum.cacheWrite), cache_read \(sum.cacheRead), \(sum.turns) turns")
+		return 0
+	}
+
+	static func roster() -> Int32 {
+		var held: [String: (tasks: Int, done: Int, passed: Int, rejections: Int, tokens: Int)] = [:]
+		for file in files() {
+			let names = named(file)
+			guard !names.isEmpty else { continue }
+			let made = outcome(file)
+			for name in names {
+				var one = held[name, default: (0, 0, 0, 0, 0)]
+				one.tasks += 1
+				one.done += made.firstPass == nil ? 0 : 1
+				one.passed += made.firstPass == true ? 1 : 0
+				one.rejections += made.rejections
+				one.tokens += made.used.filter { $0.agent == name }.reduce(0) { $0 + $1.spent.tokens }
+				held[name] = one
+			}
+		}
+		guard !held.isEmpty else {
+			Base.say("agents: no task names an agent in its notes or its session")
+			return 0
+		}
+		Base.say("agent\ttasks\tdone\tfirst pass\trate\trejections\ttokens")
+		for (name, one) in held.sorted(by: { $0.value.tasks > $1.value.tasks }) {
+			Base.say("\(name)\t\(one.tasks)\t\(one.done)\t\(one.passed)\t\(one.done == 0 ? "-" : String(one.passed * 100 / one.done) + "%")\t\(one.rejections)\t\(one.tokens)")
+		}
+		return 0
+	}
+
+	static func watch(_ args: [String]) -> Int32 {
+		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database(main)) does not open", 4) }
+		let target = args.first ?? "all"
+		let seconds = args.count > 1 ? Int(args[1]) ?? 300 : 300
+		let states = ["draft", "doing", "review", "testing", "blocked", "done"]
+		guard target == "all" || states.contains(target) || find(target) != nil else { return Base.fail("usage: slybar tasks wait [id|" + states.joined(separator: "|") + "|all] [seconds]", 2) }
+		var version = store.rows("PRAGMA data_version").first?.int(0) ?? 0
+		var seen = store.rows("SELECT coalesce(max(id), 0) FROM task_revisions").first?.int(0) ?? 0
+		var board = store.rows("SELECT coalesce(max(id), 0) FROM task_board_revisions").first?.int(0) ?? 0
+		let end = Date().addingTimeInterval(TimeInterval(seconds))
+		while Date() < end {
+			sleep(1)
+			let now = store.rows("PRAGMA data_version").first?.int(0) ?? 0
+			guard now != version else { continue }
+			version = now
+			var lines: [String] = []
+			for r in store.rows("SELECT r.id, r.task_id, r.agent, r.at, r.key, r.from_value, r.to_value, coalesce(f.value, '') FROM task_revisions r LEFT JOIN task_fields f ON f.task_id = r.task_id AND f.key = 'status' WHERE r.id > ? ORDER BY r.id", [seen]) {
+				seen = r.int(0)
+				guard target == "all" || String(r.int(1)) == target || r.text(7) == target || (r.text(4) == "status" && r.text(6) == target) else { continue }
+				lines.append("task \(r.int(1))\t\(r.text(4))\t\(r.has(5) ? r.text(5) : "-") -> \(r.has(6) ? r.text(6) : "-")\t\(r.text(2))\t\(r.text(3))")
+			}
+			for r in store.rows("SELECT id, key, from_value, to_value, agent, at FROM task_board_revisions WHERE id > ? ORDER BY id", [board]) {
+				board = r.int(0)
+				if target == "all" { lines.append("board\t\(r.text(1))\t\(r.has(2) ? r.text(2) : "-") -> \(r.has(3) ? r.text(3) : "-")\t\(r.text(4))\t\(r.text(5))") }
+			}
+			if !lines.isEmpty {
+				lines.forEach(Base.say)
+				return 0
+			}
+		}
+		Base.say("wait: nothing changed for \(target) in \(seconds) s")
+		return 1
 	}
 }

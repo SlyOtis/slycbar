@@ -254,6 +254,47 @@ final class Store {
 		);
 		CREATE INDEX task_steps_path ON task_steps(path);
 		CREATE INDEX task_steps_symbol ON task_steps(symbol);
+		""",
+		"""
+		CREATE TABLE task_gates (
+			id INTEGER PRIMARY KEY,
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			ran TEXT NOT NULL,
+			exit INTEGER NOT NULL,
+			cause TEXT NOT NULL,
+			head TEXT NOT NULL,
+			output TEXT NOT NULL,
+			status TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX task_gates_task ON task_gates(task_id, id);
+		CREATE TABLE task_outcomes (
+			task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+			seconds INTEGER,
+			turns INTEGER NOT NULL,
+			gate_runs INTEGER NOT NULL,
+			gate_first TEXT NOT NULL,
+			reopens INTEGER NOT NULL,
+			rejections INTEGER NOT NULL,
+			lines_added INTEGER NOT NULL,
+			lines_removed INTEGER NOT NULL,
+			first_pass INTEGER,
+			at TEXT NOT NULL
+		);
+		CREATE TABLE task_outcome_models (
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			agent TEXT NOT NULL,
+			model TEXT NOT NULL,
+			input INTEGER NOT NULL,
+			output INTEGER NOT NULL,
+			cache_write INTEGER NOT NULL,
+			cache_read INTEGER NOT NULL,
+			turns INTEGER NOT NULL,
+			PRIMARY KEY (task_id, agent, model)
+		);
+		ALTER TABLE task_questions ADD COLUMN why TEXT NOT NULL DEFAULT '';
+		ALTER TABLE task_questions ADD COLUMN shape TEXT NOT NULL DEFAULT 'text';
+		ALTER TABLE task_questions ADD COLUMN choices TEXT NOT NULL DEFAULT '';
 		"""
 	]
 

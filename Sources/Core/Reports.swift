@@ -15,6 +15,7 @@ enum Reports {
 		let commit = args[2] == "-" ? "" : args[2]
 		store.exec("INSERT INTO task_notes (task_id, n, agent, state, commit_sha, line, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [task, n, args[0], args[1], commit, sentence, body, Tasks.stamp()])
 		Tasks.revise(task, "note", nil, "\(n) \(args[1])", by: args[0])
+		if let file = Tasks.find(id) { Tasks.settle(file) }
 		Base.say("#\(id) \(args[1]) \(commit.isEmpty ? "-" : String(commit.prefix(9))) \(sentence) (slybar tasks report \(id) \(n))")
 		return 0
 	}
