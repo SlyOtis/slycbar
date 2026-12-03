@@ -1,0 +1,618 @@
+import CryptoKit
+import Foundation
+
+struct Resolver {
+	var ids: [String: Int] = [:]
+	var goDirs: Set<String> = []
+	var goModules: [(dir: String, module: String)] = []
+	var swiftModules: [String: String] = [:]
+	var packageDirs: Set<String> = []
+	var crateRoots: Set<String> = []
+
+	static let exts = [".ts", ".tsx", ".vue", ".svelte", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".d.ts"]
+
+	init(_ files: [(id: Int, path: String, language: String)], modules: [(path: String, name: String)]) {
+		for file in files {
+			ids[file.path] = file.id
+			let dir = Index.dir(file.path)
+			let base = (file.path as NSString).lastPathComponent
+			if file.language == "go" { goDirs.insert(dir) }
+			if file.language == "npm" { packageDirs.insert(dir) }
+			if base == "main.rs" || base == "lib.rs" { crateRoots.insert(dir) }
+			if file.language == "swift", let range = file.path.range(of: "Sources/") {
+				let rest = file.path[range.upperBound...]
+				if let name = rest.split(separator: "/").first, rest.contains("/") {
+					let prefix = String(file.path[..<range.upperBound]) + name
+					swiftModules[String(name)] = swiftModules[String(name)] ?? prefix
+				}
+			}
+		}
+		for module in modules {
+			goModules.append((Index.dir(module.path), module.name))
+		}
+		goModules.sort { $0.module.count > $1.module.count }
+	}
+
+	static func normal(_ path: String) -> String? {
+		var out: [Substring] = []
+		for part in path.split(separator: "/", omittingEmptySubsequences: true) {
+			if part == "." { continue }
+			if part == ".." {
+				guard !out.isEmpty else { return nil }
+				out.removeLast()
+			} else {
+				out.append(part)
+			}
+		}
+		return out.joined(separator: "/")
+	}
+
+	func probe(_ base: String) -> Int? {
+		guard let base = Resolver.normal(base) else { return nil }
+		if let id = ids[base] { return id }
+		for ext in Resolver.exts {
+			if let id = ids[base + ext] { return id }
+		}
+		for ext in Resolver.exts {
+			if let id = ids[base + "/index" + ext] { return id }
+		}
+		for swap in [".js", ".mjs", ".cjs", ".jsx"] where base.hasSuffix(swap) {
+			let stem = String(base.dropLast(swap.count))
+			for ext in [".ts", ".tsx", ".mts"] {
+				if let id = ids[stem + ext] { return id }
+			}
+		}
+		return nil
+	}
+
+	func packageDir(_ from: String) -> String {
+		var at = Index.dir(from)
+		while true {
+			if packageDirs.contains(at) { return at == "." ? "" : at }
+			if at == "." { return "" }
+			at = Index.dir(at)
+		}
+	}
+
+	func moduleDir(_ from: String) -> String {
+		let base = (from as NSString).lastPathComponent
+		let dir = Index.dir(from)
+		if base == "main.rs" || base == "lib.rs" || base == "mod.rs" { return dir }
+		let stem = (base as NSString).deletingPathExtension
+		return dir == "." ? stem : dir + "/" + stem
+	}
+
+	func crateRoot(_ from: String) -> String? {
+		var at = Index.dir(from)
+		while true {
+			if crateRoots.contains(at) { return at }
+			if at == "." { return nil }
+			at = Index.dir(at)
+		}
+	}
+
+	func rustFile(_ base: String, _ segments: [String]) -> Int? {
+		var count = segments.count
+		while count > 0 {
+			let joined = (base.isEmpty || base == "." ? "" : base + "/") + segments[0..<count].joined(separator: "/")
+			if let id = ids[joined + ".rs"] ?? ids[joined + "/mod.rs"] { return id }
+			count -= 1
+		}
+		return nil
+	}
+
+	func resolve(_ from: String, _ language: String, _ raw: String) -> (file: Int?, dir: String?, module: String?) {
+		switch language {
+		case "ts", "js", "vue", "svelte":
+			if raw.hasPrefix(".") {
+				if let id = probe(Index.dir(from) == "." ? raw : Index.dir(from) + "/" + raw) { return (id, nil, nil) }
+				return (nil, nil, raw)
+			}
+			if raw.hasPrefix("@/") || raw.hasPrefix("~/") {
+				let pkg = packageDir(from)
+				let rest = String(raw.dropFirst(2))
+				if let id = probe(pkg + "/src/" + rest) ?? probe(pkg + "/" + rest) { return (id, nil, nil) }
+				return (nil, nil, raw)
+			}
+			let bare = raw.hasPrefix("node:") ? String(raw.dropFirst(5)) : raw
+			let parts = bare.split(separator: "/")
+			let name = bare.hasPrefix("@") && parts.count > 1 ? parts[0] + "/" + parts[1] : String(parts.first ?? "")
+			return (nil, nil, name)
+		case "go":
+			for module in goModules where raw == module.module || raw.hasPrefix(module.module + "/") {
+				let rest = String(raw.dropFirst(module.module.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+				let dir = rest.isEmpty ? module.dir : module.dir == "." ? rest : module.dir + "/" + rest
+				if goDirs.contains(dir) { return (nil, dir, nil) }
+				break
+			}
+			return (nil, nil, raw)
+		case "swift":
+			if let dir = swiftModules[raw] { return (nil, dir, nil) }
+			return (nil, nil, raw)
+		case "rust":
+			let here = moduleDir(from)
+			if raw.hasPrefix("mod ") {
+				let name = String(raw.dropFirst(4))
+				if let id = rustFile(here, [name]) { return (id, nil, nil) }
+				return (nil, nil, raw)
+			}
+			var segments = raw.components(separatedBy: "::")
+			guard let first = segments.first else { return (nil, nil, raw) }
+			var bases: [String] = []
+			switch first {
+			case "crate":
+				segments.removeFirst()
+				if let root = crateRoot(from) { bases = [root] }
+			case "self":
+				segments.removeFirst()
+				bases = [here]
+			case "super":
+				var base = here
+				while segments.first == "super" {
+					segments.removeFirst()
+					base = Index.dir(base)
+				}
+				bases = [base]
+			case "std", "core", "alloc":
+				return (nil, nil, first)
+			default:
+				bases = [crateRoot(from) ?? "", here].filter { !$0.isEmpty }
+			}
+			for base in bases {
+				if let id = rustFile(base, segments) { return (id, nil, nil) }
+			}
+			return (nil, nil, first == "crate" || first == "self" || first == "super" ? raw : first)
+		case "shell":
+			guard !raw.contains("$") else { return (nil, nil, raw) }
+			let near = Index.dir(from) == "." ? raw : Index.dir(from) + "/" + raw
+			if let normal = Resolver.normal(near), let id = ids[normal] { return (id, nil, nil) }
+			if let normal = Resolver.normal(raw), let id = ids[normal] { return (id, nil, nil) }
+			return (nil, nil, raw)
+		default:
+			return (nil, nil, raw)
+		}
+	}
+}
+
+enum Index {
+	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|stat"
+	static let largest = 1_500_000
+	static let common = 40
+	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
+	static let named = "'function','method','type','const','component','table','view','sql_function'"
+
+	static func dir(_ path: String) -> String {
+		let out = (path as NSString).deletingLastPathComponent
+		return out.isEmpty ? "." : out
+	}
+
+	static func root(_ from: String) -> String {
+		Memory.root(from) ?? from
+	}
+
+	static func database(_ root: String) -> String {
+		Base.env["SLYCBAR_INDEX"] ?? root + "/.claude/slycbar.db"
+	}
+
+	static func open(_ root: String) -> Store? {
+		Store(database(root))
+	}
+
+	static func listing(_ root: String) -> [String] {
+		var out: [String] = []
+		let git = Base.run("/usr/bin/git", ["-C", root, "ls-files", "-z", "-co", "--exclude-standard"])
+		if git.code == 0, !git.out.isEmpty {
+			out = git.out.split(separator: "\0").map(String.init)
+		} else if let walker = FileManager.default.enumerator(atPath: root) {
+			for case let path as String in walker {
+				if skipped.contains((path as NSString).lastPathComponent) {
+					walker.skipDescendants()
+					continue
+				}
+				out.append(path)
+			}
+		}
+		return out.filter { path in
+			Parse.language(path) != nil && !path.hasPrefix(".claude/slycbar.db") && !path.split(separator: "/").contains { skipped.contains(String($0)) }
+		}
+	}
+
+	static func digest(_ data: Data) -> String {
+		Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined()
+	}
+
+	struct Job {
+		var path: String
+		var size: Int
+		var mtime: Double
+		var id: Int?
+		var hash: String
+	}
+
+	struct Result {
+		var hash = ""
+		var parsed: Parsed?
+		var same = false
+	}
+
+	struct Summary {
+		var files = 0
+		var added = 0
+		var changed = 0
+		var removed = 0
+		var symbols = 0
+		var imports = 0
+		var refs = 0
+		var seconds = 0.0
+		var created = false
+	}
+
+	static func names(_ store: Store) -> (top: [String: Set<String>], members: [String: Set<String>]) {
+		var counts: [String: [String: (total: Int, top: Int)]] = [:]
+		for row in store.rows("SELECT f.language, s.name, s.container IS NULL, count(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind IN (\(named)) GROUP BY f.language, s.name, s.container IS NULL") {
+			let group = Parse.group(row.text(0))
+			var entry = counts[group, default: [:]][row.text(1), default: (0, 0)]
+			entry.total += row.int(3)
+			if row.int(2) == 1 { entry.top += row.int(3) }
+			counts[group, default: [:]][row.text(1)] = entry
+		}
+		var top: [String: Set<String>] = [:]
+		var members: [String: Set<String>] = [:]
+		for (group, all) in counts {
+			for (name, entry) in all where name.utf8.count >= 3 && entry.total <= common {
+				if entry.top > 0 { top[group, default: []].insert(name) } else { members[group, default: []].insert(name) }
+			}
+		}
+		return (top, members)
+	}
+
+	static func scan(_ store: Store, _ fileId: Int, _ path: String, _ language: String, _ view: [UInt8], _ names: (top: [String: Set<String>], members: [String: Set<String>]), _ only: Set<String>?, _ symbols: [(name: String, line: Int, member: Bool)]) -> [[Any?]] {
+		let group = Parse.group(language)
+		let top = names.top[group] ?? []
+		let members = names.members[group] ?? []
+		var all = top.union(members)
+		if let only { all = all.intersection(only) }
+		guard !all.isEmpty else { return [] }
+		let owned = Set(symbols.filter { $0.member }.map { $0.name })
+		let defined = Set(symbols.map { "\($0.name):\($0.line)" })
+		var out: [[Any?]] = []
+		let found = Parse.tokens(view, language, Parse.Names(all, members: members.subtracting(top)), owned)
+		var seen = defined
+		for token in found where seen.insert("\(token.name):\(token.line)").inserted {
+			out.append([fileId, token.line, token.name, token.qualified])
+		}
+		return out
+	}
+
+	static func fileSymbols(_ store: Store, _ fileId: Int) -> [(name: String, line: Int, member: Bool)] {
+		store.rows("SELECT name, line, container IS NOT NULL FROM symbols WHERE file_id = ?", [fileId]).map { ($0.text(0), $0.int(1), $0.int(2) == 1) }
+	}
+
+	static func resolveImports(_ store: Store) {
+		var files: [(id: Int, path: String, language: String)] = []
+		for row in store.rows("SELECT id, path, language FROM files") {
+			files.append((row.int(0), row.text(1), row.text(2)))
+		}
+		let modules = store.rows("SELECT f.path, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.language = 'gomod' AND s.kind = 'module'").map { (path: $0.text(0), name: $0.text(1)) }
+		let resolver = Resolver(files, modules: modules)
+		let owner = Dictionary(uniqueKeysWithValues: files.map { ($0.id, ($0.path, $0.language)) })
+		var updates: [[Any?]] = []
+		for row in store.rows("SELECT id, file_id, raw, to_file_id, to_dir, to_module FROM imports") {
+			guard let from = owner[row.int(1)] else { continue }
+			let out = resolver.resolve(from.0, from.1, row.text(2))
+			let same = (out.file ?? 0) == row.int(3) && (out.dir ?? "") == row.text(4) && (out.module ?? "") == row.text(5)
+			if !same { updates.append([out.file, out.dir, out.module, row.int(0)]) }
+		}
+		store.many("UPDATE imports SET to_file_id = ?, to_dir = ?, to_module = ? WHERE id = ?", updates)
+	}
+
+	static func resolveRefs(_ store: Store) {
+		struct Def {
+			var id: Int
+			var file: Int
+			var dir: String
+		}
+		var info: [Int: (dir: String, language: String)] = [:]
+		for row in store.rows("SELECT id, path, language FROM files") {
+			info[row.int(0)] = (dir(row.text(1)), row.text(2))
+		}
+		var defs: [String: [Def]] = [:]
+		for row in store.rows("SELECT s.id, s.file_id, s.name, f.language FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind IN (\(named))") {
+			defs[Parse.group(row.text(3)) + ":" + row.text(2), default: []].append(Def(id: row.int(0), file: row.int(1), dir: info[row.int(1)]?.dir ?? ""))
+		}
+		var viaFile: [Int: Set<Int>] = [:]
+		var viaDir: [Int: Set<String>] = [:]
+		for row in store.rows("SELECT file_id, to_file_id, to_dir FROM imports WHERE to_file_id IS NOT NULL OR to_dir IS NOT NULL") {
+			if row.has(1) { viaFile[row.int(0), default: []].insert(row.int(1)) }
+			if row.has(2) { viaDir[row.int(0), default: []].insert(row.text(2)) }
+		}
+		var updates: [[Any?]] = []
+		for row in store.rows("SELECT id, file_id, name, symbol_id FROM refs") {
+			guard let here = info[row.int(1)], let all = defs[Parse.group(here.language) + ":" + row.text(2)] else {
+				if row.has(3) { updates.append([nil, row.int(0)]) }
+				continue
+			}
+			func only(_ list: [Def]) -> Int? { list.count == 1 ? list[0].id : nil }
+			var picked: Int?
+			let sameFile = all.filter { $0.file == row.int(1) }
+			let sameDir = all.filter { $0.dir == here.dir }
+			let imported = all.filter { def in
+				viaFile[row.int(1)]?.contains(def.file) == true || (viaDir[row.int(1)]?.contains { def.dir == $0 || (here.language != "go" && def.dir.hasPrefix($0 + "/")) } == true)
+			}
+			if !sameFile.isEmpty {
+				picked = only(sameFile)
+			} else if !imported.isEmpty {
+				picked = only(imported)
+			} else if !sameDir.isEmpty {
+				picked = only(sameDir)
+			} else {
+				picked = only(all)
+			}
+			if (picked ?? 0) != row.int(3) { updates.append([picked, row.int(0)]) }
+		}
+		store.many("UPDATE refs SET symbol_id = ? WHERE id = ?", updates)
+	}
+
+	static func exclude(_ root: String) {
+		let found = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "--git-path", "info/exclude"])
+		var file = found.out.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard found.code == 0, !file.isEmpty else { return }
+		if !file.hasPrefix("/") { file = root + "/" + file }
+		let current = Base.read(file)
+		guard !current.contains(".claude/slycbar.db") else { return }
+		try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		Base.write(file, current + (current.isEmpty || current.hasSuffix("\n") ? "" : "\n") + ".claude/slycbar.db*\n")
+	}
+
+	static func refresh(_ root: String, full: Bool = false) -> Summary? {
+		let started = Date()
+		let existed = FileManager.default.fileExists(atPath: database(root))
+		guard let store = open(root) else { return nil }
+		if !existed, Base.env["SLYCBAR_INDEX"] == nil { exclude(root) }
+		var summary = Summary(created: !existed)
+		if full {
+			store.run("DELETE FROM refs; DELETE FROM imports; DELETE FROM symbols; DELETE FROM files")
+		}
+		var known: [String: Job] = [:]
+		for row in store.rows("SELECT id, path, hash, size, mtime FROM files") {
+			known[row.text(1)] = Job(path: row.text(1), size: row.int(3), mtime: row.real(4), id: row.int(0), hash: row.text(2))
+		}
+		var jobs: [Job] = []
+		var present: Set<String> = []
+		var unchanged = 0
+		for path in listing(root) {
+			var info = stat()
+			guard stat(root + "/" + path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, Int(info.st_size) <= largest else { continue }
+			present.insert(path)
+			let mtime = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
+			if let old = known[path], old.size == Int(info.st_size), old.mtime == mtime {
+				unchanged += 1
+				continue
+			}
+			jobs.append(Job(path: path, size: Int(info.st_size), mtime: mtime, id: known[path]?.id, hash: known[path]?.hash ?? ""))
+		}
+		var results = [Result](repeating: Result(), count: jobs.count)
+		results.withUnsafeMutableBufferPointer { buffer in
+			let slots = buffer
+			DispatchQueue.concurrentPerform(iterations: jobs.count) { at in
+				let job = jobs[at]
+				guard let data = FileManager.default.contents(atPath: root + "/" + job.path) else { return }
+				let hash = digest(data)
+				if job.id != nil, hash == job.hash {
+					slots[at] = Result(hash: hash, parsed: nil, same: true)
+				} else {
+					slots[at] = Result(hash: hash, parsed: Parse.run(job.path, data), same: false)
+				}
+			}
+		}
+		let before = names(store)
+		let stamp = ISO8601DateFormatter().string(from: started)
+		var changedIds: [Int: Parsed] = [:]
+		var changedPaths: [Int: String] = [:]
+		store.transaction {
+			for path in known.keys where !present.contains(path) {
+				store.exec("DELETE FROM files WHERE id = ?", [known[path]!.id])
+				summary.removed += 1
+			}
+			for (at, job) in jobs.enumerated() {
+				let result = results[at]
+				guard !result.hash.isEmpty else { continue }
+				if result.same, let id = job.id {
+					store.exec("UPDATE files SET size = ?, mtime = ? WHERE id = ?", [job.size, job.mtime, id])
+					unchanged += 1
+					continue
+				}
+				guard let parsed = result.parsed else { continue }
+				var id = job.id ?? 0
+				if job.id != nil {
+					store.exec("DELETE FROM symbols WHERE file_id = ?", [id])
+					store.exec("DELETE FROM imports WHERE file_id = ?", [id])
+					store.exec("DELETE FROM refs WHERE file_id = ?", [id])
+					store.exec("UPDATE files SET language = ?, hash = ?, size = ?, mtime = ?, lines = ?, indexed_at = ? WHERE id = ?", [parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp, id])
+					summary.changed += 1
+				} else {
+					store.exec("INSERT INTO files (path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [job.path, parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp])
+					id = store.last
+					summary.added += 1
+				}
+				store.many("INSERT INTO symbols (file_id, kind, name, container, line, end_line, exported, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", parsed.symbols.map { [id, $0.kind, $0.name, $0.container, $0.line, $0.end, $0.exported, $0.signature] })
+				store.many("INSERT INTO imports (file_id, raw, line) VALUES (?, ?, ?)", parsed.imports.map { [id, $0.raw, $0.line] })
+				changedIds[id] = parsed
+				changedPaths[id] = job.path
+			}
+			resolveImports(store)
+			let after = names(store)
+			var grouped: [String: [(Int, String)]] = [:]
+			var languages: [Int: String] = [:]
+			for row in store.rows("SELECT id, path, language FROM files") {
+				languages[row.int(0)] = row.text(2)
+				if changedIds[row.int(0)] == nil { grouped[Parse.group(row.text(2)), default: []].append((row.int(0), row.text(1))) }
+			}
+			var added: [String: Set<String>] = [:]
+			for (group, set) in after.top.merging(after.members, uniquingKeysWith: { $0.union($1) }) {
+				let old = (before.top[group] ?? []).union(before.members[group] ?? [])
+				let new = set.subtracting(old)
+				if !new.isEmpty { added[group] = new }
+			}
+			for group in Set(before.top.keys).union(before.members.keys) {
+				let old = (before.top[group] ?? []).union(before.members[group] ?? [])
+				let now = (after.top[group] ?? []).union(after.members[group] ?? [])
+				for name in old.subtracting(now) {
+					store.exec("DELETE FROM refs WHERE name = ? AND file_id IN (SELECT id FROM files WHERE language IN (\(Parse.extensions.values.filter { Parse.group($0) == group }.map { "'\($0)'" }.joined(separator: ","))))", [name])
+				}
+			}
+			var inserts: [[Any?]] = []
+			for (id, parsed) in changedIds {
+				let language = parsed.language
+				let symbols = parsed.symbols.filter { named.contains("'" + $0.kind + "'") }.map { (name: $0.name, line: $0.line, member: $0.container != nil) }
+				inserts += scan(store, id, changedPaths[id] ?? "", language, parsed.view, after, nil, symbols)
+				if inserts.count > 20000 {
+					store.many("INSERT INTO refs (file_id, line, name, qualified) VALUES (?, ?, ?, ?)", inserts)
+					inserts = []
+				}
+			}
+			for (group, new) in added {
+				for (id, path) in grouped[group] ?? [] {
+					guard let data = FileManager.default.contents(atPath: root + "/" + path) else { continue }
+					let parsed = Parse.run(path, data)
+					let symbols = fileSymbols(store, id)
+					inserts += scan(store, id, path, parsed.language, parsed.view, after, new, symbols)
+					if inserts.count > 20000 {
+						store.many("INSERT INTO refs (file_id, line, name, qualified) VALUES (?, ?, ?, ?)", inserts)
+						inserts = []
+					}
+				}
+			}
+			store.many("INSERT INTO refs (file_id, line, name, qualified) VALUES (?, ?, ?, ?)", inserts)
+			if summary.added + summary.changed + summary.removed > 0 || full {
+				resolveRefs(store)
+			}
+			summary.files = present.count
+			summary.symbols = store.rows("SELECT count(*) FROM symbols").first?.int(0) ?? 0
+			summary.imports = store.rows("SELECT count(*) FROM imports").first?.int(0) ?? 0
+			summary.refs = store.rows("SELECT count(*) FROM refs").first?.int(0) ?? 0
+			summary.seconds = Date().timeIntervalSince(started)
+			let sha = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+			store.exec("INSERT INTO index_runs (commit_sha, started_at, seconds, files, added, changed, removed, symbols, imports, refs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [sha, stamp, summary.seconds, summary.files, summary.added, summary.changed, summary.removed, summary.symbols, summary.imports, summary.refs])
+		}
+		return summary
+	}
+
+	static func report(_ summary: Summary) -> String {
+		"index: \(summary.files) files (\(summary.added) added, \(summary.changed) changed, \(summary.removed) removed), \(summary.symbols) symbols, \(summary.imports) imports, \(summary.refs) references in \(String(format: "%.2f", summary.seconds))s"
+	}
+
+	static func run(_ args: [String]) -> Int32 {
+		let here = FileManager.default.currentDirectoryPath
+		let top = root(here)
+		switch args.first ?? "" {
+		case "", "--full":
+			guard let summary = refresh(top, full: args.first == "--full") else { return Base.fail("index: cannot open \(database(top))", 1) }
+			Base.say(report(summary))
+			return 0
+		case "find": return find(Array(args.dropFirst()), top)
+		case "deps": return deps(Array(args.dropFirst()), top, here)
+		case "stat": return status(top)
+		default: return Base.fail(usage, 2)
+		}
+	}
+
+	static func opened(_ root: String) -> Store? {
+		guard FileManager.default.fileExists(atPath: database(root)) else {
+			_ = Base.fail("index: no database at \(database(root)), run slybar index", 1)
+			return nil
+		}
+		return open(root)
+	}
+
+	static func enclosing(_ store: Store, _ file: Int, _ line: Int) -> String {
+		let row = store.rows("SELECT name, container FROM symbols WHERE file_id = ? AND line <= ? AND end_line >= ? AND kind IN ('function','method','type','const','component') ORDER BY end_line - line LIMIT 1", [file, line, line]).first
+		guard let row else { return "" }
+		return (row.has(1) ? row.text(1) + "." : "") + row.text(0)
+	}
+
+	static func find(_ args: [String], _ root: String) -> Int32 {
+		var words = args
+		var limit = 200
+		if let at = words.firstIndex(of: "--limit"), at + 1 < words.count {
+			limit = Int(words[at + 1]) ?? limit
+			words.removeSubrange(at...at + 1)
+		}
+		guard let query = words.first, let store = opened(root) else { return words.isEmpty ? Base.fail(usage, 2) : 1 }
+		let parts = query.replacingOccurrences(of: "::", with: ".").components(separatedBy: ".")
+		let name = parts.last ?? query
+		let container = parts.count > 1 ? parts[parts.count - 2] : nil
+		let defs = store.rows("SELECT s.id, s.kind, s.name, s.container, f.path, s.line, s.end_line, s.exported, s.signature FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name = ? AND (? IS NULL OR s.container = ? OR f.path LIKE '%' || ? || '%') ORDER BY f.path, s.line", [name, container, container, container])
+		Base.say("definitions \(defs.count)")
+		var number: [Int: Int] = [:]
+		for (at, row) in defs.enumerated() {
+			number[row.int(0)] = at + 1
+			Base.say("  \(at + 1)\t\(row.text(1))\t\(row.has(3) ? row.text(3) + "." : "")\(row.text(2))\t\(row.text(4)):\(row.int(5))-\(row.int(6))\t\(row.int(7) == 1 ? "exported" : "private")\t\(row.text(8))")
+		}
+		let ids = defs.map { String($0.int(0)) }.joined(separator: ",")
+		let scope = container == nil ? "" : " AND (r.symbol_id IS NULL OR r.symbol_id IN (\(ids.isEmpty ? "0" : ids)))"
+		let refs = store.rows("SELECT r.file_id, f.path, r.line, r.symbol_id, r.qualified FROM refs r JOIN files f ON f.id = r.file_id WHERE r.name = ?\(scope) ORDER BY f.path, r.line", [name])
+		Base.say("references \(refs.count)")
+		for row in refs.prefix(limit) {
+			let target = row.has(3) ? number[row.int(3)].map { "->\($0)" } ?? "->other" : "->?"
+			let within = enclosing(store, row.int(0), row.int(2))
+			Base.say("  \(row.text(1)):\(row.int(2))\t\(within.isEmpty ? "" : "in " + within)\t\(target)\(row.int(4) == 1 ? "\tqualified" : "")")
+		}
+		if refs.count > limit {
+			Base.say("  \(refs.count - limit) more, --limit \(refs.count) shows all")
+		}
+		return defs.isEmpty && refs.isEmpty ? 1 : 0
+	}
+
+	static func deps(_ args: [String], _ root: String, _ here: String) -> Int32 {
+		guard let given = args.first, let store = opened(root) else { return args.isEmpty ? Base.fail(usage, 2) : 1 }
+		let absolute = given.hasPrefix("/") ? given : here + "/" + given
+		var path = Resolver.normal(absolute.hasPrefix(root + "/") ? String(absolute.dropFirst(root.count + 1)) : given) ?? given
+		if store.rows("SELECT id FROM files WHERE path = ?", [path]).isEmpty { path = given }
+		guard let file = store.rows("SELECT id, language FROM files WHERE path = ?", [path]).first else { return Base.fail("index: \(given) is not indexed", 1) }
+		let language = file.text(1)
+		let imports = store.rows("SELECT i.line, i.raw, t.path, i.to_dir, i.to_module FROM imports i LEFT JOIN files t ON t.id = i.to_file_id WHERE i.file_id = ? ORDER BY i.line", [file.int(0)])
+		Base.say("imports \(imports.count)")
+		for row in imports {
+			let target = row.has(2) ? row.text(2) : row.has(3) ? row.text(3) + "/" : "module " + row.text(4)
+			Base.say("  \(path):\(row.int(0))\t\(target)")
+		}
+		var ancestors: [String] = []
+		var at = dir(path)
+		while true {
+			ancestors.append(at)
+			if at == "." { break }
+			at = dir(at)
+		}
+		let marks = ancestors.map { _ in "?" }.joined(separator: ",")
+		let importers = store.rows("SELECT f.path, i.line, i.to_file_id, i.to_dir, f.language FROM imports i JOIN files f ON f.id = i.file_id WHERE i.to_file_id = ? OR i.to_dir IN (\(marks)) ORDER BY f.path, i.line", [file.int(0)] + ancestors)
+		let kept = importers.filter { row in
+			if row.int(2) == file.int(0) { return true }
+			let target = row.text(3)
+			return language == "go" ? target == dir(path) && row.text(0) != path : language == "swift" && path.hasPrefix(target + "/") && row.text(0) != path
+		}
+		Base.say("importers \(kept.count)")
+		for row in kept {
+			Base.say("  \(row.text(0)):\(row.int(1))")
+		}
+		return 0
+	}
+
+	static func status(_ root: String) -> Int32 {
+		guard let store = opened(root) else { return 1 }
+		let size = ((try? FileManager.default.attributesOfItem(atPath: database(root))[.size]) as? NSNumber)?.intValue ?? 0
+		Base.say("database: \(database(root)) (\(size / 1024) KiB), schema \(store.version)")
+		let totals = store.rows("SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM symbols), (SELECT count(*) FROM imports), (SELECT count(*) FROM imports WHERE to_file_id IS NOT NULL OR to_dir IS NOT NULL), (SELECT count(*) FROM refs), (SELECT count(*) FROM refs WHERE symbol_id IS NOT NULL)")[0]
+		Base.say("files: \(totals.int(0))  symbols: \(totals.int(1))  imports: \(totals.int(2)) (\(totals.int(3)) resolved inside the project)  references: \(totals.int(4)) (\(totals.int(5)) resolved to one definition)")
+		for row in store.rows("SELECT f.language, count(*), sum(f.lines), (SELECT count(*) FROM symbols s JOIN files g ON g.id = s.file_id WHERE g.language = f.language) FROM files f GROUP BY f.language ORDER BY 2 DESC") {
+			Base.say("  \(row.text(0))\t\(row.int(1)) files\t\(row.int(3)) symbols\t\(row.int(2)) lines")
+		}
+		for row in store.rows("SELECT kind, count(*) FROM symbols GROUP BY kind ORDER BY 2 DESC") {
+			Base.say("  \(row.text(0))\t\(row.int(1))")
+		}
+		if let last = store.rows("SELECT commit_sha, started_at, seconds, added, changed, removed FROM index_runs ORDER BY id DESC LIMIT 1").first {
+			Base.say("last run: \(last.text(1)) commit \(String(last.text(0).prefix(9))) \(String(format: "%.2f", last.real(2)))s, \(last.int(3)) added, \(last.int(4)) changed, \(last.int(5)) removed")
+		}
+		return 0
+	}
+}

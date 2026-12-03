@@ -1,0 +1,265 @@
+import Foundation
+import Testing
+@testable import Core
+
+func parse(_ path: String, _ text: String) -> Parsed {
+	Parse.run(path, Data(text.utf8))
+}
+
+func names(_ parsed: Parsed, _ kind: String) -> [String] {
+	parsed.symbols.filter { $0.kind == kind }.map { ($0.container.map { $0 + "." } ?? "") + $0.name }
+}
+
+@Test func goDeclarationsAndImports() {
+	let parsed = parse("internal/handler/a.go", """
+	package handler
+
+	import (
+		"fmt"
+		db "example.com/app/internal/db"
+	)
+	import "os"
+
+	// func Commented() {}
+	const (
+		Alpha = 1
+		beta  = 2
+	)
+
+	type Server struct {
+		name string
+	}
+
+	func (s *Server) Start() error {
+		return nil
+	}
+
+	func Build(x int) string {
+		s := "func Fake() {}"
+		return s
+	}
+	""")
+	#expect(names(parsed, "package") == ["handler"])
+	#expect(names(parsed, "function") == ["Build"])
+	#expect(names(parsed, "method") == ["Server.Start"])
+	#expect(names(parsed, "type") == ["Server"])
+	#expect(names(parsed, "const") == ["Alpha", "beta"])
+	#expect(parsed.symbols.first { $0.name == "Build" }?.exported == true)
+	#expect(parsed.symbols.first { $0.name == "beta" }?.exported == false)
+	let start = parsed.symbols.first { $0.name == "Start" }
+	#expect(start?.line == 19 && start?.end == 21)
+	#expect(parsed.imports.map(\.raw) == ["fmt", "example.com/app/internal/db", "os"])
+}
+
+@Test func typescriptAndVue() {
+	let ts = parse("web/src/a.ts", """
+	import { ref } from 'vue'
+	import type { Foo } from "./foo"
+	export * from './bar'
+	const lazy = () => import('./lazy')
+	export function load(id: string) {
+		function inner() {}
+		return id
+	}
+	export const useStore = defineStore('s', () => {
+		const local = 1
+		return {}
+	})
+	export const LIMIT = 5
+	export class Repo {
+		private secret = 1
+		async fetch(id: string) {}
+	}
+	// function ghost() {}
+	""")
+	#expect(names(ts, "function") == ["lazy", "load"])
+	#expect(names(ts, "const").contains("useStore"))
+	#expect(!names(ts, "function").contains("inner"))
+	#expect(!names(ts, "const").contains("local"))
+	#expect(names(ts, "const").contains("LIMIT"))
+	#expect(names(ts, "method") == ["Repo.fetch"])
+	#expect(!names(ts, "function").contains("ghost"))
+	#expect(Set(ts.imports.map(\.raw)) == ["vue", "./foo", "./bar", "./lazy"])
+
+	let vue = parse("web/src/page_actions.vue", """
+	<template>
+	  <MarButton @click="save(1)">{{ label }}</MarButton>
+	</template>
+	<script setup lang="ts">
+	import { ref } from 'vue'
+	import MarButton from './MarButton.vue'
+	function save(n: number) {}
+	</script>
+	""")
+	#expect(names(vue, "component") == ["PageActions"])
+	#expect(names(vue, "function") == ["save"])
+	#expect(vue.imports.map(\.raw) == ["vue", "./MarButton.vue"])
+	let view = String(decoding: vue.view, as: UTF8.self)
+	#expect(view.contains("MarButton") && view.contains("save(1)") && view.contains("label"))
+}
+
+@Test func swiftDeclarations() {
+	let parsed = parse("Sources/Core/A.swift", """
+	import Foundation
+	@testable import Core
+
+	public struct Box {
+		static let size = 3
+		private var hidden = 1
+		func open() -> Int {
+			let inner = 2
+			func nested() {}
+			return inner
+		}
+		init(a: Int) {}
+	}
+
+	extension Box {
+		func shut() {}
+	}
+
+	protocol Shape {
+		func area() -> Double
+	}
+
+	func free(_ x: Int) {}
+	let top = "func Fake() {}"
+	""")
+	#expect(Set(parsed.imports.map(\.raw)) == ["Foundation", "Core"])
+	#expect(names(parsed, "type") == ["Box", "Box", "Shape"])
+	#expect(names(parsed, "method").contains("Box.open") && names(parsed, "method").contains("Box.shut") && names(parsed, "method").contains("Box.init"))
+	#expect(names(parsed, "method").contains("Shape.area"))
+	#expect(!names(parsed, "function").contains("nested"))
+	#expect(names(parsed, "function") == ["free"])
+	#expect(names(parsed, "const").contains("Box.size"))
+	#expect(!names(parsed, "const").contains("Box.inner"))
+	#expect(names(parsed, "const").contains("top"))
+	#expect(parsed.symbols.first { $0.name == "hidden" }?.exported == false)
+	#expect(parsed.symbols.first { $0.name == "open" }?.end == 11)
+}
+
+@Test func rustDeclarationsAndUses() {
+	let parsed = parse("src/lib.rs", """
+	use std::collections::HashMap;
+	use crate::store::{Db, query::Run};
+	mod store;
+
+	pub struct Index { id: u32 }
+
+	impl<T> Index<T> {
+		pub fn new() -> Self { Index }
+		fn hidden(&self) {}
+	}
+
+	impl Display for Index {
+		fn fmt(&self) {}
+	}
+
+	pub const LIMIT: usize = 3;
+	const RAW: &str = r#"fn fake() {}"#;
+	pub async fn run() {}
+	macro_rules! shout { () => {} }
+	""")
+	#expect(Set(parsed.imports.map(\.raw)) == ["std::collections::HashMap", "crate::store::Db", "crate::store::query::Run", "mod store"])
+	#expect(names(parsed, "type") == ["Index"])
+	#expect(names(parsed, "method") == ["Index.new", "Index.hidden", "Index.fmt"])
+	#expect(names(parsed, "function") == ["run", "shout"])
+	#expect(names(parsed, "const") == ["LIMIT", "RAW"])
+	#expect(parsed.symbols.first { $0.name == "hidden" }?.exported == false)
+}
+
+@Test func sqlAndShell() {
+	let sql = parse("database/base/V1__a.sql", """
+	-- CREATE TABLE ghost (id int);
+	CREATE TABLE IF NOT EXISTS public.employee (
+		id uuid primary key
+	);
+	CREATE OR REPLACE FUNCTION claimius.get_thing(x int) RETURNS int AS $$
+	BEGIN
+		RETURN 1;
+	END;
+	$$ LANGUAGE plpgsql;
+	CREATE VIEW v_people AS SELECT * FROM employee;
+	""")
+	#expect(names(sql, "table") == ["public.employee"])
+	#expect(names(sql, "sql_function") == ["claimius.get_thing"])
+	#expect(names(sql, "view") == ["v_people"])
+	#expect(sql.symbols.first { $0.name == "employee" }?.end == 4)
+	#expect(sql.symbols.first { $0.name == "get_thing" }?.end == 9)
+
+	let shell = parse("scripts/run.sh", """
+	#!/bin/bash
+	source ./lib.sh
+	# build() { }
+	build() {
+		echo "x () {"
+	}
+	function deploy-it {
+		:
+	}
+	""")
+	#expect(names(shell, "function") == ["build", "deploy-it"])
+	#expect(shell.imports.map(\.raw) == ["./lib.sh"])
+}
+
+@Test func storeMigratesOnce() throws {
+	let dir = NSTemporaryDirectory() + "slycbar-store-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? FileManager.default.removeItem(atPath: dir) }
+	let path = dir + "/x.db"
+	let first = try #require(Store(path))
+	#expect(first.version == Store.migrations.count)
+	#expect(first.exec("INSERT INTO files (path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)", ["a.go", "go", "h", 1, 2.5, 3, "t"]))
+	#expect(first.rows("SELECT path, mtime FROM files").first?.text(0) == "a.go")
+	let more = Store.migrations + ["CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"]
+	let second = try #require(Store(path, migrations: more))
+	#expect(second.version == more.count)
+	#expect(second.rows("SELECT count(*) FROM files").first?.int(0) == 1)
+	#expect(Store(path, migrations: []) == nil)
+}
+
+@Test func indexRunsFindsAndRefreshes() throws {
+	let fm = FileManager.default
+	let root = NSTemporaryDirectory() + "slycbar-index-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: root) }
+	func put(_ path: String, _ text: String) {
+		try? fm.createDirectory(atPath: (root + "/" + path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		fm.createFile(atPath: root + "/" + path, contents: Data(text.utf8))
+	}
+	put("go.mod", "module example.com/app\n\ngo 1.22\n")
+	put("internal/db/db.go", "package db\n\nfunc GetThing() int { return 1 }\n")
+	put("cmd/main.go", "package main\n\nimport \"example.com/app/internal/db\"\n\nfunc main() {\n\t_ = db.GetThing()\n}\n")
+	put("web/a.ts", "import { x } from './b'\nexport const y = x\n")
+	put("web/b.ts", "export const x = 1\n")
+	put("node_modules/skip/index.js", "export const skipped = 1\n")
+
+	let first = try #require(Index.refresh(root))
+	#expect(first.files == 5 && first.added == 5)
+	let store = try #require(Index.open(root))
+	let defs = store.rows("SELECT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name = 'GetThing'")
+	#expect(defs.map { $0.text(0) } == ["internal/db/db.go"])
+	let refs = store.rows("SELECT f.path, r.line, r.symbol_id IS NOT NULL FROM refs r JOIN files f ON f.id = r.file_id WHERE r.name = 'GetThing'")
+	#expect(refs.map { $0.text(0) + ":" + String($0.int(1)) } == ["cmd/main.go:6"])
+	#expect(refs.first?.int(2) == 1)
+	let goImport = store.rows("SELECT to_dir FROM imports i JOIN files f ON f.id = i.file_id WHERE f.path = 'cmd/main.go'")
+	#expect(goImport.first?.text(0) == "internal/db")
+	let tsImport = store.rows("SELECT t.path FROM imports i JOIN files f ON f.id = i.file_id JOIN files t ON t.id = i.to_file_id WHERE f.path = 'web/a.ts'")
+	#expect(tsImport.first?.text(0) == "web/b.ts")
+
+	let again = try #require(Index.refresh(root))
+	#expect(again.added == 0 && again.changed == 0 && again.removed == 0)
+
+	put("internal/db/db.go", "package db\n\nfunc GetThing() int { return 1 }\n\nfunc GetOther() int { return GetThing() }\n")
+	put("web/c.ts", "export const z = 1\n")
+	let third = try #require(Index.refresh(root))
+	#expect(third.changed == 1 && third.added == 1)
+	let more = store.rows("SELECT f.path, r.line FROM refs r JOIN files f ON f.id = r.file_id WHERE r.name = 'GetThing' ORDER BY f.path, r.line")
+	#expect(more.map { $0.text(0) + ":" + String($0.int(1)) } == ["cmd/main.go:6", "internal/db/db.go:5"])
+
+	put("cmd/main.go", "package main\n\nfunc main() {\n\t_ = GetOther()\n}\n")
+	_ = try #require(Index.refresh(root))
+	let late = store.rows("SELECT f.path FROM refs r JOIN files f ON f.id = r.file_id WHERE r.name = 'GetOther'")
+	#expect(late.map { $0.text(0) } == ["cmd/main.go"])
+	try fm.removeItem(atPath: root + "/web/c.ts")
+	let last = try #require(Index.refresh(root))
+	#expect(last.removed == 1)
+}

@@ -138,3 +138,16 @@ The sidebar lists an open review plan with its state, round, totals and the stat
 `slybar server <path>` prints the language server Slyed uses for that file as json: `server`, `installed`, and the `install` command. `slybar server <path> install` installs it when it is missing, through brew where a formula exists, and prints the same json.
 
 For a file type the catalogue does not know, `server` is `null` and `brew` lists the Homebrew formulae whose name fits the extension. Before opening a file for the user with `slybar edit`, run `slybar server <path> install` so completion, hover, diagnostics and formatting work when it opens. The catalogue is `editor/servers.json`; an entry of the same name in `~/.slycbar/servers.json` replaces it and a new name adds a server.
+
+## Find where a symbol is defined and used
+
+`slybar index` scans the project's files with code only, no AI, and keeps the files, their symbols, their imports and every use of a symbol's name in the project's `.claude/slycbar.db`.
+
+```
+slybar index [--full]       build or refresh by file hash
+slybar index find <symbol>  every definition and every reference as file:line; Type.member narrows it
+slybar index deps <file>    what the file imports and which files import it
+slybar index stat           counts per language and kind, the last run
+```
+
+Run `slybar index` before `find` or `deps` when files changed since the last run. A reference is every identifier with the symbol's name, so a name defined in many places lists every use of all of them; `->n` ties a reference to the numbered definition when one is certain and `->?` when it is not.

@@ -1,0 +1,192 @@
+import Foundation
+import SQLite3
+
+typealias Row = [Any?]
+
+extension Array where Element == Any? {
+	func int(_ at: Int) -> Int { (self[at] as? Int64).map(Int.init) ?? 0 }
+	func real(_ at: Int) -> Double { self[at] as? Double ?? 0 }
+	func text(_ at: Int) -> String { self[at] as? String ?? "" }
+	func has(_ at: Int) -> Bool { self[at] != nil }
+}
+
+final class Store {
+	static let migrations: [String] = [
+		"""
+		CREATE TABLE files (
+			id INTEGER PRIMARY KEY,
+			path TEXT NOT NULL UNIQUE,
+			language TEXT NOT NULL,
+			hash TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			mtime REAL NOT NULL,
+			lines INTEGER NOT NULL,
+			indexed_at TEXT NOT NULL
+		);
+		CREATE TABLE symbols (
+			id INTEGER PRIMARY KEY,
+			file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			container TEXT,
+			line INTEGER NOT NULL,
+			end_line INTEGER NOT NULL,
+			exported INTEGER NOT NULL,
+			signature TEXT NOT NULL
+		);
+		CREATE INDEX symbols_name ON symbols(name);
+		CREATE INDEX symbols_file ON symbols(file_id, line);
+		CREATE TABLE imports (
+			id INTEGER PRIMARY KEY,
+			file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+			raw TEXT NOT NULL,
+			line INTEGER NOT NULL,
+			to_file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+			to_dir TEXT,
+			to_module TEXT
+		);
+		CREATE INDEX imports_file ON imports(file_id);
+		CREATE INDEX imports_to_file ON imports(to_file_id);
+		CREATE INDEX imports_to_dir ON imports(to_dir);
+		CREATE TABLE refs (
+			id INTEGER PRIMARY KEY,
+			file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+			line INTEGER NOT NULL,
+			name TEXT NOT NULL,
+			qualified INTEGER NOT NULL,
+			symbol_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL
+		);
+		CREATE INDEX refs_name ON refs(name);
+		CREATE INDEX refs_file ON refs(file_id, line);
+		CREATE INDEX refs_symbol ON refs(symbol_id);
+		CREATE TABLE index_runs (
+			id INTEGER PRIMARY KEY,
+			commit_sha TEXT NOT NULL,
+			started_at TEXT NOT NULL,
+			seconds REAL NOT NULL,
+			files INTEGER NOT NULL,
+			added INTEGER NOT NULL,
+			changed INTEGER NOT NULL,
+			removed INTEGER NOT NULL,
+			symbols INTEGER NOT NULL,
+			imports INTEGER NOT NULL,
+			refs INTEGER NOT NULL
+		);
+		"""
+	]
+
+	let path: String
+	private var db: OpaquePointer?
+
+	init?(_ path: String, migrations: [String] = Store.migrations) {
+		self.path = path
+		try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
+		sqlite3_busy_timeout(db, 10000)
+		_ = run("PRAGMA journal_mode = WAL")
+		_ = run("PRAGMA synchronous = NORMAL")
+		_ = run("PRAGMA foreign_keys = ON")
+		guard migrate(migrations) else { return nil }
+	}
+
+	deinit {
+		sqlite3_close(db)
+	}
+
+	var version: Int {
+		rows("PRAGMA user_version").first?.int(0) ?? 0
+	}
+
+	var error: String {
+		String(cString: sqlite3_errmsg(db))
+	}
+
+	private func migrate(_ steps: [String]) -> Bool {
+		let current = version
+		guard current <= steps.count else { return false }
+		for (at, sql) in steps.enumerated() where at >= current {
+			guard run("BEGIN IMMEDIATE") else { return false }
+			guard run(sql), run("PRAGMA user_version = \(at + 1)") else {
+				_ = run("ROLLBACK")
+				return false
+			}
+			guard run("COMMIT") else { return false }
+		}
+		return true
+	}
+
+	@discardableResult
+	func run(_ sql: String) -> Bool {
+		sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK
+	}
+
+	private func bind(_ stmt: OpaquePointer?, _ args: [Any?]) {
+		let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+		for (at, arg) in args.enumerated() {
+			let slot = Int32(at + 1)
+			switch arg {
+			case let value as Int: sqlite3_bind_int64(stmt, slot, Int64(value))
+			case let value as Int64: sqlite3_bind_int64(stmt, slot, value)
+			case let value as Bool: sqlite3_bind_int64(stmt, slot, value ? 1 : 0)
+			case let value as Double: sqlite3_bind_double(stmt, slot, value)
+			case let value as String: sqlite3_bind_text(stmt, slot, value, -1, transient)
+			default: sqlite3_bind_null(stmt, slot)
+			}
+		}
+	}
+
+	private func prepare(_ sql: String, _ args: [Any?]) -> OpaquePointer? {
+		var stmt: OpaquePointer?
+		guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+		bind(stmt, args)
+		return stmt
+	}
+
+	func many(_ sql: String, _ all: [[Any?]]) {
+		var stmt: OpaquePointer?
+		guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+		defer { sqlite3_finalize(stmt) }
+		for args in all {
+			sqlite3_reset(stmt)
+			sqlite3_clear_bindings(stmt)
+			bind(stmt, args)
+			sqlite3_step(stmt)
+		}
+	}
+
+	@discardableResult
+	func exec(_ sql: String, _ args: [Any?] = []) -> Bool {
+		guard let stmt = prepare(sql, args) else { return false }
+		defer { sqlite3_finalize(stmt) }
+		return sqlite3_step(stmt) == SQLITE_DONE
+	}
+
+	var last: Int {
+		Int(sqlite3_last_insert_rowid(db))
+	}
+
+	func rows(_ sql: String, _ args: [Any?] = []) -> [Row] {
+		guard let stmt = prepare(sql, args) else { return [] }
+		defer { sqlite3_finalize(stmt) }
+		var out: [Row] = []
+		while sqlite3_step(stmt) == SQLITE_ROW {
+			var row: Row = []
+			for at in 0..<sqlite3_column_count(stmt) {
+				switch sqlite3_column_type(stmt, at) {
+				case SQLITE_INTEGER: row.append(sqlite3_column_int64(stmt, at))
+				case SQLITE_FLOAT: row.append(sqlite3_column_double(stmt, at))
+				case SQLITE_TEXT: row.append(String(cString: sqlite3_column_text(stmt, at)))
+				default: row.append(nil)
+				}
+			}
+			out.append(row)
+		}
+		return out
+	}
+
+	func transaction(_ body: () -> Void) {
+		run("BEGIN IMMEDIATE")
+		body()
+		run("COMMIT")
+	}
+}
