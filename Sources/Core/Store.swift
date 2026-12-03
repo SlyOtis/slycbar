@@ -241,6 +241,19 @@ final class Store {
 			to_value TEXT
 		);
 		CREATE INDEX task_board_revisions_key ON task_board_revisions(key, id);
+		""",
+		"""
+		CREATE TABLE task_steps (
+			task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			path TEXT NOT NULL,
+			line INTEGER NOT NULL,
+			symbol TEXT NOT NULL,
+			what TEXT NOT NULL,
+			PRIMARY KEY (task_id, n)
+		);
+		CREATE INDEX task_steps_path ON task_steps(path);
+		CREATE INDEX task_steps_symbol ON task_steps(symbol);
 		"""
 	]
 
