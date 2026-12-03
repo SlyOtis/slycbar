@@ -5525,6 +5525,11 @@ struct Orbit: View {
 						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
 					}
 					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
+					let tie = spot.id.hasPrefix("f:") ? "l.path = ?1" : "l.kind = 'symbol' AND EXISTS (SELECT 1 FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?1 AND s.name = l.target AND f.path = l.path)"
+					let ruled = spot.id.hasPrefix("f:") || spot.id.hasPrefix("y:") ? code.texts("SELECT count(DISTINCT r.ref), (SELECT r.ref || '  ' || r.q FROM memory_links l JOIN memory_records r ON r.ref = l.ref WHERE \(tie) ORDER BY r.t DESC LIMIT 1) FROM memory_links l JOIN memory_records r ON r.ref = l.ref WHERE \(tie)", [String(spot.id.dropFirst(2))]).first ?? [] : []
+					if ruled.count == 2, let count = Int(ruled[0]), count > 0 {
+						Text("\(count) ruling\(count == 1 ? "" : "s") · " + ruled[1]).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(2).padding(.leading, 15).padding(.top, 2)
+					}
 					if spot.id.hasPrefix("f:") || spot.id.hasPrefix("y:") {
 						HStack(spacing: 14) {
 							ForEach(code.series(spot.id), id: \.0) { entry in

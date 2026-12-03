@@ -697,6 +697,10 @@ enum Index {
 		case "", "--full":
 			guard let summary = refresh(top, full: args.first == "--full") else { return Base.fail("index: cannot open \(database(top))", 1) }
 			Base.say(report(summary))
+			if let store = open(top) {
+				let done = Memory.link(top, store)
+				if done.records > 0 { Base.say(Memory.linking(done)) }
+			}
 			return 0
 		case "find": return find(Array(args.dropFirst()), top)
 		case "deps": return deps(Array(args.dropFirst()), top, here)
@@ -821,6 +825,10 @@ enum Index {
 		func tasks(_ rows: [Row]) {
 			list("tasks", rows) { "#\($0.int(0)) \($0.text(1))" }
 		}
+		func rulings(_ rows: [Row]) {
+			list("rulings \(rows.count)", Array(rows.prefix(limit))) { "\($0.text(0))\t\($0.text(1))\tQ \($0.text(2))" }
+		}
+		let ruled = "SELECT r.ref, group_concat(DISTINCT l.kind || ' ' || l.target), r.q FROM memory_links l JOIN memory_records r ON r.ref = l.ref WHERE %@ GROUP BY r.ref ORDER BY r.t DESC"
 		guard let given = words.first else {
 			list("most used symbols", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id ORDER BY u.files DESC, u.refs DESC LIMIT ?", [limit]), symbolLine)
 			list("most used files", store.rows("SELECT f.path, u.used_by, u.refs_in, u.importers, u.tasks FROM file_uses u JOIN files f ON f.id = u.file_id ORDER BY u.used_by + u.importers DESC, u.refs_in DESC LIMIT ?", [limit])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")), \($0.int(2)) refs in, imported by \($0.int(3)), \(plural($0.int(4), "task"))" }
@@ -846,6 +854,7 @@ enum Index {
 				list("dependencies", store.rows("SELECT d.name, d.version, m.path, i.uses, coalesce(u.files, 0), coalesce(u.uses, 0) FROM imports i JOIN dependencies d ON d.id = i.dependency_id JOIN files m ON m.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE i.file_id = ? ORDER BY i.uses DESC LIMIT ?", [id, limit])) { "\($0.text(0))\t\($0.text(1))\t\($0.text(2))\t\(plural($0.int(3), "use")) here, imported by \(plural($0.int(4), "file")), \(plural($0.int(5), "use"))" }
 				list("shared values", store.rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.kind = l.kind AND u.value = l.value WHERE l.file_id = ? AND u.files >= 2 GROUP BY l.kind, l.value ORDER BY u.files DESC LIMIT ?", [id, limit])) { "\($0.text(0))\t\($0.text(1))\tat \($0.text(2))\t\(plural($0.int(3), "place")) in \(plural($0.int(4), "file"))" }
 				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.id = c.task_id WHERE c.path = ? ORDER BY t.id DESC LIMIT ?", [path, limit]))
+				rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "l.path = ?"), [path]))
 				return 0
 			}
 			if let dir = store.rows("SELECT files, symbols, used_by, refs_in, uses, refs_out, importers, unused, tasks FROM dir_uses WHERE dir = ?", [path]).first {
@@ -858,6 +867,7 @@ enum Index {
 				list("most used symbols", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY u.outside DESC, u.refs DESC LIMIT ?2", [path, limit]), symbolLine)
 				list("unused exports", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.unused = 1 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY f.path, s.line LIMIT ?2", [path, limit]), symbolLine)
 				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.id = c.task_id WHERE c.path LIKE ?1 || '/%' ORDER BY t.id DESC LIMIT ?2", [path, limit]))
+				rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "(l.path = ?1 OR l.path LIKE ?1 || '/%')"), [path]))
 				return 0
 			}
 		}
@@ -883,6 +893,7 @@ enum Index {
 		list("callers", store.rows("SELECT coalesce(c.container || '.', '') || c.name, f.path, c.line, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id WHERE r.symbol_id IN (\(ids)) GROUP BY c.id ORDER BY 4 DESC LIMIT ?", [limit])) { "\($0.text(0))\t\($0.text(1)):\($0.int(2))\t\(plural($0.int(3), "ref"))" }
 		list("calls", store.rows("SELECT coalesce(t.container || '.', '') || t.name, f.path, t.line, count(*) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files f ON f.id = t.file_id WHERE r.caller_id IN (\(ids)) GROUP BY t.id ORDER BY 4 DESC LIMIT ?", [limit])) { "\($0.text(0))\t\($0.text(1)):\($0.int(2))\t\(plural($0.int(3), "ref"))" }
 		tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.id = c.task_id JOIN files f ON f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE s.id IN (\(ids)) ORDER BY t.id DESC LIMIT ?", [limit]))
+		rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "l.kind = 'symbol' AND l.target = ? AND l.path IN (SELECT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id IN (\(ids)))"), [name]))
 		return 0
 	}
 

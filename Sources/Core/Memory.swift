@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum Memory {
-	static let usage = "usage: slybar memory search <terms|/regexp/> [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store path|--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--k tag,tag] [--session id]|update <ref> [--q text] [--a text] [--c domain] [--k tag,tag]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|merge-driver %O %A %B|open [store]; show, list, domains, sessions, store, update and drop take --store <path>"
+	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store path|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--k tag,tag] [--session id]|update <ref> [--q text] [--a text] [--c domain] [--k tag,tag]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|merge-driver %O %A %B|open [store]; show, list, domains, sessions, store, update and drop take --store <path>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product"]
 	static let global = Base.env["MEMORY_GLOBAL"] ?? Base.claude + "/memory.jsonl"
 	static let state = Base.env["MEMORY_STATE"] ?? Base.claude + "/state/memory"
@@ -262,6 +262,9 @@ enum Memory {
 		guard !said.isEmpty else { return [] }
 		Base.write(file, text)
 		attr(file)
+		if file != global, let top = root(dirname(dirname(file))), exists(Index.database(top)), let store = Index.open(top) {
+			_ = link(top, store)
+		}
 		return said
 	}
 
@@ -403,8 +406,26 @@ enum Memory {
 		let words = rest.filter { !patterns.contains($0) }.joined(separator: " ")
 		let files = scope(named, dir)
 		guard !files.isEmpty else { return Base.fail("memory: no store in this repo") }
-		guard !patterns.isEmpty || !terms(words, 12).isEmpty else { return Base.fail(usage, 2) }
-		let hits = rank(files, words, patterns: patterns, c: named["c"] ?? "", depth: Int(named["depth"] ?? "") ?? 2, top: Int(named["top"] ?? "") ?? 8, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12, strong: named["strong"] != nil)
+		let path = named["file"].flatMap { $0.isEmpty ? nil : $0 }
+		let symbol = named["symbol"].flatMap { $0.isEmpty ? nil : $0 }
+		let asked = !patterns.isEmpty || !terms(words, 12).isEmpty
+		guard asked || path != nil || symbol != nil else { return Base.fail(usage, 2) }
+		var hits: [Hit] = []
+		if path != nil || symbol != nil {
+			guard let top = root(dir), exists(Index.database(top)), let store = Index.open(top) else { return Base.fail("memory: no index for \(dir), run slybar index") }
+			let local = path.map { given in
+				let full = absolute(given)
+				return full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : given
+			}
+			let tied = linked(store, files, paths: local.map { [$0] } ?? [], symbols: symbol.map { [$0] } ?? [], top: asked ? 500 : Int(named["top"] ?? "") ?? 8)
+			hits = asked ? [] : tied
+			if asked {
+				let refs = Set(tied.map(\.ref))
+				hits = rank(files, words, patterns: patterns, c: named["c"] ?? "", depth: 1, top: 500, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12, strong: named["strong"] != nil).filter { refs.contains($0.ref) }.prefix(Int(named["top"] ?? "") ?? 8).map { $0 }
+			}
+		} else {
+			hits = rank(files, words, patterns: patterns, c: named["c"] ?? "", depth: Int(named["depth"] ?? "") ?? 2, top: Int(named["top"] ?? "") ?? 8, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12, strong: named["strong"] != nil)
+		}
 		if named["json"] != nil {
 			hits.forEach { Base.say(json($0)) }
 			return 0
@@ -915,6 +936,204 @@ enum Memory {
 		return 0
 	}
 
+	struct Link: Hashable {
+		let kind: String
+		let target: String
+		let path: String
+	}
+
+	static func mentions(_ text: String, _ root: String) -> (paths: [String], routes: [String], names: [(name: String, container: String?)], tasks: [Int], shas: [String]) {
+		var quoted: Set<String> = []
+		for (at, part) in text.components(separatedBy: "`").enumerated() where at % 2 == 1 {
+			quoted.insert(part.trimmingCharacters(in: .whitespaces))
+		}
+		func shaped(_ word: String) -> Bool {
+			word.range(of: "^[A-Za-z_][A-Za-z0-9_]*$", options: .regularExpression) != nil
+		}
+		func hump(_ word: String) -> Bool {
+			zip(word, word.dropFirst()).contains { $0.isLowercase && $1.isUppercase }
+		}
+		var paths: [String] = []
+		var routes: [String] = []
+		var names: [(name: String, container: String?)] = []
+		var tasks: [Int] = []
+		var shas: [String] = []
+		let split = CharacterSet(charactersIn: "`'\"()[],;<>|=*!?&+").union(.whitespacesAndNewlines)
+		for sentence in text.replacingOccurrences(of: "[.?!:]\\s+", with: "\n", options: .regularExpression).components(separatedBy: "\n") {
+			var opens = true
+			for raw in sentence.components(separatedBy: split) where !raw.isEmpty {
+				defer { opens = false }
+				let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".:,"))
+				guard token.count >= 3 else { continue }
+				if token.hasPrefix("#"), let id = Int(token.dropFirst()) {
+					tasks.append(id)
+					continue
+				}
+				if token.range(of: "^[0-9a-f]{7,40}$", options: .regularExpression) != nil, token.contains(where: \.isLetter), token.contains(where: \.isNumber) {
+					shas.append(token)
+					continue
+				}
+				let local = token.hasPrefix(root + "/") ? String(token.dropFirst(root.count + 1)) : token
+				if local.hasPrefix("/") {
+					if local.range(of: "^(/[A-Za-z0-9_:{}.-]+)+/?$", options: .regularExpression) != nil, local.contains(where: \.isLetter) {
+						let route = local.replacingOccurrences(of: "\\{([A-Za-z0-9_]+)\\}", with: ":$1", options: .regularExpression)
+						routes.append(route.hasSuffix("/") ? String(route.dropLast()) : route)
+					}
+					continue
+				}
+				let plain = String(local.split(separator: ":").first ?? "")
+				if plain.contains("/") {
+					if plain.range(of: "^(\\./)?[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)+/?$", options: .regularExpression) != nil {
+						var path = plain.hasPrefix("./") ? String(plain.dropFirst(2)) : plain
+						if path.hasSuffix("/") { path.removeLast() }
+						paths.append(path)
+					}
+					continue
+				}
+				if plain.range(of: "^[A-Za-z0-9_-]+\\.[A-Za-z]{1,5}$", options: .regularExpression) != nil, Parse.language(plain) != nil {
+					paths.append(plain)
+				}
+				let parts = plain.components(separatedBy: ".")
+				guard parts.count <= 2, parts.allSatisfy(shaped), let name = parts.last, name.count >= 4 else { continue }
+				let container = parts.count == 2 ? parts[0] : nil
+				let pascal = { (word: String) in (word.first?.isUppercase ?? false) && word.dropFirst().contains(where: \.isLowercase) }
+				let named = name.contains("_") || hump(name) || pascal(name) && !opens || container.map { hump($0) || pascal($0) } ?? false
+				if named || quoted.contains(token) || quoted.contains(plain) {
+					names.append((name, container))
+				}
+			}
+		}
+		return (paths, routes, names, tasks, shas)
+	}
+
+	static func link(_ root: String, _ store: Store, all: Bool = false) -> (records: Int, linked: Int, kinds: [String: Int]) {
+		var current: [String: Row] = [:]
+		for source in scope([:], root) {
+			for row in rows(source.file) {
+				current[source.mark + row.n] = row
+			}
+		}
+		let known = Set(store.rows("SELECT ref FROM memory_records").map { $0.text(0) })
+		let todo = current.filter { all || !known.contains($0.key) }
+		let gone = known.subtracting(current.keys)
+		guard !todo.isEmpty || !gone.isEmpty else { return (0, 0, [:]) }
+		let found = todo.mapValues { mentions($0.q + "\n" + $0.a, root) }
+		var full: [String: String] = [:]
+		let candidates = Array(Set(found.values.flatMap(\.shas)))
+		if !candidates.isEmpty {
+			let checked = Base.run("/usr/bin/git", ["-C", root, "cat-file", "--batch-check"], input: candidates.joined(separator: "\n") + "\n").out.split(separator: "\n")
+			for (at, line) in checked.enumerated() where at < candidates.count {
+				let parts = line.split(separator: " ")
+				if parts.count == 3, parts[1] == "commit" {
+					full[candidates[at]] = String(parts[0])
+				}
+			}
+		}
+		let tasks = Set(store.rows("SELECT id FROM tasks").map { $0.int(0) })
+		var sessions: [String: [Int]] = [:]
+		for row in store.rows("SELECT value, task_id FROM task_fields WHERE key = 'session' AND value != ''") {
+			sessions[row.text(0), default: []].append(row.int(1))
+		}
+		var cache: [String: [Link]] = [:]
+		func held(_ key: String, _ make: () -> [Link]) -> [Link] {
+			if let known = cache[key] { return known }
+			let made = make()
+			cache[key] = made
+			return made
+		}
+		func file(_ path: String) -> [Link] {
+			held("f\t" + path) {
+				var hits = store.rows("SELECT path FROM files WHERE path = ?", [path])
+				if hits.isEmpty { hits = store.rows("SELECT path FROM files WHERE path LIKE '%/' || ? LIMIT 4", [path]) }
+				if !hits.isEmpty { return hits.count <= 3 ? hits.map { Link(kind: "file", target: $0.text(0), path: $0.text(0)) } : [] }
+				guard path.contains("/") else { return [] }
+				var dirs = store.rows("SELECT dir FROM dir_uses WHERE dir = ?", [path])
+				if dirs.isEmpty { dirs = store.rows("SELECT dir FROM dir_uses WHERE dir LIKE '%/' || ? LIMIT 4", [path]) }
+				return dirs.count <= 3 ? dirs.map { Link(kind: "folder", target: $0.text(0), path: $0.text(0)) } : []
+			}
+		}
+		func symbol(_ name: String, _ container: String?) -> [Link] {
+			held("s\t" + name + "\t" + (container ?? "")) {
+				let hits = store.rows("SELECT DISTINCT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name = ?1 AND s.kind IN (\(Index.named)) AND (?2 IS NULL OR s.container = ?2) LIMIT 4", [name, container])
+				return hits.count <= 3 ? hits.map { Link(kind: "symbol", target: name, path: $0.text(0)) } : []
+			}
+		}
+		func route(_ route: String) -> [Link] {
+			held("r\t" + route) {
+				var segments = route.split(separator: "/").map(String.init)
+				var tries = ["/" + segments.joined(separator: "/")]
+				while segments.count > 2 {
+					segments.removeFirst()
+					tries.append("/" + segments.joined(separator: "/"))
+				}
+				for value in tries {
+					let hits = store.rows("SELECT DISTINCT f.path FROM literals l JOIN files f ON f.id = l.file_id WHERE l.value = ? LIMIT 4", [value])
+					if !hits.isEmpty { return hits.count <= 3 ? hits.map { Link(kind: "route", target: route, path: $0.text(0)) } : [] }
+				}
+				return []
+			}
+		}
+		var kinds: [String: Int] = [:]
+		var linked = 0
+		let stamp = now()
+		store.transaction {
+			for ref in gone {
+				store.exec("DELETE FROM memory_records WHERE ref = ?", [ref])
+			}
+			for (ref, row) in todo {
+				let seen = found[ref]!
+				var links: Set<Link> = []
+				seen.paths.forEach { links.formUnion(file($0)) }
+				seen.routes.forEach { links.formUnion(route($0)) }
+				seen.names.forEach { links.formUnion(symbol($0.name, $0.container)) }
+				for id in seen.tasks + (row.s.flatMap { sessions[$0] } ?? []) where tasks.contains(id) {
+					links.insert(Link(kind: "task", target: String(id), path: ""))
+				}
+				for sha in seen.shas {
+					if let commit = full[sha] { links.insert(Link(kind: "commit", target: commit, path: "")) }
+				}
+				store.exec("DELETE FROM memory_links WHERE ref = ?", [ref])
+				store.exec("INSERT OR REPLACE INTO memory_records (ref, t, q, linked_at) VALUES (?, ?, ?, ?)", [ref, row.t, row.q, stamp])
+				store.many("INSERT OR IGNORE INTO memory_links (ref, kind, target, path) VALUES (?, ?, ?, ?)", links.map { [ref, $0.kind, $0.target, $0.path] })
+				if !links.isEmpty { linked += 1 }
+				Set(links.map(\.kind)).forEach { kinds[$0, default: 0] += 1 }
+			}
+		}
+		return (todo.count, linked, kinds)
+	}
+
+	static func linking(_ done: (records: Int, linked: Int, kinds: [String: Int])) -> String {
+		"memory: \(done.records) records read, \(done.linked) linked" + (done.kinds.isEmpty ? "" : ", records per kind: " + done.kinds.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
+	}
+
+	static func linked(_ store: Store, _ files: [(file: String, mark: String)], paths: [String] = [], symbols: [String] = [], task: Int? = nil, top: Int = 8) -> [Hit] {
+		func marks(_ count: Int) -> String { Array(repeating: "?", count: count).joined(separator: ", ") }
+		var clauses: [String] = []
+		var args: [Any?] = []
+		if !paths.isEmpty {
+			clauses.append("l.path IN (\(marks(paths.count)))")
+			args += paths.map { $0 as Any? }
+		}
+		if !symbols.isEmpty {
+			clauses.append("(l.kind = 'symbol' AND l.target IN (\(marks(symbols.count))))")
+			args += symbols.map { $0 as Any? }
+		}
+		if let task {
+			clauses.append("(l.kind = 'task' AND l.target = ?)")
+			args.append(String(task))
+		}
+		guard !clauses.isEmpty else { return [] }
+		let found = store.rows("SELECT l.ref, count(*), group_concat(DISTINCT l.kind || ' ' || l.target) FROM memory_links l JOIN memory_records r ON r.ref = l.ref WHERE \(clauses.joined(separator: " OR ")) GROUP BY l.ref ORDER BY count(*) DESC, r.t DESC LIMIT ?", args + [top])
+		guard !found.isEmpty else { return [] }
+		var held: [String: (file: String, row: Row)] = [:]
+		for source in files {
+			for row in rows(source.file) {
+				held[source.mark + row.n] = (source.file, row)
+			}
+		}
+		return found.compactMap { hit in held[hit.text(0)].map { Hit(row: $0.row, file: $0.file, ref: hit.text(0), score: Double(hit.int(1)), via: hit.text(2)) } }
+	}
+
 	static func open(_ args: [String]) -> Int32 {
 		guard exists(Base.editApp) else { return Base.fail("Slyed is not installed, run slybar install") }
 		var allowed = CharacterSet.alphanumerics
@@ -947,6 +1166,11 @@ enum Memory {
 		case "harvest": return harvest(rest, dir)
 		case "merge-driver": return merge(rest)
 		case "open": return open(rest)
+		case "link":
+			guard let top = root(dir) else { return Base.fail("memory: not in a git repo") }
+			guard exists(Index.database(top)), let store = Index.open(top) else { return Base.fail("memory: no index at \(Index.database(top)), run slybar index") }
+			Base.say(linking(link(top, store, all: options(rest).named["all"] != nil)))
+			return 0
 		default: return Base.fail(usage, 2)
 		}
 	}

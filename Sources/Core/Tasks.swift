@@ -1560,10 +1560,14 @@ enum Tasks {
 				}
 			}
 		}
-		let hits = Memory.rank(Memory.scope([:], main), text, top: 3)
+		let stores = Memory.scope([:], main)
+		let stepped = store.rows("SELECT symbol FROM task_steps WHERE task_id = ? AND symbol != ''", [task]).map { $0.text(0).components(separatedBy: ".").last ?? "" }
+		let tied = Memory.linked(store, stores, paths: cut, symbols: Array(Set(names + stepped)), task: task, top: 5)
+		let hits = tied + Memory.rank(stores, text, top: 3).filter { hit in !tied.contains { $0.ref == hit.ref } }
 		if !hits.isEmpty {
 			say("memory")
 			for hit in hits {
+				if let via = hit.via, tied.contains(where: { $0.ref == hit.ref }) { say("  linked to " + via) }
 				say("  [\(Memory.number(hit.score))] \(hit.ref) Q " + hit.row.q)
 				say("    A " + hit.row.a)
 			}

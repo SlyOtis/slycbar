@@ -342,6 +342,23 @@ final class Store {
 		) WITHOUT ROWID;
 		CREATE INDEX index_run_uses_path ON index_run_uses(path);
 		UPDATE files SET hash = '', mtime = 0;
+		""",
+		"""
+		CREATE TABLE memory_records (
+			ref TEXT PRIMARY KEY,
+			t TEXT NOT NULL,
+			q TEXT NOT NULL,
+			linked_at TEXT NOT NULL
+		);
+		CREATE TABLE memory_links (
+			ref TEXT NOT NULL REFERENCES memory_records(ref) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			target TEXT NOT NULL,
+			path TEXT NOT NULL,
+			PRIMARY KEY (ref, kind, target, path)
+		) WITHOUT ROWID;
+		CREATE INDEX memory_links_target ON memory_links(kind, target);
+		CREATE INDEX memory_links_path ON memory_links(path);
 		"""
 	]
 
