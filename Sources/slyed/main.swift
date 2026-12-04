@@ -1110,6 +1110,12 @@ final class Model: ObservableObject {
 	@Published var memoryOpen = false
 	let recall = Recall()
 	var openMemory: () -> Void = {}
+	@Published var changelogOpen = false
+	let chronicle = Chronicle()
+	var openChangelog: () -> Void = {}
+	var stepLine: (Bool) -> Void = { _ in }
+	var addLine: () -> Void = {}
+	var judgeLine: (String) -> Void = { _ in }
 
 	func tell() {
 		let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1543,6 +1549,7 @@ struct Ops: View {
 				}
 			}
 			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
+			Button(model.changelogOpen ? "Hide Changelog" : "Changelog") { model.openChangelog() }
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
 				Button("Close This Project") { model.drop(path) }
@@ -7499,38 +7506,345 @@ struct Feedback: View {
 					}
 				}
 			}
-			.frame(maxHeight: model.deep > 0 ? .infinity : nil)
+			.modifier(Composer(deep: model.deep))
+		}
+		.modifier(Glass(model: model))
+	}
+}
+
+struct Composer: ViewModifier {
+	let deep: Double
+
+	func body(content: Content) -> some View {
+		content
+			.frame(maxHeight: deep > 0 ? .infinity : nil)
 			.padding(8)
 			.background(RoundedRectangle(cornerRadius: 12).fill(LinearGradient(colors: [Color.white.opacity(0.1), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
 			.overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Ink.accent.opacity(0.3), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+	}
+}
+
+struct Glass: ViewModifier {
+	@ObservedObject var model: Model
+
+	func body(content: Content) -> some View {
+		content
+			.foregroundStyle(Ink.fg)
+			.padding(10)
+			.frame(maxWidth: .infinity, maxHeight: model.deep > 0 ? .infinity : nil, alignment: .topLeading)
+			.frame(height: model.deep > 0 ? model.deep : nil)
+			.background(GeometryReader { box in
+				Color.clear.onAppear { model.depth = box.size.height }.onChange(of: box.size.height) { _, tall in model.depth = tall }
+			})
+			.background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.02), Ink.accent.opacity(0.1)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+			.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+			.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.06), Color.white.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+			.shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+			.environment(\.openURL, OpenURLAction { model.follow($0) })
+			.overlay(alignment: .top) {
+				Color.clear.frame(height: 7)
+					.contentShape(Rectangle())
+					.onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
+					.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+						model.deep = min(900, max(110, (model.deep > 0 ? model.deep : model.depth) - drag.translation.height + model.dragged))
+						model.dragged = drag.translation.height
+						UserDefaults.standard.set(model.deep, forKey: "deep")
+					}.onEnded { _ in model.dragged = 0 })
+					.onTapGesture(count: 2) {
+						model.deep = 0
+						UserDefaults.standard.set(0, forKey: "deep")
+					}
+					.tip("Drag to resize the panel, double click to fit it")
+			}
+	}
+}
+
+struct LogCommit: Identifiable, Equatable {
+	let id: String
+	let subject: String
+	let author: String
+	let at: String
+	let files: [String]
+}
+
+struct LogItem: Identifiable, Equatable {
+	let id: Int
+	let kind: String
+	let domain: String
+	let title: String
+	let result: String
+	var included: Bool
+	let commits: [LogCommit]
+}
+
+struct LogLine: Identifiable, Equatable {
+	let id: Int
+	var text: String
+	var route: String
+	let task: Int
+	let origin: String
+	var status: String
+	var comment: String
+
+	var tint: Color {
+		status == "accepted" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "rejected" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim
+	}
+
+	var mark: String {
+		status == "accepted" ? "checkmark.circle.fill" : status == "rejected" ? "xmark.circle.fill" : "circle.dashed"
+	}
+}
+
+final class Chronicle: ObservableObject {
+	@Published var version = ""
+	@Published var range = ""
+	@Published var folder = ""
+	@Published var stem = ""
+	@Published var keys: [String] = []
+	@Published var values: [String] = []
+	@Published var routes: [String] = []
+	@Published var items: [LogItem] = []
+	@Published var loose: [LogCommit] = []
+	@Published var lines: [LogLine] = []
+	@Published var summary = ""
+	@Published var written = ""
+	@Published var open: Set<String> = []
+	@Published var at = -1
+	@Published var part = "lines"
+	@Published var busy = ""
+	var load: () -> Void = {}
+	var include: (Int, Bool) -> Void = { _, _ in }
+	var change: (Int) -> Void = { _ in }
+	var describe: () -> Void = {}
+	var ask: () -> Void = {}
+	var write: () -> Void = {}
+	var target: () -> Void = {}
+
+	var line: LogLine? {
+		at >= 0 && at < lines.count ? lines[at] : nil
+	}
+
+	var decided: Int {
+		lines.filter { $0.status != "pending" }.count
+	}
+
+	var preview: (head: String, body: String) {
+		let pairs = keys.isEmpty ? [("key", stem), ("name", stem), ("description", "")] : Array(zip(keys, values))
+		let head = pairs.map { key, value -> String in
+			let raw = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+			return key + ": " + (key == "description" ? summary : raw == stem ? version : raw.range(of: "^\\d{4}-\\d{2}-\\d{2}T", options: .regularExpression) != nil ? "the time of the write" : raw)
 		}
-		.foregroundStyle(Ink.fg)
-		.padding(10)
-		.frame(maxWidth: .infinity, maxHeight: model.deep > 0 ? .infinity : nil, alignment: .topLeading)
-		.frame(height: model.deep > 0 ? model.deep : nil)
-		.background(GeometryReader { box in
-			Color.clear.onAppear { model.depth = box.size.height }.onChange(of: box.size.height) { _, tall in model.depth = tall }
-		})
-		.background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.02), Ink.accent.opacity(0.1)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-		.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-		.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.06), Color.white.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-		.shadow(color: .black.opacity(0.35), radius: 16, y: 6)
-		.environment(\.openURL, OpenURLAction { model.follow($0) })
-		.overlay(alignment: .top) {
-			Color.clear.frame(height: 7)
-				.contentShape(Rectangle())
-				.onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
-				.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
-					model.deep = min(900, max(110, (model.deep > 0 ? model.deep : model.depth) - drag.translation.height + model.dragged))
-					model.dragged = drag.translation.height
-					UserDefaults.standard.set(model.deep, forKey: "deep")
-				}.onEnded { _ in model.dragged = 0 })
-				.onTapGesture(count: 2) {
-					model.deep = 0
-					UserDefaults.standard.set(0, forKey: "deep")
+		let body = lines.filter { $0.status == "accepted" }.map { $0.route.isEmpty ? "- " + $0.text : "- [" + $0.text + "](" + $0.route + ")" }
+		return ((["---"] + head + ["---"]).joined(separator: "\n"), body.joined(separator: "\n"))
+	}
+}
+
+struct ChangelogSection: View {
+	@ObservedObject var model: Model
+	@ObservedObject var chronicle: Chronicle
+
+	func chip(_ text: String, _ icon: String) -> some View {
+		Label(text.isEmpty ? "none" : text, systemImage: icon).font(.system(size: 9.5, weight: .medium)).foregroundStyle(text.isEmpty ? Ink.dim : Ink.accent)
+			.padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill((text.isEmpty ? Ink.dim : Ink.accent).opacity(0.16))).fixedSize()
+	}
+
+	func route(_ at: Int) -> some View {
+		Menu {
+			Button("no route") {
+				chronicle.lines[at].route = ""
+				chronicle.change(at)
+			}
+			ForEach(chronicle.routes, id: \.self) { path in
+				Button(path) {
+					chronicle.lines[at].route = path
+					chronicle.change(at)
 				}
-				.tip("Drag to resize the review panel, double click to fit it")
+			}
+		} label: {
+			Label(chronicle.lines[at].route.isEmpty ? "no route" : chronicle.lines[at].route, systemImage: "link").font(.system(size: 10.5)).foregroundStyle(chronicle.lines[at].route.isEmpty ? Ink.dim : Ink.fg)
 		}
+		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The router path the line links to, where the page has one")
+	}
+
+	var lines: some View {
+		ScrollViewReader { proxy in
+			ScrollView {
+				VStack(alignment: .leading, spacing: 4) {
+					if chronicle.lines.isEmpty {
+						Text("No line yet. Draft asks the Claude Code session of this repo for lines from the range, or write one below and press +.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+					}
+					ForEach(Array(chronicle.lines.indices), id: \.self) { at in
+						let one = chronicle.lines[at]
+						let current = at == chronicle.at
+						VStack(alignment: .leading, spacing: 2) {
+							HStack(spacing: 7) {
+								Image(systemName: one.mark).font(.system(size: 11)).foregroundStyle(one.tint)
+								Text("\(at + 1)").font(.system(size: 12, weight: .bold)).monospacedDigit()
+								TextField("the line", text: $chronicle.lines[at].text, axis: .vertical).textFieldStyle(.plain).font(.system(size: 12)).strikethrough(one.status == "rejected")
+									.foregroundStyle(one.status == "rejected" ? Ink.dim : Ink.fg)
+									.onSubmit { chronicle.change(at) }
+								Spacer(minLength: 4)
+								if one.task > 0, let item = chronicle.items.first(where: { $0.id == one.task }) {
+									chip(item.kind, "tag")
+									chip(item.domain, "scope")
+								}
+								if one.task > 0 {
+									Text("#\(one.task)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+								}
+								route(at)
+								Text(one.origin == "draft" ? "drafted" : "yours").font(.system(size: 9.5)).foregroundStyle(Ink.dim)
+							}
+							if !one.comment.isEmpty {
+								Label(one.comment, systemImage: "text.bubble").font(.system(size: 10.5)).foregroundStyle(Ink.dim).padding(.leading, 30)
+							}
+						}
+						.padding(.horizontal, 7).padding(.vertical, 4)
+						.background(RoundedRectangle(cornerRadius: 7).fill(current ? Ink.hover : Color.white.opacity(0.03)))
+						.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+						.contentShape(Rectangle())
+						.onTapGesture { chronicle.at = at }
+						.id(at)
+					}
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.scrollIndicators(.visible)
+			.onChange(of: chronicle.at) { _, at in
+				withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
+			}
+		}
+	}
+
+	var range: some View {
+		ScrollView {
+			LazyVStack(alignment: .leading, spacing: 3) {
+				if chronicle.items.isEmpty {
+					Text("No done task holds a commit of " + chronicle.range + ".").font(.system(size: 12)).foregroundStyle(Ink.dim)
+				}
+				ForEach(chronicle.items) { item in
+					let open = chronicle.open.contains(String(item.id))
+					VStack(alignment: .leading, spacing: 3) {
+						HStack(spacing: 6) {
+							Image(systemName: item.included ? "checkmark.square.fill" : "square").font(.system(size: 12)).foregroundStyle(item.included ? Ink.accent : Ink.dim)
+								.contentShape(Rectangle()).onTapGesture { chronicle.include(item.id, !item.included) }
+								.tip(item.included ? "Included in the draft; click to leave it out" : "Left out of the draft; click to include it")
+							Text("#\(item.id)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+							chip(item.kind, "tag")
+							chip(item.domain, "scope")
+							Text(item.title).font(.system(size: 12)).foregroundStyle(item.included ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
+							Spacer(minLength: 4)
+							Text("\(item.commits.count) commits").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+							Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 12)
+						}
+						.contentShape(Rectangle())
+						.onTapGesture {
+							if open { chronicle.open.remove(String(item.id)) } else { chronicle.open.insert(String(item.id)) }
+						}
+						if open {
+							if !item.result.isEmpty {
+								Text(item.result).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(6).padding(.leading, 18).textSelection(.enabled)
+							}
+							ForEach(item.commits) { commit in
+								VStack(alignment: .leading, spacing: 1) {
+									Text(String(commit.id.prefix(9)) + "  " + commit.subject).font(.system(size: 11, design: .monospaced)).lineLimit(1)
+									ForEach(commit.files, id: \.self) { Text($0).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head) }
+								}
+								.padding(.leading, 18)
+							}
+						}
+					}
+					.padding(.vertical, 2)
+				}
+				if !chronicle.loose.isEmpty {
+					Text("COMMITS NO TASK HOLDS · \(chronicle.loose.count)").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).padding(.top, 6)
+					ForEach(chronicle.loose) { commit in
+						Text(String(commit.id.prefix(9)) + "  " + commit.subject + "  " + commit.author).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1)
+					}
+				}
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+		}
+		.scrollIndicators(.visible)
+	}
+
+	var preview: some View {
+		let shown = chronicle.preview
+		return ScrollView {
+			VStack(alignment: .leading, spacing: 6) {
+				Text(shown.head).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled)
+				if shown.body.isEmpty {
+					Text("No accepted line, nothing would be written.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+				} else {
+					Markdown(text: shown.body)
+				}
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+		}
+		.scrollIndicators(.visible)
+	}
+
+	var body: some View {
+		let line = chronicle.line
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 7) {
+				if let line {
+					Image(systemName: line.mark).font(.system(size: 12)).foregroundStyle(line.tint)
+					Text("\(chronicle.at + 1)").font(.system(size: 13, weight: .bold)).monospacedDigit()
+					Text("\(chronicle.at + 1) of \(chronicle.lines.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+				} else {
+					Image(systemName: "list.bullet.rectangle").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				}
+				Text("Changelog").font(.system(size: 13, weight: .semibold))
+				TextField("version", text: $chronicle.version).textFieldStyle(.plain).font(.system(size: 12, weight: .semibold)).monospacedDigit().frame(width: 84)
+					.onSubmit { chronicle.load() }.tip("The version this entry releases; return reads it again")
+				Text(chronicle.range).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				Spacer(minLength: 6)
+				if !chronicle.busy.isEmpty {
+					ProgressView().controlSize(.small)
+					Text(chronicle.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+				}
+				Toggles {
+					Icon(name: "list.number", on: chronicle.part == "lines", tip: "The lines of the entry") { chronicle.part = "lines" }
+					Icon(name: "checklist", on: chronicle.part == "range", tip: "The done tasks of the range and the commits no task holds, each included or left out") { chronicle.part = "range" }
+					Icon(name: "eye", on: chronicle.part == "preview", tip: "The file as it is written: the accepted lines in the repo's own format") { chronicle.part = "preview" }
+				}
+				Icon(name: "folder", on: !chronicle.folder.isEmpty, tip: chronicle.folder.isEmpty ? "Pick the folder the changelog files live in, kept for this project" : "Written into " + chronicle.folder + "; click to pick another") { chronicle.target() }
+				Icon(name: "sparkles", tip: "Draft: hand the included tasks to the Claude Code session of this repo; its lines come back here to accept or reject") { chronicle.ask() }
+				Icon(name: "square.and.arrow.down", tip: chronicle.written.isEmpty ? "Write the accepted lines as " + chronicle.version + ".md" : "Written to " + chronicle.written + "; write it again with the accepted lines") { chronicle.write() }
+				Text("\(chronicle.decided)/\(chronicle.lines.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
+					.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover))
+				Icon(name: "xmark", tip: "Close, esc") { model.changelogOpen = false }
+			}
+			TextField("One sentence saying what the release is", text: $chronicle.summary).textFieldStyle(.plain).font(.system(size: 12))
+				.padding(.horizontal, 7).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+				.onSubmit { chronicle.describe() }
+			Group {
+				switch chronicle.part {
+				case "range": range
+				case "preview": preview
+				default: lines
+				}
+			}
+			.frame(maxHeight: model.deep > 0 ? .infinity : 240)
+			.fixedSize(horizontal: false, vertical: model.deep == 0)
+			VStack(spacing: 4) {
+				Draft(pulse: model.pulse, hint: line == nil ? "Write a line, + adds it to the entry" : "Comment on line \(chronicle.at + 1), it goes with accept or reject; + adds the text as a new line", deep: model.deep)
+				HStack(spacing: 2) {
+					Icon(name: "chevron.up", tip: "Previous line, ⌥↑") { model.stepLine(false) }
+					Icon(name: "chevron.down", tip: "Next line, ⌥↓") { model.stepLine(true) }
+					Spacer(minLength: 6)
+					Icon(name: "plus", tip: "Add the text in the field as a line of this entry") { model.addLine() }
+						.padding(.trailing, 6)
+					if let line {
+						Verdict(accept: false, on: line.status == "rejected", tip: "Reject line \(chronicle.at + 1) with the comment, ⌥↩") { model.judgeLine("rejected") }
+							.padding(.trailing, 6)
+						Verdict(accept: true, on: line.status == "accepted", tip: "Accept line \(chronicle.at + 1) with or without the comment, ⌘↩") { model.judgeLine("accepted") }
+					}
+				}
+			}
+			.modifier(Composer(deep: model.deep))
+		}
+		.modifier(Glass(model: model))
 	}
 }
 
@@ -8178,6 +8492,7 @@ struct Shell: View {
 				}
 				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
 				Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8") { model.openMemory() }
+				Icon(name: "list.bullet.rectangle", on: model.changelogOpen, tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -8291,6 +8606,9 @@ struct Shell: View {
 						}
 						if model.reviewing || model.sheeted || model.noting || model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							Feedback(model: model)
+						}
+						if model.changelogOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+							ChangelogSection(model: model, chronicle: model.chronicle)
 						}
 					}
 					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
@@ -9648,13 +9966,204 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func memory(_ args: [String], _ done: @escaping (Int32, String) -> Void) {
+	func slybar(_ args: [String], in dir: String? = nil, _ done: @escaping (Int32, String) -> Void) {
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			let ran = call(cli, ["memory"] + args)
+			let ran = call(cli, args, dir: dir)
 			let text = String(decoding: ran.out, as: UTF8.self)
 			DispatchQueue.main.async { done(ran.code, text) }
 		}
+	}
+
+	@objc func changelogPanel(_ sender: Any?) {
+		model.changelogOpen.toggle()
+		if model.changelogOpen {
+			loadChangelog()
+			surface()
+		}
+	}
+
+	func loadChangelog() {
+		let chronicle = model.chronicle
+		let dir = top.isEmpty ? model.root : top
+		let version = chronicle.version
+		chronicle.busy = "reading the range"
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let ran = call(cli, ["changelog", "--json"] + (version.isEmpty ? [] : ["--version", version]), dir: dir)
+			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
+			let commit = { (one: [String: Any]) -> LogCommit in
+				LogCommit(id: one["sha"] as? String ?? "", subject: one["subject"] as? String ?? "", author: one["author"] as? String ?? "", at: one["at"] as? String ?? "",
+					files: (one["files"] as? [[String: Any]] ?? []).map { ($0["path"] as? String ?? "") + "  +\($0["added"] as? Int ?? 0) -\($0["removed"] as? Int ?? 0)" })
+			}
+			let items = (found?["items"] as? [[String: Any]] ?? []).map { one in
+				LogItem(id: one["task"] as? Int ?? 0, kind: one["kind"] as? String ?? "", domain: one["domain"] as? String ?? "", title: one["title"] as? String ?? "", result: one["result"] as? String ?? "",
+					included: one["included"] as? Bool ?? true, commits: (one["commits"] as? [[String: Any]] ?? []).map(commit))
+			}
+			let loose = (found?["loose"] as? [[String: Any]] ?? []).map(commit)
+			let entry = found?["entry"] as? [String: Any] ?? [:]
+			let lines = (entry["lines"] as? [[String: Any]] ?? []).map { one in
+				LogLine(id: one["id"] as? Int ?? 0, text: one["text"] as? String ?? "", route: one["route"] as? String ?? "", task: one["task"] as? Int ?? 0, origin: one["origin"] as? String ?? "",
+					status: one["status"] as? String ?? "pending", comment: one["comment"] as? String ?? "")
+			}
+			let example = found?["example"] as? [String: Any] ?? [:]
+			DispatchQueue.main.async {
+				chronicle.busy = ""
+				guard let found else {
+					self.model.status = "slybar changelog could not read the range of " + self.model.short(dir)
+					return
+				}
+				chronicle.version = found["version"] as? String ?? ""
+				chronicle.range = found["range"] as? String ?? ""
+				chronicle.folder = found["folder"] as? String ?? ""
+				chronicle.routes = found["routes"] as? [String] ?? []
+				chronicle.keys = example["keys"] as? [String] ?? []
+				chronicle.values = example["values"] as? [String] ?? []
+				chronicle.stem = example["stem"] as? String ?? ""
+				chronicle.summary = entry["description"] as? String ?? ""
+				chronicle.written = entry["written"] as? String ?? ""
+				chronicle.items = items
+				chronicle.loose = loose
+				chronicle.lines = lines
+				if chronicle.at >= lines.count || chronicle.at < 0 {
+					chronicle.at = lines.firstIndex { $0.status == "pending" } ?? (lines.isEmpty ? -1 : 0)
+				}
+			}
+		}
+	}
+
+	func changeLine(_ at: Int) {
+		let chronicle = model.chronicle
+		guard at >= 0, at < chronicle.lines.count else { return }
+		let line = chronicle.lines[at]
+		slybar(["changelog", "line", String(line.id), "--text", line.text, "--route", line.route, "--status", line.status, "--comment", line.comment], in: top.isEmpty ? model.root : top) { code, _ in
+			if code != 0 {
+				self.model.status = "slybar changelog refused the change to line \(at + 1)"
+			}
+		}
+	}
+
+	func judgeLine(_ status: String) {
+		let chronicle = model.chronicle
+		guard chronicle.line != nil else { return }
+		let at = chronicle.at
+		let comment = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		chronicle.lines[at].status = status
+		if !comment.isEmpty {
+			chronicle.lines[at].comment = comment
+		}
+		model.pulse.draft = ""
+		changeLine(at)
+		let after = chronicle.lines.indices.filter { $0 > at } + chronicle.lines.indices.filter { $0 < at }
+		if let next = after.first(where: { chronicle.lines[$0].status == "pending" }) {
+			chronicle.at = next
+		}
+	}
+
+	func stepLine(_ down: Bool) {
+		let chronicle = model.chronicle
+		guard !chronicle.lines.isEmpty else { return }
+		chronicle.at = max(0, min(chronicle.lines.count - 1, chronicle.at + (down ? 1 : -1)))
+	}
+
+	func addLine() {
+		let chronicle = model.chronicle
+		let text = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !text.isEmpty, !chronicle.version.isEmpty else {
+			model.status = "write the line in the field first"
+			return
+		}
+		model.pulse.draft = ""
+		slybar(["changelog", "add", chronicle.version, "--text", text], in: top.isEmpty ? model.root : top) { code, _ in
+			guard code == 0 else {
+				self.model.status = "slybar changelog refused the line"
+				return
+			}
+			chronicle.at = chronicle.lines.count
+			self.loadChangelog()
+		}
+	}
+
+	func describeChangelog() {
+		let chronicle = model.chronicle
+		slybar(["changelog", "entry", chronicle.version, "--description", chronicle.summary], in: top.isEmpty ? model.root : top) { code, _ in
+			self.model.status = code == 0 ? "the description of " + chronicle.version + " is kept" : "slybar changelog refused the description"
+		}
+	}
+
+	func includeTask(_ task: Int, _ on: Bool) {
+		let chronicle = model.chronicle
+		guard let at = chronicle.items.firstIndex(where: { $0.id == task }) else { return }
+		chronicle.items[at].included = on
+		slybar(["changelog", "include", chronicle.version, String(task), on ? "on" : "off"], in: top.isEmpty ? model.root : top) { code, _ in
+			if code != 0 {
+				self.model.status = "slybar changelog refused to change #\(task)"
+			}
+		}
+	}
+
+	func targetChangelog() {
+		let dir = top.isEmpty ? model.root : top
+		let panel = NSOpenPanel()
+		panel.canChooseDirectories = true
+		panel.canChooseFiles = false
+		panel.canCreateDirectories = true
+		panel.directoryURL = URL(fileURLWithPath: model.chronicle.folder.isEmpty ? dir : dir + "/" + model.chronicle.folder)
+		panel.message = "The folder the changelog files of " + model.short(dir) + " live in"
+		guard panel.runModal() == .OK, let picked = panel.url?.path else { return }
+		slybar(["changelog", "folder", picked], in: dir) { code, out in
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar changelog refused the folder"
+			self.loadChangelog()
+		}
+	}
+
+	func writeChangelog() {
+		let chronicle = model.chronicle
+		guard !chronicle.folder.isEmpty else {
+			targetChangelog()
+			return
+		}
+		let accepted = chronicle.lines.filter { $0.status == "accepted" }.count
+		let alert = NSAlert()
+		alert.messageText = "Write " + chronicle.folder + "/" + chronicle.version + ".md?"
+		alert.informativeText = "\(accepted) accepted lines are written in the format of the newest file in " + chronicle.folder + "; rejected and pending lines are left out."
+		alert.addButton(withTitle: "Write")
+		alert.addButton(withTitle: "Cancel")
+		guard accepted > 0, alert.runModal() == .alertFirstButtonReturn else {
+			if accepted == 0 {
+				model.status = "no accepted line, nothing is written"
+			}
+			return
+		}
+		slybar(["changelog", "write", chronicle.version], in: top.isEmpty ? model.root : top) { code, out in
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar changelog did not write " + chronicle.version
+			self.loadChangelog()
+			self.refresh()
+		}
+	}
+
+	func draftChangelog() {
+		let chronicle = model.chronicle
+		let repo = top.isEmpty ? model.root : top
+		let picked = chronicle.items.filter(\.included)
+		guard !picked.isEmpty else {
+			model.status = "no task of the range is included, nothing to draft"
+			return
+		}
+		let tasks = picked.map { item in "#\(item.id) \(item.kind) \(item.domain): \(item.title)" + (item.result.isEmpty ? "" : ". Result: " + String(item.result.replacingOccurrences(of: "\n", with: " ").prefix(400))) }
+		var message = "Draft the changelog lines of \(chronicle.version) for \(repo), range \(chronicle.range), from the done tasks below. One capability per line, in the present tense, naming what a person using the app now does or sees; leave out what nobody can see and never invent a benefit. Give a line the router path of its page where it has one, read from the routes of slybar changelog --json, and the number of the task it comes from. Change no file. Hand the lines back by piping a JSON array of {\"text\", \"route\", \"task\"} into: slybar changelog propose \(chronicle.version), run in \(repo). They come back in Slyed to be accepted or rejected."
+		message += "\nTasks:\n" + tasks.joined(separator: "\n")
+		if !chronicle.loose.isEmpty {
+			message += "\nCommits no task holds:\n" + chronicle.loose.prefix(20).map { String($0.id.prefix(9)) + " " + $0.subject }.joined(separator: "\n")
+		}
+		slyed.copy(message)
+		let agent = model.agents.first { !$0.socket.isEmpty && !$0.dir.isEmpty && (repo == $0.dir || repo.hasPrefix($0.dir + "/") || $0.dir.hasPrefix(repo + "/")) }
+		guard let agent else {
+			model.status = "no Claude Code session in " + model.short(repo) + ", the draft request is copied"
+			return
+		}
+		model.status = post(agent.socket, message) ? "draft asked of " + agent.name : "not sent to " + agent.name + ", the draft request is copied"
+		note("comments.log", agent.name + " changelog " + chronicle.version)
 	}
 
 	func loadMemory() {
@@ -9726,7 +10235,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
 			guard mine == self.searched else { return }
-			self.memory(["search", "--json", "--depth", "1", "--top", "500"] + (recall.store.isEmpty ? ["--all"] : ["--store", recall.store]) + [text]) { _, out in
+			self.slybar(["memory", "search", "--json", "--depth", "1", "--top", "500"] + (recall.store.isEmpty ? ["--all"] : ["--store", recall.store]) + [text]) { _, out in
 				guard mine == self.searched else { return }
 				var scores: [String: Double] = [:]
 				for line in out.split(separator: "\n") {
@@ -9755,7 +10264,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				return
 			}
 			let store = recall.store
-			memory(["store", "--store", store, "--q", q, "--a", a, "--k", recall.k] + (recall.c.isEmpty ? [] : ["--c", recall.c])) { code, out in
+			slybar(["memory", "store", "--store", store, "--q", q, "--a", a, "--k", recall.k] + (recall.c.isEmpty ? [] : ["--c", recall.c])) { code, out in
 				let said = out.split(separator: "\n").first.map(String.init) ?? ""
 				self.model.status = code == 0 ? said : "slybar memory store refused the record"
 				guard code == 0 else { return }
@@ -9768,7 +10277,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			return
 		}
 		guard let memo = recall.memo else { return }
-		memory(["update", memo.n, "--store", memo.store, "--q", q, "--a", a, "--c", recall.c, "--k", recall.k]) { code, out in
+		slybar(["memory", "update", memo.n, "--store", memo.store, "--q", q, "--a", a, "--c", recall.c, "--k", recall.k]) { code, out in
 			let said = out.split(separator: "\n").first.map(String.init) ?? ""
 			self.model.status = code == 0 ? said : "slybar memory update refused the change"
 			guard code == 0 else { return }
@@ -9783,7 +10292,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func dropMemory() {
 		let recall = model.recall
 		guard let memo = recall.memo else { return }
-		memory(["drop", memo.n, "--store", memo.store, "--why", "dropped in Slyed"]) { code, out in
+		slybar(["memory", "drop", memo.n, "--store", memo.store, "--why", "dropped in Slyed"]) { code, out in
 			self.model.status = code == 0 ? (out.split(separator: "\n").first.map(String.init) ?? "") : "slybar memory drop refused"
 			guard code == 0 else { return }
 			recall.picked = ""
@@ -9804,7 +10313,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		alert.addButton(withTitle: "Cancel")
 		guard alert.runModal() == .alertFirstButtonReturn else { return }
 		recall.busy = "aligning " + recall.short(store.label)
-		memory(["review", store.id]) { code, out in
+		slybar(["memory", "review", store.id]) { code, out in
 			recall.busy = ""
 			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory review did not finish"
 			self.loadMemory()
@@ -11676,6 +12185,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				memoryPanel(nil)
 				continue
 			}
+			if url.host == "changelog" {
+				if model.changelogOpen {
+					loadChangelog()
+				} else {
+					changelogPanel(nil)
+				}
+				continue
+			}
 			if url.host == "compare", let left = items.first(where: { $0.name == "a" })?.value, let right = items.first(where: { $0.name == "b" })?.value {
 				if ready {
 					compare(left, right)
@@ -11736,7 +12253,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -11883,8 +12400,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.pulse.draft = ""
 				return nil
 			}
+			if self.model.changelogOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
+					self.stepLine(event.keyCode == 125)
+					return nil
+				}
+				if self.struck("accept", event) || self.struck("reject", event) {
+					self.judgeLine(self.struck("reject", event) ? "rejected" : "accepted")
+					return nil
+				}
+			}
 			if event.keyCode == 53, self.model.memoryOpen {
 				self.model.memoryOpen = false
+				return nil
+			}
+			if event.keyCode == 53, self.model.changelogOpen, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.gitOpen {
+				self.model.changelogOpen = false
 				return nil
 			}
 			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
@@ -11953,6 +12484,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.recall.save = { [unowned self] in self.saveMemory() }
 		model.recall.drop = { [unowned self] in self.dropMemory() }
 		model.recall.align = { [unowned self] in self.alignMemory() }
+		model.openChangelog = { [unowned self] in self.changelogPanel(nil) }
+		model.stepLine = { [unowned self] in self.stepLine($0) }
+		model.addLine = { [unowned self] in self.addLine() }
+		model.judgeLine = { [unowned self] in self.judgeLine($0) }
+		model.chronicle.load = { [unowned self] in self.loadChangelog() }
+		model.chronicle.include = { [unowned self] in self.includeTask($0, $1) }
+		model.chronicle.change = { [unowned self] in self.changeLine($0) }
+		model.chronicle.describe = { [unowned self] in self.describeChangelog() }
+		model.chronicle.ask = { [unowned self] in self.draftChangelog() }
+		model.chronicle.write = { [unowned self] in self.writeChangelog() }
+		model.chronicle.target = { [unowned self] in self.targetChangelog() }
 		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
 		model.reopen = { [unowned self] in self.load(plan: $0) }
@@ -12081,7 +12623,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.withdraw { $0.client == client }
 		}
 		folders = model.$roots.combineLatest(model.$root).receive(on: DispatchQueue.main).sink { [unowned self] _ in self.ide.write() }
-		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit in
+		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$changelogOpen).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, changelog in
+			if !changelog, !self.model.chronicle.items.isEmpty || !self.model.chronicle.lines.isEmpty {
+				self.model.chronicle.items = []
+				self.model.chronicle.loose = []
+				self.model.chronicle.lines = []
+				self.model.chronicle.routes = []
+				self.model.chronicle.at = -1
+			}
 			if !board {
 				self.streamed = [:]
 				self.carded = [:]

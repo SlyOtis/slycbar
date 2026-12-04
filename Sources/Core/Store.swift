@@ -359,6 +359,40 @@ final class Store {
 		) WITHOUT ROWID;
 		CREATE INDEX memory_links_target ON memory_links(kind, target);
 		CREATE INDEX memory_links_path ON memory_links(path);
+		""",
+		"""
+		CREATE TABLE changelog_targets (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			folder TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE TABLE changelog_entries (
+			id INTEGER PRIMARY KEY,
+			version TEXT NOT NULL UNIQUE,
+			description TEXT NOT NULL,
+			written_path TEXT,
+			written_at TEXT,
+			at TEXT NOT NULL
+		);
+		CREATE TABLE changelog_items (
+			entry_id INTEGER NOT NULL REFERENCES changelog_entries(id) ON DELETE CASCADE,
+			task_id INTEGER NOT NULL,
+			included INTEGER NOT NULL,
+			PRIMARY KEY (entry_id, task_id)
+		);
+		CREATE TABLE changelog_lines (
+			id INTEGER PRIMARY KEY,
+			entry_id INTEGER NOT NULL REFERENCES changelog_entries(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			text TEXT NOT NULL,
+			route TEXT NOT NULL,
+			task_id INTEGER,
+			origin TEXT NOT NULL,
+			status TEXT NOT NULL,
+			comment TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX changelog_lines_entry ON changelog_lines(entry_id, n);
 		"""
 	]
 
