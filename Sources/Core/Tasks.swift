@@ -1065,9 +1065,7 @@ enum Tasks {
 			return 3
 		}
 		let text = args.dropFirst(2).joined(separator: " ")
-		let answered = store.rows("SELECT task_id, label, text, answer FROM task_questions WHERE answer IS NOT NULL").map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
-		let held = Memory.rank(Memory.scope([:], main), text, top: 3, strong: true).map { (ref: $0.ref, q: $0.row.q, a: $0.row.a, score: alike(text, $0.row.q)) }
-		let near = (answered + held).sorted { $0.score > $1.score }
+		let near = prior(store, text)
 		if !anyway, let same = near.first, same.score >= 0.85 {
 			Base.say("answered before as \(same.ref), \(Memory.number(same.score)) alike, so it is not asked again:")
 			Base.say("  Q " + same.q)
@@ -1084,23 +1082,95 @@ enum Tasks {
 		return 0
 	}
 
-	static func answer(_ args: [String]) -> Int32 {
-		guard args.count >= 3 else { return Base.fail("usage: slybar tasks answer <id> <Q<n>> <words>", 2) }
-		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
-		let task = row(file)
-		guard let asked = store.rows("SELECT id FROM task_questions WHERE task_id = ? AND label = ? AND answer IS NULL", [task, args[1]]).first else {
-			Base.say("task \(args[0]): \(args[1]) is not open")
-			return 3
+	static func prior(_ store: Store, _ text: String) -> [(ref: String, q: String, a: String, score: Double)] {
+		let answered = store.rows("SELECT task_id, label, text, answer FROM task_questions WHERE answer IS NOT NULL").map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
+		let spoken = store.rows("SELECT session, label, text, answer FROM session_questions WHERE answer IS NOT NULL").map { (ref: "session \($0.text(0).prefix(8)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
+		let held = Memory.rank(Memory.scope([:], main), text, top: 3, strong: true).map { (ref: $0.ref, q: $0.row.q, a: $0.row.a, score: alike(text, $0.row.q)) }
+		return (answered + spoken + held).sorted { $0.score > $1.score }
+	}
+
+	@discardableResult
+	static func reply(_ store: Store, _ task: Int?, _ session: String, _ label: String, _ words: String, by: String) -> Bool {
+		guard let task else {
+			guard let asked = store.rows("SELECT id FROM session_questions WHERE session = ? AND label = ? AND answer IS NULL", [session, label]).first else { return false }
+			return store.exec("UPDATE session_questions SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ?", [words, by, stamp(), asked.int(0)])
 		}
-		let words = args.dropFirst(2).joined(separator: " ")
-		store.exec("UPDATE task_questions SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ?", [words, agent, stamp(), asked.int(0)])
-		revise(task, "answer", nil, args[1] + ": " + words)
+		guard let asked = store.rows("SELECT id FROM task_questions WHERE task_id = ? AND label = ? AND answer IS NULL", [task, label]).first, let file = find(String(task)) else { return false }
+		store.exec("UPDATE task_questions SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ?", [words, by, stamp(), asked.int(0)])
+		revise(task, "answer", nil, label + ": " + words, by: by)
 		if store.rows("SELECT 1 FROM task_questions WHERE task_id = ? AND answer IS NULL", [task]).isEmpty {
 			put(file, "blocked_from", "")
 			put(file, "status", "draft")
 		}
-		Base.say("task \(args[0]): \(args[1]) answered")
+		return true
+	}
+
+	static func answer(_ args: [String]) -> Int32 {
+		guard args.count >= 3 else { return Base.fail("usage: slybar tasks answer <id|session> <Q<n>> <words>", 2) }
+		guard let store = store() else { return missing(args[0]) }
+		let file = find(args[0])
+		guard file != nil || !store.rows("SELECT 1 FROM session_questions WHERE session = ? LIMIT 1", [args[0]]).isEmpty else { return missing(args[0]) }
+		guard reply(store, file.map(row), args[0], args[1], args.dropFirst(2).joined(separator: " "), by: agent) else {
+			Base.say((file == nil ? "session " : "task ") + "\(args[0]): \(args[1]) is not open")
+			return 3
+		}
+		Base.say((file == nil ? "session " : "task ") + "\(args[0]): \(args[1]) answered")
 		return 0
+	}
+
+	static func open(_ store: Store, _ session: String, _ label: String) -> (task: Int?, session: String)? {
+		for scope in [session, ""] {
+			if let found = store.rows("SELECT task_id, session, asked_at FROM task_questions WHERE label = ? AND answer IS NULL AND (? = '' OR session = ?) UNION ALL SELECT NULL, session, asked_at FROM session_questions WHERE label = ? AND answer IS NULL AND (? = '' OR session = ?) ORDER BY 3 DESC LIMIT 1", [label, scope, scope, label, scope, scope]).first {
+				return (found.has(0) ? found.int(0) : nil, found.text(1))
+			}
+		}
+		return nil
+	}
+
+	static func heard(_ said: String, _ session: String) {
+		guard !main.isEmpty, !session.isEmpty, let store = store() else { return }
+		let lines = said.components(separatedBy: "\n")
+		for line in lines {
+			guard let found = line.firstMatch(of: #/^\s*\**(Q\d+)\**[,:.]?\s*(?:on\s+([^:]{1,80}):)?\s*(.+)$/#) else { continue }
+			let label = String(found.1)
+			let point = found.2.map(String.init) ?? ""
+			let text = String(found.3).trimmingCharacters(in: .whitespaces)
+			guard text.count >= 8, store.rows("SELECT 1 FROM task_questions WHERE session = ? AND label = ? UNION ALL SELECT 1 FROM session_questions WHERE session = ? AND label = ?", [session, label, session, label]).isEmpty else { continue }
+			guard (prior(store, text).first?.score ?? 0) < 0.85 else { continue }
+			if let number = (point + " " + text).firstMatch(of: #/#(\d+)/#).map({ String($0.1) }), let file = find(number), store.rows("SELECT 1 FROM task_questions WHERE task_id = ? AND label = ?", [row(file), label]).isEmpty {
+				question(file, text, "asked in the chat of session " + session, "text", [], label: label)
+				store.exec("UPDATE task_questions SET session = ?, point = ? WHERE task_id = ? AND label = ? AND answer IS NULL", [session, point, row(file), label])
+			} else {
+				store.exec("INSERT OR IGNORE INTO session_questions (session, label, point, text, asked_at) VALUES (?, ?, ?, ?, ?)", [session, label, point, text, stamp()])
+			}
+		}
+		for held in store.rows("SELECT task_id, label FROM task_questions WHERE session = ? AND answer = 'you decide' AND answered_by = 'session' UNION ALL SELECT NULL, label FROM session_questions WHERE session = ? AND answer = 'you decide' AND answered_by = 'session'", [session, session]) {
+			let label = held.text(1)
+			guard let decided = lines.first(where: { $0.range(of: "\\b" + label + "\\b", options: .regularExpression) != nil && !$0.trimmingCharacters(in: .whitespaces).hasSuffix("?") })?.trimmingCharacters(in: .whitespaces) else { continue }
+			let words = "you decide; decided: " + decided
+			if held.has(0) {
+				store.exec("UPDATE task_questions SET answer = ? WHERE task_id = ? AND label = ? AND answer = 'you decide'", [words, held.int(0), label])
+			} else {
+				store.exec("UPDATE session_questions SET answer = ? WHERE session = ? AND label = ? AND answer = 'you decide'", [words, session, label])
+			}
+		}
+	}
+
+	static func told(_ prompt: String, _ session: String) {
+		guard !main.isEmpty, !session.isEmpty, let store = store() else { return }
+		let marks = prompt.matches(of: #/(?i)\bq(\d+)\b[,:.]?/#)
+		var named: Set<String> = []
+		for (at, mark) in marks.enumerated() {
+			let label = "Q" + String(mark.1)
+			let end = at + 1 < marks.count ? marks[at + 1].range.lowerBound : prompt.endIndex
+			let words = String(prompt[mark.range.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+			guard !words.isEmpty, let found = open(store, session, label) else { continue }
+			if reply(store, found.task, found.session, label, words, by: "user") { named.insert(label) }
+		}
+		guard prompt.range(of: "\\byou decide\\b", options: [.regularExpression, .caseInsensitive]) != nil else { return }
+		for held in store.rows("SELECT task_id, label FROM task_questions WHERE session = ? AND answer IS NULL UNION ALL SELECT NULL, label FROM session_questions WHERE session = ? AND answer IS NULL", [session, session]) where !named.contains(held.text(1)) {
+			reply(store, held.has(0) ? held.int(0) : nil, session, held.text(1), "you decide", by: "session")
+		}
 	}
 
 	static func questions(_ args: [String]) -> Int32 {
@@ -1110,11 +1180,16 @@ enum Tasks {
 			return Review.review([path] + args)
 		case "":
 			var asked: [Json] = []
-			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices FROM task_questions WHERE answer IS NULL ORDER BY task_id, id") ?? [] {
+			let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
+			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point FROM task_questions WHERE answer IS NULL OR answered_at >= ? ORDER BY answer IS NOT NULL, task_id, id", [since]) ?? [] {
 				guard let file = find(String(open.int(0))) else { continue }
-				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": "pending", "answer": ""])
+				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6)])
 			}
-			guard !asked.isEmpty else {
+			for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at FROM session_questions WHERE answer IS NULL OR answered_at >= ? ORDER BY answer IS NOT NULL, asked_at, id", [since]) ?? [] {
+				asked.append(["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": "text", "choices": [] as [String], "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4)])
+			}
+			asked.sort { ($0["status"] as? String == "answered" ? 1 : 0) < ($1["status"] as? String == "answered" ? 1 : 0) }
+			guard asked.contains(where: { $0["status"] as? String == "pending" }) else {
 				Base.say("no open questions on \(name)")
 				return 3
 			}
@@ -1123,7 +1198,7 @@ enum Tasks {
 			let found = Review.session()
 			Base.write(path, Base.text(["title": "Questions of \(name)", "dir": main, "session": found["sessionId"] ?? "", "state": "open", "round": round, "questions": asked] as Json, pretty: true))
 			guard Review.show(path) == 0 else { return Base.fail("Slyed did not open the questions") }
-			Base.say("\(asked.count) open questions on \(name), at \(path)")
+			Base.say("\(asked.filter { $0["status"] as? String == "pending" }.count) open and \(asked.filter { $0["status"] as? String == "answered" }.count) answered questions on \(name), at \(path)")
 			return 0
 		default:
 			return Base.fail(usage, 2)

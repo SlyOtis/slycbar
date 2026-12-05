@@ -7524,7 +7524,7 @@ struct QuestionsPanel: View {
 								HStack(spacing: 7) {
 									Image(systemName: asked.mark).font(.system(size: 12)).foregroundStyle(asked.tint)
 									Text(asked.label).font(.system(size: 12, weight: .bold)).monospacedDigit()
-									Text("#" + asked.task).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+									Text(asked.kind == "session" ? "session " + asked.task.prefix(8) : "#" + asked.task).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
 									Text(asked.kind).font(.system(size: 11)).foregroundStyle(Ink.dim)
 									Text(asked.domain.isEmpty ? "no domain" : asked.domain).font(.system(size: 11)).foregroundStyle(Ink.dim)
 									Text(asked.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
@@ -7602,7 +7602,7 @@ struct Feedback: View {
 					Text(asked.label).font(.system(size: 13, weight: .bold)).monospacedDigit()
 					Text("\(model.question + 1) of \(model.questions.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
 					Text(asked.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-					Text(["#" + asked.task, asked.kind, asked.domain].filter { $0 != "#" && !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+					Text([asked.kind == "session" ? "" : "#" + asked.task, asked.kind, asked.domain].filter { $0 != "#" && !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 					Spacer(minLength: 6)
 					Text("\(model.decided)/\(model.aimed)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
 						.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover))

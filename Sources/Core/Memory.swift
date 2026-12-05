@@ -1325,12 +1325,17 @@ enum Memory {
 		case "SessionStart":
 			return context(event, brief(dir))
 		case "UserPromptSubmit":
+			Tasks.told(input["prompt"] as? String ?? "", sid)
 			return prompted(input["prompt"] as? String ?? "", sid.isEmpty ? "none" : sid, dir)
 		case "Stop":
 			record(input, sid, dir)
 			guard input["stop_hook_active"] as? Bool != true, let log = input["transcript_path"] as? String, exists(log), let turn = turn(log) else { return nil }
 			let lines = turn.reply.split(separator: "\n").map(String.init).filter { $0.range(of: "^\\**Q[0-9]+[,:. ]", options: .regularExpression) != nil }
-			return asked(event, lines, sid.isEmpty ? "none" : sid, dir)
+			let said = asked(event, lines, sid.isEmpty ? "none" : sid, dir)
+			if said == nil {
+				Tasks.heard(turn.reply, sid)
+			}
+			return said
 		case "PreToolUse":
 			let questions = (input["tool_input"] as? Json)?["questions"] as? [Json] ?? []
 			let lines = questions.flatMap { [($0["question"] as? String) ?? ""] + (($0["options"] as? [Json]) ?? []).map { $0["label"] as? String ?? "" } }.filter { !$0.isEmpty }

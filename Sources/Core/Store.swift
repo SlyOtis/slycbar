@@ -473,6 +473,23 @@ final class Store {
 			auto INTEGER NOT NULL,
 			at TEXT NOT NULL
 		);
+		""",
+		"""
+		CREATE TABLE session_questions (
+			id INTEGER PRIMARY KEY,
+			session TEXT NOT NULL,
+			label TEXT NOT NULL,
+			point TEXT NOT NULL,
+			text TEXT NOT NULL,
+			asked_at TEXT NOT NULL,
+			answer TEXT,
+			answered_by TEXT,
+			answered_at TEXT,
+			UNIQUE (session, label)
+		);
+		ALTER TABLE task_questions ADD COLUMN session TEXT NOT NULL DEFAULT '';
+		ALTER TABLE task_questions ADD COLUMN point TEXT NOT NULL DEFAULT '';
+		CREATE INDEX task_questions_session ON task_questions(session, label);
 		"""
 	]
 
