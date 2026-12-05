@@ -8,6 +8,7 @@ extension Array where Element == Any? {
 	func real(_ at: Int) -> Double { self[at] as? Double ?? 0 }
 	func text(_ at: Int) -> String { self[at] as? String ?? "" }
 	func has(_ at: Int) -> Bool { self[at] != nil }
+	func data(_ at: Int) -> Data { self[at] as? Data ?? Data() }
 }
 
 final class Store {
@@ -393,6 +394,60 @@ final class Store {
 			at TEXT NOT NULL
 		);
 		CREATE INDEX changelog_lines_entry ON changelog_lines(entry_id, n);
+		""",
+		"""
+		CREATE TABLE design_boards (
+			id INTEGER PRIMARY KEY,
+			name TEXT NOT NULL UNIQUE,
+			kind TEXT NOT NULL,
+			round INTEGER NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE TABLE design_images (
+			id INTEGER PRIMARY KEY,
+			board_id INTEGER NOT NULL REFERENCES design_boards(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			source TEXT NOT NULL,
+			hash TEXT NOT NULL,
+			width INTEGER NOT NULL,
+			height INTEGER NOT NULL,
+			image BLOB NOT NULL,
+			thumb BLOB NOT NULL,
+			palette TEXT NOT NULL,
+			note TEXT NOT NULL,
+			round INTEGER NOT NULL,
+			at TEXT NOT NULL,
+			UNIQUE (board_id, hash)
+		);
+		CREATE INDEX design_images_source ON design_images(board_id, source);
+		CREATE TABLE design_pins (
+			id INTEGER PRIMARY KEY,
+			image_id INTEGER NOT NULL REFERENCES design_images(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			x REAL NOT NULL,
+			y REAL NOT NULL,
+			w REAL NOT NULL,
+			h REAL NOT NULL,
+			text TEXT NOT NULL,
+			status TEXT NOT NULL,
+			round INTEGER NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX design_pins_image ON design_pins(image_id, n);
+		CREATE TABLE design_concepts (
+			id INTEGER PRIMARY KEY,
+			name TEXT NOT NULL UNIQUE,
+			chosen INTEGER NOT NULL,
+			palette TEXT NOT NULL,
+			spec TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE TABLE design_concept_images (
+			concept_id INTEGER NOT NULL REFERENCES design_concepts(id) ON DELETE CASCADE,
+			image_id INTEGER NOT NULL REFERENCES design_images(id) ON DELETE CASCADE,
+			takes TEXT NOT NULL,
+			PRIMARY KEY (concept_id, image_id)
+		);
 		"""
 	]
 
@@ -451,6 +506,7 @@ final class Store {
 			case let value as Bool: sqlite3_bind_int64(stmt, slot, value ? 1 : 0)
 			case let value as Double: sqlite3_bind_double(stmt, slot, value)
 			case let value as String: sqlite3_bind_text(stmt, slot, value, -1, transient)
+			case let value as Data: _ = value.withUnsafeBytes { sqlite3_bind_blob(stmt, slot, $0.baseAddress, Int32($0.count), transient) }
 			default: sqlite3_bind_null(stmt, slot)
 			}
 		}
@@ -497,6 +553,7 @@ final class Store {
 				case SQLITE_INTEGER: row.append(sqlite3_column_int64(stmt, at))
 				case SQLITE_FLOAT: row.append(sqlite3_column_double(stmt, at))
 				case SQLITE_TEXT: row.append(String(cString: sqlite3_column_text(stmt, at)))
+				case SQLITE_BLOB: row.append(Data(bytes: sqlite3_column_blob(stmt, at), count: Int(sqlite3_column_bytes(stmt, at))))
 				default: row.append(nil)
 				}
 			}

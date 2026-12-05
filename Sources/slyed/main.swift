@@ -1116,6 +1116,12 @@ final class Model: ObservableObject {
 	var stepLine: (Bool) -> Void = { _ in }
 	var addLine: () -> Void = {}
 	var judgeLine: (String) -> Void = { _ in }
+	@Published var designOpen = false
+	let studio = Studio()
+	var openDesign: () -> Void = {}
+	var stepDesign: (Bool) -> Void = { _ in }
+	var judgeDesign: (String) -> Void = { _ in }
+	var urlDesign: () -> Void = {}
 
 	func tell() {
 		let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1550,6 +1556,7 @@ struct Ops: View {
 			}
 			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
 			Button(model.changelogOpen ? "Hide Changelog" : "Changelog") { model.openChangelog() }
+			Button(model.designOpen ? "Hide Designer" : "Designer") { model.openDesign() }
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
 				Button("Close This Project") { model.drop(path) }
@@ -7848,6 +7855,625 @@ struct ChangelogSection: View {
 	}
 }
 
+func plate(_ db: String, _ id: Int, _ full: Bool) -> NSImage? {
+	var handle: OpaquePointer?
+	guard sqlite3_open_v2(db, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+		sqlite3_close(handle)
+		return nil
+	}
+	defer { sqlite3_close(handle) }
+	sqlite3_busy_timeout(handle, 2000)
+	var statement: OpaquePointer?
+	guard sqlite3_prepare_v2(handle, full ? "SELECT image FROM design_images WHERE id = ?" : "SELECT thumb FROM design_images WHERE id = ?", -1, &statement, nil) == SQLITE_OK else { return nil }
+	defer { sqlite3_finalize(statement) }
+	sqlite3_bind_int64(statement, 1, Int64(id))
+	guard sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else { return nil }
+	return NSImage(data: Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0))))
+}
+
+final class Plates {
+	static let shared = Plates()
+	let held = NSCache<NSString, NSImage>()
+	let queue = DispatchQueue(label: "no.slytech.slyed.plates", qos: .userInitiated, attributes: .concurrent)
+
+	func get(_ db: String, _ id: Int, _ full: Bool, _ done: @escaping (NSImage?) -> Void) {
+		let key = "\(db)#\(id)#\(full)" as NSString
+		if let image = held.object(forKey: key) {
+			done(image)
+			return
+		}
+		queue.async {
+			let image = plate(db, id, full)
+			if let image { self.held.setObject(image, forKey: key) }
+			DispatchQueue.main.async { done(image) }
+		}
+	}
+}
+
+struct Plate: View {
+	let db: String
+	let id: Int
+	var full = false
+	@State private var image: NSImage?
+	@State private var shown = 0
+
+	var body: some View {
+		ZStack {
+			if let image {
+				Image(nsImage: image).resizable().aspectRatio(contentMode: full ? .fit : .fill)
+			} else {
+				Rectangle().fill(Color.white.opacity(0.05))
+			}
+		}
+		.onAppear { fetch() }
+		.onChange(of: id) { _, _ in fetch() }
+	}
+
+	func fetch() {
+		guard shown != id || image == nil else { return }
+		shown = id
+		let wanted = id
+		Plates.shared.get(db, id, full) { found in
+			if wanted == id { image = found }
+		}
+	}
+}
+
+struct Pin: Identifiable, Equatable {
+	let id: Int
+	let image: Int
+	let n: Int
+	let frame: CGRect
+	let text: String
+	var status: String
+	let round: Int
+
+	var tint: Color {
+		status == "resolved" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "present" ? Color(red: 1, green: 0.49, blue: 0.43) : status == "partial" ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.dim
+	}
+
+	var mark: String {
+		status == "resolved" ? "checkmark.circle.fill" : status == "present" ? "xmark.circle.fill" : status == "partial" ? "circle.lefthalf.filled" : "questionmark.circle"
+	}
+}
+
+struct Shot: Identifiable, Equatable {
+	let id: Int
+	let board: Int
+	let name: String
+	let source: String
+	let width: Int
+	let height: Int
+	let palette: [String]
+	var note: String
+	let round: Int
+	let pins: [Pin]
+}
+
+struct Mood: Identifiable, Equatable {
+	let id: Int
+	let name: String
+	let kind: String
+	let round: Int
+	let images: Int
+}
+
+struct Look: Equatable {
+	var colors: [String: String] = [:]
+	var family = "system-ui"
+	var type = "1rem"
+	var typeRatio = 1.25
+	var radius = "0.5em"
+	var radiusRatio = 2.0
+	var spacing = "1rem"
+	var spacingRatio = 1.5
+	var takes = "[]"
+
+	static let roles = ["background", "surface", "text", "muted", "accent", "accent2"]
+
+	init() {}
+
+	init(_ spec: [String: Any]) {
+		colors = spec["colors"] as? [String: String] ?? [:]
+		let type = spec["type"] as? [String: Any] ?? [:]
+		let radius = spec["radius"] as? [String: Any] ?? [:]
+		let spacing = spec["spacing"] as? [String: Any] ?? [:]
+		family = type["family"] as? String ?? family
+		self.type = type["base"] as? String ?? self.type
+		typeRatio = (type["ratio"] as? NSNumber)?.doubleValue ?? typeRatio
+		self.radius = radius["base"] as? String ?? self.radius
+		radiusRatio = (radius["ratio"] as? NSNumber)?.doubleValue ?? radiusRatio
+		self.spacing = spacing["base"] as? String ?? self.spacing
+		spacingRatio = (spacing["ratio"] as? NSNumber)?.doubleValue ?? spacingRatio
+		takes = (try? JSONSerialization.data(withJSONObject: spec["takes"] ?? [])).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+	}
+
+	func spec(_ concept: String) -> [String: Any] {
+		["concept": concept, "colors": colors, "type": ["family": family, "base": type, "ratio": typeRatio], "radius": ["base": radius, "ratio": radiusRatio], "spacing": ["base": spacing, "ratio": spacingRatio],
+			"takes": (try? JSONSerialization.jsonObject(with: Data(takes.utf8))) ?? []]
+	}
+
+	static func amount(_ value: String) -> Double {
+		Double(value.prefix { $0.isNumber || $0 == "." }) ?? 1
+	}
+
+	static func tone(_ hex: String) -> Color {
+		Color(nsColor: Sheet.tone(Int(hex.dropFirst(), radix: 16) ?? 0x808080))
+	}
+
+	static func hex(_ color: Color) -> String {
+		let rgb = NSColor(color).usingColorSpace(.sRGB) ?? .gray
+		return String(format: "#%02x%02x%02x", Int(rgb.redComponent * 255), Int(rgb.greenComponent * 255), Int(rgb.blueComponent * 255))
+	}
+}
+
+struct Concept: Identifiable, Equatable {
+	let id: Int
+	let name: String
+	let chosen: Bool
+	let palette: [String]
+	var look: Look
+	let takes: [Int: [String]]
+}
+
+final class Studio: ObservableObject {
+	static let takes = ["palette", "type", "layout", "motion", "components"]
+	@Published var store = ""
+	@Published var boards: [Mood] = []
+	@Published var shots: [Shot] = []
+	@Published var concepts: [Concept] = []
+	@Published var board = 0
+	@Published var part = "grid"
+	@Published var at = -1
+	@Published var picked: Set<Int> = []
+	@Published var zoom = 150.0
+	@Published var opened = 0
+	@Published var region: CGRect?
+	@Published var concept = 0
+	@Published var compare: Set<Int> = []
+	@Published var look = Look()
+	@Published var busy = ""
+	var load: () -> Void = {}
+	var add: ([String]) -> Void = { _ in }
+	var drop: ([NSItemProvider]) -> Void = { _ in }
+	var paste: () -> Void = {}
+	var files: () -> Void = {}
+	var make: () -> Void = {}
+	var take: (Int, Int, [String]) -> Void = { _, _, _ in }
+	var finding: (Int, String) -> Void = { _, _ in }
+	var pin: () -> Void = {}
+	var round: () -> Void = {}
+	var keep: () -> Void = {}
+	var remove: () -> Void = {}
+
+	var shown: [Shot] {
+		shots.filter { $0.board == board }
+	}
+
+	var pins: [Pin] {
+		shown.flatMap(\.pins).sorted { $0.n < $1.n }
+	}
+
+	var current: Concept? {
+		concepts.first { $0.id == concept }
+	}
+
+	var mood: Mood? {
+		boards.first { $0.id == board }
+	}
+
+	var count: Int {
+		part == "grid" ? shown.count : part == "findings" ? pins.count : part == "concepts" ? concepts.count : 0
+	}
+
+	var compared: [Concept] {
+		let set = concepts.filter { compare.contains($0.id) }
+		return Array((set.count >= 2 ? set : concepts).prefix(4))
+	}
+}
+
+struct DesignSection: View {
+	@ObservedObject var model: Model
+	@ObservedObject var studio: Studio
+
+	func chip(_ text: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(on ? Color.white : Ink.dim)
+			.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(on ? Ink.accent : Color.white.opacity(0.06))).fixedSize()
+			.contentShape(Capsule()).onTapGesture(perform: action)
+	}
+
+	func swatches(_ palette: [String], _ size: Double = 12) -> some View {
+		HStack(spacing: 2) {
+			ForEach(palette, id: \.self) { hex in
+				RoundedRectangle(cornerRadius: 3).fill(Look.tone(hex)).frame(width: size, height: size).tip(hex)
+			}
+		}
+	}
+
+	func cell(_ at: Int, _ shot: Shot) -> some View {
+		let current = at == studio.at
+		let held = studio.current?.takes[shot.id] != nil
+		return VStack(alignment: .leading, spacing: 3) {
+			Plate(db: studio.store, id: shot.id)
+				.frame(height: studio.zoom * 0.75)
+				.frame(maxWidth: .infinity)
+				.clipped()
+				.clipShape(RoundedRectangle(cornerRadius: 7))
+				.overlay(alignment: .topLeading) {
+					Text("\(at + 1)").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
+						.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.black.opacity(0.55))).padding(4)
+				}
+				.overlay(alignment: .topTrailing) {
+					if held {
+						Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(Ink.accent).padding(4).tip("In " + (studio.current?.name ?? "the concept"))
+					}
+				}
+				.overlay(alignment: .bottomTrailing) {
+					if !shot.pins.isEmpty {
+						Label("\(shot.pins.count)", systemImage: "pin").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color.white)
+							.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.black.opacity(0.55))).padding(4)
+					}
+				}
+				.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(studio.picked.contains(shot.id) ? Ink.accent : current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: studio.picked.contains(shot.id) ? 2 : 1))
+			swatches(shot.palette, 9)
+			if !shot.note.isEmpty {
+				Text(shot.note).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(2)
+			}
+		}
+		.contentShape(Rectangle())
+		.onTapGesture(count: 2) {
+			studio.at = at
+			studio.opened = shot.id
+			studio.region = nil
+		}
+		.onTapGesture {
+			studio.at = at
+			if NSEvent.modifierFlags.contains(.command) {
+				if studio.picked.contains(shot.id) { studio.picked.remove(shot.id) } else { studio.picked.insert(shot.id) }
+			} else {
+				studio.picked = [shot.id]
+			}
+		}
+		.tip(shot.name + "  \(shot.width)×\(shot.height)")
+	}
+
+	var grid: some View {
+		ScrollViewReader { proxy in
+			ScrollView {
+				if studio.shown.isEmpty {
+					Text("No image on this board. Drop images or urls here, paste one, pick files, or let an agent run slybar design add.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+				}
+				LazyVGrid(columns: [GridItem(.adaptive(minimum: studio.zoom, maximum: studio.zoom * 2), spacing: 8)], alignment: .leading, spacing: 8) {
+					ForEach(Array(studio.shown.enumerated()), id: \.element.id) { at, shot in
+						cell(at, shot).id(at)
+					}
+				}
+			}
+			.scrollIndicators(.visible)
+			.onChange(of: studio.at) { _, at in
+				withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
+			}
+		}
+		.onDrop(of: [.fileURL, .url, .image], isTargeted: nil) { providers in
+			studio.drop(providers)
+			return true
+		}
+	}
+
+	var large: some View {
+		let shot = studio.shots.first { $0.id == studio.opened }
+		return GeometryReader { box in
+			let ratio = Double(shot?.width ?? 1) / Double(max(shot?.height ?? 1, 1))
+			let wide = min(box.size.width, box.size.height * ratio)
+			let tall = wide / ratio
+			ZStack(alignment: .topLeading) {
+				Plate(db: studio.store, id: studio.opened, full: true).frame(width: wide, height: tall)
+				ForEach(shot?.pins ?? []) { pin in
+					Rectangle().strokeBorder(pin.tint, lineWidth: 2)
+						.background(pin.tint.opacity(0.12))
+						.frame(width: max(8, pin.frame.width * wide), height: max(8, pin.frame.height * tall))
+						.overlay(alignment: .topLeading) {
+							Text("\(pin.n)").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(Color.white).padding(.horizontal, 4).background(Capsule().fill(pin.tint)).offset(x: -6, y: -8)
+						}
+						.offset(x: pin.frame.minX * wide, y: pin.frame.minY * tall)
+						.tip("\(pin.n) \(pin.status): \(pin.text)")
+				}
+				if let region = studio.region {
+					Rectangle().strokeBorder(Ink.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+						.frame(width: region.width * wide, height: region.height * tall)
+						.offset(x: region.minX * wide, y: region.minY * tall)
+				}
+			}
+			.frame(width: wide, height: tall)
+			.contentShape(Rectangle())
+			.gesture(DragGesture(minimumDistance: 4).onChanged { drag in
+				let a = CGPoint(x: min(max(drag.startLocation.x / wide, 0), 1), y: min(max(drag.startLocation.y / tall, 0), 1))
+				let b = CGPoint(x: min(max(drag.location.x / wide, 0), 1), y: min(max(drag.location.y / tall, 0), 1))
+				studio.region = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+			})
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+		}
+		.overlay(alignment: .topTrailing) {
+			Icon(name: "xmark", tip: "Back to the grid") {
+				studio.opened = 0
+				studio.region = nil
+			}
+		}
+	}
+
+	var findings: some View {
+		ScrollViewReader { proxy in
+			ScrollView {
+				VStack(alignment: .leading, spacing: 4) {
+					if studio.pins.isEmpty {
+						Text("No finding on this board. Double click an image, drag a rectangle over the spot and pin it with the text in the field.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+					}
+					ForEach(Array(studio.pins.enumerated()), id: \.element.id) { at, pin in
+						let current = at == studio.at
+						HStack(alignment: .top, spacing: 8) {
+							Plate(db: studio.store, id: pin.image).frame(width: 56, height: 40).clipShape(RoundedRectangle(cornerRadius: 5))
+							VStack(alignment: .leading, spacing: 2) {
+								HStack(spacing: 6) {
+									Image(systemName: pin.mark).font(.system(size: 11)).foregroundStyle(pin.tint)
+									Text("\(pin.n)").font(.system(size: 12, weight: .bold)).monospacedDigit()
+									Text(pin.status == "present" ? "still present" : pin.status == "partial" ? "partly resolved" : pin.status).font(.system(size: 10.5)).foregroundStyle(pin.tint)
+									Text("round \(pin.round)").font(.system(size: 10)).foregroundStyle(Ink.dim)
+								}
+								Text(pin.text).font(.system(size: 12)).textSelection(.enabled)
+							}
+							Spacer(minLength: 0)
+						}
+						.padding(6)
+						.background(RoundedRectangle(cornerRadius: 7).fill(current ? Ink.hover : Color.white.opacity(0.03)))
+						.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+						.contentShape(Rectangle())
+						.onTapGesture { studio.at = at }
+						.onTapGesture(count: 2) {
+							studio.at = at
+							studio.opened = pin.image
+							studio.part = "grid"
+						}
+						.id(at)
+					}
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.scrollIndicators(.visible)
+			.onChange(of: studio.at) { _, at in
+				withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
+			}
+		}
+	}
+
+	var concepts: some View {
+		ScrollView(.horizontal) {
+			HStack(alignment: .top, spacing: 8) {
+				if studio.concepts.isEmpty {
+					Text("No concept yet. Write a name in the field and press + to make one; accept an image on the grid to put it in the concept in focus.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+				}
+				ForEach(studio.compared) { one in
+					let at = studio.concepts.firstIndex { $0.id == one.id } ?? 0
+					let current = at == studio.at
+					VStack(alignment: .leading, spacing: 6) {
+						HStack(spacing: 6) {
+							Text("\(at + 1)").font(.system(size: 12, weight: .bold)).monospacedDigit()
+							Text(one.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+							if one.chosen {
+								Label("chosen", systemImage: "checkmark.seal.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(red: 0.42, green: 0.78, blue: 0.56))
+							}
+							Spacer(minLength: 2)
+							Image(systemName: studio.compare.contains(one.id) ? "rectangle.split.2x1.fill" : "rectangle.split.2x1").font(.system(size: 11)).foregroundStyle(studio.compare.contains(one.id) ? Ink.accent : Ink.dim)
+								.contentShape(Rectangle()).onTapGesture {
+									if studio.compare.contains(one.id) { studio.compare.remove(one.id) } else if studio.compare.count < 4 { studio.compare.insert(one.id) }
+								}
+								.tip("Compare side by side, two to four")
+						}
+						swatches(one.palette, 16)
+						ForEach(one.takes.keys.sorted(), id: \.self) { image in
+							HStack(alignment: .top, spacing: 6) {
+								Plate(db: studio.store, id: image).frame(width: 64, height: 46).clipShape(RoundedRectangle(cornerRadius: 5))
+								VStack(alignment: .leading, spacing: 3) {
+									Text(studio.shots.first { $0.id == image }?.name ?? "image \(image)").font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+									HStack(spacing: 3) {
+										ForEach(Studio.takes, id: \.self) { take in
+											let on = one.takes[image]?.contains(take) == true
+											chip(take, on) {
+												var next = one.takes[image] ?? []
+												if on { next.removeAll { $0 == take } } else { next.append(take) }
+												studio.take(one.id, image, next)
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+					.padding(8)
+					.frame(width: 300, alignment: .topLeading)
+					.background(RoundedRectangle(cornerRadius: 8).fill(current ? Ink.hover : Color.white.opacity(0.03)))
+					.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(one.chosen ? Color(red: 0.42, green: 0.78, blue: 0.56).opacity(0.7) : current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+					.contentShape(Rectangle())
+					.onTapGesture {
+						studio.at = at
+						studio.concept = one.id
+					}
+				}
+			}
+		}
+		.scrollIndicators(.visible)
+	}
+
+	func color(_ role: String) -> Binding<Color> {
+		Binding(get: { Look.tone(studio.look.colors[role] ?? "#808080") }, set: { studio.look.colors[role] = Look.hex($0) })
+	}
+
+	func ratio(_ title: String, _ base: Binding<String>, _ ratio: Binding<Double>) -> some View {
+		HStack(spacing: 6) {
+			Text(title).font(.system(size: 11)).foregroundStyle(Ink.dim).frame(width: 52, alignment: .leading)
+			TextField("base", text: base).textFieldStyle(.plain).font(.system(size: 12)).monospacedDigit().frame(width: 56)
+				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06)))
+			Text("×").foregroundStyle(Ink.dim)
+			TextField("ratio", value: ratio, format: .number.precision(.fractionLength(0...3))).textFieldStyle(.plain).font(.system(size: 12)).monospacedDigit().frame(width: 48)
+				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06)))
+		}
+	}
+
+	var spec: some View {
+		let look = studio.look
+		let unit = 13.0
+		let type = Look.amount(look.type) * unit
+		let gap = Look.amount(look.spacing) * unit
+		let corner = Look.amount(look.radius) * type
+		return HStack(alignment: .top, spacing: 12) {
+			VStack(alignment: .leading, spacing: 6) {
+				Text(studio.concepts.first { $0.chosen }.map { "From " + $0.name } ?? "Choose a concept first").font(.system(size: 12, weight: .semibold))
+				ForEach(Look.roles, id: \.self) { role in
+					HStack(spacing: 6) {
+						ColorPicker("", selection: color(role), supportsOpacity: false).labelsHidden().frame(width: 30)
+						Text(role).font(.system(size: 11)).frame(width: 70, alignment: .leading)
+						Text(look.colors[role] ?? "").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim)
+					}
+				}
+				HStack(spacing: 6) {
+					Text("family").font(.system(size: 11)).foregroundStyle(Ink.dim).frame(width: 52, alignment: .leading)
+					TextField("family", text: $studio.look.family).textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06)))
+				}
+				ratio("type", $studio.look.type, $studio.look.typeRatio)
+				ratio("radius", $studio.look.radius, $studio.look.radiusRatio)
+				ratio("spacing", $studio.look.spacing, $studio.look.spacingRatio)
+				Text("Bases are rem or em, scales are ratios; nothing is a pixel size.").font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+			}
+			.frame(width: 260, alignment: .topLeading)
+			VStack(alignment: .leading, spacing: gap * 0.75) {
+				Text("Heading one").font(.custom(look.family, size: type * pow(look.typeRatio, 4))).fontWeight(.bold)
+				Text("Heading two").font(.custom(look.family, size: type * pow(look.typeRatio, 3))).fontWeight(.semibold)
+				Text("A paragraph at the base size, set in the family and colours of the spec, so the scale reads as it will in the app.").font(.custom(look.family, size: type)).foregroundStyle(Look.tone(look.colors["text"] ?? "#f2f2f2"))
+				Text("Muted text a step down").font(.custom(look.family, size: type / look.typeRatio)).foregroundStyle(Look.tone(look.colors["muted"] ?? "#888888"))
+				HStack(spacing: gap * 0.5) {
+					Text("Primary").font(.custom(look.family, size: type)).foregroundStyle(Look.tone(look.colors["background"] ?? "#16171a"))
+						.padding(.horizontal, gap).padding(.vertical, gap * 0.5).background(RoundedRectangle(cornerRadius: corner).fill(Look.tone(look.colors["accent"] ?? "#b4632f")))
+					Text("Secondary").font(.custom(look.family, size: type)).foregroundStyle(Look.tone(look.colors["accent2"] ?? "#5a8fd6"))
+						.padding(.horizontal, gap).padding(.vertical, gap * 0.5).overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Look.tone(look.colors["accent2"] ?? "#5a8fd6"), lineWidth: 1))
+				}
+				VStack(alignment: .leading, spacing: gap * 0.5) {
+					Text("A surface").font(.custom(look.family, size: type * look.typeRatio)).fontWeight(.semibold)
+					Text("Cards sit on the surface colour with the base radius.").font(.custom(look.family, size: type)).foregroundStyle(Look.tone(look.colors["muted"] ?? "#888888"))
+				}
+				.padding(gap).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: corner * look.radiusRatio).fill(Look.tone(look.colors["surface"] ?? "#222326")))
+			}
+			.foregroundStyle(Look.tone(look.colors["text"] ?? "#f2f2f2"))
+			.padding(gap * 1.5)
+			.frame(maxWidth: .infinity, alignment: .topLeading)
+			.background(RoundedRectangle(cornerRadius: 10).fill(Look.tone(look.colors["background"] ?? "#16171a")))
+		}
+	}
+
+	var body: some View {
+		let shot = studio.part == "grid" && studio.at >= 0 && studio.at < studio.shown.count ? studio.shown[studio.at] : nil
+		let pin = studio.part == "findings" && studio.at >= 0 && studio.at < studio.pins.count ? studio.pins[studio.at] : nil
+		let concept = studio.part == "concepts" && studio.at >= 0 && studio.at < studio.concepts.count ? studio.concepts[studio.at] : nil
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 7) {
+				Image(systemName: "paintpalette").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				if studio.count > 0, studio.at >= 0 {
+					Text("\(studio.at + 1)").font(.system(size: 13, weight: .bold)).monospacedDigit()
+					Text("\(studio.at + 1) of \(studio.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+				}
+				Text("Designer").font(.system(size: 13, weight: .semibold))
+				Menu {
+					ForEach(studio.boards) { one in
+						Button(one.name + " · \(one.images)") {
+							studio.board = one.id
+							studio.at = studio.shown.isEmpty ? -1 : 0
+							studio.picked = []
+							studio.opened = 0
+						}
+					}
+				} label: {
+					Label(studio.mood.map { $0.name + ($0.kind == "screens" ? " · round \($0.round)" : "") } ?? "no board", systemImage: "square.grid.2x2").font(.system(size: 11, weight: .medium))
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The board: inspiration boards, and the screenshots of the app with their findings")
+				if let current = studio.current {
+					Label(current.name, systemImage: "rectangle.stack").font(.system(size: 11)).foregroundStyle(Ink.dim).tip("The concept an accepted image goes into")
+				}
+				Spacer(minLength: 6)
+				if !studio.busy.isEmpty {
+					ProgressView().controlSize(.small)
+					Text(studio.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+				}
+				if studio.part == "grid" {
+					Slider(value: $studio.zoom, in: 80...360).frame(width: 90).controlSize(.mini).tip("Zoom the grid")
+				}
+				Toggles {
+					Icon(name: "square.grid.3x3", on: studio.part == "grid", tip: "The images of the board") { studio.part = "grid"; studio.at = studio.shown.isEmpty ? -1 : 0 }
+					Icon(name: "pin", on: studio.part == "findings", tip: "The findings pinned on the board, numbered across rounds") { studio.part = "findings"; studio.at = studio.pins.isEmpty ? -1 : 0 }
+					Icon(name: "rectangle.split.3x1", on: studio.part == "concepts", tip: "The concepts side by side, two to four compared") { studio.part = "concepts"; studio.at = studio.concepts.isEmpty ? -1 : 0 }
+					Icon(name: "textformat.size", on: studio.part == "spec", tip: "The spec built from the chosen concept, live") { studio.part = "spec" }
+				}
+				Icon(name: "photo.badge.plus", tip: "Add image files") { studio.files() }
+				Icon(name: "doc.on.clipboard", tip: "Paste an image, files or a url") { studio.paste() }
+				Icon(name: "xmark", tip: "Close, esc") { model.designOpen = false }
+			}
+			Group {
+				switch studio.part {
+				case "findings": findings
+				case "concepts": concepts
+				case "spec": ScrollView { spec }.scrollIndicators(.visible)
+				default:
+					if studio.opened > 0 { large } else { grid }
+				}
+			}
+			.frame(maxHeight: model.deep > 0 ? .infinity : 320)
+			.frame(minHeight: studio.opened > 0 && studio.part == "grid" ? 260 : nil)
+			.fixedSize(horizontal: false, vertical: model.deep == 0 && !(studio.opened > 0 && studio.part == "grid"))
+			VStack(spacing: 4) {
+				Draft(pulse: model.pulse, hint: studio.part == "spec" ? "Edit the spec above and keep it" : studio.opened > 0 ? "Drag a rectangle on the image, write the finding here and pin it" : shot != nil ? "A note on image \(studio.at + 1), it goes with accept or reject; or a url to add, or a name for a new concept" : pin != nil ? "A comment on finding \(pin?.n ?? 0), it goes with its status" : "A name for a new concept, or a url to add", deep: model.deep)
+				HStack(spacing: 2) {
+					if studio.part != "spec" {
+						Icon(name: "chevron.up", tip: "Previous, ⌥↑") { model.stepDesign(false) }
+						Icon(name: "chevron.down", tip: "Next, ⌥↓") { model.stepDesign(true) }
+					}
+					if studio.part == "grid", !studio.picked.isEmpty {
+						Text("\(studio.picked.count) selected").font(.system(size: 11)).foregroundStyle(Ink.dim).padding(.leading, 6)
+						Icon(name: "trash", tip: "Take the selected images off the board") { studio.remove() }
+					}
+					if let mood = studio.mood, mood.kind == "screens", studio.part != "spec" {
+						Icon(name: "arrow.clockwise.circle", tip: "New round: every finding not resolved becomes unverified, round \(mood.round + 1)") { studio.round() }
+					}
+					Spacer(minLength: 6)
+					Icon(name: "link.badge.plus", tip: "Add the url in the field to the board") { model.urlDesign() }
+					Icon(name: "plus.rectangle.on.rectangle", tip: "Make a concept named by the field") { studio.make() }
+						.padding(.trailing, 6)
+					if studio.opened > 0, studio.part == "grid" {
+						Verdict(accept: true, on: false, tip: "Pin the rectangle with the text in the field", symbol: "pin") { studio.pin() }
+					} else if studio.part == "spec" {
+						Verdict(accept: true, on: false, tip: "Keep the spec; agents read it with slybar design get") { studio.keep() }
+					} else if let pin {
+						Verdict(accept: false, on: pin.status == "unverified", tip: "Unverified", symbol: "questionmark") { studio.finding(pin.id, "unverified") }
+							.padding(.trailing, 6)
+						Verdict(accept: false, on: pin.status == "partial", tip: "Partly resolved", symbol: "circle.lefthalf.filled") { studio.finding(pin.id, "partial") }
+							.padding(.trailing, 6)
+						Verdict(accept: false, on: pin.status == "present", tip: "Still present, ⌥↩") { model.judgeDesign("rejected") }
+							.padding(.trailing, 6)
+						Verdict(accept: true, on: pin.status == "resolved", tip: "Resolved, ⌘↩") { model.judgeDesign("accepted") }
+					} else if let concept {
+						Verdict(accept: false, on: false, tip: "Leave \(concept.name) out of the comparison, ⌥↩") { model.judgeDesign("rejected") }
+							.padding(.trailing, 6)
+						Verdict(accept: true, on: concept.chosen, tip: "Choose \(concept.name), the spec is built from it, ⌘↩") { model.judgeDesign("accepted") }
+					} else if let shot {
+						let held = studio.current?.takes[shot.id] != nil
+						Verdict(accept: false, on: false, tip: "Leave image \(studio.at + 1) out of the concept, with the note, ⌥↩") { model.judgeDesign("rejected") }
+							.padding(.trailing, 6)
+						Verdict(accept: true, on: held, tip: "Pick image \(studio.at + 1) into " + (studio.current?.name ?? "a new concept") + ", with the note, ⌘↩") { model.judgeDesign("accepted") }
+					}
+				}
+			}
+			.modifier(Composer(deep: model.deep))
+		}
+		.modifier(Glass(model: model))
+	}
+}
+
 struct Palette: View {
 	@ObservedObject var model: Model
 	@FocusState private var focus: Bool
@@ -8493,6 +9119,7 @@ struct Shell: View {
 				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
 				Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8") { model.openMemory() }
 				Icon(name: "list.bullet.rectangle", on: model.changelogOpen, tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
+				Icon(name: "paintpalette", on: model.designOpen, tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -8609,6 +9236,9 @@ struct Shell: View {
 						}
 						if model.changelogOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							ChangelogSection(model: model, chronicle: model.chronicle)
+						}
+						if model.designOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+							DesignSection(model: model, studio: model.studio)
 						}
 					}
 					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
@@ -9978,6 +10608,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	@objc func changelogPanel(_ sender: Any?) {
 		model.changelogOpen.toggle()
 		if model.changelogOpen {
+			model.designOpen = false
 			loadChangelog()
 			surface()
 		}
@@ -10164,6 +10795,302 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		model.status = post(agent.socket, message) ? "draft asked of " + agent.name : "not sent to " + agent.name + ", the draft request is copied"
 		note("comments.log", agent.name + " changelog " + chronicle.version)
+	}
+
+	@objc func designPanel(_ sender: Any?) {
+		model.designOpen.toggle()
+		if model.designOpen {
+			model.changelogOpen = false
+			loadDesign()
+			surface()
+		}
+	}
+
+	func design(_ args: [String], _ done: @escaping (Bool) -> Void = { _ in }) {
+		slybar(["design"] + args, in: top.isEmpty ? model.root : top) { code, out in
+			if code != 0 {
+				self.model.status = "slybar design " + (args.first ?? "") + " refused"
+			} else if let said = out.split(separator: "\n").last {
+				self.model.status = String(said)
+			}
+			done(code == 0)
+		}
+	}
+
+	func loadDesign() {
+		let studio = model.studio
+		let dir = top.isEmpty ? model.root : top
+		studio.busy = "reading the boards"
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let found = (try? JSONSerialization.jsonObject(with: call(cli, ["design", "--json"], dir: dir).out)) as? [String: Any]
+			let boards = (found?["boards"] as? [[String: Any]] ?? []).map { Mood(id: $0["id"] as? Int ?? 0, name: $0["name"] as? String ?? "", kind: $0["kind"] as? String ?? "", round: $0["round"] as? Int ?? 1, images: $0["images"] as? Int ?? 0) }
+			let shots = (found?["images"] as? [[String: Any]] ?? []).map { one -> Shot in
+				let id = one["id"] as? Int ?? 0
+				let pins = (one["pins"] as? [[String: Any]] ?? []).map { pin in
+					Pin(id: pin["id"] as? Int ?? 0, image: id, n: pin["n"] as? Int ?? 0, frame: CGRect(x: (pin["x"] as? NSNumber)?.doubleValue ?? 0, y: (pin["y"] as? NSNumber)?.doubleValue ?? 0, width: (pin["w"] as? NSNumber)?.doubleValue ?? 0, height: (pin["h"] as? NSNumber)?.doubleValue ?? 0),
+						text: pin["text"] as? String ?? "", status: pin["status"] as? String ?? "unverified", round: pin["round"] as? Int ?? 1)
+				}
+				return Shot(id: id, board: one["board"] as? Int ?? 0, name: one["name"] as? String ?? "", source: one["source"] as? String ?? "", width: one["width"] as? Int ?? 1, height: one["height"] as? Int ?? 1,
+					palette: one["palette"] as? [String] ?? [], note: one["note"] as? String ?? "", round: one["round"] as? Int ?? 1, pins: pins)
+			}
+			let concepts = (found?["concepts"] as? [[String: Any]] ?? []).map { one -> Concept in
+				var takes: [Int: [String]] = [:]
+				for image in one["images"] as? [[String: Any]] ?? [] {
+					takes[image["image"] as? Int ?? 0] = image["takes"] as? [String] ?? []
+				}
+				return Concept(id: one["id"] as? Int ?? 0, name: one["name"] as? String ?? "", chosen: one["chosen"] as? Bool ?? false, palette: one["palette"] as? [String] ?? [], look: Look(one["spec"] as? [String: Any] ?? [:]), takes: takes)
+			}
+			DispatchQueue.main.async {
+				studio.busy = ""
+				guard let found else {
+					self.model.status = "slybar design could not read the boards of " + self.model.short(dir)
+					return
+				}
+				studio.store = found["store"] as? String ?? ""
+				studio.boards = boards
+				studio.shots = shots
+				studio.concepts = concepts
+				if !boards.contains(where: { $0.id == studio.board }) {
+					studio.board = boards.first?.id ?? 0
+				}
+				if studio.concept == -1 {
+					studio.concept = concepts.last?.id ?? 0
+				} else if !concepts.contains(where: { $0.id == studio.concept }) {
+					studio.concept = concepts.first { $0.chosen }?.id ?? concepts.last?.id ?? 0
+				}
+				if let chosen = concepts.first(where: { $0.chosen }), studio.look != chosen.look {
+					studio.look = chosen.look
+				}
+				if studio.at >= studio.count {
+					studio.at = studio.count - 1
+				}
+				if studio.at < 0, studio.count > 0 {
+					studio.at = 0
+				}
+			}
+		}
+	}
+
+	func addDesign(_ sources: [String]) {
+		guard !sources.isEmpty else { return }
+		model.studio.busy = "adding \(sources.count) images"
+		design(["add"] + sources + ["--board", model.studio.mood?.name ?? "inspiration"]) { _ in
+			for path in sources where path.hasPrefix(cache + "/design/") {
+				try? FileManager.default.removeItem(atPath: path)
+			}
+			self.loadDesign()
+		}
+	}
+
+	func pasted(_ data: Data?) -> String? {
+		guard let data, let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]) else { return nil }
+		try? FileManager.default.createDirectory(atPath: cache + "/design", withIntermediateDirectories: true)
+		let path = cache + "/design/" + UUID().uuidString + ".png"
+		return FileManager.default.createFile(atPath: path, contents: png) ? path : nil
+	}
+
+	func dropDesign(_ providers: [NSItemProvider]) {
+		let group = DispatchGroup()
+		let lock = NSLock()
+		var sources: [String] = []
+		func keep(_ source: String?) {
+			guard let source else { return }
+			lock.lock()
+			sources.append(source)
+			lock.unlock()
+		}
+		for provider in providers {
+			group.enter()
+			if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+				_ = provider.loadObject(ofClass: URL.self) { url, _ in
+					keep(url?.path)
+					group.leave()
+				}
+			} else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+				provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+					keep(self.pasted(data))
+					group.leave()
+				}
+			} else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+				_ = provider.loadObject(ofClass: URL.self) { url, _ in
+					keep(url?.absoluteString)
+					group.leave()
+				}
+			} else {
+				group.leave()
+			}
+		}
+		group.notify(queue: .main) { self.addDesign(sources) }
+	}
+
+	func pasteDesign() {
+		let board = NSPasteboard.general
+		let urls = (board.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []).map { $0.isFileURL ? $0.path : $0.absoluteString }
+		if !urls.isEmpty {
+			addDesign(urls)
+		} else if let path = pasted(board.data(forType: .png) ?? board.data(forType: .tiff)) {
+			addDesign([path])
+		} else if let text = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), text.hasPrefix("http") {
+			addDesign([text])
+		} else {
+			model.status = "nothing to paste: no image, file or url on the clipboard"
+		}
+	}
+
+	func filesDesign() {
+		let panel = NSOpenPanel()
+		panel.allowsMultipleSelection = true
+		panel.canChooseDirectories = false
+		panel.allowedContentTypes = [.image]
+		panel.message = "Images for the board " + (model.studio.mood?.name ?? "inspiration")
+		guard panel.runModal() == .OK else { return }
+		addDesign(panel.urls.map(\.path))
+	}
+
+	func urlDesign() {
+		let text = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard text.hasPrefix("http://") || text.hasPrefix("https://") else {
+			model.status = "write the url of the image in the field first"
+			return
+		}
+		model.pulse.draft = ""
+		addDesign([text])
+	}
+
+	func makeConcept() {
+		let name = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !name.isEmpty else {
+			model.status = "write the name of the concept in the field first"
+			return
+		}
+		model.pulse.draft = ""
+		let studio = model.studio
+		design(["concept", name] + (studio.picked.isEmpty ? [] : ["--add", studio.picked.map(String.init).joined(separator: ",")])) { done in
+			guard done else { return }
+			studio.concept = -1
+			self.loadDesign()
+		}
+	}
+
+	func takeDesign(_ concept: Int, _ image: Int, _ takes: [String]) {
+		guard let name = model.studio.concepts.first(where: { $0.id == concept })?.name else { return }
+		design(["concept", name, "--take", "\(image)=" + takes.joined(separator: ",")]) { _ in self.loadDesign() }
+	}
+
+	func findingDesign(_ id: Int, _ status: String) {
+		let studio = model.studio
+		let comment = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		model.pulse.draft = ""
+		var args = ["finding", String(id), "--status", status]
+		if !comment.isEmpty, let pin = studio.pins.first(where: { $0.id == id }) {
+			args += ["--text", pin.text + "\nround \(studio.mood?.round ?? pin.round): " + comment]
+		}
+		design(args) { _ in self.loadDesign() }
+	}
+
+	func pinDesign() {
+		let studio = model.studio
+		let text = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard studio.opened > 0, let region = studio.region, region.width > 0.005, region.height > 0.005 else {
+			model.status = "drag a rectangle over the spot on the image first"
+			return
+		}
+		guard !text.isEmpty else {
+			model.status = "write the finding in the field first"
+			return
+		}
+		model.pulse.draft = ""
+		studio.region = nil
+		design(["pin", String(studio.opened), "--x", String(format: "%.4f", region.minX), "--y", String(format: "%.4f", region.minY), "--w", String(format: "%.4f", region.width), "--h", String(format: "%.4f", region.height), "--text", text]) { _ in self.loadDesign() }
+	}
+
+	func roundDesign() {
+		guard let mood = model.studio.mood else { return }
+		let alert = NSAlert()
+		alert.messageText = "Start round \(mood.round + 1) of " + mood.name + "?"
+		alert.informativeText = "Every finding not resolved becomes unverified and keeps its number; new findings take new numbers."
+		alert.addButton(withTitle: "Start")
+		alert.addButton(withTitle: "Cancel")
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		design(["round", "--board", mood.name]) { _ in self.loadDesign() }
+	}
+
+	func keepDesign() {
+		let studio = model.studio
+		guard let chosen = studio.concepts.first(where: { $0.chosen }) else {
+			model.status = "choose a concept first"
+			return
+		}
+		guard let data = try? JSONSerialization.data(withJSONObject: studio.look.spec(chosen.name)) else { return }
+		design(["spec", chosen.name, "--set", String(decoding: data, as: UTF8.self)]) { _ in self.loadDesign() }
+	}
+
+	func removeDesign() {
+		let studio = model.studio
+		guard !studio.picked.isEmpty else { return }
+		let alert = NSAlert()
+		alert.messageText = "Take \(studio.picked.count) images off " + (studio.mood?.name ?? "the board") + "?"
+		alert.informativeText = "They leave the board, every concept that holds them and their findings."
+		alert.addButton(withTitle: "Take off")
+		alert.addButton(withTitle: "Cancel")
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		let ids = studio.picked.map(String.init)
+		studio.picked = []
+		studio.opened = 0
+		design(["drop"] + ids) { _ in self.loadDesign() }
+	}
+
+	func stepDesign(_ down: Bool) {
+		let studio = model.studio
+		guard studio.count > 0 else { return }
+		studio.at = max(0, min(studio.count - 1, studio.at + (down ? 1 : -1)))
+		if studio.part == "grid", studio.at < studio.shown.count {
+			studio.picked = [studio.shown[studio.at].id]
+			if studio.opened > 0 {
+				studio.opened = studio.shown[studio.at].id
+				studio.region = nil
+			}
+		}
+		if studio.part == "concepts", studio.at < studio.concepts.count {
+			studio.concept = studio.concepts[studio.at].id
+		}
+	}
+
+	func judgeDesign(_ status: String) {
+		let studio = model.studio
+		let accepted = status == "accepted"
+		switch studio.part {
+		case "findings":
+			guard studio.at >= 0, studio.at < studio.pins.count else { return }
+			findingDesign(studio.pins[studio.at].id, accepted ? "resolved" : "present")
+			stepDesign(true)
+		case "concepts":
+			guard studio.at >= 0, studio.at < studio.concepts.count else { return }
+			let concept = studio.concepts[studio.at]
+			if accepted {
+				design(["concept", concept.name, "--choose"]) { _ in self.loadDesign() }
+			} else {
+				studio.compare.remove(concept.id)
+				stepDesign(true)
+			}
+		default:
+			guard studio.at >= 0, studio.at < studio.shown.count else { return }
+			let shot = studio.shown[studio.at]
+			let note = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+			model.pulse.draft = ""
+			let name = studio.current?.name ?? "Concept \(studio.concepts.count + 1)"
+			let ids = (studio.picked.count > 1 ? studio.picked : [shot.id]).map(String.init).joined(separator: ",")
+			design(["concept", name, accepted ? "--add" : "--remove", ids]) { done in
+				guard done else { return }
+				if note.isEmpty {
+					self.loadDesign()
+				} else {
+					self.design(["note", String(shot.id), note]) { _ in self.loadDesign() }
+				}
+			}
+			stepDesign(true)
+		}
 	}
 
 	func loadMemory() {
@@ -12253,7 +13180,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -12418,6 +13345,25 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.changelogOpen = false
 				return nil
 			}
+			if self.model.designOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
+					self.stepDesign(event.keyCode == 125)
+					return nil
+				}
+				if self.model.studio.part != "spec", self.model.studio.opened == 0, self.struck("accept", event) || self.struck("reject", event) {
+					self.judgeDesign(self.struck("reject", event) ? "rejected" : "accepted")
+					return nil
+				}
+				if event.keyCode == 53, self.model.studio.opened > 0 {
+					self.model.studio.opened = 0
+					self.model.studio.region = nil
+					return nil
+				}
+				if event.keyCode == 53 {
+					self.model.designOpen = false
+					return nil
+				}
+			}
 			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.requesting {
 				self.model.requesting = false
@@ -12495,6 +13441,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.chronicle.ask = { [unowned self] in self.draftChangelog() }
 		model.chronicle.write = { [unowned self] in self.writeChangelog() }
 		model.chronicle.target = { [unowned self] in self.targetChangelog() }
+		model.openDesign = { [unowned self] in self.designPanel(nil) }
+		model.stepDesign = { [unowned self] in self.stepDesign($0) }
+		model.judgeDesign = { [unowned self] in self.judgeDesign($0) }
+		model.urlDesign = { [unowned self] in self.urlDesign() }
+		model.studio.load = { [unowned self] in self.loadDesign() }
+		model.studio.add = { [unowned self] in self.addDesign($0) }
+		model.studio.drop = { [unowned self] in self.dropDesign($0) }
+		model.studio.paste = { [unowned self] in self.pasteDesign() }
+		model.studio.files = { [unowned self] in self.filesDesign() }
+		model.studio.make = { [unowned self] in self.makeConcept() }
+		model.studio.take = { [unowned self] in self.takeDesign($0, $1, $2) }
+		model.studio.finding = { [unowned self] in self.findingDesign($0, $1) }
+		model.studio.pin = { [unowned self] in self.pinDesign() }
+		model.studio.round = { [unowned self] in self.roundDesign() }
+		model.studio.keep = { [unowned self] in self.keepDesign() }
+		model.studio.remove = { [unowned self] in self.removeDesign() }
 		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
 		model.reopen = { [unowned self] in self.load(plan: $0) }
@@ -12623,7 +13585,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.withdraw { $0.client == client }
 		}
 		folders = model.$roots.combineLatest(model.$root).receive(on: DispatchQueue.main).sink { [unowned self] _ in self.ide.write() }
-		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$changelogOpen).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, changelog in
+		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$changelogOpen.combineLatest(model.$designOpen)).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, sections in
+			let (changelog, design) = sections
+			if !design, !self.model.studio.shots.isEmpty || !self.model.studio.concepts.isEmpty {
+				self.model.studio.shots = []
+				self.model.studio.concepts = []
+				self.model.studio.boards = []
+				self.model.studio.picked = []
+				self.model.studio.opened = 0
+				Plates.shared.held.removeAllObjects()
+			}
 			if !changelog, !self.model.chronicle.items.isEmpty || !self.model.chronicle.lines.isEmpty {
 				self.model.chronicle.items = []
 				self.model.chronicle.loose = []

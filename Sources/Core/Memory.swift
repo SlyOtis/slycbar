@@ -137,7 +137,7 @@ enum Memory {
 			let word = args[at]
 			if word.hasPrefix("--"), word.count > 2 {
 				let key = String(word.dropFirst(2))
-				if key == "json" || key == "all" || key == "strong" {
+				if ["json", "all", "strong", "choose", "drop", "build"].contains(key) {
 					named[key] = "true"
 					at += 1
 					continue

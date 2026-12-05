@@ -1528,6 +1528,10 @@ enum Tasks {
 		}
 		say("instructions")
 		say("  " + (instructions.isEmpty ? "none" : instructions.joined(separator: " ")))
+		if get(file, "domain") == "frontend", let spec = Design.spec(store, nil) {
+			say("design, the chosen spec, slybar design get")
+			Design.lines(spec).forEach { say("  " + $0) }
+		}
 		let shown = role.isEmpty ? code : code.filter { covers(reach, $0.path) }
 		say("code, for " + (paths + names + nouns).joined(separator: " "))
 		if shown.isEmpty { say("  none in the index") }
