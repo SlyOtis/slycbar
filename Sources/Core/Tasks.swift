@@ -380,8 +380,11 @@ enum Tasks {
 		if idle() {
 			Base.say("clear: no task is doing, in review or in testing, the board holds every task")
 		}
+		if Scout.due() {
+			Base.say(Improve.start(main, ["scout", "fetch"], Scout.folder) ? "scout: the daily fetch of the sources started in the background, slybar scout search reads it" : "scout: due and did not start")
+		}
 		if Improve.due(main) {
-			Base.say(Improve.start(main) ? "improve: started in the background for \(name), the report lands in \(Improve.state(main))/<time>.txt, slybar improve history lists it" : "improve: due for \(name) and did not start")
+			Base.say(Improve.start(main, ["improve"], Improve.state(main)) ?"improve: started in the background for \(name), the report lands in \(Improve.state(main))/<time>.txt, slybar improve history lists it" : "improve: due for \(name) and did not start")
 		}
 		return 0
 	}

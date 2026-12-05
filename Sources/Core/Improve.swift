@@ -101,6 +101,9 @@ enum Improve {
 		let dirs = projects(root)
 		guard !dirs.isEmpty else { return Base.fail("improve: no transcripts for \(root) under \(Base.claude)/projects", 1) }
 		var found = analyse(root, dirs, since: since, db: Index.database(root))
+		for repo in Scout.worth(root, found.findings.map { $0.title + " " + $0.examples.joined(separator: " ") }) {
+			found.findings.append(Finding(kind: "repo", key: "repo " + repo.full, title: "Look at " + repo.full + ": " + repo.why, count: 1, extra: repo.url + ", read on your word with slybar scout analyse"))
+		}
 		let previous = runs(root).last
 		compare(&found, previous)
 		let seconds = Date().timeIntervalSince(started)
@@ -150,14 +153,13 @@ enum Improve {
 	}
 
 	@discardableResult
-	static func start(_ root: String) -> Bool {
-		let folder = state(root)
+	static func start(_ root: String, _ args: [String], _ folder: String) -> Bool {
 		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
 		Base.write(folder + "/started", String(Base.now))
 		let task = Process()
 		let tool = FileManager.default.isExecutableFile(atPath: Base.bin) ? Base.bin : (Bundle.main.executablePath ?? CommandLine.arguments[0])
 		task.executableURL = URL(fileURLWithPath: tool)
-		task.arguments = ["improve"]
+		task.arguments = args
 		task.currentDirectoryURL = URL(fileURLWithPath: root)
 		task.environment = Base.tools()
 		FileManager.default.createFile(atPath: folder + "/last.log", contents: nil)
@@ -874,7 +876,7 @@ enum Improve {
 	static func render(_ analysis: Analysis, seconds: Double) -> String {
 		var out = "improve: \(analysis.root), last \(Int(analysis.since)) days, \(analysis.transcripts) transcripts (\(analysis.bytes / 1_048_576) MB), \(analysis.calls) tool calls, \(String(format: "%.1f", seconds))s\n"
 		var n = 0
-		for kind in ["sequence", "command", "browse", "chain", "refusal", "question", "ruling", "slow", "polling", "redone", "reopened", "gate", "dropped"] {
+		for kind in ["sequence", "command", "browse", "chain", "refusal", "question", "ruling", "slow", "polling", "redone", "reopened", "gate", "repo", "dropped"] {
 			let list = analysis.findings.filter { $0.kind == kind }
 			guard !list.isEmpty else { continue }
 			out += "\n" + kind + "\n"

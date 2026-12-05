@@ -1123,6 +1123,11 @@ final class Model: ObservableObject {
 	var stepDesign: (Bool) -> Void = { _ in }
 	var judgeDesign: (String) -> Void = { _ in }
 	var urlDesign: () -> Void = {}
+	@Published var scoutOpen = false
+	let lookout = Lookout()
+	var openScout: () -> Void = {}
+	var stepScout: (Bool) -> Void = { _ in }
+	var judgeScout: (String) -> Void = { _ in }
 
 	func tell() {
 		let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1558,6 +1563,7 @@ struct Ops: View {
 			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
 			Button(model.changelogOpen ? "Hide Changelog" : "Changelog") { model.openChangelog() }
 			Button(model.designOpen ? "Hide Designer" : "Designer") { model.openDesign() }
+			Button(model.scoutOpen ? "Hide Inspiration" : "Inspiration") { model.openScout() }
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
 				Button("Close This Project") { model.drop(path) }
@@ -8041,26 +8047,30 @@ final class Plates {
 	let held = NSCache<NSString, NSImage>()
 	let queue = DispatchQueue(label: "no.slytech.slyed.plates", qos: .userInitiated, attributes: .concurrent)
 
-	func get(_ db: String, _ id: Int, _ full: Bool, _ done: @escaping (NSImage?) -> Void) {
-		let key = "\(db)#\(id)#\(full)" as NSString
-		if let image = held.object(forKey: key) {
+	func get(_ key: String, _ load: @escaping () -> NSImage?, _ done: @escaping (NSImage?) -> Void) {
+		if let image = held.object(forKey: key as NSString) {
 			done(image)
 			return
 		}
 		queue.async {
-			let image = plate(db, id, full)
-			if let image { self.held.setObject(image, forKey: key) }
+			let image = load()
+			if let image { self.held.setObject(image, forKey: key as NSString) }
 			DispatchQueue.main.async { done(image) }
 		}
 	}
 }
 
 struct Plate: View {
-	let db: String
-	let id: Int
+	var db = ""
+	var id = 0
 	var full = false
+	var url = ""
 	@State private var image: NSImage?
-	@State private var shown = 0
+	@State private var shown = ""
+
+	var key: String {
+		url.isEmpty ? "\(db)#\(id)#\(full)" : url
+	}
 
 	var body: some View {
 		ZStack {
@@ -8071,15 +8081,17 @@ struct Plate: View {
 			}
 		}
 		.onAppear { fetch() }
-		.onChange(of: id) { _, _ in fetch() }
+		.onChange(of: key) { _, _ in fetch() }
 	}
 
 	func fetch() {
-		guard shown != id || image == nil else { return }
-		shown = id
-		let wanted = id
-		Plates.shared.get(db, id, full) { found in
-			if wanted == id { image = found }
+		guard shown != key || image == nil else { return }
+		shown = key
+		let wanted = key
+		let (db, id, full, url) = (db, id, full, url)
+		guard !url.isEmpty || id > 0 else { return }
+		Plates.shared.get(wanted, { url.isEmpty ? plate(db, id, full) : URL(string: url).flatMap { NSImage(contentsOf: $0) } }) { found in
+			if wanted == key { image = found }
 		}
 	}
 }
@@ -8634,6 +8646,216 @@ struct DesignSection: View {
 				}
 			}
 			.modifier(Composer(deep: model.deep))
+		}
+		.modifier(Glass(model: model))
+	}
+}
+
+struct Find: Identifiable, Equatable {
+	let id: Int
+	let source: String
+	let kind: String
+	let title: String
+	let url: String
+	let link: String
+	let image: String
+	let score: Int
+	let description: String
+	let language: String
+	let topics: [String]
+	var mark: String
+	let note: String
+	let first: String
+	let history: [Int]
+	let growth: Double
+}
+
+final class Lookout: ObservableObject {
+	static let marks = [("", "every mark"), ("look", "to look at"), ("analysed", "analysed"), ("seen", "seen"), ("none", "unmarked")]
+	@Published var items: [Find] = []
+	@Published var query = ""
+	@Published var ranks: [Int: Double] = [:]
+	@Published var source = ""
+	@Published var mark = ""
+	@Published var order = "new"
+	@Published var at = -1
+	@Published var busy = ""
+	var load: () -> Void = {}
+	var seek: () -> Void = {}
+	var open: (Find) -> Void = { _ in }
+	var board: (Find) -> Void = { _ in }
+	var analyse: (Find) -> Void = { _ in }
+
+	var sources: [String] {
+		Array(Set(items.map { $0.source.components(separatedBy: " ").prefix(2).joined(separator: " ") })).sorted()
+	}
+
+	var shown: [Find] {
+		let list = items.filter { item in
+			(source.isEmpty || item.source.hasPrefix(source)) && (mark.isEmpty || (mark == "none" ? item.mark.isEmpty : item.mark == mark)) && (query.trimmingCharacters(in: .whitespaces).isEmpty || ranks[item.id] != nil)
+		}
+		if !ranks.isEmpty, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+			return list.sorted { (ranks[$0.id] ?? 0) > (ranks[$1.id] ?? 0) }
+		}
+		switch order {
+		case "rising": return list.sorted { ($0.growth, $0.score) > ($1.growth, $1.score) }
+		case "top": return list.sorted { $0.score > $1.score }
+		default: return list.sorted { ($0.first, $0.score) > ($1.first, $1.score) }
+		}
+	}
+}
+
+struct ScoutSection: View {
+	@ObservedObject var model: Model
+	@ObservedObject var lookout: Lookout
+
+	func growth(_ history: [Int]) -> [Int] {
+		zip(history.dropFirst(), history).map { $0 - $1 }
+	}
+
+	func picture(_ item: Find) -> some View {
+		ZStack {
+			if item.image.isEmpty {
+				Rectangle().fill(Color.white.opacity(0.04))
+				Image(systemName: item.kind == "repo" ? "chevron.left.forwardslash.chevron.right" : "text.bubble").font(.system(size: 22)).foregroundStyle(Ink.dim)
+			} else {
+				Plate(url: item.image)
+			}
+		}
+		.frame(height: 110)
+		.frame(maxWidth: .infinity)
+		.clipped()
+		.clipShape(RoundedRectangle(cornerRadius: 7))
+	}
+
+	func card(_ at: Int, _ item: Find) -> some View {
+		let current = at == lookout.at
+		return VStack(alignment: .leading, spacing: 4) {
+			picture(item)
+			.overlay(alignment: .topLeading) {
+				Text("\(at + 1)").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
+					.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.black.opacity(0.55))).padding(4)
+			}
+			.overlay(alignment: .topTrailing) {
+				if !item.mark.isEmpty {
+					Text(item.mark == "look" ? "to look at" : item.mark).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color.white)
+						.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Ink.accent)).padding(4)
+				}
+			}
+			Text(item.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+			HStack(spacing: 6) {
+				Text(item.source).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+				Spacer(minLength: 2)
+				Label("\(item.score)", systemImage: item.kind == "repo" ? "star" : "arrow.up").font(.system(size: 10, weight: .medium)).monospacedDigit()
+			}
+			if item.history.count > 1 {
+				Spark(title: "growth", values: growth(item.history)).tip(item.history.map(String.init).joined(separator: " → "))
+			}
+			if !item.description.isEmpty {
+				Text(item.description).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(3)
+			}
+			HStack(spacing: 3) {
+				ForEach(([item.language] + item.topics).filter { !$0.isEmpty }.prefix(4), id: \.self) { tag in
+					Text(tag).font(.system(size: 9)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 0.5).background(Capsule().fill(Color.white.opacity(0.06))).lineLimit(1)
+				}
+				Spacer(minLength: 0)
+				Act(name: "safari", tip: "Open in Slyb") { lookout.open(item) }
+				if !item.image.isEmpty {
+					Act(name: "photo.badge.plus", tip: "Add the image to the designer board of this project") { lookout.board(item) }
+				}
+				if item.kind == "repo" || item.url.contains("github.com/") {
+					Act(name: "doc.text.magnifyingglass", tip: "Analyse now: shallow clone and a findings note against slycbar") { lookout.analyse(item) }
+				}
+			}
+			if !item.note.isEmpty {
+				Text(item.note).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(current ? 30 : 3).textSelection(.enabled)
+			}
+		}
+		.padding(6)
+		.background(RoundedRectangle(cornerRadius: 9).fill(current ? Ink.hover : Color.white.opacity(0.03)))
+		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+		.contentShape(Rectangle())
+		.onTapGesture { lookout.at = at }
+		.tip(item.url)
+	}
+
+	var body: some View {
+		let shown = lookout.shown
+		let item = lookout.at >= 0 && lookout.at < shown.count ? shown[lookout.at] : nil
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 7) {
+				Image(systemName: "binoculars").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				if item != nil {
+					Text("\(lookout.at + 1)").font(.system(size: 13, weight: .bold)).monospacedDigit()
+					Text("\(lookout.at + 1) of \(shown.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+				}
+				Text("Inspiration").font(.system(size: 13, weight: .semibold))
+				TextField("Search the posts and repos, words or /regexp/", text: $lookout.query).textFieldStyle(.plain).font(.system(size: 12))
+					.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 300)
+					.onChange(of: lookout.query) { _, _ in lookout.seek() }
+				Menu {
+					Button("every source") { lookout.source = "" }
+					ForEach(lookout.sources, id: \.self) { name in
+						Button(name) { lookout.source = name }
+					}
+				} label: {
+					Label(lookout.source.isEmpty ? "every source" : lookout.source, systemImage: "antenna.radiowaves.left.and.right").font(.system(size: 11))
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+				Menu {
+					ForEach(Lookout.marks, id: \.0) { one in
+						Button(one.1) { lookout.mark = one.0 }
+					}
+				} label: {
+					Label(Lookout.marks.first { $0.0 == lookout.mark }?.1 ?? "every mark", systemImage: "bookmark").font(.system(size: 11))
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+				Spacer(minLength: 6)
+				if !lookout.busy.isEmpty {
+					ProgressView().controlSize(.small)
+					Text(lookout.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+				}
+				Toggles {
+					Icon(name: "sparkle", on: lookout.order == "new", tip: "New first") { lookout.order = "new" }
+					Icon(name: "chart.line.uptrend.xyaxis", on: lookout.order == "rising", tip: "Rising: the most growth per day first") { lookout.order = "rising" }
+					Icon(name: "star", on: lookout.order == "top", tip: "Top: the highest score first") { lookout.order = "top" }
+				}
+				Icon(name: "xmark", tip: "Close, esc") { model.scoutOpen = false }
+			}
+			ScrollViewReader { proxy in
+				ScrollView {
+					if shown.isEmpty {
+						Text(lookout.items.isEmpty ? "Nothing fetched yet. slybar scout fetch reads the sources once a day; slybar tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+					}
+					LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 360), spacing: 8)], alignment: .leading, spacing: 8) {
+						ForEach(Array(shown.enumerated()), id: \.element.id) { at, one in
+							card(at, one).id(at)
+						}
+					}
+				}
+				.scrollIndicators(.visible)
+				.onChange(of: lookout.at) { _, at in
+					withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
+				}
+			}
+			.frame(maxHeight: model.deep > 0 ? .infinity : 340)
+			.fixedSize(horizontal: false, vertical: model.deep == 0)
+			HStack(spacing: 2) {
+				Icon(name: "chevron.up", tip: "Previous, ⌥↑") { model.stepScout(false) }
+				Icon(name: "chevron.down", tip: "Next, ⌥↓") { model.stepScout(true) }
+				if let item {
+					Text(item.title).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).padding(.leading, 6)
+				}
+				Spacer(minLength: 6)
+				if let item {
+					Verdict(accept: false, on: item.mark == "seen", tip: "Seen, nothing to take", symbol: "eye") { model.judgeScout("seen") }
+						.padding(.trailing, 6)
+					Verdict(accept: false, on: item.mark == "dropped", tip: "Drop it, ⌥↩") { model.judgeScout("dropped") }
+						.padding(.trailing, 6)
+					Verdict(accept: true, on: item.mark == "look", tip: "Look at it: marked for analysis, ⌘↩") { model.judgeScout("look") }
+				}
+			}
+			.modifier(Composer(deep: 0))
 		}
 		.modifier(Glass(model: model))
 	}
@@ -9291,6 +9513,7 @@ struct Shell: View {
 					}
 				Icon(name: "list.bullet.rectangle", on: model.changelogOpen, tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
 				Icon(name: "paintpalette", on: model.designOpen, tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
+				Icon(name: "binoculars", on: model.scoutOpen, tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -9410,6 +9633,9 @@ struct Shell: View {
 						}
 						if model.designOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							DesignSection(model: model, studio: model.studio)
+						}
+						if model.scoutOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+							ScoutSection(model: model, lookout: model.lookout)
 						}
 					}
 					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
@@ -10780,6 +11006,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.changelogOpen.toggle()
 		if model.changelogOpen {
 			model.designOpen = false
+			model.scoutOpen = false
 			loadChangelog()
 			surface()
 		}
@@ -10968,10 +11195,131 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		note("comments.log", agent.name + " changelog " + chronicle.version)
 	}
 
+	@objc func scoutPanel(_ sender: Any?) {
+		model.scoutOpen.toggle()
+		if model.scoutOpen {
+			model.changelogOpen = false
+			model.designOpen = false
+			loadScout()
+			surface()
+		}
+	}
+
+	func finds(_ out: Data) -> [Find] {
+		String(decoding: out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.map { one in
+			Find(id: one["id"] as? Int ?? 0, source: one["source"] as? String ?? "", kind: one["kind"] as? String ?? "", title: one["title"] as? String ?? "", url: one["url"] as? String ?? "", link: one["link"] as? String ?? "",
+				image: one["image"] as? String ?? "", score: one["score"] as? Int ?? 0, description: one["description"] as? String ?? "", language: one["language"] as? String ?? "", topics: one["topics"] as? [String] ?? [],
+				mark: one["mark"] as? String ?? "", note: one["note"] as? String ?? "", first: one["first_seen"] as? String ?? "", history: one["history"] as? [Int] ?? [], growth: (one["growth"] as? NSNumber)?.doubleValue ?? 0)
+		}
+	}
+
+	func loadScout() {
+		let lookout = model.lookout
+		lookout.busy = "reading the sources"
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let items = self.finds(call(cli, ["scout", "--json", "--limit", "400"]).out)
+			DispatchQueue.main.async {
+				lookout.busy = ""
+				lookout.items = items
+				if lookout.at >= lookout.shown.count {
+					lookout.at = lookout.shown.isEmpty ? -1 : 0
+				}
+				if lookout.at < 0, !lookout.shown.isEmpty {
+					lookout.at = 0
+				}
+			}
+		}
+	}
+
+	func seekScout() {
+		let lookout = model.lookout
+		let text = lookout.query.trimmingCharacters(in: .whitespaces)
+		searched += 1
+		let mine = searched
+		guard !text.isEmpty else {
+			lookout.ranks = [:]
+			return
+		}
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+			guard mine == self.searched else { return }
+			self.slybar(["scout", "search", "--json", "--top", "300", text]) { _, out in
+				guard mine == self.searched else { return }
+				var ranks: [Int: Double] = [:]
+				for line in out.split(separator: "\n") {
+					guard let hit = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let id = hit["id"] as? Int else { continue }
+					ranks[id] = (hit["rank"] as? NSNumber)?.doubleValue ?? 0
+				}
+				lookout.ranks = ranks
+				lookout.at = ranks.isEmpty ? -1 : 0
+			}
+		}
+	}
+
+	func stepScout(_ down: Bool) {
+		let lookout = model.lookout
+		let count = lookout.shown.count
+		guard count > 0 else { return }
+		lookout.at = max(0, min(count - 1, lookout.at + (down ? 1 : -1)))
+	}
+
+	func judgeScout(_ mark: String) {
+		let lookout = model.lookout
+		let shown = lookout.shown
+		guard lookout.at >= 0, lookout.at < shown.count, let index = lookout.items.firstIndex(where: { $0.id == shown[lookout.at].id }) else { return }
+		let item = lookout.items[index]
+		let next = item.mark == mark ? "none" : mark
+		lookout.items[index].mark = next == "none" ? "" : next
+		slybar(["scout", "mark", String(item.id), next]) { code, _ in
+			if code != 0 {
+				self.model.status = "slybar scout refused the mark"
+			}
+		}
+		stepScout(true)
+	}
+
+	func openFind(_ item: Find) {
+		let url = item.kind == "post" && !item.link.isEmpty && !item.url.contains("github.com/") ? item.link : item.url
+		DispatchQueue.global().async {
+			let ran = call(NSHomeDirectory() + "/go/bin/slyb", ["tab", "create", url])
+			DispatchQueue.main.async {
+				if ran.code != 0, let target = URL(string: url) {
+					NSWorkspace.shared.open(target)
+				}
+				self.model.status = ran.code == 0 ? "opened in Slyb" : "Slyb did not take it, opened in the default browser"
+			}
+		}
+	}
+
+	func boardFind(_ item: Find) {
+		guard !item.image.isEmpty else { return }
+		design(["add", item.image, "--board", model.studio.mood?.name ?? "inspiration", "--note", item.title]) { done in
+			if done, self.model.designOpen {
+				self.loadDesign()
+			}
+		}
+	}
+
+	func analyseFind(_ item: Find) {
+		let alert = NSAlert()
+		alert.messageText = "Analyse " + item.title + "?"
+		alert.informativeText = "The repo is shallow cloned into the cache and read against what slycbar already has; the findings note is kept with the item and is searchable."
+		alert.addButton(withTitle: "Analyse")
+		alert.addButton(withTitle: "Cancel")
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		model.lookout.busy = "analysing " + item.title
+		slybar(["scout", "analyse", String(item.id)]) { code, out in
+			self.model.lookout.busy = ""
+			self.model.status = code == 0 ? "analysed " + item.title : "slybar scout analyse did not finish " + item.title
+			self.loadScout()
+		}
+	}
+
 	@objc func designPanel(_ sender: Any?) {
 		model.designOpen.toggle()
 		if model.designOpen {
 			model.changelogOpen = false
+			model.scoutOpen = false
 			loadDesign()
 			surface()
 		}
@@ -13427,7 +13775,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -13592,6 +13940,20 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.changelogOpen = false
 				return nil
 			}
+			if self.model.scoutOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
+					self.stepScout(event.keyCode == 125)
+					return nil
+				}
+				if self.struck("accept", event) || self.struck("reject", event) {
+					self.judgeScout(self.struck("reject", event) ? "dropped" : "look")
+					return nil
+				}
+				if event.keyCode == 53 {
+					self.model.scoutOpen = false
+					return nil
+				}
+			}
 			if self.model.designOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepDesign(event.keyCode == 125)
@@ -13707,6 +14069,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.studio.round = { [unowned self] in self.roundDesign() }
 		model.studio.keep = { [unowned self] in self.keepDesign() }
 		model.studio.remove = { [unowned self] in self.removeDesign() }
+		model.openScout = { [unowned self] in self.scoutPanel(nil) }
+		model.stepScout = { [unowned self] in self.stepScout($0) }
+		model.judgeScout = { [unowned self] in self.judgeScout($0) }
+		model.lookout.load = { [unowned self] in self.loadScout() }
+		model.lookout.seek = { [unowned self] in self.seekScout() }
+		model.lookout.open = { [unowned self] in self.openFind($0) }
+		model.lookout.board = { [unowned self] in self.boardFind($0) }
+		model.lookout.analyse = { [unowned self] in self.analyseFind($0) }
 		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
 		model.reopen = { [unowned self] in self.load(plan: $0) }
@@ -13835,8 +14205,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.withdraw { $0.client == client }
 		}
 		folders = model.$roots.combineLatest(model.$root).receive(on: DispatchQueue.main).sink { [unowned self] _ in self.ide.write() }
-		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$changelogOpen.combineLatest(model.$designOpen)).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, sections in
-			let (changelog, design) = sections
+		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$changelogOpen.combineLatest(model.$designOpen, model.$scoutOpen)).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, sections in
+			let (changelog, design, scout) = sections
+			if !scout, !self.model.lookout.items.isEmpty {
+				self.model.lookout.items = []
+				self.model.lookout.ranks = [:]
+			}
 			if !design, !self.model.studio.shots.isEmpty || !self.model.studio.concepts.isEmpty {
 				self.model.studio.shots = []
 				self.model.studio.concepts = []

@@ -1,0 +1,340 @@
+import Foundation
+
+enum Scout {
+	static let usage = "usage: slybar scout [--json] [--limit n]|fetch [--force]|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id>|mark <id>... seen|look|analysed|dropped|none|analyse <id>|sources|source add <reddit|github> <name> [--query q]|source drop <id>; json in a pipe"
+	static let marks = ["seen", "look", "analysed", "dropped"]
+	static let path = Base.env["SLYCBAR_SCOUT"] ?? Base.home + "/.slycbar/scout.db"
+	static let folder = Base.cache + "/scout"
+	static let agent = "macos:slybar-scout:1.0"
+	static let migrations: [String] = [
+		"""
+		CREATE TABLE scout_sources (
+			id INTEGER PRIMARY KEY,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			query TEXT NOT NULL,
+			active INTEGER NOT NULL,
+			at TEXT NOT NULL,
+			UNIQUE (kind, name)
+		);
+		CREATE TABLE scout_items (
+			id INTEGER PRIMARY KEY,
+			key TEXT NOT NULL UNIQUE,
+			source TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			title TEXT NOT NULL,
+			url TEXT NOT NULL,
+			link TEXT NOT NULL,
+			image TEXT NOT NULL,
+			score INTEGER NOT NULL,
+			description TEXT NOT NULL,
+			language TEXT NOT NULL,
+			topics TEXT NOT NULL,
+			readme TEXT NOT NULL,
+			hash TEXT NOT NULL,
+			mark TEXT NOT NULL,
+			note TEXT NOT NULL,
+			first_seen TEXT NOT NULL,
+			last_seen TEXT NOT NULL
+		);
+		CREATE INDEX scout_items_source ON scout_items(source, last_seen);
+		CREATE TABLE scout_scores (
+			item_id INTEGER NOT NULL REFERENCES scout_items(id) ON DELETE CASCADE,
+			day TEXT NOT NULL,
+			score INTEGER NOT NULL,
+			PRIMARY KEY (item_id, day)
+		);
+		CREATE TABLE scout_runs (
+			id INTEGER PRIMARY KEY,
+			at TEXT NOT NULL,
+			seconds REAL NOT NULL,
+			fresh INTEGER NOT NULL,
+			changed INTEGER NOT NULL,
+			same INTEGER NOT NULL,
+			failed TEXT NOT NULL
+		);
+		INSERT INTO scout_sources (kind, name, query, active, at) VALUES
+			('reddit', 'ClaudeAI', '', 1, '2026-12-05T00:00:00Z'),
+			('reddit', 'ClaudeCode', '', 1, '2026-12-05T00:00:00Z'),
+			('reddit', 'AI_Agents', '', 1, '2026-12-05T00:00:00Z'),
+			('reddit', 'LocalLLaMA', '', 1, '2026-12-05T00:00:00Z'),
+			('reddit', 'ChatGPTCoding', '', 1, '2026-12-05T00:00:00Z'),
+			('reddit', 'mcp', '', 1, '2026-12-05T00:00:00Z'),
+			('reddit', 'MachineLearning', '', 1, '2026-12-05T00:00:00Z'),
+			('reddit', 'programming', '', 1, '2026-12-05T00:00:00Z'),
+			('github', 'ai-agents', 'topic:ai-agents', 1, '2026-12-05T00:00:00Z'),
+			('github', 'claude-code', 'topic:claude-code', 1, '2026-12-05T00:00:00Z'),
+			('github', 'mcp', 'topic:mcp', 1, '2026-12-05T00:00:00Z'),
+			('github', 'llm', 'topic:llm', 1, '2026-12-05T00:00:00Z'),
+			('github', 'agent-memory', 'topic:agent-memory', 1, '2026-12-05T00:00:00Z'),
+			('github', 'coding-agent', 'topic:coding-agent', 1, '2026-12-05T00:00:00Z');
+		"""
+	]
+
+	private static var opened: Store?
+	private static var readmes = 0
+
+	static func store() -> Store? {
+		if let opened { return opened }
+		opened = Store(path, migrations: migrations)
+		return opened
+	}
+
+	static func day(_ back: Double = 0) -> String {
+		String(ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -back * Improve.day)).prefix(10))
+	}
+
+	static func due() -> Bool {
+		guard let store = store() else { return false }
+		let last = store.rows("SELECT at FROM scout_runs ORDER BY id DESC LIMIT 1").first.flatMap { ISO8601DateFormatter().date(from: $0.text(0))?.timeIntervalSince1970 } ?? 0
+		return Base.now - max(last, Base.modified(folder + "/started")) >= Improve.day
+	}
+
+	static func repos(_ text: String) -> [String] {
+		var found: [String] = []
+		for match in text.matches(of: #/github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/#) {
+			let owner = String(match.1)
+			let name = String(match.2).replacingOccurrences(of: ".git", with: "").trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
+			let full = owner + "/" + name
+			guard !name.isEmpty, !["orgs", "topics", "settings", "features", "marketplace", "sponsors", "apps", "login", "about"].contains(owner.lowercased()), !found.contains(full) else { continue }
+			found.append(full)
+		}
+		return found
+	}
+
+	static func keep(_ store: Store, _ item: Json) -> String {
+		let key = item["key"] as? String ?? ""
+		let score = item["score"] as? Int ?? 0
+		let hash = Memory.sha([item["title"], item["description"], item["topics"], item["image"]].map { $0 as? String ?? "" }.joined(separator: "\n") + "\n\(score)", 16)
+		let now = Tasks.stamp()
+		guard let held = store.rows("SELECT id, hash FROM scout_items WHERE key = ?", [key]).first else {
+			store.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)",
+				[key, item["source"] as? String ?? "", item["kind"] as? String ?? "", item["title"] as? String ?? "", item["url"] as? String ?? "", item["link"] as? String ?? "", item["image"] as? String ?? "", score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", item["readme"] as? String ?? "", hash, now, now])
+			store.exec("INSERT OR REPLACE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [store.last, day(), score])
+			return "fresh"
+		}
+		guard held.text(1) != hash else {
+			store.exec("UPDATE scout_items SET last_seen = ? WHERE id = ?", [now, held.int(0)])
+			return "same"
+		}
+		store.exec("UPDATE scout_items SET title = ?, image = ?, score = ?, description = ?, language = ?, topics = ?, readme = CASE WHEN ? = '' THEN readme ELSE ? END, hash = ?, last_seen = ? WHERE id = ?",
+			[item["title"] as? String ?? "", item["image"] as? String ?? "", score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", item["readme"] as? String ?? "", item["readme"] as? String ?? "", hash, now, held.int(0)])
+		store.exec("INSERT OR REPLACE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [held.int(0), day(), score])
+		return "changed"
+	}
+
+	static func gh(_ args: [String]) -> Any? {
+		let ran = Base.run("gh", ["api"] + args)
+		return ran.code == 0 ? try? JSONSerialization.jsonObject(with: Data(ran.out.utf8)) : nil
+	}
+
+	static func repo(_ store: Store, _ json: Json, _ source: String) -> Json {
+		let full = json["full_name"] as? String ?? ""
+		let known = store.rows("SELECT readme FROM scout_items WHERE key = ?", ["github:" + full.lowercased()]).first?.text(0) ?? ""
+		var readme = known
+		if readme.isEmpty, readmes < 80 {
+			readmes += 1
+			let ran = Base.run("gh", ["api", "repos/" + full + "/readme", "-H", "Accept: application/vnd.github.raw"])
+			readme = ran.code == 0 ? String(ran.out.prefix(1500)) : ""
+		}
+		return ["key": "github:" + full.lowercased(), "source": source, "kind": "repo", "title": full, "url": json["html_url"] as? String ?? "https://github.com/" + full, "link": "", "image": "https://opengraph.githubassets.com/1/" + full,
+			"score": json["stargazers_count"] as? Int ?? 0, "description": json["description"] as? String ?? "", "language": json["language"] as? String ?? "", "topics": (json["topics"] as? [String] ?? []).joined(separator: ","), "readme": readme]
+	}
+
+	static func fetch(_ force: Bool) -> Int32 {
+		guard let store = store() else { return Base.fail("scout: no store at \(path)") }
+		guard force || due() else {
+			Base.say("scout: fetched within the last day, slybar scout fetch --force runs it again")
+			return 0
+		}
+		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+		Base.write(folder + "/started", String(Base.now))
+		let started = Date()
+		var counts: [String: Int] = [:]
+		var failed: [String] = []
+		var linked: [String: String] = [:]
+		for source in store.rows("SELECT kind, name, query FROM scout_sources WHERE active = 1 ORDER BY id") {
+			let name = source.text(1)
+			if source.text(0) == "reddit" {
+				let ran = Base.run("/usr/bin/curl", ["-sfL", "--max-time", "30", "-A", agent, "https://www.reddit.com/r/" + name + "/top.json?t=week&limit=50"])
+				guard ran.code == 0, let body = Base.parse(ran.out), let children = (body["data"] as? Json)?["children"] as? [Json] else {
+					failed.append("r/" + name)
+					continue
+				}
+				for child in children {
+					guard let post = child["data"] as? Json, let id = post["id"] as? String else { continue }
+					let preview = ((((post["preview"] as? Json)?["images"] as? [Json])?.first?["source"] as? Json)?["url"] as? String ?? "").replacingOccurrences(of: "&amp;", with: "&")
+					let thumb = post["thumbnail"] as? String ?? ""
+					let url = post["url"] as? String ?? ""
+					let text = url + "\n" + (post["selftext"] as? String ?? "")
+					for full in repos(text) where linked[full] == nil { linked[full] = "r/" + name }
+					let item: Json = ["key": "reddit:" + id, "source": "r/" + name, "kind": "post", "title": post["title"] as? String ?? "", "url": url, "link": "https://www.reddit.com" + (post["permalink"] as? String ?? ""),
+						"image": preview.isEmpty ? (thumb.hasPrefix("http") ? thumb : "") : preview, "score": post["score"] as? Int ?? 0, "description": String((post["selftext"] as? String ?? "").prefix(600)), "language": "", "topics": post["link_flair_text"] as? String ?? "", "readme": ""]
+					counts[keep(store, item), default: 0] += 1
+				}
+				continue
+			}
+			for window in ["created:>=" + day(30), "pushed:>=" + day(7)] {
+				guard let found = gh(["-X", "GET", "search/repositories", "-f", "q=" + source.text(2) + " " + window, "-f", "sort=stars", "-f", "order=desc", "-f", "per_page=30"]) as? Json, let items = found["items"] as? [Json] else {
+					failed.append("github " + name)
+					continue
+				}
+				for json in items { counts[keep(store, repo(store, json, "github " + name)), default: 0] += 1 }
+			}
+		}
+		for (full, from) in linked.sorted(by: { $0.key < $1.key }).prefix(60) {
+			guard let json = gh(["repos/" + full]) as? Json else { continue }
+			counts[keep(store, repo(store, json, from + " link")), default: 0] += 1
+		}
+		let seconds = Date().timeIntervalSince(started)
+		store.exec("INSERT INTO scout_runs (at, seconds, fresh, changed, same, failed) VALUES (?, ?, ?, ?, ?, ?)", [Tasks.stamp(), seconds, counts["fresh"] ?? 0, counts["changed"] ?? 0, counts["same"] ?? 0, failed.joined(separator: ", ")])
+		Base.say("scout: \(counts["fresh"] ?? 0) new, \(counts["changed"] ?? 0) changed, \(counts["same"] ?? 0) unchanged in \(String(format: "%.0f", seconds))s" + (failed.isEmpty ? "" : ", failed: " + failed.joined(separator: ", ")))
+		return failed.isEmpty ? 0 : 1
+	}
+
+	static let fields = "i.id, i.source, i.kind, i.title, i.url, i.link, i.image, i.score, i.description, i.language, i.topics, i.readme, i.mark, i.note, i.first_seen, i.last_seen"
+
+	static func json(_ store: Store, _ row: Row, _ score: Double? = nil) -> Json {
+		let history = store.rows("SELECT score FROM scout_scores WHERE item_id = ? ORDER BY day", [row.int(0)]).map { $0.int(0) }
+		let days = max(1.0, (ISO8601DateFormatter().date(from: row.text(15))?.timeIntervalSince(ISO8601DateFormatter().date(from: row.text(14)) ?? Date()) ?? 0) / Improve.day)
+		var out: Json = ["id": row.int(0), "source": row.text(1), "kind": row.text(2), "title": row.text(3), "url": row.text(4), "link": row.text(5), "image": row.text(6), "score": row.int(7), "description": row.text(8), "language": row.text(9),
+			"topics": row.text(10).split(separator: ",").map(String.init), "mark": row.text(12), "note": row.text(13), "first_seen": row.text(14), "last_seen": row.text(15), "history": history, "growth": Double((history.last ?? 0) - (history.first ?? 0)) / days]
+		if let score { out["rank"] = score }
+		return out
+	}
+
+	static func rank(_ store: Store, _ words: String, source: String = "", mark: String = "", top: Int = 20) -> [(row: Row, score: Double)] {
+		let patterns = words.split(separator: " ").map(String.init).filter { $0.hasPrefix("/") && $0.hasSuffix("/") && $0.count > 2 }.compactMap { try? NSRegularExpression(pattern: String($0.dropFirst().dropLast()), options: .caseInsensitive) }
+		let terms = Memory.terms(words, 24)
+		guard !terms.isEmpty || !patterns.isEmpty else { return [] }
+		let pool = store.rows("SELECT \(fields) FROM scout_items i WHERE (? = '' OR i.source = ? OR i.source LIKE ? || ' %') AND (? = '' OR i.mark = ?) AND i.mark != 'dropped'", [source, source, source, mark, mark])
+		let total = Double(pool.count)
+		let hay = pool.map { row in (title: row.text(3).lowercased(), tags: (row.text(10) + " " + row.text(9)).lowercased(), body: (row.text(8) + " " + row.text(11) + " " + row.text(13)).lowercased()) }
+		let df = terms.map { term in hay.filter { $0.title.contains(term) || $0.tags.contains(term) || $0.body.contains(term) }.count }
+		var scored: [(row: Row, score: Double)] = []
+		for (at, row) in pool.enumerated() {
+			var score = 0.0
+			for (n, term) in terms.enumerated() where df[n] > 0 {
+				let h = (hay[at].title.contains(term) ? 3.0 : 0) + (hay[at].tags.contains(term) ? 2 : 0) + (hay[at].body.contains(term) ? 1 : 0)
+				score += h * log((total + 1) / Double(df[n]))
+			}
+			for pattern in patterns {
+				let text = hay[at].title + " " + hay[at].tags + " " + hay[at].body
+				if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { score += 3 }
+			}
+			if score > 0 { scored.append((row, (score * 10).rounded() / 10 + log10(Double(max(row.int(7), 1))) / 10)) }
+		}
+		return Array(scored.sorted { $0.score > $1.score }.prefix(top))
+	}
+
+	static func say(_ store: Store, _ hits: [(row: Row, score: Double?)], _ piped: Bool) {
+		for hit in hits {
+			if piped {
+				Base.say(Base.text(json(store, hit.row, hit.score)))
+			} else {
+				Base.say("\(hit.row.int(0))  \(hit.score.map { String(format: "[%.1f] ", $0) } ?? "")\(hit.row.text(1))  \(hit.row.int(7))  \(hit.row.text(3))" + (hit.row.text(12).isEmpty ? "" : "  " + hit.row.text(12)) + "\n    \(hit.row.text(4))" + (hit.row.text(8).isEmpty ? "" : "\n    " + String(hit.row.text(8).prefix(160)).replacingOccurrences(of: "\n", with: " ")))
+			}
+		}
+	}
+
+	static func terms(_ root: String) -> String {
+		guard FileManager.default.fileExists(atPath: Index.database(root)), let index = Index.open(root) else { return "" }
+		let dependencies = index.rows("SELECT name FROM dependencies GROUP BY name ORDER BY count(*) DESC LIMIT 30").map { $0.text(0) }
+		let symbols = index.rows("SELECT s.name FROM symbols s JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.kind IN ('function', 'type', 'component') ORDER BY u.refs DESC LIMIT 30").map { $0.text(0) }
+		let open = index.rows("SELECT f.value FROM task_fields f JOIN task_fields s ON s.task_id = f.task_id AND s.key = 'status' AND s.value != 'done' WHERE f.key = 'title' LIMIT 40").map { $0.text(0) }
+		return (dependencies + symbols + open).joined(separator: " ")
+	}
+
+	static func worth(_ root: String, _ findings: [String]) -> [(full: String, url: String, why: String)] {
+		guard FileManager.default.fileExists(atPath: path), let store = store() else { return [] }
+		let words = findings.joined(separator: " ") + " " + terms(root)
+		let matched = Set(Memory.terms(words, 24))
+		return rank(store, words, top: 40).filter { $0.row.text(2) == "repo" && !["analysed", "dropped", "seen"].contains($0.row.text(12)) }.prefix(5).map { hit in
+			let hay = (hit.row.text(3) + " " + hit.row.text(8) + " " + hit.row.text(10) + " " + hit.row.text(11)).lowercased()
+			let why = matched.filter { hay.contains($0) }.sorted().prefix(6).joined(separator: ", ")
+			return (hit.row.text(3), hit.row.text(4), "\(hit.row.int(7)) stars, \(hit.row.text(9).isEmpty ? "" : hit.row.text(9) + ", ")matches " + why + (hit.row.text(8).isEmpty ? "" : ": " + String(hit.row.text(8).prefix(140))))
+		}
+	}
+
+	static func analyse(_ store: Store, _ id: Int) -> Int32 {
+		guard let row = store.rows("SELECT \(fields) FROM scout_items i WHERE i.id = ?", [id]).first else { return Base.fail("scout: no item \(id)") }
+		let full = row.text(2) == "repo" ? row.text(3) : repos(row.text(4)).first ?? ""
+		guard !full.isEmpty else { return Base.fail("scout: item \(id) is no github repo") }
+		let dir = folder + "/" + full.replacingOccurrences(of: "/", with: "-")
+		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+		if !FileManager.default.fileExists(atPath: dir + "/.git") {
+			guard Base.run("/usr/bin/git", ["clone", "--depth", "1", "--quiet", "https://github.com/" + full + ".git", dir]).code == 0 else { return Base.fail("scout: git clone of \(full) failed") }
+		}
+		let files = Base.run("/usr/bin/git", ["-C", dir, "ls-files"]).out.split(separator: "\n").prefix(300).joined(separator: "\n")
+		let readme = ["README.md", "readme.md", "README"].lazy.map { Base.read(dir + "/" + $0) }.first { !$0.isEmpty } ?? row.text(11)
+		let skills = ((try? FileManager.default.contentsOfDirectory(atPath: Base.here + "/skills")) ?? []).sorted().joined(separator: ", ")
+		let input = "REPO: \(full)\nDESCRIPTION: \(row.text(8))\n\nFILES:\n\(files)\n\nREADME:\n\(String(readme.prefix(8000)))\n\nSLYCBAR TODAY:\nskills: \(skills)\ncli: \(Core.usage)\ntasks: \(Tasks.usage)\nmemory: \(Memory.usage)\nchangelog: \(Changelog.usage)\ndesign: \(Design.usage)\n"
+		guard let note = Memory.ask(input, reading)?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { return Base.fail("scout: claude -p did not write the note") }
+		store.exec("UPDATE scout_items SET note = ?, mark = 'analysed' WHERE id = ?", [note, id])
+		Base.say("scout: \(full) analysed, clone at \(dir)\n\n" + note)
+		return 0
+	}
+
+	static let reading = """
+	You read one open source repository for the owner of slycbar, a macOS Claude Code toolkit: the slybar cli, the Slyed editor, its tasks, memory, review, index, changelog, designer and improve passes. You never talk to the user and change no file. Write a short findings note in plain technical English, at most 220 words, in four parts, each a heading line and numbered lines under it:
+
+	What it is: what the repo does and how, in two or three lines.
+	Already in slycbar: what of it slycbar already has, naming the slycbar command or part.
+	Worth taking: the ideas or mechanisms slycbar lacks and would gain from, each with where it would land in slycbar.
+	Not for us: what does not fit, and why.
+
+	Name only what the input shows. No marketing words, no guesses.
+	"""
+
+	static func run(_ args: [String]) -> Int32 {
+		guard let store = store() else { return Base.fail("scout: no store at \(path)") }
+		let rest = Array(args.dropFirst())
+		let (named, words) = Memory.options(rest)
+		let piped = named["json"] != nil || isatty(1) == 0
+		switch args.first ?? "" {
+		case "fetch": return fetch(rest.contains("--force"))
+		case "search":
+			let hits = rank(store, words.joined(separator: " "), source: named["source"] ?? "", mark: named["mark"] ?? "", top: Int(named["top"] ?? "") ?? 20)
+			say(store, hits.map { (row: $0.row, score: Optional($0.score)) }, piped)
+			return 0
+		case "show":
+			guard let id = words.first.flatMap({ Int($0) }), let row = store.rows("SELECT \(fields) FROM scout_items i WHERE i.id = ?", [id]).first else { return Base.fail(usage, 2) }
+			var out = json(store, row)
+			out["readme"] = row.text(11)
+			Base.say(piped ? Base.text(out) : "\(row.text(3))\n\(row.text(4))\n\(row.text(1))  \(row.int(7))  \(row.text(9))  \(row.text(10))\n\n\(row.text(8))\n\n\(row.text(13).isEmpty ? row.text(11) : row.text(13))")
+			return 0
+		case "mark":
+			let ids = words.dropLast().compactMap { Int($0) }
+			guard let mark = words.last, marks.contains(mark) || mark == "none", !ids.isEmpty else { return Base.fail(usage, 2) }
+			ids.forEach { store.exec("UPDATE scout_items SET mark = ? WHERE id = ?", [mark == "none" ? "" : mark, $0]) }
+			Base.say("scout: \(ids.count) marked \(mark)")
+			return 0
+		case "analyse":
+			guard let id = words.first.flatMap({ Int($0) }) else { return Base.fail(usage, 2) }
+			return analyse(store, id)
+		case "sources":
+			for row in store.rows("SELECT id, kind, name, query, active FROM scout_sources ORDER BY id") {
+				Base.say(piped ? Base.text(["id": row.int(0), "kind": row.text(1), "name": row.text(2), "query": row.text(3), "active": row.int(4) == 1] as Json) : "\(row.int(0))  \(row.text(1))  \(row.text(2))  \(row.text(3))\(row.int(4) == 1 ? "" : "  off")")
+			}
+			return 0
+		case "source":
+			if words.first == "add", words.count >= 3, ["reddit", "github"].contains(words[1]) {
+				store.exec("INSERT OR IGNORE INTO scout_sources (kind, name, query, active, at) VALUES (?, ?, ?, 1, ?)", [words[1], words[2], named["query"] ?? (words[1] == "github" ? "topic:" + words[2] : ""), Tasks.stamp()])
+				Base.say("scout: source \(words[1]) \(words[2])")
+				return 0
+			}
+			if words.first == "drop", words.count == 2, let id = Int(words[1]) {
+				store.exec("UPDATE scout_sources SET active = 0 WHERE id = ?", [id])
+				Base.say("scout: source \(id) off")
+				return 0
+			}
+			return Base.fail(usage, 2)
+		case "", "--json", "--limit":
+			let limit = Int(Memory.options(args).named["limit"] ?? "") ?? 400
+			let rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC LIMIT ?", [limit])
+			say(store, rows.map { (row: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
+			return 0
+		default: return Base.fail(usage, 2)
+		}
+	}
+}

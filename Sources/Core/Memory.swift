@@ -707,10 +707,10 @@ enum Memory {
 		return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".jsonl") }.map { folder + "/" + $0 }.max { Base.modified($0) < Base.modified($1) }
 	}
 
-	static func ask(_ text: String) -> String? {
+	static func ask(_ text: String, _ system: String = judgment) -> String? {
 		var env = Base.tools()
 		env["MEMORY_JUDGE"] = "1"
-		let ran = Base.run("claude", ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--settings", "{\"disableAllHooks\":true}", "--system-prompt", judgment], input: text, env: env)
+		let ran = Base.run("claude", ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--settings", "{\"disableAllHooks\":true}", "--system-prompt", system], input: text, env: env)
 		return ran.code == 0 ? ran.out : nil
 	}
 
