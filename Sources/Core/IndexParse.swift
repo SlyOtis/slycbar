@@ -101,6 +101,7 @@ enum Scope {
 	case type
 	case scope
 	case body
+	case members
 }
 
 struct Found {
@@ -111,6 +112,7 @@ struct Found {
 	var frame: Scope? = nil
 	var frameName: String? = nil
 	var container: String? = nil
+	var also: [String] = []
 }
 
 struct Frame {
@@ -135,6 +137,10 @@ struct Braces {
 
 	var inType: Bool {
 		stack.last?.scope == .type
+	}
+
+	var inMembers: Bool {
+		stack.last?.scope == .members
 	}
 
 	mutating func walk(_ line: [UInt8], _ at: Int, _ syms: inout [Sym]) {
@@ -430,6 +436,9 @@ enum Parse {
 					let kind = found.kind == "function" && br.inType ? "method" : found.kind
 					out.append(Sym(kind: kind, name: found.name, container: found.container ?? br.container, line: at + 1, end: at + 1, exported: found.exported, signature: signature(plain[at])))
 					sym = out.count - 1
+					for name in found.also {
+						out.append(Sym(kind: kind, name: name, container: found.container ?? br.container, line: at + 1, end: at + 1, exported: found.exported, signature: signature(plain[at])))
+					}
 				}
 				if let scope = found.frame {
 					br.pending = Frame(open: 0, sym: sym, scope: scope, name: found.frameName ?? found.name)
@@ -496,7 +505,18 @@ enum Parse {
 	static let tsModifiers: Set<String> = ["export", "default", "declare", "async", "public", "private", "protected", "static", "readonly", "abstract", "override", "get", "set", "accessor"]
 	static let tsNotMethods: Set<String> = ["if", "for", "while", "switch", "catch", "return", "function", "constructor", "super", "new", "await", "typeof", "else", "do", "with", "import", "delete", "void", "yield", "throw", "case"]
 
+	static func members(_ text: String) -> [String] {
+		text.components(separatedBy: ",").compactMap { part in
+			let name = String(part.trimmingCharacters(in: .whitespaces).prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" })
+			return name.isEmpty || name.first?.isNumber == true ? nil : name
+		}
+	}
+
 	static func ts(_ line: [UInt8], _ br: Braces) -> Found? {
+		if br.inMembers {
+			let names = members(String(decoding: line, as: UTF8.self).components(separatedBy: "//")[0])
+			return names.first.map { Found(kind: "const", name: $0, also: Array(names.dropFirst())) }
+		}
 		var c = Cursor(line)
 		var exported = false
 		var hidden = false
@@ -523,7 +543,7 @@ enum Parse {
 			return name.isEmpty ? nil : Found(kind: "type", name: name, exported: exported, frame: .type)
 		case "interface", "enum":
 			let name = c.word()
-			return name.isEmpty ? nil : Found(kind: "type", name: name, exported: exported, frame: .scope)
+			return name.isEmpty ? nil : Found(kind: "type", name: name, exported: exported, frame: word == "enum" ? .members : .scope)
 		case "type":
 			let name = c.word()
 			return name.isEmpty ? nil : Found(kind: "type", name: name, exported: exported, frame: line.contains(123) ? .body : nil)
@@ -597,6 +617,16 @@ enum Parse {
 			let name = c.word()
 			guard !name.isEmpty else { return nil }
 			return Found(kind: "const", name: name, exported: exported, frame: .body)
+		case "case":
+			guard br.inType else { return nil }
+			var depth = 0
+			let flat = String(c.rest.unicodeScalars.filter { scalar in
+				if scalar == "(" { depth += 1 }
+				if scalar == ")" { depth -= 1 }
+				return depth == 0 && scalar != ")"
+			}.map(Character.init))
+			let names = members(flat)
+			return names.first.map { Found(kind: "const", name: $0, exported: exported, also: Array(names.dropFirst())) }
 		default:
 			return nil
 		}
@@ -1137,6 +1167,40 @@ enum Parse {
 		return parsed
 	}
 
+	static let modules = Base.env["GOMODCACHE"] ?? (Base.env["GOPATH"] ?? Base.home + "/go") + "/pkg/mod"
+	static var clauses: [String: String?] = [:]
+	static let held = NSLock()
+
+	static func clause(_ path: String) -> String? {
+		guard path.split(separator: "/").first?.contains(".") == true else { return nil }
+		held.lock()
+		if let known = clauses[path] {
+			held.unlock()
+			return known
+		}
+		held.unlock()
+		let fm = FileManager.default
+		var parts = path.map { $0.isUppercase ? "!" + $0.lowercased() : String($0) }.joined().split(separator: "/").map(String.init)
+		var below: [String] = []
+		var folder: String?
+		while let last = parts.last, folder == nil {
+			let parent = ([modules] + parts.dropLast()).joined(separator: "/")
+			if let version = ((try? fm.contentsOfDirectory(atPath: parent)) ?? []).filter({ $0.hasPrefix(last + "@") }).sorted().last {
+				folder = ([parent, version] + below).joined(separator: "/")
+			} else {
+				below.insert(parts.removeLast(), at: 0)
+			}
+		}
+		var name: String?
+		if let folder, let file = ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).sorted().first(where: { $0.hasSuffix(".go") && !$0.hasSuffix("_test.go") }) {
+			name = Base.read(folder + "/" + file).split(separator: "\n").first { $0.hasPrefix("package ") }.flatMap { $0.dropFirst(8).split(separator: " ").first.map(String.init) }
+		}
+		held.lock()
+		clauses[path] = name
+		held.unlock()
+		return name
+	}
+
 	static func bindings(_ imp: Imp, _ language: String, _ plain: [[UInt8]]) -> (names: [String], lines: [Int]) {
 		guard imp.line >= 1, imp.line <= plain.count else { return ([], []) }
 		func text(_ at: Int) -> String { String(decoding: plain[at - 1], as: UTF8.self) }
@@ -1146,6 +1210,9 @@ enum Parse {
 			let line = text(imp.line)
 			if let quote = line.firstIndex(of: "\""), let alias = words(String(line[..<quote])).filter({ $0 != "import" }).last {
 				return (alias == "_" ? [] : [alias], [imp.line])
+			}
+			if let named = clause(imp.raw) {
+				return ([named], [imp.line])
 			}
 			var parts = imp.raw.split(separator: "/").map(String.init)
 			if parts.count > 1, let last = parts.last, last.hasPrefix("v"), Int(last.dropFirst()) != nil { parts.removeLast() }

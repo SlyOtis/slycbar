@@ -1073,7 +1073,7 @@ enum Memory {
 		let path: String
 	}
 
-	static func mentions(_ text: String, _ root: String) -> (paths: [String], routes: [String], names: [(name: String, container: String?)], tasks: [Int], shas: [String]) {
+	static func mentions(_ text: String, _ root: String) -> (paths: [String], routes: [String], names: [(name: String, container: String?, code: Bool)], tasks: [Int], shas: [String]) {
 		var quoted: Set<String> = []
 		for (at, part) in text.components(separatedBy: "`").enumerated() where at % 2 == 1 {
 			quoted.insert(part.trimmingCharacters(in: .whitespaces))
@@ -1086,14 +1086,12 @@ enum Memory {
 		}
 		var paths: [String] = []
 		var routes: [String] = []
-		var names: [(name: String, container: String?)] = []
+		var names: [(name: String, container: String?, code: Bool)] = []
 		var tasks: [Int] = []
 		var shas: [String] = []
 		let split = CharacterSet(charactersIn: "`'\"()[],;<>|=*!?&+").union(.whitespacesAndNewlines)
 		for sentence in text.replacingOccurrences(of: "[.?!:]\\s+", with: "\n", options: .regularExpression).components(separatedBy: "\n") {
-			var opens = true
 			for raw in sentence.components(separatedBy: split) where !raw.isEmpty {
-				defer { opens = false }
 				let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".:,"))
 				guard token.count >= 3 else { continue }
 				if token.hasPrefix("#"), let id = Int(token.dropFirst()) {
@@ -1127,10 +1125,10 @@ enum Memory {
 				let parts = plain.components(separatedBy: ".")
 				guard parts.count <= 2, parts.allSatisfy(shaped), let name = parts.last, name.count >= 4 else { continue }
 				let container = parts.count == 2 ? parts[0] : nil
-				let pascal = { (word: String) in (word.first?.isUppercase ?? false) && word.dropFirst().contains(where: \.isLowercase) }
-				let named = name.contains("_") || hump(name) || pascal(name) && !opens || container.map { hump($0) || pascal($0) } ?? false
-				if named || quoted.contains(token) || quoted.contains(plain) {
-					names.append((name, container))
+				let pascal = (name.first?.isUppercase ?? false) && name.dropFirst().contains(where: \.isLowercase)
+				let code = name.contains("_") || hump(name) || container != nil || quoted.contains(token) || quoted.contains(plain)
+				if code || pascal {
+					names.append((name, container, code))
 				}
 			}
 		}
@@ -1216,7 +1214,8 @@ enum Memory {
 				var links: Set<Link> = []
 				seen.paths.forEach { links.formUnion(file($0)) }
 				seen.routes.forEach { links.formUnion(route($0)) }
-				seen.names.forEach { links.formUnion(symbol($0.name, $0.container)) }
+				let named = Set(links.filter { $0.kind == "file" }.map(\.path))
+				seen.names.forEach { found in links.formUnion(symbol(found.name, found.container).filter { found.code || named.contains($0.path) }) }
 				for id in seen.tasks + (row.s.flatMap { sessions[$0] } ?? []) where tasks.contains(id) {
 					links.insert(Link(kind: "task", target: String(id), path: ""))
 				}

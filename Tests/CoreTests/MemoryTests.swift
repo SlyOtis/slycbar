@@ -8,9 +8,10 @@ import Testing
 	#expect(found.routes == ["/api/emails/:id"])
 	#expect(found.tasks == [12])
 	#expect(found.shas == ["abc1234f"])
-	let names = found.names.map { ($0.container.map { $0 + "." } ?? "") + $0.name }
+	let names = found.names.filter(\.code).map { ($0.container.map { $0 + "." } ?? "") + $0.name }
 	#expect(names == ["kind", "Store.rows", "employee_cv", "EmployeeCv"])
 	#expect(!names.contains("Before") && !names.contains("Employee"))
+	#expect(found.names.filter { !$0.code }.map(\.name) == ["Employee", "Before"])
 }
 
 @Test func memoryLinksRecordsToTheIndex() throws {
