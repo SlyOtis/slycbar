@@ -56,16 +56,12 @@ enum Compress {
 		return family(command) != nil && !hit(redirect, bare) && !hit(interactive, bare)
 	}
 
-	static func quoted(_ text: String) -> String {
-		"'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
-	}
-
-	static func rewrite(_ fields: Json) -> Json? {
-		guard wanted(fields), let command = fields["command"] as? String else { return nil }
-		let bin = CommandLine.arguments.first.flatMap { $0.hasPrefix("/") ? $0 : nil } ?? Base.bin
-		var changed = fields
-		changed["command"] = quoted(bin) + " compress wrap -- " + quoted(command)
-		return changed
+	static func cut(_ fields: Json, _ value: Any?) -> Json? {
+		guard wanted(fields), let command = fields["command"] as? String, var all = value as? Json, let out = all["stdout"] as? String else { return nil }
+		let shrunk = shrink(command, out)
+		guard shrunk != out else { return nil }
+		all["stdout"] = shrunk
+		return all
 	}
 
 	static func lines(_ text: String) -> [String] {

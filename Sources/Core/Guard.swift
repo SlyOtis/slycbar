@@ -191,7 +191,6 @@ enum Guard {
 		}
 		if event == "PreToolUse" {
 			var notes: [String] = []
-			var changed: Json?
 			let again = repeated(sid, input["agent_id"] as? String ?? "", tool, fields)
 			if let reason = again.deny {
 				Base.say(deny(reason))
@@ -202,12 +201,9 @@ enum Guard {
 				Base.say(deny(reason))
 				return 0
 			}
-			if tool == "Bash" {
-				if let reason = polls(fields) {
-					Base.say(deny(reason))
-					return 0
-				}
-				changed = Compress.rewrite(fields)
+			if tool == "Bash", let reason = polls(fields) {
+				Base.say(deny(reason))
+				return 0
 			}
 			if tool == "Agent" || tool == "Task", let said = budget(input) { notes.append(said) }
 			if tool == "Grep", let said = deadline(left(), nil as String?, { orient(fields, cwd) }) {
@@ -240,7 +236,6 @@ enum Guard {
 			}
 			var special: Json = ["hookEventName": named]
 			if !notes.isEmpty { special["additionalContext"] = notes.joined(separator: "\n\n") }
-			if let changed { special["updatedInput"] = changed }
 			if special.count > 1 { Base.say(Base.text(["hookSpecificOutput": special] as Json)) }
 			if wrote {
 				Review.snap(sid, path, nil)
@@ -252,6 +247,9 @@ enum Guard {
 				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "updatedToolOutput": cut]] as Json))
 			}
 			return 0
+		}
+		if event == "PostToolUse", tool == "Bash", let cut = Compress.cut(fields, input["tool_response"]) {
+			Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "updatedToolOutput": cut]] as Json))
 		}
 		if event == "PostToolUse", let said = Context.hook(event, tool, input, nil) {
 			Base.say(said)

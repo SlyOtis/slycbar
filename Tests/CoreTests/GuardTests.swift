@@ -13,15 +13,16 @@ import Testing
 	#expect(Compress.family("echo hi") == nil)
 }
 
-@Test func onlyAFamilyCommandThatPrintsIsRewritten() {
-	#expect(Compress.rewrite(["command": "git log -5"]) != nil)
-	#expect(Compress.rewrite(["command": "git log > out.txt"]) == nil)
-	#expect(Compress.rewrite(["command": "git diff | tee d.txt"]) == nil)
-	#expect(Compress.rewrite(["command": "go test ./... 2>&1"]) != nil)
-	#expect(Compress.rewrite(["command": "go test ./...", "run_in_background": true]) == nil)
-	#expect(Compress.rewrite(["command": "git add -p"]) == nil)
-	#expect(Compress.rewrite(["command": "ls -la"]) == nil)
-	#expect((Compress.rewrite(["command": "grep -rn 'it''s' ."])?["command"] as? String)?.contains("compress wrap -- 'grep -rn '\\''it'\\'''\\''s'\\'' .'") == true)
+@Test func onlyTheOutputOfAFamilyCommandThatPrintsIsCut() {
+	let long: Json = ["stdout": (0..<400).map { "src/a.go:\($0): match \($0)" }.joined(separator: "\n"), "stderr": "", "interrupted": false]
+	#expect((Compress.cut(["command": "grep -rn match src"], long)?["stdout"] as? String)?.contains("slybar compress get") == true)
+	#expect(Compress.cut(["command": "git log > out.txt"], long) == nil)
+	#expect(Compress.cut(["command": "git diff | tee d.txt"], long) == nil)
+	#expect(Compress.cut(["command": "go test ./...", "run_in_background": true], long) == nil)
+	#expect(Compress.cut(["command": "git add -p"], long) == nil)
+	#expect(Compress.cut(["command": "ls -la"], long) == nil)
+	#expect(Compress.cut(["command": "git log -5"], ["stdout": "short", "stderr": ""]) == nil)
+	#expect(Compress.cut(["command": "rg -n match src"], long)?["interrupted"] as? Bool == false)
 }
 
 @Test func goKeepsFailuresAndCountsPassingPackages() {
