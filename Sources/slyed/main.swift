@@ -1110,6 +1110,7 @@ final class Model: ObservableObject {
 	@Published var memoryOpen = false
 	let recall = Recall()
 	var openMemory: () -> Void = {}
+	@Published var drafted = 0
 	@Published var changelogOpen = false
 	let chronicle = Chronicle()
 	var openChangelog: () -> Void = {}
@@ -6843,6 +6844,34 @@ struct MemoStore: Identifiable, Equatable {
 	var parent = ""
 	var task = ""
 	var projects: [String: Int] = [:]
+	var auto = false
+	var waiting = 0
+}
+
+struct Lesson: Identifiable, Equatable {
+	let id: String
+	let n: Int
+	let store: String
+	let q: String
+	let a: String
+	let c: String
+	let k: [String]
+	let session: String
+	let transcript: String
+	let turn: String
+	let near: [String]
+	let status: String
+	let ref: String
+	let reason: String
+	let at: String
+
+	var tint: Color {
+		status == "accepted" || status == "superseded" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "rejected" ? Color(red: 1, green: 0.49, blue: 0.43) : status == "auto" ? Color(red: 0.34, green: 0.66, blue: 0.96) : Ink.dim
+	}
+
+	var mark: String {
+		status == "accepted" ? "checkmark.circle.fill" : status == "superseded" ? "arrow.triangle.2.circlepath.circle.fill" : status == "rejected" ? "xmark.circle.fill" : status == "auto" ? "bolt.circle.fill" : "circle.dashed"
+	}
 }
 
 struct MemoSession: Identifiable, Equatable {
@@ -6876,11 +6905,37 @@ final class Recall: ObservableObject {
 	@Published var a = ""
 	@Published var c = ""
 	@Published var k = ""
+	@Published var lessons: [Lesson] = []
+	@Published var drafts = false
+	@Published var lesson = ""
+	@Published var why = ""
 	var load: () -> Void = {}
 	var seek: () -> Void = {}
 	var save: () -> Void = {}
 	var drop: () -> Void = {}
 	var align: () -> Void = {}
+	var decide: (String, String) -> Void = { _, _ in }
+	var auto: (Bool) -> Void = { _ in }
+	var turn: () -> Void = {}
+
+	var told: [Lesson] {
+		lessons.filter { store.isEmpty || $0.store == store }
+	}
+
+	var drafted: Lesson? {
+		lessons.first { $0.id == lesson }
+	}
+
+	func choose(_ one: Lesson) {
+		lesson = one.id
+		picked = ""
+		adding = false
+		q = one.q
+		a = one.a
+		c = one.c
+		k = one.k.joined(separator: ", ")
+		why = one.reason
+	}
 
 	var shown: [Memo] {
 		let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -7052,6 +7107,92 @@ struct MemoryPanel: View {
 		}
 	}
 
+	func draft(_ one: Lesson) -> some View {
+		Hover { over in
+			let on = recall.lesson == one.id
+			VStack(alignment: .leading, spacing: 4) {
+				HStack(alignment: .firstTextBaseline, spacing: 6) {
+					Image(systemName: one.mark).font(.system(size: 11)).foregroundStyle(one.tint)
+					Text("d\(one.n)").font(.system(size: 10.5, weight: .bold)).monospacedDigit()
+					Text(one.status == "auto" ? "auto approved" : one.status).font(.system(size: 9.5, weight: .medium)).foregroundStyle(one.tint)
+					Text(one.q).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+					Spacer(minLength: 4)
+				}
+				Text(one.a).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
+				HStack(spacing: 10) {
+					Text(String(one.at.prefix(10))).monospacedDigit()
+					Label(one.c.isEmpty ? "no domain" : one.c, systemImage: "scope")
+					if !one.ref.isEmpty {
+						Text(one.ref).monospacedDigit()
+					}
+					if !one.reason.isEmpty {
+						Text(one.reason)
+					}
+				}
+				.font(.system(size: 9.5)).foregroundStyle(Ink.dim).lineLimit(1)
+			}
+			.padding(8)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.05)))
+			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+			.contentShape(Rectangle())
+			.onTapGesture { recall.choose(one) }
+		}
+	}
+
+	func lesson(_ one: Lesson) -> some View {
+		let written = !one.ref.isEmpty && ["auto", "accepted", "superseded"].contains(one.status)
+		return VStack(alignment: .leading, spacing: 10) {
+			head("d\(one.n) · " + (one.status == "auto" ? "auto approved as " + one.ref : written ? one.status + " as " + one.ref : one.status))
+			field("Question", $recall.q, 54)
+			field("Answer", $recall.a, 140)
+			HStack(spacing: 8) {
+				Menu {
+					Button("no domain") { recall.c = "" }
+					ForEach(Recall.domains, id: \.self) { name in
+						Button(name) { recall.c = name }
+					}
+				} label: {
+					Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
+					Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The one domain of the lesson")
+				Spacer(minLength: 4)
+			}
+			field("Tags, comma separated", $recall.k, 30)
+			if !one.near.isEmpty {
+				VStack(alignment: .leading, spacing: 3) {
+					head("Nearest records the judge was shown")
+					ForEach(one.near, id: \.self) { line in
+						Text(line).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2)
+					}
+				}
+			}
+			field("Reason, kept with a rejection", $recall.why, 30)
+			Rectangle().fill(Ink.line).frame(height: 1)
+			HStack(spacing: 6) {
+				Act(name: "checkmark", tip: written ? "Save the edit into the record " + one.ref : "Accept: write the lesson into memory as edited here") { recall.decide(written ? "edit" : "accept", "") }
+				Act(name: "xmark", tip: written ? "Reject: drop the record " + one.ref + " with the reason" : "Reject with the reason", danger: true) { recall.decide("reject", "") }
+				Menu {
+					ForEach(one.near, id: \.self) { line in
+						let ref = String(line.prefix { $0 != " " })
+						Button(line) { recall.decide("supersede", ref) }
+					}
+					if one.near.isEmpty {
+						Text("no record was near")
+					}
+				} label: {
+					Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13)).foregroundStyle(Ink.dim)
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Supersede: this lesson replaces a record it was shown, the later word stands")
+				Spacer(minLength: 4)
+				if !one.transcript.isEmpty {
+					Act(name: "text.bubble", tip: "Open the turn it came from") { recall.turn() }
+				}
+			}
+		}
+	}
+
 	var body: some View {
 		let shown = recall.shown
 		let memo = recall.memo
@@ -7082,6 +7223,18 @@ struct MemoryPanel: View {
 					ForEach(Recall.orders, id: \.0) { order in
 						Icon(name: order.1, on: recall.order == order.0, tip: order.2) { recall.order = order.0 }
 					}
+				}
+				Toggles {
+					Icon(name: "list.bullet", on: !recall.drafts, tip: "Records: what memory holds") { recall.drafts = false }
+					Icon(name: "tray.and.arrow.down", on: recall.drafts, tip: "Drafts: the lessons the judge proposed, waiting and auto approved, to accept, reject, edit or supersede") { recall.drafts = true }
+				}
+				let waiting = recall.told.filter { $0.status == "waiting" }.count
+				if waiting > 0 {
+					Text("\(waiting) waiting").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Color.white)
+						.padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Ink.accent))
+				}
+				if let picked = recall.stores.first(where: { $0.id == recall.store }), !picked.repo.isEmpty {
+					Icon(name: picked.auto ? "bolt.fill" : "bolt.slash", on: picked.auto, tip: picked.auto ? "Auto is on for " + recall.short(picked.label) + ": a lesson the judge is certain of is written at once and stays listed as auto approved; click to make lessons wait" : "Auto is off for " + recall.short(picked.label) + ": a lesson waits for accept or reject; click to approve them at once") { recall.auto(!picked.auto) }
 				}
 				if !recall.busy.isEmpty {
 					ProgressView().controlSize(.small)
@@ -7114,11 +7267,17 @@ struct MemoryPanel: View {
 				.padding(10).frame(width: 250)
 				Rectangle().fill(Ink.line).frame(width: 1)
 				VStack(alignment: .leading, spacing: 3) {
-					head("Records · \(shown.count)")
+					head(recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)")
 					ScrollView {
 						LazyVStack(alignment: .leading, spacing: 8) {
-							ForEach(shown) { one in
-								card(one)
+							if recall.drafts {
+								ForEach(recall.told) { one in
+									draft(one)
+								}
+							} else {
+								ForEach(shown) { one in
+									card(one)
+								}
 							}
 						}
 						.padding(.trailing, 6)
@@ -7128,7 +7287,13 @@ struct MemoryPanel: View {
 				.padding(10).frame(maxWidth: .infinity)
 				Rectangle().fill(Ink.line).frame(width: 1)
 				VStack(alignment: .leading, spacing: 10) {
-					if recall.adding || memo != nil {
+					if recall.drafts, let one = recall.drafted {
+						lesson(one)
+					} else if recall.drafts {
+						head("Draft")
+						Text("Pick a draft to accept, reject with a reason, edit before accepting, or let it supersede a record. Auto, the bolt above, approves at once and keeps the draft here to adjust.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						Spacer()
+					} else if recall.adding || memo != nil {
 						head(recall.adding ? "New record in " + recall.short(recall.stores.first { $0.id == recall.store }?.label ?? "the repo picked on the left") : (memo.map { ($0.store == NSHomeDirectory() + "/.claude/memory.jsonl" ? "g" : "p") + $0.n } ?? ""))
 						field("Question", $recall.q, 54)
 						field("Answer", $recall.a, 160)
@@ -9117,7 +9282,13 @@ struct Shell: View {
 					.tip("Reviews a running session waits on; pick one to open it")
 				}
 				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
-				Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8") { model.openMemory() }
+				Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8" + (model.drafted > 0 ? "; \(model.drafted) drafts of this repo wait for accept or reject" : "")) { model.openMemory() }
+					.overlay(alignment: .topTrailing) {
+						if model.drafted > 0 {
+							Text("\(model.drafted)").font(.system(size: 8, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
+								.padding(.horizontal, 3).background(Capsule().fill(Ink.accent)).offset(x: 3, y: -2).allowsHitTesting(false)
+						}
+					}
 				Icon(name: "list.bullet.rectangle", on: model.changelogOpen, tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
 				Icon(name: "paintpalette", on: model.designOpen, tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
 			}
@@ -11102,7 +11273,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				String(decoding: call(cli, ["memory"] + args).out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
 			}
 			let fm = FileManager.default
-			var stores = lines(["stores", "--json"]).map { MemoStore(id: $0["store"] as? String ?? "", repo: $0["repo"] as? String ?? "", label: $0["label"] as? String ?? "", rows: $0["rows"] as? Int ?? 0) }.filter { $0.rows > 0 }
+			var stores = lines(["stores", "--json"]).map { MemoStore(id: $0["store"] as? String ?? "", repo: $0["repo"] as? String ?? "", label: $0["label"] as? String ?? "", rows: $0["rows"] as? Int ?? 0, auto: $0["auto"] as? Bool ?? false, waiting: $0["waiting"] as? Int ?? 0) }.filter { $0.rows > 0 || $0.waiting > 0 }
+			let lessons = lines(["candidates", "--json", "--all"]).map { one in
+				Lesson(id: (one["store"] as? String ?? "") + "#\(one["id"] as? Int ?? 0)", n: one["id"] as? Int ?? 0, store: one["store"] as? String ?? "", q: one["q"] as? String ?? "", a: one["a"] as? String ?? "", c: one["c"] as? String ?? "",
+					k: one["k"] as? [String] ?? [], session: one["session"] as? String ?? "", transcript: one["transcript"] as? String ?? "", turn: one["turn"] as? String ?? "",
+					near: (one["near"] as? String ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.map { ($0["ref"] as? String ?? "") + "  " + ($0["q"] as? String ?? "") },
+					status: one["status"] as? String ?? "", ref: one["ref"] as? String ?? "", reason: one["reason"] as? String ?? "", at: one["at"] as? String ?? "")
+			}
 			let ids = Set(stores.map(\.id))
 			var boards: [String: [[String: String]]] = [:]
 			for at in stores.indices {
@@ -11139,7 +11316,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				recall.stores = stores
 				recall.memos = memos
 				recall.sessions = sessions
+				recall.lessons = lessons
 				recall.busy = ""
+				if let one = recall.drafted {
+					recall.choose(one)
+				}
+				self.recount()
 				if let memo = recall.memo {
 					recall.pick(memo)
 				}
@@ -11244,6 +11426,70 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			recall.busy = ""
 			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory review did not finish"
 			self.loadMemory()
+		}
+	}
+
+	func decideLesson(_ verb: String, _ ref: String) {
+		let recall = model.recall
+		guard let one = recall.drafted else { return }
+		var args = ["memory", verb, "d\(one.n)", "--store", one.store]
+		if verb == "supersede" {
+			args.insert(ref, at: 3)
+		}
+		if verb == "reject" {
+			args += ["--why", recall.why.trimmingCharacters(in: .whitespacesAndNewlines)]
+		} else {
+			args += ["--q", recall.q.trimmingCharacters(in: .whitespacesAndNewlines), "--a", recall.a.trimmingCharacters(in: .whitespacesAndNewlines), "--c", recall.c, "--k", recall.k]
+		}
+		slybar(args) { code, out in
+			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory " + verb + " refused d\(one.n)"
+			guard code == 0 else { return }
+			self.loadMemory()
+		}
+	}
+
+	func autoMemory(_ on: Bool) {
+		let recall = model.recall
+		guard let store = recall.stores.first(where: { $0.id == recall.store }) else {
+			model.status = "pick the repo on the left first"
+			return
+		}
+		slybar(["memory", "auto", on ? "on" : "off", "--store", store.id]) { code, out in
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar memory auto refused"
+			self.loadMemory()
+		}
+	}
+
+	func openTurn() {
+		guard let one = model.recall.drafted, !one.transcript.isEmpty else { return }
+		let wanted = "\"uuid\":\"" + one.turn + "\""
+		DispatchQueue.global().async {
+			let text = String(decoding: FileManager.default.contents(atPath: one.transcript) ?? Data(), as: UTF8.self)
+			let line = one.turn.isEmpty ? nil : text.split(separator: "\n", omittingEmptySubsequences: false).firstIndex { $0.contains(wanted) }.map { $0 + 1 }
+			DispatchQueue.main.async {
+				self.model.memoryOpen = false
+				self.model.jump(one.transcript, line)
+			}
+		}
+	}
+
+	func recount() {
+		let top = self.top
+		guard !top.isEmpty else { return }
+		DispatchQueue.global().async {
+			let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? top + "/.claude/slycbar.db"
+			var db: OpaquePointer?
+			var waiting = 0
+			if FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+				sqlite3_busy_timeout(db, 2000)
+				each(db, "SELECT count(*) FROM memory_candidates WHERE status = 'waiting'") { waiting = Int($0[0]) ?? 0 }
+			}
+			sqlite3_close(db)
+			DispatchQueue.main.async {
+				if self.model.drafted != waiting {
+					self.model.drafted = waiting
+				}
+			}
 		}
 	}
 
@@ -11933,6 +12179,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.marks = marks
 				self.model.counts = counts
 				self.model.kids = [:]
+				self.recount()
 			}
 		}
 	}
@@ -13430,6 +13677,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.recall.save = { [unowned self] in self.saveMemory() }
 		model.recall.drop = { [unowned self] in self.dropMemory() }
 		model.recall.align = { [unowned self] in self.alignMemory() }
+		model.recall.decide = { [unowned self] in self.decideLesson($0, $1) }
+		model.recall.auto = { [unowned self] in self.autoMemory($0) }
+		model.recall.turn = { [unowned self] in self.openTurn() }
 		model.openChangelog = { [unowned self] in self.changelogPanel(nil) }
 		model.stepLine = { [unowned self] in self.stepLine($0) }
 		model.addLine = { [unowned self] in self.addLine() }
@@ -13614,6 +13864,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.recall.stores = []
 				self.model.recall.sessions = []
 				self.model.recall.scores = [:]
+				self.model.recall.lessons = []
 			}
 			if !kit {
 				self.model.kit = Model.Kit()

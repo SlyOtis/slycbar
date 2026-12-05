@@ -448,6 +448,31 @@ final class Store {
 			takes TEXT NOT NULL,
 			PRIMARY KEY (concept_id, image_id)
 		);
+		""",
+		"""
+		CREATE TABLE memory_candidates (
+			id INTEGER PRIMARY KEY,
+			store TEXT NOT NULL,
+			q TEXT NOT NULL,
+			a TEXT NOT NULL,
+			c TEXT NOT NULL,
+			k TEXT NOT NULL,
+			session TEXT NOT NULL,
+			transcript TEXT NOT NULL,
+			turn TEXT NOT NULL,
+			near TEXT NOT NULL,
+			status TEXT NOT NULL,
+			ref TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			at TEXT NOT NULL,
+			decided_at TEXT
+		);
+		CREATE INDEX memory_candidates_status ON memory_candidates(status, id);
+		CREATE TABLE memory_modes (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			auto INTEGER NOT NULL,
+			at TEXT NOT NULL
+		);
 		"""
 	]
 
