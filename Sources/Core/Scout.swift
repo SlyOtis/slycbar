@@ -203,11 +203,16 @@ enum Scout {
 		return out
 	}
 
+	static func kept(_ row: Row) -> Bool {
+		let here = FileManager.default.currentDirectoryPath
+		return !Consent.ruled(here, "item", String(row.int(0)), "scout") && !Consent.ruled(here, "source", row.text(1), "scout")
+	}
+
 	static func rank(_ store: Store, _ words: String, source: String = "", mark: String = "", top: Int = 20) -> [(row: Row, score: Double)] {
 		let patterns = words.split(separator: " ").map(String.init).filter { $0.hasPrefix("/") && $0.hasSuffix("/") && $0.count > 2 }.compactMap { try? NSRegularExpression(pattern: String($0.dropFirst().dropLast()), options: .caseInsensitive) }
 		let terms = Memory.terms(words, 24)
 		guard !terms.isEmpty || !patterns.isEmpty else { return [] }
-		let pool = store.rows("SELECT \(fields) FROM scout_items i WHERE (? = '' OR i.source = ? OR i.source LIKE ? || ' %') AND (? = '' OR i.mark = ?) AND i.mark != 'dropped'", [source, source, source, mark, mark])
+		let pool = store.rows("SELECT \(fields) FROM scout_items i WHERE (? = '' OR i.source = ? OR i.source LIKE ? || ' %') AND (? = '' OR i.mark = ?) AND i.mark != 'dropped'", [source, source, source, mark, mark]).filter(kept)
 		let total = Double(pool.count)
 		let hay = pool.map { row in (title: row.text(3).lowercased(), tags: (row.text(10) + " " + row.text(9)).lowercased(), body: (row.text(8) + " " + row.text(11) + " " + row.text(13)).lowercased()) }
 		let df = terms.map { term in hay.filter { $0.title.contains(term) || $0.tags.contains(term) || $0.body.contains(term) }.count }
@@ -246,7 +251,7 @@ enum Scout {
 	}
 
 	static func worth(_ root: String, _ findings: [String]) -> [(full: String, url: String, why: String)] {
-		guard FileManager.default.fileExists(atPath: path), let store = store() else { return [] }
+		guard Consent.allows(root, "scout"), FileManager.default.fileExists(atPath: path), let store = store() else { return [] }
 		let words = findings.joined(separator: " ") + " " + terms(root)
 		let matched = Set(Memory.terms(words, 24))
 		return rank(store, words, top: 40).filter { $0.row.text(2) == "repo" && !["analysed", "dropped", "seen"].contains($0.row.text(12)) }.prefix(5).map { hit in
@@ -331,7 +336,7 @@ enum Scout {
 			return Base.fail(usage, 2)
 		case "", "--json", "--limit":
 			let limit = Int(Memory.options(args).named["limit"] ?? "") ?? 400
-			let rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC LIMIT ?", [limit])
+			let rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC LIMIT ?", [limit]).filter(kept)
 			say(store, rows.map { (row: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
 			return 0
 		default: return Base.fail(usage, 2)

@@ -224,7 +224,7 @@ enum Index {
 			}
 		}
 		return out.filter { path in
-			Parse.language(path) != nil && !path.hasPrefix(".claude/slycbar.db") && !path.split(separator: "/").contains { skipped.contains(String($0)) }
+			Parse.language(path) != nil && !path.hasPrefix(".claude/slycbar.db") && !path.split(separator: "/").contains { skipped.contains(String($0)) } && !Consent.ruled(root, "path", path, "index") && !Consent.ruled(root, "node", path, "index")
 		}
 	}
 
@@ -695,6 +695,7 @@ enum Index {
 		let top = root(here)
 		switch args.first ?? "" {
 		case "", "--full":
+			guard Consent.allows(top, "index") else { return Base.fail("index: the index is off for \(top), nothing is written; slybar project on index turns it on", 3) }
 			guard let summary = refresh(top, full: args.first == "--full") else { return Base.fail("index: cannot open \(database(top))", 1) }
 			Base.say(report(summary))
 			if let store = open(top) {

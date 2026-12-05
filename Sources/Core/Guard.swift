@@ -178,9 +178,15 @@ enum Guard {
 			}
 			return 0
 		}
+		let here = cwd.isEmpty ? FileManager.default.currentDirectoryPath : cwd
+		let extras = Consent.allows(here, "guard")
 		if !gemini, event == "SessionStart" || event == "UserPromptSubmit" || event == "Stop" || (event == "PreToolUse" && tool == "AskUserQuestion") {
-			let recalled = deadline(patience, nil as String?) { Memory.hook(event, input) }
-			if let said = Context.hook(event, tool, input, recalled) {
+			if event == "SessionStart", !Consent.asked(here), let ask = Memory.context(event, Consent.question(here)) {
+				Base.say(ask)
+				return 0
+			}
+			let recalled = Consent.allows(here, "memory") ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
+			if let said = extras ? Context.hook(event, tool, input, recalled) : recalled {
 				Base.say(said)
 			}
 			guard event == "SessionStart" else { return 0 }
@@ -196,7 +202,7 @@ enum Guard {
 				Base.say(deny(reason))
 				return 0
 			}
-			if let warn = again.warn { notes.append(warn) }
+			if extras, let warn = again.warn { notes.append(warn) }
 			if writes.contains(tool), !path.isEmpty, let reason = deadline(left(), nil as String?, { fence(path) }) {
 				Base.say(deny(reason))
 				return 0
@@ -205,8 +211,8 @@ enum Guard {
 				Base.say(deny(reason))
 				return 0
 			}
-			if tool == "Agent" || tool == "Task", let said = budget(input) { notes.append(said) }
-			if tool == "Grep", let said = deadline(left(), nil as String?, { orient(fields, cwd) }) {
+			if extras, tool == "Agent" || tool == "Task", let said = budget(input) { notes.append(said) }
+			if extras, tool == "Grep", Consent.allows(here, "index"), !Consent.ruled(here, "path", Consent.root(here).map { (fields["path"] as? String ?? "").replacingOccurrences(of: $0 + "/", with: "") } ?? "", "index"), let said = deadline(left(), nil as String?, { orient(fields, cwd) }) {
 				if Base.env["SLYCBAR_STRICT"] == "1" {
 					Base.say(deny(said))
 					return 0
@@ -228,7 +234,7 @@ enum Guard {
 					}
 					let told = (Base.env["TMPDIR"] ?? "/tmp") + "/space-n-resources.told." + (sid.isEmpty ? "none" : sid)
 					let minutes = Double(Base.env["SPACE_TOLD_MIN"] ?? "") ?? 10
-					if Base.now - Base.modified(told) > minutes * 60 {
+					if extras, Base.now - Base.modified(told) > minutes * 60 {
 						Base.write(told, "")
 						notes.append("slybar guard: the machine is over its limit, \(over). Before starting more work run slybar space running | slybar space free for what can be killed and slybar space candidates | slybar space free for what frees storage, and hand the groups to the user as the space-n-resources skill says.")
 					}
@@ -243,15 +249,15 @@ enum Guard {
 			}
 		}
 		if event == "PostToolUse", tool == "Read" || tool == "WebFetch" {
-			if let cut = Compress.offload(tool, input["tool_response"]) {
+			if extras, let cut = Compress.offload(tool, input["tool_response"]) {
 				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "updatedToolOutput": cut]] as Json))
 			}
 			return 0
 		}
-		if event == "PostToolUse", tool == "Bash", let cut = Compress.cut(fields, input["tool_response"]) {
+		if extras, event == "PostToolUse", tool == "Bash", let cut = Compress.cut(fields, input["tool_response"]) {
 			Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "updatedToolOutput": cut]] as Json))
 		}
-		if event == "PostToolUse", let said = Context.hook(event, tool, input, nil) {
+		if extras, event == "PostToolUse", let said = Context.hook(event, tool, input, nil) {
 			Base.say(said)
 		}
 		if event == "PostToolUse", wrote {

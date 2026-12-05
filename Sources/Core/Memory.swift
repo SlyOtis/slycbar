@@ -560,6 +560,7 @@ enum Memory {
 		let c = named["c"] ?? ""
 		guard c.isEmpty || domains.contains(c) else { return Base.fail("memory: the domain is one of " + domains.joined(separator: ", ")) }
 		guard let file = named["store"].map(absolute) ?? project(dir) else { return Base.fail("memory: not in a git repo, nothing written; pass --store <path>") }
+		guard file == global || Consent.allows(dirname(dirname(file)), "memory") else { return Base.fail("memory: memory is off for \(dirname(dirname(file))), nothing written; slybar project on memory turns it on") }
 		let session = named["session"] ?? Review.session()["sessionId"] as? String
 		var record: Json = ["q": q, "a": a, "k": tags(named["k"])]
 		if !c.isEmpty {
@@ -742,7 +743,9 @@ enum Memory {
 		guard let path = transcript(args.first ?? "", dir) else { return Base.fail("memory: no transcript for \(args.first ?? dir)") }
 		let session = args.count > 1 ? args[1] : ""
 		guard let turn = turn(path) else { return Base.fail("memory: no user prompt in \(path)") }
-		guard let top = root(dir), let file = project(dir) else { return 0 }
+		guard let top = root(dir), let file = project(dir), Consent.allows(dir, "memory") else { return 0 }
+		let id = session.isEmpty ? ((path as NSString).lastPathComponent as NSString).deletingPathExtension : session
+		guard !Consent.ruled(dir, "session", id, "memory"), !Consent.ruled(dir, "agent", id, "memory") else { return 0 }
 		let near = rank(scope([:], dir), turn.prompt + " " + turn.prev, depth: 1, top: 5, limit: 20).map { "{\"ref\":" + enc($0.ref) + ",\"q\":" + enc($0.row.q) + "}" }.joined(separator: "\n")
 		let input = "TASK: TURN\nPROJECT: \(tag(top))\n\nNEAREST RECORDS:\n\(near.isEmpty ? "none" : near)\n\nASSISTANT BEFORE:\n\(String(turn.prev.suffix(6000)))\n\nUSER:\n\(turn.prompt)\n"
 		guard let out = ask(input) else { return Base.fail("memory: claude -p --model \(model) failed") }
@@ -809,7 +812,7 @@ enum Memory {
 		let wanted = named["status"] ?? ""
 		for file in files {
 			guard let store = pending(file, create: false) else { continue }
-			for row in store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, coalesce(decided_at, '') FROM memory_candidates WHERE ? = '' OR status = ? ORDER BY status != 'waiting', id DESC", [wanted, wanted]) {
+			for row in store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, coalesce(decided_at, '') FROM memory_candidates WHERE ? = '' OR status = ? ORDER BY status != 'waiting', id DESC", [wanted, wanted]) where !Consent.ruled(dirname(dirname(file)), "draft", "d\(row.int(0))", "memory") {
 				if named["json"] != nil || isatty(1) == 0 {
 					Base.say("{\"id\":\(row.int(0)),\"store\":" + enc(file) + ",\"q\":" + enc(row.text(1)) + ",\"a\":" + enc(row.text(2)) + ",\"c\":" + enc(row.text(3)) + ",\"k\":[" + row.text(4).split(separator: ",").map { enc(String($0)) }.joined(separator: ",") + "],\"session\":" + enc(row.text(5)) + ",\"transcript\":" + enc(row.text(6)) + ",\"turn\":" + enc(row.text(7)) + ",\"near\":" + enc(row.text(8)) + ",\"status\":" + enc(row.text(9)) + ",\"ref\":" + enc(row.text(10)) + ",\"reason\":" + enc(row.text(11)) + ",\"at\":" + enc(row.text(12)) + ",\"decided_at\":" + enc(row.text(13)) + "}")
 				} else {
@@ -1212,7 +1215,7 @@ enum Memory {
 			for (ref, row) in todo {
 				let seen = found[ref]!
 				var links: Set<Link> = []
-				seen.paths.forEach { links.formUnion(file($0)) }
+				seen.paths.forEach { links.formUnion(file($0).filter { !Consent.ruled(root, "path", $0.path, "memory") }) }
 				seen.routes.forEach { links.formUnion(route($0)) }
 				let named = Set(links.filter { $0.kind == "file" }.map(\.path))
 				seen.names.forEach { found in links.formUnion(symbol(found.name, found.container).filter { found.code || named.contains($0.path) }) }
@@ -1370,7 +1373,7 @@ enum Memory {
 		if !prompt.hasPrefix("/"), prompt.count >= 12, !files.isEmpty {
 			let seenFile = state + "/" + sid + ".seen"
 			let seen = Set(Base.read(seenFile).split(separator: "\n").map(String.init))
-			let fresh = rank(files, prompt, min: 14, strong: true).filter { !seen.contains($0.ref) }.prefix(2)
+			let fresh = rank(files, prompt, min: 14, strong: true).filter { !seen.contains($0.ref) && !Consent.ruled(dir, "record", $0.ref, "memory") }.prefix(2)
 			if !fresh.isEmpty {
 				Base.write(seenFile, Base.read(seenFile) + fresh.map(\.ref).joined(separator: "\n") + "\n")
 				parts.append(String(("memory, nearest first, recalled from earlier work and possibly outdated; fresh evidence from the code wins over a record, and one that holds is named by its ref:\n" + fresh.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")).prefix(3000)))
@@ -1397,7 +1400,7 @@ enum Memory {
 		Base.write(seenFile, Base.read(seenFile) + keys.joined(separator: "\n") + "\n")
 		let files = scope([:], dir)
 		guard !files.isEmpty else { return nil }
-		let hits = rank(files, fresh.joined(separator: "\n"), top: 2, min: 14, strong: true)
+		let hits = rank(files, fresh.joined(separator: "\n"), top: 2, min: 14, strong: true).filter { !Consent.ruled(dir, "record", $0.ref, "memory") }
 		guard !hits.isEmpty else { return nil }
 		let reason = "memory holds records near what is about to be asked. Read them. A record may be outdated and fresh evidence from the code wins over it; one that still answers a question is followed, named by its ref, and that question is not asked. What none of them answers is asked again unchanged and goes through.\n\n" + hits.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")
 		if event == "PreToolUse" {

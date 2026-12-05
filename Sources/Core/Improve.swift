@@ -83,6 +83,7 @@ enum Improve {
 	static func run(_ args: [String]) -> Int32 {
 		let root = Index.root(FileManager.default.currentDirectoryPath)
 		if args.first == "history" { return history(root) }
+		guard Consent.allows(root, "improve") else { return Base.fail("improve: the improve pass is off for \(root); slybar project on improve turns it on", 3) }
 		var since = 7.0
 		var plan = false
 		var at = 0
@@ -146,7 +147,7 @@ enum Improve {
 	}
 
 	static func due(_ root: String) -> Bool {
-		guard Base.json(root + "/.claude/slyed.json")["improve"] as? Bool == true else { return false }
+		guard Consent.allows(root, "improve"), Base.json(root + "/.claude/slyed.json")["improve"] as? Bool == true else { return false }
 		let folder = state(root)
 		let last = max(runs(root).last?["at"] as? Double ?? 0, Base.modified(folder + "/started"))
 		return Base.now - last >= day

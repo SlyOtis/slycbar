@@ -1123,6 +1123,12 @@ final class Model: ObservableObject {
 	var stepDesign: (Bool) -> Void = { _ in }
 	var judgeDesign: (String) -> Void = { _ in }
 	var urlDesign: () -> Void = {}
+	@Published var standing = Standing()
+	@Published var projectOpen = false
+	var gate: (String, String, String, Bool) -> Void = { _, _, _, _ in }
+	var allow: (String, Bool) -> Void = { _, _ in }
+	var unrule: (Int) -> Void = { _ in }
+	var openProject: () -> Void = {}
 	@Published var scoutOpen = false
 	let lookout = Lookout()
 	var openScout: () -> Void = {}
@@ -1542,6 +1548,75 @@ final class Model: ObservableObject {
 	}
 }
 
+struct Ruling: Identifiable, Equatable {
+	let id: Int
+	let kind: String
+	let target: String
+	let systems: [String]
+}
+
+struct Standing: Equatable {
+	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
+	static let reach: [String: [String]] = ["path": ["index", "memory"], "node": ["index", "memory"], "session": ["memory"], "agent": ["memory"], "task": ["memory", "changelog"], "record": ["memory"], "draft": ["memory"], "image": ["design"], "board": ["design"], "item": ["scout"], "source": ["scout"]]
+	var root = ""
+	var state = ""
+	var off: Set<String> = []
+	var rules: [Ruling] = []
+
+	func on(_ system: String) -> Bool {
+		state == "on" && !off.contains(system)
+	}
+
+	func rule(_ kind: String, _ target: String) -> Ruling? {
+		rules.first { $0.kind == kind && ($0.target == target || ["path", "node"].contains(kind) && target.hasPrefix($0.target + "/")) }
+	}
+
+	func leaves(_ kind: String, _ target: String, _ system: String) -> Bool {
+		rule(kind, target).map { $0.systems.isEmpty || $0.systems.contains(system) } ?? false
+	}
+}
+
+struct Gate: View {
+	@ObservedObject var model: Model
+	let kind: String
+	let target: String
+	let title: String
+
+	var body: some View {
+		if !target.isEmpty, !model.standing.root.isEmpty {
+			Menu("slycbar · " + title) {
+				if model.standing.state != "on" {
+					Text(model.standing.state.isEmpty ? "This project waits on the slycbar choice" : "slycbar is off for this project")
+				}
+				ForEach(Standing.reach[kind] ?? [], id: \.self) { system in
+					let out = model.standing.leaves(kind, target, system)
+					Button((out ? "Include in " : "Leave out of ") + system + (out ? " (left out now)" : " (included now)") + (model.standing.on(system) ? "" : ", " + system + " is off here")) { model.gate(kind, target, system, out) }
+				}
+				if let rule = model.standing.rule(kind, target), rule.target != target {
+					Text("Left out through " + rule.kind + " " + rule.target)
+				}
+			}
+		}
+	}
+}
+
+struct Switches: View {
+	@ObservedObject var model: Model
+
+	var body: some View {
+		Menu("slycbar for This Project") {
+			Text(model.standing.state.isEmpty ? "Not set up yet, every part waits on the choice" : model.standing.state == "on" ? "On" : "Off, nothing runs here")
+			Button(model.standing.state == "on" ? "Turn slycbar Off Here" : "Turn slycbar On Here") { model.allow("", model.standing.state != "on") }
+			Divider()
+			ForEach(Standing.systems, id: \.self) { system in
+				Button((model.standing.on(system) ? "Exclude " : "Include ") + system + (model.standing.on(system) ? " (on now)" : " (off now)")) { model.allow(system, !model.standing.on(system)) }
+			}
+			Divider()
+			Button("Project Settings…") { model.openProject() }
+		}
+	}
+}
+
 struct Ops: View {
 	@ObservedObject var model: Model
 	let path: String
@@ -1564,6 +1639,7 @@ struct Ops: View {
 			Button(model.changelogOpen ? "Hide Changelog" : "Changelog") { model.openChangelog() }
 			Button(model.designOpen ? "Hide Designer" : "Designer") { model.openDesign() }
 			Button(model.scoutOpen ? "Hide Inspiration" : "Inspiration") { model.openScout() }
+			Switches(model: model)
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
 				Button("Close This Project") { model.drop(path) }
@@ -1580,6 +1656,7 @@ struct Ops: View {
 			Button("Rename…") { model.rename(path) }
 			Button("Duplicate") { model.duplicate(path) }
 			Button("Move to Trash") { model.trash(path) }
+			Gate(model: model, kind: "path", target: model.relative(path), title: dir ? "this folder" : "this file")
 		}
 		Divider()
 		Button("Copy Path") { copy(path) }
@@ -4552,6 +4629,8 @@ struct Board: View {
 		.tip(card.id + (card.session.isEmpty ? "" : " · " + card.session))
 		.contextMenu {
 			Button("Copy Path") { copy(card.id) }
+			Gate(model: model, kind: "task", target: card.number, title: "task #" + card.number)
+			Gate(model: model, kind: "session", target: model.agents.first { $0.name == card.session }?.sid ?? "", title: "its session")
 			if let tree = live.trees[card.tree] {
 				Button("Open Worktree") {
 					model.boardOpen = false
@@ -6146,6 +6225,7 @@ struct FunctionGraph: View {
 					.contentShape(Rectangle())
 					.onTapGesture { if open.contains(symbol.id) { open.remove(symbol.id) } else { open.insert(symbol.id) } }
 				Text(symbol.kind).font(.system(size: 9.5)).foregroundStyle(Color(nsColor: Orbit.tint("symbol"))).frame(width: 58, alignment: .leading)
+					.contextMenu { Gate(model: model, kind: "node", target: model.relative(path), title: "this file's graph") }
 				Button { go(seen.relative, symbol.line) } label: {
 					Text(symbol.name).font(.system(size: 12, weight: .medium)).foregroundStyle(symbol.unused ? Ink.dim : Ink.fg).lineLimit(1)
 				}
@@ -7110,6 +7190,7 @@ struct MemoryPanel: View {
 			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
 			.onTapGesture { recall.pick(memo) }
+			.contextMenu { Gate(model: model, kind: "record", target: (memo.store == NSHomeDirectory() + "/.claude/memory.jsonl" ? "g" : "p") + memo.n, title: "this record") }
 		}
 	}
 
@@ -7143,6 +7224,7 @@ struct MemoryPanel: View {
 			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
 			.onTapGesture { recall.choose(one) }
+			.contextMenu { Gate(model: model, kind: "draft", target: "d\(one.n)", title: "this draft") }
 		}
 	}
 
@@ -7881,6 +7963,7 @@ struct ChangelogSection: View {
 						.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 						.contentShape(Rectangle())
 						.onTapGesture { chronicle.at = at }
+						.contextMenu { Gate(model: model, kind: "task", target: one.task > 0 ? String(one.task) : "", title: "task #\(one.task)") }
 						.id(at)
 					}
 				}
@@ -8312,6 +8395,7 @@ struct DesignSection: View {
 			}
 		}
 		.tip(shot.name + "  \(shot.width)×\(shot.height)")
+		.contextMenu { Gate(model: model, kind: "image", target: String(shot.id), title: "image \(at + 1)") }
 	}
 
 	var grid: some View {
@@ -8566,6 +8650,8 @@ struct DesignSection: View {
 							studio.opened = 0
 						}
 					}
+					Divider()
+					Gate(model: model, kind: "board", target: studio.mood?.name ?? "", title: "this board")
 				} label: {
 					Label(studio.mood.map { $0.name + ($0.kind == "screens" ? " · round \($0.round)" : "") } ?? "no board", systemImage: "square.grid.2x2").font(.system(size: 11, weight: .medium))
 				}
@@ -8777,6 +8863,10 @@ struct ScoutSection: View {
 		.contentShape(Rectangle())
 		.onTapGesture { lookout.at = at }
 		.tip(item.url)
+		.contextMenu {
+			Gate(model: model, kind: "item", target: String(item.id), title: "this item")
+			Gate(model: model, kind: "source", target: item.source, title: item.source)
+		}
 	}
 
 	var body: some View {
@@ -8856,6 +8946,66 @@ struct ScoutSection: View {
 				}
 			}
 			.modifier(Composer(deep: 0))
+		}
+		.modifier(Glass(model: model))
+	}
+}
+
+struct ProjectSection: View {
+	@ObservedObject var model: Model
+
+	static let about = ["memory": "the judge, drafts and recall of rulings", "index": "the code store, code graph and Grep context", "tasks": "the task board and its worktrees", "improve": "the daily improve pass",
+		"scout": "the feed search the improve pass reads", "guard": "output compression and hints beyond the safety denies", "changelog": "the changelog section", "design": "the designer and the spec agents read"]
+
+	func toggle(_ system: String) -> Binding<Bool> {
+		Binding(get: { model.standing.on(system) }, set: { model.allow(system, $0) })
+	}
+
+	var body: some View {
+		let standing = model.standing
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 7) {
+				Image(systemName: "switch.2").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				Text("slycbar for " + (standing.root as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
+				Text(standing.state.isEmpty ? "waits on the choice, nothing runs until it is made" : standing.state == "on" ? "on" : "off, nothing runs here").font(.system(size: 11)).foregroundStyle(standing.state == "on" ? Ink.dim : Ink.accent)
+				Spacer(minLength: 6)
+				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 11))
+					.tip("Off stops every part for every session in this repo at once; on picks up where it was, nothing is deleted")
+				Icon(name: "xmark", tip: "Close, esc") { model.projectOpen = false }
+			}
+			ScrollView {
+				VStack(alignment: .leading, spacing: 4) {
+					LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 8)], alignment: .leading, spacing: 6) {
+						ForEach(Standing.systems, id: \.self) { system in
+							HStack(spacing: 6) {
+								Toggle(system, isOn: toggle(system)).toggleStyle(.switch).controlSize(.mini).font(.system(size: 12, weight: .medium)).disabled(standing.state != "on")
+								Text(ProjectSection.about[system] ?? "").font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2)
+							}
+							.padding(6).frame(maxWidth: .infinity, alignment: .leading)
+							.background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.04)))
+						}
+					}
+					Text("LEFT OUT · \(standing.rules.count)").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).padding(.top, 6)
+					if standing.rules.isEmpty {
+						Text("Nothing is left out. Every item's right click menu leaves it out of the parts it reaches.").font(.system(size: 11)).foregroundStyle(Ink.dim)
+					}
+					ForEach(standing.rules) { rule in
+						HStack(spacing: 6) {
+							Text(rule.kind).font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 52, alignment: .leading)
+							Text(rule.target).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+							Spacer(minLength: 4)
+							Text(rule.systems.isEmpty ? "every part" : rule.systems.joined(separator: ", ")).font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+							Act(name: "trash", tip: "Include it again", danger: true) { model.unrule(rule.id) }
+						}
+						.padding(.horizontal, 6).padding(.vertical, 3)
+						.background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.03)))
+					}
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.scrollIndicators(.visible)
+			.frame(maxHeight: model.deep > 0 ? .infinity : 300)
+			.fixedSize(horizontal: false, vertical: model.deep == 0)
 		}
 		.modifier(Glass(model: model))
 	}
@@ -9169,6 +9319,10 @@ struct Shell: View {
 				VStack(alignment: .leading, spacing: 0) {
 					Text(model.label(model.root)).font(.system(size: 12 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail).tip(model.root)
 						.contextMenu { Ops(model: model, path: model.root, dir: true, top: true) }
+					if model.standing.state != "on", !model.standing.root.isEmpty {
+						Text(model.standing.state.isEmpty ? "waits on the slycbar choice" : "slycbar off").font(.system(size: 9.5 * model.scale, weight: .semibold)).foregroundStyle(Color(red: 0.92, green: 0.74, blue: 0.33))
+							.onTapGesture { model.openProject() }.tip("Open the slycbar settings of this project")
+					}
 					Trail(model: model)
 				}
 				Spacer(minLength: 0)
@@ -9345,6 +9499,7 @@ struct Shell: View {
 							model.query = ""
 						}
 						.tip(agent.status == "busy" || agent.status == "idle" ? agent.dir : agent.name + " is waiting, click to answer")
+						.contextMenu { Gate(model: model, kind: "agent", target: agent.sid, title: "this session") }
 						ForEach(agent.files, id: \.self) { path in
 							HStack(spacing: 5) {
 								Text((path as NSString).lastPathComponent).foregroundStyle(path == model.file ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
@@ -9514,6 +9669,7 @@ struct Shell: View {
 				Icon(name: "list.bullet.rectangle", on: model.changelogOpen, tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
 				Icon(name: "paintpalette", on: model.designOpen, tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
 				Icon(name: "binoculars", on: model.scoutOpen, tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
+				Icon(name: "switch.2", on: model.projectOpen, tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -9636,6 +9792,9 @@ struct Shell: View {
 						}
 						if model.scoutOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							ScoutSection(model: model, lookout: model.lookout)
+						}
+						if model.projectOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+							ProjectSection(model: model)
 						}
 					}
 					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
@@ -11005,6 +11164,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	@objc func changelogPanel(_ sender: Any?) {
 		model.changelogOpen.toggle()
 		if model.changelogOpen {
+			model.projectOpen = false
 			model.designOpen = false
 			model.scoutOpen = false
 			loadChangelog()
@@ -11195,9 +11355,69 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		note("comments.log", agent.name + " changelog " + chronicle.version)
 	}
 
+	@objc func projectPanel(_ sender: Any?) {
+		model.projectOpen.toggle()
+		if model.projectOpen {
+			model.changelogOpen = false
+			model.designOpen = false
+			model.scoutOpen = false
+			loadStanding()
+			surface()
+		}
+	}
+
+	func loadStanding() {
+		let dir = top.isEmpty ? model.root : top
+		guard !dir.isEmpty else { return }
+		slybar(["project", "--json"], in: dir) { code, out in
+			guard code == 0, let found = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any] else { return }
+			let systems = found["systems"] as? [String: Bool] ?? [:]
+			let state = found["state"] as? String ?? ""
+			let standing = Standing(root: found["root"] as? String ?? dir, state: state == "unasked" ? "" : state, off: Set(systems.filter { !$0.value }.map(\.key)).subtracting(state == "on" ? [] : Standing.systems),
+				rules: (found["rules"] as? [[String: Any]] ?? []).map { Ruling(id: $0["id"] as? Int ?? 0, kind: $0["kind"] as? String ?? "", target: $0["target"] as? String ?? "", systems: $0["systems"] as? [String] ?? []) })
+			if self.model.standing != standing {
+				self.model.standing = standing
+			}
+		}
+	}
+
+	func allowSystem(_ system: String, _ on: Bool) {
+		let dir = model.standing.root.isEmpty ? (top.isEmpty ? model.root : top) : model.standing.root
+		slybar(["project", on ? "on" : "off"] + (system.isEmpty ? [] : [system]), in: dir) { code, _ in
+			self.model.status = code == 0 ? (system.isEmpty ? "slycbar " : system + " ") + (on ? "on" : "off") + " for " + (dir as NSString).lastPathComponent : "slybar project refused the change"
+			self.loadStanding()
+		}
+	}
+
+	func gateItem(_ kind: String, _ target: String, _ system: String, _ include: Bool) {
+		let dir = model.standing.root
+		guard !dir.isEmpty else { return }
+		let reach = Standing.reach[kind] ?? []
+		let held = model.standing.rules.first { $0.kind == kind && $0.target == target }
+		var systems = Set(held.map { $0.systems.isEmpty ? reach : $0.systems } ?? [])
+		if include { systems.remove(system) } else { systems.insert(system) }
+		let args = systems.isEmpty ? (held.map { ["project", "rule", "drop", String($0.id)] } ?? []) : ["project", "rule", "add", kind, target, "--systems", systems.sorted().joined(separator: ",")]
+		guard !args.isEmpty else {
+			model.status = target + " is left out through " + (model.standing.rule(kind, target).map { $0.kind + " " + $0.target } ?? "a rule") + "; change that rule in Project Settings"
+			return
+		}
+		slybar(args, in: dir) { code, out in
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar project refused the rule"
+			self.loadStanding()
+		}
+	}
+
+	func unrule(_ id: Int) {
+		slybar(["project", "rule", "drop", String(id)], in: model.standing.root) { code, out in
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar project refused to drop the rule"
+			self.loadStanding()
+		}
+	}
+
 	@objc func scoutPanel(_ sender: Any?) {
 		model.scoutOpen.toggle()
 		if model.scoutOpen {
+			model.projectOpen = false
 			model.changelogOpen = false
 			model.designOpen = false
 			loadScout()
@@ -11318,6 +11538,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	@objc func designPanel(_ sender: Any?) {
 		model.designOpen.toggle()
 		if model.designOpen {
+			model.projectOpen = false
 			model.changelogOpen = false
 			model.scoutOpen = false
 			loadDesign()
@@ -12528,6 +12749,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.counts = counts
 				self.model.kids = [:]
 				self.recount()
+				self.loadStanding()
 			}
 		}
 	}
@@ -13775,7 +13997,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -13940,6 +14162,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.changelogOpen = false
 				return nil
 			}
+			if event.keyCode == 53, self.model.projectOpen, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen {
+				self.model.projectOpen = false
+				return nil
+			}
 			if self.model.scoutOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepScout(event.keyCode == 125)
@@ -14070,6 +14296,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.studio.keep = { [unowned self] in self.keepDesign() }
 		model.studio.remove = { [unowned self] in self.removeDesign() }
 		model.openScout = { [unowned self] in self.scoutPanel(nil) }
+		model.openProject = { [unowned self] in self.projectPanel(nil) }
+		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }
+		model.allow = { [unowned self] in self.allowSystem($0, $1) }
+		model.unrule = { [unowned self] in self.unrule($0) }
 		model.stepScout = { [unowned self] in self.stepScout($0) }
 		model.judgeScout = { [unowned self] in self.judgeScout($0) }
 		model.lookout.load = { [unowned self] in self.loadScout() }

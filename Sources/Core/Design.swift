@@ -212,8 +212,8 @@ enum Design {
 		for pin in store.rows("SELECT id, image_id, n, x, y, w, h, text, status, round FROM design_pins ORDER BY n") {
 			pins[pin.int(1), default: []].append(["id": pin.int(0), "n": pin.int(2), "x": pin.real(3), "y": pin.real(4), "w": pin.real(5), "h": pin.real(6), "text": pin.text(7), "status": pin.text(8), "round": pin.int(9)])
 		}
-		let boards = store.rows("SELECT b.id, b.name, b.kind, b.round, (SELECT count(*) FROM design_images WHERE board_id = b.id) FROM design_boards b ORDER BY b.kind = 'screens', b.id").map { ["id": $0.int(0), "name": $0.text(1), "kind": $0.text(2), "round": $0.int(3), "images": $0.int(4)] as Json }
-		let images = store.rows("SELECT id, board_id, name, source, width, height, palette, note, round, at FROM design_images ORDER BY id").map { row -> Json in
+		let boards = store.rows("SELECT b.id, b.name, b.kind, b.round, (SELECT count(*) FROM design_images WHERE board_id = b.id) FROM design_boards b ORDER BY b.kind = 'screens', b.id").filter { !Consent.ruled(Tasks.main, "board", $0.text(1), "design") }.map { ["id": $0.int(0), "name": $0.text(1), "kind": $0.text(2), "round": $0.int(3), "images": $0.int(4)] as Json }
+		let images = store.rows("SELECT id, board_id, name, source, width, height, palette, note, round, at FROM design_images ORDER BY id").filter { !Consent.ruled(Tasks.main, "image", String($0.int(0)), "design") }.map { row -> Json in
 			["id": row.int(0), "board": row.int(1), "name": row.text(2), "source": row.text(3), "width": row.int(4), "height": row.int(5), "palette": row.text(6).split(separator: ",").map(String.init), "note": row.text(7), "round": row.int(8), "at": row.text(9), "pins": pins[row.int(0)] ?? []]
 		}
 		let concepts = store.rows("SELECT id, name, chosen, palette, spec FROM design_concepts ORDER BY id").map { row -> Json in
@@ -249,6 +249,7 @@ enum Design {
 
 	static func run(_ args: [String]) -> Int32 {
 		guard !Tasks.main.isEmpty else { return Base.fail("design: not inside a git repository", 2) }
+		guard Consent.allows(Tasks.main, "design") else { return Base.fail("design: the designer is off for \(Tasks.main); slybar project on design turns it on", 3) }
 		guard let store = Tasks.store(true) else { return Base.fail("design: no store at \(Index.database(Tasks.main))") }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)

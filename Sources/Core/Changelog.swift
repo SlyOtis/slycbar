@@ -64,7 +64,7 @@ enum Changelog {
 		let left = Set((id.map { store.rows("SELECT task_id FROM changelog_items WHERE entry_id = ? AND included = 0", [$0]) } ?? []).map { $0.int(0) })
 		var held: Set<String> = []
 		var items: [Json] = []
-		for (task, rows) in Dictionary(grouping: changes, by: { $0.int(0) }).sorted(by: { $0.key < $1.key }) {
+		for (task, rows) in Dictionary(grouping: changes, by: { $0.int(0) }).sorted(by: { $0.key < $1.key }) where !Consent.ruled(Tasks.main, "task", String(task), "changelog") {
 			var fields: [String: String] = [:]
 			store.rows("SELECT key, value FROM task_fields WHERE task_id = ? AND key IN ('title', 'type', 'domain')", [task]).forEach { fields[$0.text(0)] = $0.text(1) }
 			let result = store.rows("SELECT body FROM task_sections WHERE task_id = ? AND heading LIKE 'Result%' ORDER BY id DESC LIMIT 1", [task]).first?.text(0) ?? ""
@@ -193,6 +193,7 @@ enum Changelog {
 
 	static func run(_ args: [String]) -> Int32 {
 		guard !Tasks.main.isEmpty else { return Base.fail("changelog: not inside a git repository", 2) }
+		guard Consent.allows(Tasks.main, "changelog") else { return Base.fail("changelog: the changelog is off for \(Tasks.main); slybar project on changelog turns it on", 3) }
 		guard let store = Tasks.store(true) else { return Base.fail("changelog: no store at \(Index.database(Tasks.main))") }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)

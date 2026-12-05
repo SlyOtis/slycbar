@@ -195,6 +195,7 @@ enum Tasks {
 
 	static func run(_ args: [String]) -> Int32 {
 		guard !main.isEmpty else { return Base.fail("tasks: not inside a git repository", 2) }
+		guard Consent.allows(main, "tasks") else { return Base.fail("tasks: tasks are off for \(main); slybar project on tasks turns them on", 3) }
 		let rest = Array(args.dropFirst())
 		switch args.first ?? "" {
 		case "board": return showBoard()
@@ -380,7 +381,7 @@ enum Tasks {
 		if idle() {
 			Base.say("clear: no task is doing, in review or in testing, the board holds every task")
 		}
-		if Scout.due() {
+		if Consent.allows(main, "scout"), Scout.due() {
 			Base.say(Improve.start(main, ["scout", "fetch"], Scout.folder) ? "scout: the daily fetch of the sources started in the background, slybar scout search reads it" : "scout: due and did not start")
 		}
 		if Improve.due(main) {
