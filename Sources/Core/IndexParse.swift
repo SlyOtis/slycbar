@@ -553,6 +553,10 @@ enum Parse {
 		case "const", "let", "var":
 			let name = c.word()
 			guard !name.isEmpty else { return nil }
+			if name == "enum" {
+				let named = c.word()
+				return named.isEmpty ? nil : Found(kind: "type", name: named, exported: exported, frame: .members)
+			}
 			let tail = c.rest
 			guard let eq = tail.firstIndex(of: "=") else { return Found(kind: "const", name: name, exported: exported) }
 			let value = tail[tail.index(after: eq)...].trimmingCharacters(in: .whitespaces)
