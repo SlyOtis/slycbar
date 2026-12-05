@@ -1,7 +1,7 @@
 import Foundation
 
 enum Scout {
-	static let usage = "usage: slybar scout [--json] [--limit n]|fetch [--force]|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id>|mark <id>... seen|look|analysed|dropped|none|analyse <id>|sources|source add <reddit|github> <name> [--query q]|source drop <id>; json in a pipe"
+	static let usage = "usage: slybar scout [--json] [--limit n]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id>|mark <id>... seen|look|analysed|dropped|none|analyse <id>|sources|source add <reddit|github> <name> [--query q]|source drop <id>; json in a pipe"
 	static let marks = ["seen", "look", "analysed", "dropped"]
 	static let path = Base.env["SLYCBAR_SCOUT"] ?? Base.home + "/.slycbar/scout.db"
 	static let folder = Base.cache + "/scout"
@@ -123,6 +123,68 @@ enum Scout {
 		return "changed"
 	}
 
+	static let keychain = "slycbar-scout-reddit"
+
+	static func token() -> String? {
+		if let held = Accounts.secret(keychain, "token")?.split(separator: " ", maxSplits: 1), held.count == 2, let until = Double(held[0]), until > Base.now + 60 {
+			return String(held[1])
+		}
+		guard let id = Accounts.secret(keychain, "client_id"), let secret = Accounts.secret(keychain, "client_secret"), !id.isEmpty, !secret.isEmpty else { return nil }
+		let user = Accounts.secret(keychain, "username") ?? ""
+		let password = Accounts.secret(keychain, "password") ?? ""
+		func quoted(_ text: String) -> String { "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+		func form(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? text }
+		let grant = user.isEmpty || password.isEmpty ? "grant_type=client_credentials" : "grant_type=password&username=" + form(user) + "&password=" + form(password)
+		let ran = Base.run("/usr/bin/curl", ["-sf", "--max-time", "30", "-A", agent, "-K", "-", "https://www.reddit.com/api/v1/access_token"], input: "user = " + quoted(id + ":" + secret) + "\ndata = " + quoted(grant) + "\n")
+		guard ran.code == 0, let body = Base.parse(ran.out), let access = body["access_token"] as? String, !access.isEmpty else {
+			FileHandle.standardError.write(Data("scout: reddit refused the token for the stored app\n".utf8))
+			return nil
+		}
+		let lasts = (body["expires_in"] as? NSNumber)?.doubleValue ?? 3600
+		Accounts.keep(keychain, "token", "\(Int(Base.now + lasts)) " + access)
+		return access
+	}
+
+	static func reddit(_ words: [String]) -> Int32 {
+		switch words.first ?? "status" {
+		case "login":
+			func ask(_ label: String, hidden: Bool) -> String {
+				if isatty(0) == 0 { return readLine()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+				if hidden { return getpass(label + ": ").map { String(cString: $0) } ?? "" }
+				FileHandle.standardError.write(Data((label + ": ").utf8))
+				return readLine()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+			}
+			let id = ask("client id of the reddit script app", hidden: false)
+			let secret = ask("client secret", hidden: true)
+			let user = ask("reddit username, empty for app only access", hidden: false)
+			let password = user.isEmpty ? "" : ask("reddit password", hidden: true)
+			guard !id.isEmpty, !secret.isEmpty else { return Base.fail("scout: a client id and a client secret are needed, nothing stored", 2) }
+			for (account, value) in [("client_id", id), ("client_secret", secret), ("username", user), ("password", password)] {
+				if value.isEmpty {
+					Base.run("/usr/bin/security", ["delete-generic-password", "-s", keychain, "-a", account])
+				} else {
+					Accounts.keep(keychain, account, value)
+				}
+			}
+			Base.run("/usr/bin/security", ["delete-generic-password", "-s", keychain, "-a", "token"])
+			Base.say(token() == nil ? "scout: the reddit app is stored and reddit refused a token for it" : "scout: the reddit app is stored and a token was granted")
+			return 0
+		case "logout":
+			for account in ["client_id", "client_secret", "username", "password", "token"] {
+				Base.run("/usr/bin/security", ["delete-generic-password", "-s", keychain, "-a", account])
+			}
+			Base.say("scout: the reddit app is removed from the keychain")
+			return 0
+		case "status":
+			let stored = !(Accounts.secret(keychain, "client_id") ?? "").isEmpty
+			let user = !(Accounts.secret(keychain, "username") ?? "").isEmpty
+			Base.say(stored ? "scout: the reddit app is stored, " + (user ? "password grant" : "app only grant") : "scout: the reddit sources require a reddit account; slybar scout reddit login stores its app and login")
+			return 0
+		default:
+			return Base.fail("usage: slybar scout reddit login|status|logout", 2)
+		}
+	}
+
 	static func gh(_ args: [String]) -> Any? {
 		let ran = Base.run("gh", ["api"] + args)
 		return ran.code == 0 ? try? JSONSerialization.jsonObject(with: Data(ran.out.utf8)) : nil
@@ -153,10 +215,15 @@ enum Scout {
 		var counts: [String: Int] = [:]
 		var failed: [String] = []
 		var linked: [String: String] = [:]
+		let bearer = token()
+		if bearer == nil {
+			Base.say("scout: the reddit sources require a reddit account and are skipped; slybar scout reddit login stores its app and login")
+		}
 		for source in store.rows("SELECT kind, name, query FROM scout_sources WHERE active = 1 ORDER BY id") {
 			let name = source.text(1)
 			if source.text(0) == "reddit" {
-				let ran = Base.run("/usr/bin/curl", ["-sfL", "--max-time", "30", "-A", agent, "https://www.reddit.com/r/" + name + "/top.json?t=week&limit=50"])
+				guard let bearer else { continue }
+				let ran = Base.run("/usr/bin/curl", ["-sfL", "--max-time", "30", "-A", agent, "-K", "-", "https://oauth.reddit.com/r/" + name + "/top?t=week&limit=50&raw_json=1"], input: "header = \"Authorization: bearer \(bearer)\"\n")
 				guard ran.code == 0, let body = Base.parse(ran.out), let children = (body["data"] as? Json)?["children"] as? [Json] else {
 					failed.append("r/" + name)
 					continue
@@ -298,6 +365,7 @@ enum Scout {
 		let piped = named["json"] != nil || isatty(1) == 0
 		switch args.first ?? "" {
 		case "fetch": return fetch(rest.contains("--force"))
+		case "reddit": return reddit(words)
 		case "search":
 			let hits = rank(store, words.joined(separator: " "), source: named["source"] ?? "", mark: named["mark"] ?? "", top: Int(named["top"] ?? "") ?? 20)
 			say(store, hits.map { (row: $0.row, score: Optional($0.score)) }, piped)
