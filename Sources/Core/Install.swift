@@ -88,7 +88,7 @@ enum Install {
 
 		try? fm.createDirectory(atPath: (Base.bin as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
 		try? fm.removeItem(atPath: Base.bin)
-		try? fm.createSymbolicLink(atPath: Base.bin, withDestinationPath: Base.here + "/.build/release/slybar")
+		try? fm.copyItem(atPath: Base.here + "/.build/release/slybar", toPath: Base.bin)
 		try? fm.createDirectory(atPath: Base.home + "/.slycbar", withIntermediateDirectories: true)
 		Base.write(Base.home + "/.slycbar/home", Base.here + "\n")
 
