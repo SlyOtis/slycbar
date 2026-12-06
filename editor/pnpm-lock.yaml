@@ -11,6 +11,9 @@ importers:
       '@nimling/marblocks':
         specifier: https://github.com/nimling/marblocks/releases/download/v0.1.6/nimling-marblocks-0.1.6.tgz
         version: https://github.com/nimling/marblocks/releases/download/v0.1.6/nimling-marblocks-0.1.6.tgz(vue@3.5.46)
+      '@open-pencil/canvaskit':
+        specifier: 0.17.0
+        version: 0.17.0
       '@open-pencil/core':
         specifier: 0.17.0
         version: 0.17.0

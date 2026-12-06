@@ -1,7 +1,7 @@
 import Foundation
 
 enum Slides {
-	static let usage = "usage: slybar slides [--json]|show <deck.md>|list <deck.md>|get <deck.md> [<id>]|apply <deck.md> [--ops json] [--by name]|plan <deck.md> [--set json]|undo <deck.md>|redo <deck.md>|history <deck.md> [--limit 30]|search <terms> [--top 8]; ops and plans come as JSON in a pipe or by flag, json out in a pipe; ops: slide.create, slide.update, slide.move, slide.delete, element.create, element.update, element.move, element.delete, layout.set, style.set, group, ungroup, layer, align; a deck is a markdown file whose slides are split by --- lines, each slide with its own frontmatter"
+	static let usage = "usage: slybar slides [--json]|show <deck.md>|list <deck.md>|get <deck.md> [<id>]|apply <deck.md> [--ops json] [--by name]|plan <deck.md> [--set json]|draw <art.svg> [--from file] [--by name]|undo <deck.md|art.svg>|redo <deck.md|art.svg>|history <deck.md|art.svg> [--limit 30]|search <terms> [--top 8]; ops and plans come as JSON in a pipe or by flag, json out in a pipe; ops: slide.create, slide.update, slide.move, slide.delete, element.create, element.update, element.move, element.delete, layout.set, style.set, group, ungroup, layer, align; a deck is a markdown file whose slides are split by --- lines, each slide with its own frontmatter"
 	static let layouts = ["default", "cover", "center", "section", "statement", "two-cols", "image-right", "image-left"]
 	static let kinds = ["heading", "text", "list", "image", "code", "quote", "table", "shape", "scene"]
 	static let shapes = ["rect", "ellipse", "line", "arrow"]
@@ -413,7 +413,28 @@ enum Slides {
 		return nil
 	}
 
+	static func art(_ store: Store, _ deck: Deck) {
+		let text = Base.read(deck.path)
+		let stamp = Tasks.stamp()
+		var keep = [deck.rel]
+		let found = (try? NSRegularExpression(pattern: "<g id=\"([^\"]+)\"[^>]*data-artboard=\"([^\"]+)\""))?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+		let layers = (try? NSRegularExpression(pattern: " id=\"([^\"]+)\""))?.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } } ?? []
+		store.transaction {
+			let upsert = "INSERT INTO slide_nodes (id, deck, kind, parent, name, text, reason, uses, at) VALUES (?, ?, ?, ?, ?, ?, '', 0, ?) ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, parent = excluded.parent, name = excluded.name, text = excluded.text, at = excluded.at"
+			store.exec(upsert, [deck.rel, deck.rel, "illustration", "", (deck.rel as NSString).lastPathComponent, layers.joined(separator: "\n"), stamp])
+			for match in found {
+				guard let name = Range(match.range(at: 1), in: text).map({ String(text[$0]) }) else { continue }
+				let id = deck.rel + "#" + name
+				keep.append(id)
+				store.exec(upsert, [id, deck.rel, "artboard", deck.rel, name, Range(match.range(at: 2), in: text).map { String(text[$0]) } ?? "", stamp])
+			}
+			let marks = keep.map { _ in "?" }.joined(separator: ",")
+			store.exec("DELETE FROM slide_nodes WHERE deck = ? AND kind IN ('illustration', 'artboard') AND id NOT IN (\(marks))", [deck.rel] + keep)
+		}
+	}
+
 	static func sync(_ store: Store, _ deck: Deck) {
+		guard !deck.path.hasSuffix(".svg") else { return art(store, deck) }
 		let stamp = Tasks.stamp()
 		let spec = Design.spec(store, deck.slides.first.map { $0.value("theme") }.flatMap { $0.isEmpty ? nil : $0 })?["concept"] as? String ?? ""
 		store.transaction {
@@ -456,7 +477,7 @@ enum Slides {
 	}
 
 	static func decks(_ root: String, _ store: Store) -> [String] {
-		var found = Set(store.rows("SELECT id FROM slide_nodes WHERE kind = 'deck'").map { $0.text(0) })
+		var found = Set(store.rows("SELECT id FROM slide_nodes WHERE kind IN ('deck', 'illustration')").map { $0.text(0) })
 		let listed = Base.run("/usr/bin/git", ["-C", root, "ls-files", "-co", "--exclude-standard", "*.md"]).out.split(separator: "\n").map(String.init)
 		for rel in listed where !rel.hasPrefix(".claude/") && !found.contains(rel) {
 			let lines = Base.read(root + "/" + rel).components(separatedBy: "\n")
@@ -935,9 +956,26 @@ enum Slides {
 		store.exec("UPDATE slide_journal SET state = ? WHERE id = ?", [redo ? "done" : "undone", row.int(0)])
 		let fresh = parse(deck.path, deck.root, row.text(1))
 		sync(store, fresh)
+		if deck.path.hasSuffix(".svg") { return (["id": deck.rel, "path": deck.path, "svg": row.text(1), "journal": row.int(0)], nil) }
 		var out = json(fresh, store)
 		out["journal"] = row.int(0)
 		return (out, nil)
+	}
+
+	static func drawn(_ given: String, _ svg: String, _ by: String) -> (Json?, String?) {
+		guard svg.contains("<svg") else { return (nil, "slides: draw takes the whole svg, in a pipe or --from a file") }
+		guard let found = located(given) else { return (nil, "slides: no git repository holds \(given)") }
+		let rel = found.path.hasPrefix(found.root + "/") ? String(found.path.dropFirst(found.root.count + 1)) : found.path
+		let deck = Deck(path: found.path, root: found.root, rel: rel, slides: [])
+		if let refused = refuse(deck) { return (nil, refused) }
+		let before = Base.read(found.path)
+		outside(found.store, deck)
+		Base.write(found.path, svg)
+		found.store.exec("UPDATE slide_journal SET state = 'dropped' WHERE deck = ? AND state = 'undone'", [rel])
+		found.store.exec("INSERT INTO slide_journal (deck, ops, before, after, by, state, at) VALUES (?, ?, ?, ?, ?, 'done', ?)", [rel, "[{\"op\":\"draw\"}]", before, svg, by, Tasks.stamp()])
+		let entry = found.store.last
+		art(found.store, deck)
+		return (["id": rel, "path": found.path, "journal": entry], nil)
 	}
 
 	static func history(_ store: Store, _ rel: String, _ limit: Int) -> [Json] {
@@ -1009,6 +1047,10 @@ enum Slides {
 			guard let deck = words.first else { return Base.fail(usage, 2) }
 			let input = named["set"] != nil || isatty(0) == 0 ? given(named, "set") : nil
 			return answer(planned(deck, input as? Json), piped)
+		case "draw":
+			guard let given = words.first, given.hasSuffix(".svg") else { return Base.fail(usage, 2) }
+			let svg = named["from"].map { Base.read(Memory.absolute($0)) } ?? (isatty(0) == 0 ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : "")
+			return answer(drawn(given, svg, named["by"] ?? Tasks.agent), piped)
 		case "undo", "redo":
 			guard let deck = words.first else { return Base.fail(usage, 2) }
 			return answer(undone(deck, args[0] == "redo"), piped)
@@ -1025,6 +1067,10 @@ enum Slides {
 			guard let root = Consent.root(here), let store = Index.open(root) else { return Base.fail("slides: not inside a git repository", 2) }
 			guard Consent.allows(root, "slides") else { return Base.fail("slides: slides is off for \(root); slybar project on slides turns it on", 3) }
 			for rel in decks(root, store) {
+				if rel.hasSuffix(".svg") {
+					Base.say(piped ? Base.text(["deck": rel, "kind": "illustration"] as Json) : "\(rel)  illustration")
+					continue
+				}
 				let deck = parse(root + "/" + rel, root, Base.read(root + "/" + rel))
 				Base.say(piped ? Base.text(["deck": rel, "title": deck.slides.first.map(title) ?? "", "slides": deck.slides.count] as Json) : "\(rel)  \(deck.slides.count) slides  " + (deck.slides.first.map(title) ?? ""))
 			}

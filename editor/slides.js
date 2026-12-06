@@ -1,6 +1,8 @@
 import { createApp, h, reactive } from 'vue'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { renderNodesToPPTX } from '@open-pencil/core/io'
+import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg'
+import { Art, board } from './art.js'
 import './slides.css'
 
 const W = 1920
@@ -252,6 +254,7 @@ const App = {
   setup() {
     return () => {
       state.tick
+      if (board.state.path) return h(Art)
       const deck = state.deck
       if (!deck) return h('div', { class: 'empty' }, 'No deck open')
       if (state.present >= 0) return h('div', { class: 'present', style: { '--ratio': W / scene.height } }, [h(Slide, { frame: scene.frames[state.present] })])
@@ -448,7 +451,7 @@ const groups = () => [...new Set(state.selected.map((id) => current()?.elements.
 window.addEventListener('pointermove', drag)
 window.addEventListener('pointerup', release)
 window.addEventListener('keydown', (event) => {
-  if (event.target.closest?.('input, textarea, [contenteditable]') || state.present >= 0) return
+  if (event.target.closest?.('input, textarea, [contenteditable]') || state.present >= 0 || board.state.path) return
   const step = event.shiftKey ? 0.02 : 0.005
   const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }
   if (arrows[event.key] && state.selected.length && !event.metaKey) nudge(...arrows[event.key])
@@ -486,6 +489,7 @@ const frame = () => new Promise((done) => requestAnimationFrame(() => requestAni
 
 window.slides = {
   load(deck, at) {
+    board.close()
     build(deck)
     state.deck = deck
     if (typeof at === 'number') state.at = at
@@ -541,6 +545,15 @@ window.slides = {
     state.present = -1
     state.tick++
     await frame()
+  },
+  art(path, text, assets) {
+    window.slidesAssets = assets
+    board.open(path, text, post)
+    state.tick++
+  },
+  board,
+  svg() {
+    return scene.frames.map((frame) => renderNodesToSVG(scene.graph, scene.page.id, [frame], { useAbsoluteBounds: true }) || '')
   },
   async pptx() {
     await fills()

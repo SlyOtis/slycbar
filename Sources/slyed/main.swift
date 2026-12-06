@@ -9058,6 +9058,7 @@ final class Lectern: ObservableObject {
 	var web: WKWebView?
 	@Published var selected: [String] = []
 	@Published var journal: [String] = []
+	@Published var colors = ["#111111", "#ffffff", "#7c9cff", "#ff9f6b", "#f2f2f2", "#9a9ca3"]
 	var editing = false
 	var seen = Date.distantPast
 	var load: () -> Void = {}
@@ -9069,6 +9070,7 @@ final class Lectern: ObservableObject {
 	var export: (String) -> Void = { _ in }
 	var picture: () -> Void = {}
 	var ask: () -> Void = {}
+	var draw: () -> Void = {}
 
 	static let layouts = ["default", "cover", "center", "section", "statement", "two-cols", "image-right", "image-left"]
 	static let roles = ["text", "muted", "accent", "accent2", "surface", "background"]
@@ -9080,6 +9082,10 @@ final class Lectern: ObservableObject {
 
 	var leaf: Leaf? {
 		at >= 0 && at < leaves.count ? leaves[at] : nil
+	}
+
+	var drawing: Bool {
+		path.hasSuffix(".svg")
 	}
 }
 
@@ -9102,7 +9108,8 @@ struct SlidesSection: View {
 						Button(deck) { lectern.pick(lectern.root + "/" + deck) }
 					}
 					Divider()
-					Button("Open Deck…") { lectern.choose() }
+					Button("Open Deck or Illustration…") { lectern.choose() }
+					Button("New Illustration…") { lectern.draw() }
 					Divider()
 					Gate(model: model, kind: "path", target: lectern.rel, title: "this deck")
 				} label: {
@@ -9119,78 +9126,119 @@ struct SlidesSection: View {
 					ProgressView().controlSize(.small)
 					Text(lectern.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 				}
-				Menu {
-					Button("Heading") { lectern.run("slides.insert('heading')") }
-					Button("Text") { lectern.run("slides.insert('text')") }
-					Button("List") { lectern.run("slides.insert('list')") }
-					Button("Quote") { lectern.run("slides.insert('quote')") }
-					Button("Code") { lectern.run("slides.insert('code')") }
-					Button("Image…") { lectern.picture() }
-					Divider()
-					ForEach(["rect", "ellipse", "line", "arrow"], id: \.self) { shape in
-						Button("Shape: " + shape) { lectern.run("slides.insert('shape', { shape: '" + shape + "' })") }
-					}
-					Divider()
-					Button("New Slide After This") { lectern.apply([["op": "slide.create", "after": lectern.leaf?.id ?? "", "text": "## New slide"]]) }
-					if let leaf = lectern.leaf, lectern.leaves.count > 1 {
-						Button("Delete This Slide") { lectern.apply([["op": "slide.delete", "slide": leaf.id]]) }
-					}
-				} label: {
-					Image(systemName: "plus.square.on.square").font(.system(size: 12)).foregroundStyle(Ink.dim)
-				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Insert text, an image or a shape on this slide, or a slide after it")
-				if let leaf = lectern.leaf {
+				if lectern.drawing {
 					Menu {
-						ForEach(Lectern.layouts, id: \.self) { layout in
-							Button((layout == leaf.layout ? "✓ " : "") + layout) { lectern.apply([["op": "layout.set", "slide": leaf.id, "layout": layout]]) }
-						}
-					} label: {
-						Image(systemName: "rectangle.split.2x1").font(.system(size: 12)).foregroundStyle(Ink.dim)
-					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The layout of this slide; an element dragged keeps its own place")
-				}
-				if !lectern.selected.isEmpty {
-					Menu {
-						ForEach([("left", "Left"), ("center", "Center"), ("right", "Right"), ("top", "Top"), ("middle", "Middle"), ("bottom", "Bottom"), ("distribute-x", "Distribute Across"), ("distribute-y", "Distribute Down")], id: \.0) { pair in
-							Button(pair.1) { lectern.run("slides.align('" + pair.0 + "')") }
-						}
-					} label: {
-						Image(systemName: "align.horizontal.left").font(.system(size: 12)).foregroundStyle(Ink.dim)
-					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Align the selection to each other, or one element to the slide")
-					Menu {
-						ForEach([("front", "Bring to Front"), ("forward", "Bring Forward"), ("backward", "Send Backward"), ("back", "Send to Back")], id: \.0) { pair in
-							Button(pair.1) { lectern.run("slides.layer('" + pair.0 + "')") }
+						ForEach([("union", "Unite"), ("subtract", "Subtract the Others from the First"), ("intersect", "Intersect"), ("exclude", "Exclude Overlap")], id: \.0) { pair in
+							Button(pair.1) { lectern.run("slides.board.boolean('" + pair.0 + "')") }
 						}
 						Divider()
-						Button("Group, ⌘G") { lectern.run("slides.group()") }
-						Button("Ungroup, ⇧⌘G") { lectern.run("slides.ungroup()") }
-						Button("Duplicate, ⌘D") { lectern.run("slides.duplicate()") }
+						Button("Group, ⌘G") { lectern.run("slides.board.group()") }
+						Button("Ungroup, ⇧⌘G") { lectern.run("slides.board.ungroup()") }
+						Divider()
+						ForEach([("front", "Bring to Front"), ("forward", "Bring Forward"), ("backward", "Send Backward"), ("back", "Send to Back")], id: \.0) { pair in
+							Button(pair.1) { lectern.run("slides.board.layer('" + pair.0 + "')") }
+						}
+						Divider()
+						Button("New Artboard") { lectern.run("slides.board.artboard()") }
 					} label: {
-						Image(systemName: "square.3.layers.3d").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						Image(systemName: "square.on.circle").font(.system(size: 12)).foregroundStyle(Ink.dim)
 					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Layers and groups of the selection")
+					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Pathfinder, groups, layers and artboards of the selection")
 					Menu {
-						Menu("Colour") {
-							ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ color: '" + role + "' })") } }
+						ForEach(lectern.colors, id: \.self) { colour in
+							Menu(colour) {
+								Button("Fill") { lectern.run("slides.board.style({ fill: '" + colour + "' })") }
+								Button("Stroke") { lectern.run("slides.board.style({ stroke: '" + colour + "' })") }
+							}
 						}
-						Menu("Fill") {
-							ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ fill: '" + role + "' })") } }
+						Divider()
+						Button("No Fill") { lectern.run("slides.board.style({ fill: '' })") }
+						Button("No Stroke") { lectern.run("slides.board.style({ stroke: '' })") }
+						Menu("Stroke Width") {
+							ForEach(["1", "2", "4", "8", "16"], id: \.self) { width in Button(width) { lectern.run("slides.board.style({ weight: " + width + " })") } }
 						}
-						Menu("Type") {
-							ForEach(Lectern.steps, id: \.self) { step in Button(step) { lectern.run("slides.style({ type: '" + step + "' })") } }
-						}
-						Menu("Align Text") {
-							ForEach(["left", "center", "right"], id: \.self) { align in Button(align) { lectern.run("slides.style({ align: '" + align + "' })") } }
-						}
-						Menu("Weight") {
-							ForEach(["regular", "bold"], id: \.self) { weight in Button(weight) { lectern.run("slides.style({ weight: '" + weight + "' })") } }
+						Menu("Text Size") {
+							ForEach(["16", "24", "40", "64", "96"], id: \.self) { size in Button(size) { lectern.run("slides.board.style({ size: " + size + " })") } }
 						}
 					} label: {
 						Image(systemName: "paintbrush").font(.system(size: 12)).foregroundStyle(Ink.dim)
 					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Style the selection from the design spec: its colour roles and type steps")
-					Icon(name: "trash", tip: "Delete the selection, ⌫") { lectern.run("slides.remove()") }
+					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Fill and stroke of the selection from the design spec's colours")
+					Icon(name: "trash", tip: "Delete the selection, ⌫") { lectern.run("slides.board.remove()") }
+				} else {
+					Menu {
+						Button("Heading") { lectern.run("slides.insert('heading')") }
+						Button("Text") { lectern.run("slides.insert('text')") }
+						Button("List") { lectern.run("slides.insert('list')") }
+						Button("Quote") { lectern.run("slides.insert('quote')") }
+						Button("Code") { lectern.run("slides.insert('code')") }
+						Button("Image…") { lectern.picture() }
+						Divider()
+						ForEach(["rect", "ellipse", "line", "arrow"], id: \.self) { shape in
+							Button("Shape: " + shape) { lectern.run("slides.insert('shape', { shape: '" + shape + "' })") }
+						}
+						Divider()
+						Button("New Slide After This") { lectern.apply([["op": "slide.create", "after": lectern.leaf?.id ?? "", "text": "## New slide"]]) }
+						if let leaf = lectern.leaf, lectern.leaves.count > 1 {
+							Button("Delete This Slide") { lectern.apply([["op": "slide.delete", "slide": leaf.id]]) }
+						}
+					} label: {
+						Image(systemName: "plus.square.on.square").font(.system(size: 12)).foregroundStyle(Ink.dim)
+					}
+					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Insert text, an image or a shape on this slide, or a slide after it")
+					if let leaf = lectern.leaf {
+						Menu {
+							ForEach(Lectern.layouts, id: \.self) { layout in
+								Button((layout == leaf.layout ? "✓ " : "") + layout) { lectern.apply([["op": "layout.set", "slide": leaf.id, "layout": layout]]) }
+							}
+						} label: {
+							Image(systemName: "rectangle.split.2x1").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						}
+						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The layout of this slide; an element dragged keeps its own place")
+					}
+					if !lectern.selected.isEmpty {
+						Menu {
+							ForEach([("left", "Left"), ("center", "Center"), ("right", "Right"), ("top", "Top"), ("middle", "Middle"), ("bottom", "Bottom"), ("distribute-x", "Distribute Across"), ("distribute-y", "Distribute Down")], id: \.0) { pair in
+								Button(pair.1) { lectern.run("slides.align('" + pair.0 + "')") }
+							}
+						} label: {
+							Image(systemName: "align.horizontal.left").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						}
+						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Align the selection to each other, or one element to the slide")
+						Menu {
+							ForEach([("front", "Bring to Front"), ("forward", "Bring Forward"), ("backward", "Send Backward"), ("back", "Send to Back")], id: \.0) { pair in
+								Button(pair.1) { lectern.run("slides.layer('" + pair.0 + "')") }
+							}
+							Divider()
+							Button("Group, ⌘G") { lectern.run("slides.group()") }
+							Button("Ungroup, ⇧⌘G") { lectern.run("slides.ungroup()") }
+							Button("Duplicate, ⌘D") { lectern.run("slides.duplicate()") }
+						} label: {
+							Image(systemName: "square.3.layers.3d").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						}
+						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Layers and groups of the selection")
+						Menu {
+							Menu("Colour") {
+								ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ color: '" + role + "' })") } }
+							}
+							Menu("Fill") {
+								ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ fill: '" + role + "' })") } }
+							}
+							Menu("Type") {
+								ForEach(Lectern.steps, id: \.self) { step in Button(step) { lectern.run("slides.style({ type: '" + step + "' })") } }
+							}
+							Menu("Align Text") {
+								ForEach(["left", "center", "right"], id: \.self) { align in Button(align) { lectern.run("slides.style({ align: '" + align + "' })") } }
+							}
+							Menu("Weight") {
+								ForEach(["regular", "bold"], id: \.self) { weight in Button(weight) { lectern.run("slides.style({ weight: '" + weight + "' })") } }
+							}
+						} label: {
+							Image(systemName: "paintbrush").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						}
+						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Style the selection from the design spec: its colour roles and type steps")
+						Icon(name: "trash", tip: "Delete the selection, ⌫") { lectern.run("slides.remove()") }
+					}
 				}
 				Icon(name: "arrow.uturn.backward", tip: "Undo the newest change of the deck, ⌘Z") { lectern.undo(false) }
 				Icon(name: "arrow.uturn.forward", tip: "Redo, ⇧⌘Z") { lectern.undo(true) }
@@ -9204,6 +9252,7 @@ struct SlidesSection: View {
 					Button("PowerPoint (.pptx)") { lectern.export("pptx") }
 					Button("PDF") { lectern.export("pdf") }
 					Button("PNG, One per Slide") { lectern.export("png") }
+					Button("SVG, One per Slide") { lectern.export("svg") }
 				} label: {
 					Image(systemName: "square.and.arrow.up").font(.system(size: 12)).foregroundStyle(Ink.dim)
 				}
@@ -11810,6 +11859,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
 			let listed = String(decoding: call(cli, ["slides", "--json"], dir: dir).out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.compactMap { $0["deck"] as? String }
+			if path.hasSuffix(".svg") {
+				let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+				let spec = (try? JSONSerialization.jsonObject(with: call(cli, ["design", "get", "--json"], dir: dir).out)) as? [String: Any]
+				let colors = ((spec?["colors"] as? [String: String]) ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+				DispatchQueue.main.async {
+					lectern.busy = ""
+					lectern.decks = listed
+					lectern.leaves = []
+					lectern.root = projectRoot(path)
+					if !colors.isEmpty { lectern.colors = Array(NSOrderedSet(array: colors + ["#111111", "#ffffff"]).array as? [String] ?? colors) }
+					lectern.seen = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
+					self.drawSlides(text)
+					self.journalSlides()
+				}
+				return
+			}
 			let ran = path.isEmpty ? (code: Int32(0), out: Data()) : call(cli, ["slides", "get", path, "--json"], dir: dir)
 			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
 			DispatchQueue.main.async {
@@ -11836,6 +11901,40 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		web.evaluateJavaScript("slides.load(" + String(decoding: deck, as: UTF8.self) + ", \(lectern.at))")
 	}
 
+	func drawSlides(_ text: String) {
+		let lectern = model.lectern
+		guard lectern.ready, let web = lectern.web else { return }
+		let assets = "slyed://file" + (pages.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pages)
+		web.callAsyncJavaScript("slides.art(path, text, assets)", arguments: ["path": lectern.path, "text": text, "assets": assets], in: nil, in: .page) { _ in }
+	}
+
+	func saveDrawing(_ svg: String) {
+		let lectern = model.lectern
+		guard lectern.path.hasSuffix(".svg"), !svg.isEmpty else { return }
+		try? FileManager.default.createDirectory(atPath: cache + "/slides", withIntermediateDirectories: true)
+		let held = cache + "/slides/" + UUID().uuidString + ".svg"
+		try? svg.write(toFile: held, atomically: true, encoding: .utf8)
+		slybar(["slides", "draw", lectern.path, "--from", held, "--by", "slyed", "--json"], in: (lectern.path as NSString).deletingLastPathComponent) { code, out in
+			try? FileManager.default.removeItem(atPath: held)
+			let found = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any]
+			if code != 0 || found?["error"] != nil {
+				self.model.status = found?["error"] as? String ?? "slybar slides draw refused the drawing"
+				return
+			}
+			lectern.seen = (try? FileManager.default.attributesOfItem(atPath: lectern.path)[.modificationDate] as? Date) ?? Date()
+			self.journalSlides()
+		}
+	}
+
+	func newDrawing() {
+		let panel = NSSavePanel()
+		panel.allowedContentTypes = [.svg]
+		panel.nameFieldStringValue = "illustration.svg"
+		panel.message = "A new illustration, an svg file in the repo; nothing is written until the first change"
+		guard panel.runModal() == .OK, let url = panel.url else { return }
+		pickSlides(url.path)
+	}
+
 	func pickSlides(_ path: String) {
 		model.lectern.path = path
 		model.lectern.at = 0
@@ -11845,7 +11944,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func chooseSlides() {
 		let panel = NSOpenPanel()
 		panel.canChooseDirectories = false
-		panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+		panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText, .svg]
 		panel.message = "A deck: a markdown file whose slides are split by --- lines"
 		guard panel.runModal() == .OK, let url = panel.url else { return }
 		pickSlides(url.path)
@@ -11865,6 +11964,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			lectern.editing = body["on"] as? Bool ?? false
 		case "apply":
 			applySlides(body["ops"] as? [[String: Any]] ?? [])
+		case "draw":
+			saveDrawing(body["svg"] as? String ?? "")
+		case "status":
+			model.status = body["text"] as? String ?? ""
 		default: break
 		}
 	}
@@ -11889,7 +11992,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		lectern.at = min(lectern.at, max(0, lectern.leaves.count - 1))
 		lectern.seen = (try? FileManager.default.attributesOfItem(atPath: lectern.path)[.modificationDate] as? Date) ?? Date()
-		pushSlides(Data(out.utf8))
+		if let svg = found["svg"] as? String { drawSlides(svg) } else { pushSlides(Data(out.utf8)) }
 		journalSlides()
 	}
 
@@ -11948,8 +12051,26 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func exportSlides(_ format: String) {
 		let lectern = model.lectern
 		guard let web = lectern.web, !lectern.path.isEmpty else { return }
+		guard !lectern.drawing else {
+			model.status = "the illustration is its svg file, written on every change"
+			return
+		}
 		let stem = (lectern.path as NSString).deletingPathExtension
 		lectern.busy = "exporting " + format
+		if format == "svg" {
+			web.callAsyncJavaScript("return slides.svg()", arguments: [:], in: nil, in: .page) { result in
+				lectern.busy = ""
+				guard case .success(let value) = result, let list = value as? [String], !list.isEmpty else {
+					self.model.status = "the svg export failed"
+					return
+				}
+				for (n, svg) in list.enumerated() where !svg.isEmpty {
+					try? svg.write(toFile: stem + String(format: "-%02d.svg", n + 1), atomically: true, encoding: .utf8)
+				}
+				self.model.status = "written \(list.count) svg beside " + self.model.short(lectern.path)
+			}
+			return
+		}
 		if format == "pptx" {
 			web.callAsyncJavaScript("return await slides.pptx()", arguments: [:], in: nil, in: .page) { result in
 				lectern.busy = ""
@@ -14802,6 +14923,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.lectern.export = { [unowned self] in self.exportSlides($0) }
 		model.lectern.picture = { [unowned self] in self.pictureSlides() }
 		model.lectern.ask = { [unowned self] in self.askSlides() }
+		model.lectern.draw = { [unowned self] in self.newDrawing() }
 		model.stepDesign = { [unowned self] in self.stepDesign($0) }
 		model.judgeDesign = { [unowned self] in self.judgeDesign($0) }
 		model.urlDesign = { [unowned self] in self.urlDesign() }

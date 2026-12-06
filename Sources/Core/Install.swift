@@ -53,7 +53,7 @@ enum Install {
 
 		let build = Base.cache + "/editor/build"
 		try? fm.createDirectory(atPath: build, withIntermediateDirectories: true)
-		for name in ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "marblocks.js", "marblocks.css", "slides.js", "slides.css", "node.js"] {
+		for name in ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "marblocks.js", "marblocks.css", "slides.js", "slides.css", "node.js", "art.js"] {
 			Base.write(build + "/" + name, Base.read(Base.here + "/editor/" + name))
 		}
 		guard Base.run("pnpm", ["install", "--frozen-lockfile"], dir: build).code == 0 else { return Base.fail("the editor packages did not install") }
@@ -69,6 +69,7 @@ enum Install {
 			try? fm.copyItem(atPath: Base.here + "/.build/checkouts/tree-sitter-" + name + "/queries/injections.scm", toPath: Base.editApp + "/Contents/Resources/editor/queries/" + name + ".injections.scm")
 		}
 		try? fm.copyItem(atPath: build + "/node_modules/three/build/three.min.js", toPath: Base.editApp + "/Contents/Resources/three.min.js")
+		try? fm.copyItem(atPath: build + "/node_modules/@open-pencil/canvaskit/dist/canvaskit.wasm", toPath: Base.editApp + "/Contents/Resources/editor/canvaskit.wasm")
 		try? fm.copyItem(atPath: Base.here + "/editor/servers.json", toPath: Base.editApp + "/Contents/Resources/editor/servers.json")
 		let set = Base.cache + "/icon.iconset"
 		try? fm.removeItem(atPath: set)
