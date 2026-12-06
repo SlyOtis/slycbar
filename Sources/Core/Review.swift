@@ -381,6 +381,7 @@ enum Review {
 	]
 
 	static func call(_ name: String, _ args: Json) -> (String, Bool) {
+		if name.hasPrefix("slides_") { return Slides.call(name, args) }
 		let plan = args["plan"] as? String ?? ""
 		switch name {
 		case "review_open":
@@ -447,7 +448,7 @@ enum Review {
 			case "ping":
 				send(["id": id, "result": [:] as Json])
 			case "tools/list":
-				send(["id": id, "result": ["tools": tools]])
+				send(["id": id, "result": ["tools": tools + Slides.tools]])
 			case "tools/call":
 				group.enter()
 				DispatchQueue.global().async {

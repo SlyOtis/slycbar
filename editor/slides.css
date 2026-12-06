@@ -181,3 +181,110 @@ body,
   border-left-color: inherit;
   border-right: 0;
 }
+
+.tail {
+  min-height: 2em;
+}
+
+.tail.over {
+  box-shadow: 0 -3px 0 var(--pick);
+}
+
+.slide.edit > .el {
+  cursor: default;
+}
+
+.slide > .sel,
+.slide > .grip,
+.slide > .marquee,
+.slide > .guide,
+.slide > .edit {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.slide > .sel {
+  outline: 1px solid var(--pick);
+  pointer-events: none;
+}
+
+.slide > .grip {
+  outline: 1px dashed color-mix(in srgb, var(--pick), transparent 40%);
+  pointer-events: none;
+}
+
+.grip > .handle {
+  position: absolute;
+  width: 0.7em;
+  height: 0.7em;
+  margin: -0.35em 0 0 -0.35em;
+  background: #fff;
+  border: 1px solid var(--pick);
+  border-radius: 2px;
+  pointer-events: auto;
+}
+
+.handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.handle.w { left: 0; top: 50%; cursor: ew-resize; }
+
+.slide > .guide {
+  pointer-events: none;
+  background: #ff5fa2;
+}
+
+.slide > .guide.x {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.slide > .guide.y {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.slide > .marquee {
+  border: 1px solid var(--pick);
+  background: color-mix(in srgb, var(--pick), transparent 88%);
+  pointer-events: none;
+}
+
+.slide > .edit {
+  z-index: 2;
+  resize: none;
+  border: 1px solid var(--pick);
+  background: rgba(10, 10, 12, 0.92);
+  color: #fff;
+  font: 1.6cqw ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 0.4em;
+  min-height: 12%;
+}
+
+.el .scene {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 1px dashed var(--line);
+  color: var(--dim);
+}
+
+.present {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  container-type: size;
+}
+
+.present > .slide {
+  width: min(100cqw, calc(100cqh * var(--ratio, 1.7778)));
+  box-shadow: none;
+}
