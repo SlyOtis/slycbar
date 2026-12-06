@@ -1,0 +1,183 @@
+:root {
+  color-scheme: dark;
+  --line: rgba(255, 255, 255, 0.14);
+  --dim: rgba(255, 255, 255, 0.6);
+  --pick: #7c9cff;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font: 13px -apple-system, system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--dim);
+}
+
+.deck {
+  display: grid;
+  grid-template-columns: minmax(7em, 16%) 1fr;
+  height: 100%;
+}
+
+.sorter {
+  overflow-y: auto;
+  padding: 0.5em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  border-right: 1px solid var(--line);
+}
+
+.thumb {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.6em 1fr;
+  align-items: start;
+  cursor: default;
+}
+
+.thumb .n {
+  color: var(--dim);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
+.thumb .slide {
+  outline: 1px solid var(--line);
+  border-radius: 0.3em;
+}
+
+.thumb.on .slide {
+  outline: 2px solid var(--pick);
+}
+
+.thumb.over {
+  box-shadow: 0 -3px 0 var(--pick);
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 1em;
+  gap: 0.6em;
+}
+
+.frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+}
+
+.frame > .slide {
+  width: min(100cqw, calc(100cqh * var(--ratio, 1.7778)));
+}
+
+.notes {
+  max-height: 22%;
+  overflow-y: auto;
+  color: var(--dim);
+  white-space: pre-wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 0.4em;
+}
+
+.slide {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  container-type: inline-size;
+  box-shadow: 0 0.4em 1.6em rgba(0, 0, 0, 0.35);
+}
+
+.slide > .el {
+  --rem: calc(100cqw / 48);
+  position: absolute;
+  box-sizing: border-box;
+  line-height: 1.25;
+}
+
+.el .text {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.el .text ul,
+.el .text ol {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.el .text li + li {
+  margin-top: 0.3em;
+}
+
+.el .text pre {
+  margin: 0;
+  font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+.el .text code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.el .text table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.el .text th,
+.el .text td {
+  border-bottom: 1px solid currentColor;
+  padding: 0.2em 0.4em;
+  text-align: inherit;
+}
+
+.el.quote .text {
+  border-left: 0.2em solid currentColor;
+  padding-left: 0.6em;
+  font-style: italic;
+}
+
+.el img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.el .line {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  border-top: calc(0.12 * var(--rem)) solid;
+}
+
+.el .line.arrow::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: calc(-0.5 * var(--rem));
+  border: calc(0.45 * var(--rem)) solid transparent;
+  border-left-color: inherit;
+  border-right: 0;
+}

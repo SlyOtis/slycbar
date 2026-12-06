@@ -490,6 +490,41 @@ final class Store {
 		ALTER TABLE task_questions ADD COLUMN session TEXT NOT NULL DEFAULT '';
 		ALTER TABLE task_questions ADD COLUMN point TEXT NOT NULL DEFAULT '';
 		CREATE INDEX task_questions_session ON task_questions(session, label);
+		""",
+		"""
+		CREATE TABLE slide_nodes (
+			id TEXT PRIMARY KEY,
+			deck TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			parent TEXT NOT NULL,
+			name TEXT NOT NULL,
+			text TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			uses INTEGER NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX slide_nodes_deck ON slide_nodes(deck, kind);
+		CREATE TABLE slide_links (
+			from_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			to_id TEXT NOT NULL,
+			deck TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			PRIMARY KEY (from_id, kind, to_id)
+		) WITHOUT ROWID;
+		CREATE INDEX slide_links_to ON slide_links(to_id, kind);
+		CREATE INDEX slide_links_deck ON slide_links(deck);
+		CREATE TABLE slide_journal (
+			id INTEGER PRIMARY KEY,
+			deck TEXT NOT NULL,
+			ops TEXT NOT NULL,
+			before TEXT NOT NULL,
+			after TEXT NOT NULL,
+			by TEXT NOT NULL,
+			state TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX slide_journal_deck ON slide_journal(deck, id);
 		"""
 	]
 

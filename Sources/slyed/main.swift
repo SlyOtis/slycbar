@@ -1131,6 +1131,9 @@ final class Model: ObservableObject {
 	var openProject: () -> Void = {}
 	@Published var scoutOpen = false
 	let lookout = Lookout()
+	@Published var slidesOpen = false
+	let lectern = Lectern()
+	var openSlides: () -> Void = {}
 	var openScout: () -> Void = {}
 	var stepScout: (Bool) -> Void = { _ in }
 	var judgeScout: (String) -> Void = { _ in }
@@ -1556,8 +1559,8 @@ struct Ruling: Identifiable, Equatable {
 }
 
 struct Standing: Equatable {
-	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
-	static let reach: [String: [String]] = ["path": ["index", "memory"], "node": ["index", "memory"], "session": ["memory"], "agent": ["memory"], "task": ["memory", "changelog"], "record": ["memory"], "draft": ["memory"], "image": ["design"], "board": ["design"], "item": ["scout"], "source": ["scout"]]
+	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design", "slides"]
+	static let reach: [String: [String]] = ["path": ["index", "memory", "slides"], "node": ["index", "memory"], "session": ["memory"], "agent": ["memory"], "task": ["memory", "changelog"], "record": ["memory"], "draft": ["memory"], "image": ["design"], "board": ["design"], "item": ["scout"], "source": ["scout"]]
 	var root = ""
 	var state = ""
 	var off: Set<String> = []
@@ -1638,6 +1641,7 @@ struct Ops: View {
 			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
 			Button(model.changelogOpen ? "Hide Changelog" : "Changelog") { model.openChangelog() }
 			Button(model.designOpen ? "Hide Designer" : "Designer") { model.openDesign() }
+			Button(model.slidesOpen ? "Hide Slides" : "Slides") { model.openSlides() }
 			Button(model.scoutOpen ? "Hide Inspiration" : "Inspiration") { model.openScout() }
 			Switches(model: model)
 			Button("Open Folder…") { model.choose() }
@@ -8955,7 +8959,7 @@ struct ProjectSection: View {
 	@ObservedObject var model: Model
 
 	static let about = ["memory": "the judge, drafts and recall of rulings", "index": "the code store, code graph and Grep context", "tasks": "the task board and its worktrees", "improve": "the daily improve pass",
-		"scout": "the feed search the improve pass reads", "guard": "output compression and hints beyond the safety denies", "changelog": "the changelog section", "design": "the designer and the spec agents read"]
+		"scout": "the feed search the improve pass reads", "guard": "output compression and hints beyond the safety denies", "changelog": "the changelog section", "design": "the designer and the spec agents read", "slides": "decks from markdown and illustrations from svg, edited by hand and by agents"]
 
 	func toggle(_ system: String) -> Binding<Bool> {
 		Binding(get: { model.standing.on(system) }, set: { model.allow(system, $0) })
@@ -9006,6 +9010,88 @@ struct ProjectSection: View {
 			.scrollIndicators(.visible)
 			.frame(maxHeight: model.deep > 0 ? .infinity : 300)
 			.fixedSize(horizontal: false, vertical: model.deep == 0)
+		}
+		.modifier(Glass(model: model))
+	}
+}
+
+struct Leaf: Identifiable, Equatable {
+	let id: String
+	let n: Int
+	let title: String
+	let layout: String
+}
+
+final class Lectern: ObservableObject {
+	@Published var path = ""
+	@Published var root = ""
+	@Published var decks: [String] = []
+	@Published var leaves: [Leaf] = []
+	@Published var at = 0
+	@Published var busy = ""
+	var ready = false
+	var web: WKWebView?
+	var load: () -> Void = {}
+	var pick: (String) -> Void = { _ in }
+	var choose: () -> Void = {}
+
+	var rel: String {
+		path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
+	}
+
+	var leaf: Leaf? {
+		at >= 0 && at < leaves.count ? leaves[at] : nil
+	}
+}
+
+struct SlidesSection: View {
+	@ObservedObject var model: Model
+	@ObservedObject var lectern: Lectern
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 7) {
+				if let leaf = lectern.leaf {
+					Text("\(leaf.n)").font(.system(size: 13, weight: .bold)).monospacedDigit()
+					Text("\(leaf.n) of \(lectern.leaves.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+				} else {
+					Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				}
+				Text("Slides").font(.system(size: 13, weight: .semibold))
+				Menu {
+					ForEach(lectern.decks, id: \.self) { deck in
+						Button(deck) { lectern.pick(lectern.root + "/" + deck) }
+					}
+					Divider()
+					Button("Open Deck…") { lectern.choose() }
+					Divider()
+					Gate(model: model, kind: "path", target: lectern.rel, title: "this deck")
+				} label: {
+					Label(lectern.path.isEmpty ? "no deck" : lectern.rel, systemImage: "doc.richtext").font(.system(size: 11, weight: .medium))
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The deck: a markdown file whose slides are split by --- lines")
+				if let leaf = lectern.leaf {
+					Text(leaf.title).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
+					Text(leaf.layout).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Ink.accent)
+						.padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill(Ink.accent.opacity(0.16))).fixedSize()
+				}
+				Spacer(minLength: 6)
+				if !lectern.busy.isEmpty {
+					ProgressView().controlSize(.small)
+					Text(lectern.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+				}
+				Icon(name: "arrow.clockwise", tip: "Read the deck again from its file") { lectern.load() }
+				Icon(name: "xmark", tip: "Close, esc") { model.slidesOpen = false }
+			}
+			Group {
+				if let web = lectern.web, !lectern.path.isEmpty {
+					Web(view: web).clipShape(RoundedRectangle(cornerRadius: 8))
+				} else {
+					Text("No deck open. Open a markdown file whose slides are split by --- lines, or pick one above.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						.frame(maxWidth: .infinity, maxHeight: .infinity)
+				}
+			}
+			.frame(minHeight: 320, maxHeight: model.deep > 0 ? .infinity : 520)
 		}
 		.modifier(Glass(model: model))
 	}
@@ -9668,6 +9754,7 @@ struct Shell: View {
 					}
 				Icon(name: "list.bullet.rectangle", on: model.changelogOpen, tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
 				Icon(name: "paintpalette", on: model.designOpen, tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
+				Icon(name: "rectangle.on.rectangle.angled", on: model.slidesOpen, tip: "Slides: a deck written as markdown, its slides rendered, dragged and laid out, edited by hand and by the agent, ⌘3") { model.openSlides() }
 				Icon(name: "binoculars", on: model.scoutOpen, tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
 				Icon(name: "switch.2", on: model.projectOpen, tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 			}
@@ -9789,6 +9876,9 @@ struct Shell: View {
 						}
 						if model.designOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							DesignSection(model: model, studio: model.studio)
+						}
+						if model.slidesOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+							SlidesSection(model: model, lectern: model.lectern)
 						}
 						if model.scoutOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							ScoutSection(model: model, lookout: model.lookout)
@@ -11167,6 +11257,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.projectOpen = false
 			model.designOpen = false
 			model.scoutOpen = false
+			model.slidesOpen = false
 			loadChangelog()
 			surface()
 		}
@@ -11361,6 +11452,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.changelogOpen = false
 			model.designOpen = false
 			model.scoutOpen = false
+			model.slidesOpen = false
 			loadStanding()
 			surface()
 		}
@@ -11420,6 +11512,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.projectOpen = false
 			model.changelogOpen = false
 			model.designOpen = false
+			model.slidesOpen = false
 			loadScout()
 			surface()
 		}
@@ -11541,8 +11634,93 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.projectOpen = false
 			model.changelogOpen = false
 			model.scoutOpen = false
+			model.slidesOpen = false
 			loadDesign()
 			surface()
+		}
+	}
+
+	@objc func slidesPanel(_ sender: Any?) {
+		model.slidesOpen.toggle()
+		guard model.slidesOpen else { return }
+		model.projectOpen = false
+		model.changelogOpen = false
+		model.designOpen = false
+		model.scoutOpen = false
+		let lectern = model.lectern
+		if lectern.path.isEmpty, model.file.hasSuffix(".md") {
+			lectern.path = model.file
+		}
+		stageSlides()
+		loadSlides()
+		surface()
+	}
+
+	func stageSlides() {
+		let lectern = model.lectern
+		guard let web = lectern.web, web.url == nil else { return }
+		let assets = "slyed://file" + (pages.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pages)
+		let page = "<!doctype html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"" + assets + "/slides.css\"></head><body><div id=\"app\"></div><script type=\"module\" src=\"" + assets + "/slides.js\"></script></body></html>"
+		web.loadHTMLString(page, baseURL: URL(string: "slyed://file/"))
+	}
+
+	func loadSlides() {
+		let lectern = model.lectern
+		let dir = lectern.path.isEmpty ? (top.isEmpty ? model.root : top) : (lectern.path as NSString).deletingLastPathComponent
+		let path = lectern.path
+		let at = lectern.at
+		lectern.busy = "reading the deck"
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let listed = String(decoding: call(cli, ["slides", "--json"], dir: dir).out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.compactMap { $0["deck"] as? String }
+			let ran = path.isEmpty ? (code: Int32(0), out: Data()) : call(cli, ["slides", "get", path, "--json"], dir: dir)
+			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
+			DispatchQueue.main.async {
+				lectern.busy = ""
+				lectern.decks = listed
+				guard !path.isEmpty else { return }
+				guard let found else {
+					self.model.status = "slybar slides could not read " + self.model.short(path)
+					return
+				}
+				lectern.root = found["root"] as? String ?? ""
+				lectern.leaves = (found["slides"] as? [[String: Any]] ?? []).map { Leaf(id: $0["id"] as? String ?? "", n: $0["n"] as? Int ?? 0, title: $0["title"] as? String ?? "", layout: $0["layout"] as? String ?? "") }
+				lectern.at = min(at, max(0, lectern.leaves.count - 1))
+				self.pushSlides(ran.out)
+			}
+		}
+	}
+
+	func pushSlides(_ deck: Data) {
+		let lectern = model.lectern
+		guard lectern.ready, let web = lectern.web else { return }
+		web.evaluateJavaScript("slides.load(" + String(decoding: deck, as: UTF8.self) + ", \(lectern.at))")
+	}
+
+	func pickSlides(_ path: String) {
+		model.lectern.path = path
+		model.lectern.at = 0
+		loadSlides()
+	}
+
+	func chooseSlides() {
+		let panel = NSOpenPanel()
+		panel.canChooseDirectories = false
+		panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+		panel.message = "A deck: a markdown file whose slides are split by --- lines"
+		guard panel.runModal() == .OK, let url = panel.url else { return }
+		pickSlides(url.path)
+	}
+
+	func slidesMessage(_ body: [String: Any]) {
+		let lectern = model.lectern
+		switch body["type"] as? String ?? "" {
+		case "ready":
+			lectern.ready = true
+			loadSlides()
+		case "at":
+			lectern.at = body["at"] as? Int ?? lectern.at
+		default: break
 		}
 	}
 
@@ -13848,6 +14026,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
 		replyHandler(nil, nil)
+		if message.name == "slides" {
+			if let body = message.body as? [String: Any] { slidesMessage(body) }
+			return
+		}
 		guard message.frameInfo.isMainFrame, model.sight.kind == "html", !model.reviewing, let body = message.body as? [String: Any], let found = body["picked"] as? [String: Any] else { return }
 		let source = pad.string
 		let id = found["id"] as? String ?? ""
@@ -13929,6 +14111,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				memoryPanel(nil)
 				continue
 			}
+			if url.host == "slides" {
+				if let deck = items.first(where: { $0.name == "deck" })?.value { model.lectern.path = deck }
+				if model.slidesOpen { loadSlides() } else { slidesPanel(nil) }
+				continue
+			}
 			if url.host == "changelog" {
 				if model.changelogOpen {
 					loadChangelog()
@@ -13997,7 +14184,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Slides", #selector(slidesPanel(_:)), "3", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -14009,6 +14196,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		config.userContentController.addUserScript(WKUserScript(source: probing, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 		web = WKWebView(frame: .zero, configuration: config)
 		web.setValue(false, forKey: "drawsBackground")
+		let stage = WKWebViewConfiguration()
+		stage.setURLSchemeHandler(Files(), forURLScheme: "slyed")
+		stage.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "slides")
+		model.lectern.web = WKWebView(frame: .zero, configuration: stage)
+		model.lectern.web?.setValue(false, forKey: "drawsBackground")
 		model.ask = { [unowned self] in self.show($0) }
 		model.flip = { [unowned self] in self.flip(nil) }
 		model.flipSides = { [unowned self] in self.flipSides(nil) }
@@ -14162,6 +14354,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.changelogOpen = false
 				return nil
 			}
+			if event.keyCode == 53, self.model.slidesOpen, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen {
+				self.model.slidesOpen = false
+				return nil
+			}
 			if event.keyCode == 53, self.model.projectOpen, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen {
 				self.model.projectOpen = false
 				return nil
@@ -14280,6 +14476,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.chronicle.write = { [unowned self] in self.writeChangelog() }
 		model.chronicle.target = { [unowned self] in self.targetChangelog() }
 		model.openDesign = { [unowned self] in self.designPanel(nil) }
+		model.openSlides = { [unowned self] in self.slidesPanel(nil) }
+		model.lectern.load = { [unowned self] in self.loadSlides() }
+		model.lectern.pick = { [unowned self] in self.pickSlides($0) }
+		model.lectern.choose = { [unowned self] in self.chooseSlides() }
 		model.stepDesign = { [unowned self] in self.stepDesign($0) }
 		model.judgeDesign = { [unowned self] in self.judgeDesign($0) }
 		model.urlDesign = { [unowned self] in self.urlDesign() }
