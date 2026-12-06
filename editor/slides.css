@@ -450,3 +450,126 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.timeline {
+  display: grid;
+  grid-template-rows: auto auto;
+  gap: 0.3em;
+  font-size: 0.85em;
+  border-top: 1px solid var(--line);
+  padding-top: 0.3em;
+}
+
+.timeline .controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.timeline button,
+.timeline input {
+  font: inherit;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 0.4em;
+  padding: 0.1em 0.6em;
+}
+
+.timeline button:disabled {
+  opacity: 0.4;
+}
+
+.timeline .span {
+  width: 4.5em;
+}
+
+.timeline .clock {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.lanes {
+  position: relative;
+  max-height: 9em;
+  overflow-y: auto;
+  padding-left: 6em;
+}
+
+.lanes .ruler {
+  position: relative;
+  height: 1.2em;
+  color: var(--dim);
+}
+
+.lanes .ruler span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.lane {
+  position: relative;
+  height: 1.3em;
+}
+
+.lane .name {
+  position: absolute;
+  right: 100%;
+  width: 5.6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+.lane.on .name {
+  color: #fff;
+}
+
+.lane .clip {
+  position: absolute;
+  top: 0.15em;
+  bottom: 0.15em;
+  border-radius: 0.3em;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: grab;
+}
+
+.lane .clip.set {
+  background: color-mix(in srgb, var(--pick), transparent 60%);
+}
+
+.lane .clip i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0.5em;
+  cursor: ew-resize;
+}
+
+.lane .clip .lead {
+  left: 0;
+}
+
+.lane .clip .tail {
+  right: 0;
+}
+
+.lane .clip .key {
+  position: absolute;
+  top: 50%;
+  width: 0.55em;
+  height: 0.55em;
+  margin: -0.275em 0 0 -0.275em;
+  background: #ffd166;
+  transform: rotate(45deg);
+}
+
+.lanes .head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #ff5fa2;
+  pointer-events: none;
+}

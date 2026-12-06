@@ -9253,6 +9253,7 @@ struct SlidesSection: View {
 					Button("PDF") { lectern.export("pdf") }
 					Button("PNG, One per Slide") { lectern.export("png") }
 					Button("SVG, One per Slide") { lectern.export("svg") }
+					Button("Video (.mp4)") { lectern.export("mp4") }
 				} label: {
 					Image(systemName: "square.and.arrow.up").font(.system(size: 12)).foregroundStyle(Ink.dim)
 				}
@@ -10426,6 +10427,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var firstPlan = ""
 	var searched = 0
 	var firstPair: (String, String)?
+	var exporting = ""
 	var drawn = false
 	var cutRound = 0
 	var repos: [String: String] = [:]
@@ -11889,6 +11891,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				lectern.leaves = (found["slides"] as? [[String: Any]] ?? []).map { Leaf(id: $0["id"] as? String ?? "", n: $0["n"] as? Int ?? 0, title: $0["title"] as? String ?? "", layout: $0["layout"] as? String ?? "") }
 				lectern.at = min(at, max(0, lectern.leaves.count - 1))
 				self.pushSlides(ran.out)
+				if !self.exporting.isEmpty, lectern.ready {
+					let format = self.exporting
+					self.exporting = ""
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.exportSlides(format) }
+				}
 				lectern.seen = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
 				self.journalSlides()
 			}
@@ -12057,6 +12064,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		let stem = (lectern.path as NSString).deletingPathExtension
 		lectern.busy = "exporting " + format
+		if format == "mp4" {
+			return filmSlides(stem)
+		}
 		if format == "svg" {
 			web.callAsyncJavaScript("return slides.svg()", arguments: [:], in: nil, in: .page) { result in
 				lectern.busy = ""
@@ -12085,11 +12095,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		var shots: [NSImage] = []
 		func next(_ at: Int) {
-			web.callAsyncJavaScript("return await slides.present(\(at))", arguments: [:], in: nil, in: .page) { result in
-				guard case .success(let value) = result, let count = (value as? NSNumber)?.intValue, at < count else { return finish() }
-				web.takeSnapshot(with: nil) { image, _ in
+			web.callAsyncJavaScript("const count = await slides.present(n); return [count, ...slides.box()]", arguments: ["n": at], in: nil, in: .page) { result in
+				guard case .success(let value) = result, let found = (value as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), found.count == 5, at < Int(found[0]) else { return finish() }
+				let shot = WKSnapshotConfiguration()
+				shot.rect = CGRect(x: found[1], y: found[2], width: found[3], height: found[4])
+				web.takeSnapshot(with: shot) { image, _ in
 					if let image { shots.append(image) }
-					at + 1 < count ? next(at + 1) : finish()
+					at + 1 < Int(found[0]) ? next(at + 1) : finish()
 				}
 			}
 		}
@@ -12122,6 +12134,90 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.status = "written " + model.short(stem + ".pdf")
 		}
 		next(0)
+	}
+
+	func filmSlides(_ stem: String) {
+		let lectern = model.lectern
+		guard let web = lectern.web else { return }
+		web.callAsyncJavaScript("return [slides.lengths(), slides.transitions()]", arguments: [:], in: nil, in: .page) { result in
+			guard case .success(let value) = result, let pair = value as? [Any], let lengths = (pair.first as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), let fades = pair.last as? [String], !lengths.isEmpty else {
+				lectern.busy = ""
+				self.model.status = "the video export could not read the slides"
+				return
+			}
+			let fps = 30.0
+			var plan: [(slide: Int, t: Double)] = []
+			for (n, seconds) in lengths.enumerated() {
+				for k in 0..<max(1, Int((seconds * fps).rounded())) { plan.append((n, Double(k) / fps)) }
+			}
+			let path = stem + ".mp4"
+			try? FileManager.default.removeItem(atPath: path)
+			var writer: AVAssetWriter?
+			var input: AVAssetWriterInput?
+			var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+			var last: CGImage?
+			var ending: CGImage?
+			let queue = DispatchQueue(label: "slides.film")
+			func finish(_ said: String) {
+				input?.markAsFinished()
+				let done = { DispatchQueue.main.async {
+					lectern.busy = ""
+					self.model.status = said
+					web.callAsyncJavaScript("return await slides.edit()", arguments: [:], in: nil, in: .page) { _ in }
+				} }
+				if let writer { writer.finishWriting(completionHandler: done) } else { done() }
+			}
+			func shoot(_ at: Int) {
+				guard at < plan.count else { return finish("written " + self.model.short(path)) }
+				let step = plan[at]
+				lectern.busy = "filming slide \(step.slide + 1), " + String(format: "%.1f s", step.t)
+				web.callAsyncJavaScript("await slides.present(n, t); return slides.box()", arguments: ["n": step.slide, "t": step.t], in: nil, in: .page) { result in
+					let found = (try? result.get() as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []
+					let shot = WKSnapshotConfiguration()
+					if found.count == 4 { shot.rect = CGRect(x: found[0], y: found[1], width: found[2], height: found[3]) }
+					web.takeSnapshot(with: shot) { image, _ in
+						guard let image = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return finish("the video export lost a frame") }
+						if writer == nil {
+							let size = (width: image.width / 2 * 2, height: image.height / 2 * 2)
+							guard let made = try? AVAssetWriter(outputURL: URL(fileURLWithPath: path), fileType: .mp4) else { return finish("the video writer did not start") }
+							let feed = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height])
+							feed.expectsMediaDataInRealTime = false
+							made.add(feed)
+							adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: feed, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB, kCVPixelBufferWidthKey as String: size.width, kCVPixelBufferHeightKey as String: size.height])
+							made.startWriting()
+							made.startSession(atSourceTime: .zero)
+							writer = made
+							input = feed
+						}
+						if step.t == 0, step.slide > 0 { ending = last }
+						let fade = step.slide > 0 && step.t < 0.5 && fades.indices.contains(step.slide) && fades[step.slide] == "fade" ? ending : nil
+						last = image
+						queue.async {
+							guard let adaptor, let input, let pool = adaptor.pixelBufferPool else { return finish("the video writer has no buffers") }
+							var buffer: CVPixelBuffer?
+							CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+							guard let buffer else { return finish("the video writer has no buffers") }
+							CVPixelBufferLockBaseAddress(buffer, [])
+							let box = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+							if let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: Int(box.width), height: Int(box.height), bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue) {
+								context.setFillColor(CGColor(gray: 0, alpha: 1))
+								context.fill(box)
+								context.draw(image, in: box)
+								if let fade {
+									context.setAlpha(CGFloat(1 - step.t / 0.5))
+									context.draw(fade, in: box)
+								}
+							}
+							CVPixelBufferUnlockBaseAddress(buffer, [])
+							while !input.isReadyForMoreMediaData { usleep(2000) }
+							adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(at), timescale: CMTimeScale(fps)))
+							DispatchQueue.main.async { shoot(at + 1) }
+						}
+					}
+				}
+			}
+			shoot(0)
+		}
 	}
 
 	func askSlides() {
@@ -14534,6 +14630,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			if url.host == "slides" {
 				if let deck = items.first(where: { $0.name == "deck" })?.value { model.lectern.path = deck }
+				exporting = items.first(where: { $0.name == "export" })?.value ?? ""
 				if model.slidesOpen { loadSlides() } else { slidesPanel(nil) }
 				continue
 			}

@@ -1,8 +1,9 @@
-import { createApp, h, reactive } from 'vue'
+import { createApp, h, nextTick, reactive } from 'vue'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { renderNodesToPPTX } from '@open-pencil/core/io'
 import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg'
 import { Art, board } from './art.js'
+import { Timeline, length, play } from './motion.js'
 import './slides.css'
 
 const W = 1920
@@ -10,7 +11,7 @@ const palette = { background: '#16171a', surface: '#22242a', text: '#f2f2f2', mu
 const ladder = { small: 0.8, body: 1, lead: 1.25, h3: 1.563, h2: 1.953, h1: 2.441 }
 const reach = 0.01
 const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
-const state = reactive({ deck: null, at: 0, tick: 0, selected: [], guides: [], marquee: null, editing: '', draft: '', present: -1, over: -1 })
+const state = reactive({ deck: null, at: 0, tick: 0, selected: [], guides: [], marquee: null, editing: '', draft: '', present: -1, over: -1, time: 0, playing: false })
 const scene = { graph: null, page: null, frames: [], meta: new Map(), ids: new Map(), height: 1080 }
 let gesture = null
 let nudged = null
@@ -263,6 +264,17 @@ const App = {
         h('aside', { class: 'sorter' }, thumbs()),
         h('main', { class: 'stage' }, [
           h('div', { class: 'frame', style: { '--ratio': W / scene.height } }, [h(Slide, { frame: scene.frames[at], edit: true })]),
+          h(Timeline, {
+            slide: deck.slides[at],
+            at: state.time,
+            selected: state.selected,
+            playing: state.playing,
+            onSeek: seek,
+            onClip: (id, clip) => apply([{ op: 'clip.set', element: id, start: clip[0], duration: clip[1] }]),
+            onKey: () => apply(state.selected.map(key)),
+            onPlay: toggle,
+            onLength: (seconds) => seconds > 0 && apply([{ op: 'slide.update', slide: deck.slides[at].id, duration: seconds }]),
+          }),
           deck.slides[at]?.notes ? h('div', { class: 'notes' }, deck.slides[at].notes) : null,
         ]),
       ])
@@ -271,6 +283,58 @@ const App = {
 }
 
 const apply = (ops) => ops.length && post({ type: 'apply', ops })
+
+let live = []
+let clock = 0
+
+const animate = async () => {
+  await nextTick()
+  live.forEach((one) => one.cancel())
+  live = []
+  const shown = state.present >= 0 ? state.present : state.at
+  const root = document.querySelector(state.present >= 0 ? '.present .slide' : '.stage .slide')
+  const slide = state.deck?.slides[shown]
+  if (!root || !slide || (state.present < 0 && !state.playing && state.time === 0)) return
+  live = play(root, slide, state.time, state.playing)
+}
+
+const seek = (t) => {
+  state.playing = false
+  cancelAnimationFrame(clock)
+  state.time = Math.round(t * 100) / 100
+  animate()
+}
+
+const toggle = () => {
+  cancelAnimationFrame(clock)
+  if (state.playing) {
+    state.playing = false
+    return animate()
+  }
+  const total = length(current())
+  if (state.time >= total) state.time = 0
+  state.playing = true
+  const began = performance.now() - state.time * 1000
+  animate()
+  const run = () => {
+    if (!state.playing) return
+    state.time = Math.min(total, (performance.now() - began) / 1000)
+    if (state.time >= total) {
+      state.playing = false
+      return animate()
+    }
+    clock = requestAnimationFrame(run)
+  }
+  clock = requestAnimationFrame(run)
+}
+
+const key = (id) => {
+  const element = current()?.elements.find((one) => one.id === id)
+  const t = Math.round(Math.max(0, state.time - (element?.clip?.[0] || 0)) * 100) / 100
+  const frame = frac(node(id)).map((v) => Math.round(v * 1000) / 1000)
+  const keys = (element?.keys || []).filter((one) => Math.abs(one.t - t) > 0.05).concat([{ t, frame, opacity: 1, rotation: element?.rotation || 0 }])
+  return { op: 'keys.set', element: id, keys }
+}
 
 const select = (ids) => {
   state.selected = ids
@@ -290,6 +354,8 @@ const spot = (event, slide) => {
 
 const press = (event) => {
   if (event.button !== 0 || state.editing) return
+  live.forEach((one) => one.cancel())
+  live = []
   const slide = event.currentTarget
   const at = spot(event, slide)
   const handle = event.target.closest('.handle')
@@ -397,7 +463,14 @@ const release = () => {
   state.guides = []
   state.marquee = null
   if (done.kind === 'marquee') return select(state.selected)
-  if (done.moved) apply(moves([...done.originals.keys()]))
+  if (done.moved) {
+    const ids = [...done.originals.keys()]
+    const keyed = ids.filter((id) => {
+      const element = current()?.elements.find((one) => one.id === id)
+      return element?.keys?.length || (element?.clip && state.time > 0)
+    })
+    apply([...moves(ids.filter((id) => !keyed.includes(id))), ...keyed.map(key)])
+  }
   state.tick++
 }
 
@@ -429,6 +502,8 @@ const reorder = (from, to) => {
 
 const go = (n) => {
   if (!state.deck) return
+  state.playing = false
+  state.time = 0
   state.at = Math.max(0, Math.min(state.deck.slides.length - 1, n))
   state.selected = []
   post({ type: 'at', at: state.at, slide: state.deck.slides[state.at]?.id })
@@ -497,9 +572,16 @@ window.slides = {
     const live = new Set(current()?.elements.map((one) => one.id))
     state.selected = state.selected.filter((id) => live.has(id))
     state.tick++
+    animate()
   },
   go,
   select,
+  box() {
+    const rect = document.querySelector('.present .slide')?.getBoundingClientRect()
+    return rect ? [rect.x, rect.y, rect.width, rect.height] : []
+  },
+  lengths: () => (state.deck?.slides || []).map(length),
+  transitions: () => (state.deck?.slides || []).map((one) => one.transition || ''),
   insert(kind, extra = {}) {
     const slide = current()
     if (!slide) return
@@ -533,16 +615,20 @@ window.slides = {
   style(change) {
     apply(state.selected.map((id) => ({ op: 'style.set', element: id, ...change })))
   },
-  async present(n) {
+  async present(n, t = 0) {
     state.present = n
+    state.time = t
+    state.playing = false
     state.tick++
     await frame()
+    await animate()
     await Promise.all([...document.images].map((img) => (img.complete ? null : new Promise((done) => (img.onload = img.onerror = done)))))
     await frame()
     return scene.frames.length
   },
   async edit() {
     state.present = -1
+    state.time = 0
     state.tick++
     await frame()
   },

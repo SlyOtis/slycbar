@@ -1,7 +1,7 @@
 import Foundation
 
 enum Slides {
-	static let usage = "usage: slybar slides [--json]|show <deck.md>|list <deck.md>|get <deck.md> [<id>]|apply <deck.md> [--ops json] [--by name]|plan <deck.md> [--set json]|draw <art.svg> [--from file] [--by name]|undo <deck.md|art.svg>|redo <deck.md|art.svg>|history <deck.md|art.svg> [--limit 30]|search <terms> [--top 8]; ops and plans come as JSON in a pipe or by flag, json out in a pipe; ops: slide.create, slide.update, slide.move, slide.delete, element.create, element.update, element.move, element.delete, layout.set, style.set, group, ungroup, layer, align; a deck is a markdown file whose slides are split by --- lines, each slide with its own frontmatter"
+	static let usage = "usage: slybar slides [--json]|show <deck.md> [--export pptx|pdf|png|svg|mp4]|list <deck.md>|get <deck.md> [<id>]|apply <deck.md> [--ops json] [--by name]|plan <deck.md> [--set json]|draw <art.svg> [--from file] [--by name]|undo <deck.md|art.svg>|redo <deck.md|art.svg>|history <deck.md|art.svg> [--limit 30]|search <terms> [--top 8]; ops and plans come as JSON in a pipe or by flag, json out in a pipe; ops: slide.create, slide.update, slide.move, slide.delete, element.create, element.update, element.move, element.delete, layout.set, style.set, group, ungroup, layer, align; a deck is a markdown file whose slides are split by --- lines, each slide with its own frontmatter"
 	static let layouts = ["default", "cover", "center", "section", "statement", "two-cols", "image-right", "image-left"]
 	static let kinds = ["heading", "text", "list", "image", "code", "quote", "table", "shape", "scene"]
 	static let shapes = ["rect", "ellipse", "line", "arrow"]
@@ -376,12 +376,20 @@ enum Slides {
 				"rotation": (frames[block.name] ?? []).count > 4 ? frames[block.name]![4] : 0, "placed": slide.items("place").contains { $0.key == block.name }, "style": style(slide, block), "z": z.firstIndex(of: block.name) ?? 0, "named": block.named]
 			if block.kind == "heading" { one["level"] = level(block) }
 			if block.kind == "image" { one["src"] = source(block) }
+			if let clip = slide.items("clip").first(where: { $0.key == block.name }), numbers(clip.value).count >= 2 { one["clip"] = Array(numbers(clip.value).prefix(2)) }
+			if let keys = slide.items("keys").first(where: { $0.key == block.name }) {
+				one["keys"] = keys.value.split(separator: ";").compactMap { part -> Json? in
+					let n = numbers(String(part))
+					guard n.count >= 7 else { return nil }
+					return ["t": n[0], "frame": Array(n[1...4]), "opacity": n[5], "rotation": n[6]]
+				}
+			}
 			if block.kind == "shape" { one["shape"] = shapes.first { block.lines[0].contains("shape " + $0) } ?? "rect" }
 			if let group = slide.items("group").first(where: { $0.value.split(separator: " ").map(String.init).contains(block.name) }) { one["group"] = group.key }
 			return one
 		}
 		return ["id": slide.id, "n": n + 1, "title": title(slide), "layout": slide.value("layout").isEmpty ? "default" : slide.value("layout"), "transition": slide.value("transition"), "notes": notes(slide),
-			"plan": slide.value("plan").split(separator: " ").map(String.init), "groups": groups, "elements": elements]
+			"duration": Double(slide.value("duration")) ?? 0, "plan": slide.value("plan").split(separator: " ").map(String.init), "groups": groups, "elements": elements]
 	}
 
 	static func json(_ deck: Deck, _ store: Store?) -> Json {
@@ -510,7 +518,7 @@ enum Slides {
 		let text: String
 	}
 
-	static let ops = ["slide.create", "slide.update", "slide.move", "slide.delete", "element.create", "element.update", "element.move", "element.delete", "layout.set", "style.set", "group", "ungroup", "layer", "align"]
+	static let ops = ["slide.create", "slide.update", "slide.move", "slide.delete", "element.create", "element.update", "element.move", "element.delete", "layout.set", "style.set", "group", "ungroup", "layer", "align", "clip.set", "keys.set"]
 	static let layers = ["front", "back", "forward", "backward"]
 	static let alignments = ["left", "center", "right", "top", "middle", "bottom", "distribute-x", "distribute-y"]
 	static let plans = ["entity", "data", "text"]
@@ -671,6 +679,8 @@ enum Slides {
 	}
 
 	static func remove(_ slide: inout Slide, _ name: String) {
+		put(&slide, "clip", name, nil)
+		put(&slide, "keys", name, nil)
 		put(&slide, "place", name, nil)
 		put(&slide, "style", name, nil)
 		for group in slide.items("group") {
@@ -715,6 +725,7 @@ enum Slides {
 			}
 			if op["text"] != nil || op["notes"] != nil { deck.slides[at].bodyTouched = true }
 			if op["transition"] != nil { set(&deck.slides[at], "transition", text(op, "transition")) }
+			if let seconds = (op["duration"] as? NSNumber)?.doubleValue { set(&deck.slides[at], "duration", seconds > 0 ? number(seconds) : "") }
 			return ([], [deck.slides[at].id])
 		case "slide.move":
 			let at = try slideAt(deck, text(op, "slide"))
@@ -776,6 +787,29 @@ enum Slides {
 			let gone = deck.slides[at].body.remove(at: block)
 			deck.slides[at].bodyTouched = true
 			remove(&deck.slides[at], gone.name)
+			return ([], [text(op, "element")])
+		case "clip.set":
+			let (at, block) = try elementAt(deck, text(op, "element"))
+			let start = (op["start"] as? NSNumber)?.doubleValue ?? 0
+			let span = (op["duration"] as? NSNumber)?.doubleValue ?? 0
+			guard start >= 0, span >= 0 else { throw Refusal(text: "start and duration are seconds from the start of the slide, 0 or more; duration 0 takes the clip off") }
+			name(&deck.slides[at], block)
+			put(&deck.slides[at], "clip", deck.slides[at].body[block].name, span > 0 ? number(start) + " " + number(span) : nil)
+			return ([], [text(op, "element")])
+		case "keys.set":
+			let (at, block) = try elementAt(deck, text(op, "element"))
+			name(&deck.slides[at], block)
+			let held = deck.slides[at].body[block].name
+			let base = frames(deck.slides[at])[held] ?? [0, 0, 0.2, 0.1]
+			var parts: [String] = []
+			for key in (op["keys"] as? [Json] ?? []).sorted(by: { ($0["t"] as? NSNumber)?.doubleValue ?? 0 < ($1["t"] as? NSNumber)?.doubleValue ?? 0 }) {
+				let t = (key["t"] as? NSNumber)?.doubleValue ?? -1
+				let box = (key["frame"] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? Array(base.prefix(4))
+				let opacity = (key["opacity"] as? NSNumber)?.doubleValue ?? 1
+				guard t >= 0, box.count == 4, box[2] > 0, box[3] > 0, opacity >= 0, opacity <= 1 else { throw Refusal(text: "a key is {t, frame [x, y, w, h], opacity 0 to 1, rotation}, t in seconds from the start of the clip") }
+				parts.append(([t] + box + [opacity, (key["rotation"] as? NSNumber)?.doubleValue ?? (base.count > 4 ? base[4] : 0)]).map(number).joined(separator: " "))
+			}
+			put(&deck.slides[at], "keys", held, parts.isEmpty ? nil : parts.joined(separator: "; "))
 			return ([], [text(op, "element")])
 		case "layout.set":
 			let at = try slideAt(deck, text(op, "slide"))
@@ -1011,7 +1045,7 @@ enum Slides {
 				"op": ["type": "string", "enum": ops], "slide": ["type": "string"], "element": ["type": "string"], "elements": ["type": "array", "items": ["type": "string"]], "after": ["type": "string", "description": "slide id to place after, empty for first"],
 				"kind": ["type": "string", "enum": kinds], "text": ["type": "string", "description": "markdown"], "notes": ["type": "string"], "src": ["type": "string"], "shape": ["type": "string", "enum": shapes], "lang": ["type": "string"], "name": ["type": "string"],
 				"frame": ["type": "array", "items": ["type": "number"], "minItems": 4, "maxItems": 4], "rotation": ["type": "number"], "layout": ["type": "string", "enum": layouts], "transition": ["type": "string"], "plan": ["type": "array", "items": ["type": "string"]],
-				"color": ["type": "string"], "fill": ["type": "string"], "type": ["type": "string", "enum": steps], "align": ["type": "string", "enum": aligns], "weight": ["type": "string", "enum": weights], "style": ["type": "object"], "group": ["type": "string"], "to": ["type": "string"]] as Json, "required": ["op"]] as Json]] as Json, "required": ["deck", "ops"]] as Json],
+				"color": ["type": "string"], "fill": ["type": "string"], "type": ["type": "string", "enum": steps], "align": ["type": "string", "enum": aligns], "weight": ["type": "string", "enum": weights], "style": ["type": "object"], "group": ["type": "string"], "to": ["type": "string"], "start": ["type": "number", "description": "clip start in seconds"], "duration": ["type": "number", "description": "clip or slide length in seconds"], "keys": ["type": "array", "items": ["type": "object", "properties": ["t": ["type": "number"], "frame": ["type": "array", "items": ["type": "number"]], "opacity": ["type": "number"], "rotation": ["type": "number"]] as Json] as Json]] as Json, "required": ["op"]] as Json]] as Json, "required": ["deck", "ops"]] as Json],
 		["name": "slides_undo", "description": "Undo the newest journal entry of a deck, or redo the next one with redo true; an edit made to the file outside slycbar is journaled first, so undo walks back through it too.",
 			"inputSchema": ["type": "object", "properties": ["deck": ["type": "string"], "redo": ["type": "boolean"]] as Json, "required": ["deck"]] as Json],
 	]
@@ -1086,7 +1120,9 @@ enum Slides {
 			guard let given = words.first, let found = located(given) else { return Base.fail(usage, 2) }
 			var allowed = CharacterSet.alphanumerics
 			allowed.insert(charactersIn: "-_.~")
-			return Base.run("/usr/bin/open", ["slyed://slides?deck=" + (found.path.addingPercentEncoding(withAllowedCharacters: allowed) ?? found.path)]).code
+			let format = named["export"] ?? ""
+			guard format.isEmpty || ["pptx", "pdf", "png", "svg", "mp4"].contains(format) else { return Base.fail("slides: --export is one of pptx, pdf, png, svg, mp4", 2) }
+			return Base.run("/usr/bin/open", ["slyed://slides?deck=" + (found.path.addingPercentEncoding(withAllowedCharacters: allowed) ?? found.path) + (format.isEmpty ? "" : "&export=" + format)]).code
 		case "list", "get":
 			guard let given = words.first else { return Base.fail(usage, 2) }
 			guard let (deck, store) = read(given) else { return Base.fail("slides: no deck at \(given) inside a git repository", 2) }
