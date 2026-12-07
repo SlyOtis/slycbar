@@ -432,9 +432,10 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		let range = selectedRange()
 		let first = line(range.location)
 		let last = line(max(range.location, range.location + range.length - (range.length > 0 ? 1 : 0)))
-		let from = starts[first]
+		let whole = (string as NSString).length
+		let from = min(starts[first], whole)
 		let to = span(last + 1)
-		return (first + 1, last + 1, (string as NSString).substring(with: NSRange(location: from, length: to.location + to.length - from)), range.location - from + 1)
+		return (first + 1, last + 1, (string as NSString).substring(with: NSRange(location: from, length: max(0, min(to.location + to.length, whole) - from))), range.location - from + 1)
 	}
 
 	func put(_ range: NSRange, _ text: String, _ select: NSRange? = nil) {
