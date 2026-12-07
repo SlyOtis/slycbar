@@ -89,18 +89,14 @@ struct Inspection {
 		var out = Inspection()
 		out.root = projectRoot(path)
 		out.relative = path.hasPrefix(out.root + "/") ? String(path.dropFirst(out.root.count + 1)) : (path as NSString).lastPathComponent
-		var db: OpaquePointer?
-		guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-			sqlite3_close(db)
+		guard library() != nil else {
 			out.problem = "no index at " + database + ", Index Now builds it"
 			return out
 		}
-		defer { sqlite3_close(db) }
-		sqlite3_busy_timeout(db, 2000)
 		let root = out.root
 		func rows(_ sql: String, _ args: [String] = []) -> [[String]] {
 			var found: [[String]] = []
-			each(db, sql, [root] + args) { found.append($0) }
+			each(sql, [root] + args) { found.append($0) }
 			return found
 		}
 		guard !rows("SELECT id FROM projects WHERE root = ?1").isEmpty else {

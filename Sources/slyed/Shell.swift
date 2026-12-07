@@ -178,7 +178,7 @@ struct Shell: View {
 		LazyVStack(alignment: .leading, spacing: 4, pinnedViews: [.sectionHeaders]) {
 			Section {
 				VStack(alignment: .leading, spacing: 1) {
-					ForEach(model.agents) { agent in
+					ForEach(model.tick.agents) { agent in
 						HStack(spacing: 6) {
 							Circle().fill(agent.color).frame(width: 7, height: 7)
 							Text(agent.name).fontWeight(.semibold).lineLimit(1)
@@ -302,12 +302,14 @@ struct Shell: View {
 						}
 				}
 				Spacer(minLength: 8)
-				if let agent = model.agents.first(where: { $0.files.contains(model.file) }) {
-					HStack(spacing: 4) {
-						Circle().fill(agent.color).frame(width: 7, height: 7)
-						Text(agent.name + " " + agent.status).font(.system(size: 11)).foregroundStyle(Ink.dim)
+				Crew(tick: model.tick) { crew in
+					if let agent = crew.first(where: { $0.files.contains(model.file) }) {
+						HStack(spacing: 4) {
+							Circle().fill(agent.color).frame(width: 7, height: 7)
+							Text(agent.name + " " + agent.status).font(.system(size: 11)).foregroundStyle(Ink.dim)
+						}
+						.tip("An agent touched this file recently")
 					}
-					.tip("An agent touched this file recently")
 				}
 				if model.preview || !model.canvas.isEmpty, model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 					Toggles {
@@ -354,8 +356,10 @@ struct Shell: View {
 					Queue(model: model, live: model.live)
 					Icon(name: chat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right", on: chat, tip: chat ? "Hide the agents below the lanes" : "Show the agents below the lanes") { model.chat() }
 				}
-				if !model.agents.isEmpty || model.boardOpen {
-					Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
+				Crew(tick: model.tick) { crew in
+					if !crew.isEmpty || model.boardOpen {
+						Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
+					}
 				}
 				if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
 					Toggles {
@@ -421,44 +425,45 @@ struct Shell: View {
 							.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
 							.padding(.bottom, 4)
 						}
-						if !model.agents.isEmpty, !model.hidden.contains("agents") {
-							Color.clear.frame(height: 4)
-								.contentShape(Rectangle())
-								.onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
-								.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
-									model.high = max(40, (model.high > 0 ? model.high : model.grown) - drag.translation.height + model.dragged)
-									model.dragged = drag.translation.height
-									UserDefaults.standard.set(model.high, forKey: "high")
-								}.onEnded { _ in model.dragged = 0 })
-								.onTapGesture(count: 2) {
-									model.high = 0
-									UserDefaults.standard.set(0, forKey: "high")
-								}
-								.tip("Drag to resize, double click to fit the agents")
-							ScrollView {
-								agents.fixedSize(horizontal: false, vertical: true)
-									.background(GeometryReader { box in
-										Color.clear.onAppear { model.fit(box.size.height) }.onChange(of: box.size.height) { _, tall in model.fit(tall) }
-									})
-									.background(Thin())
-							}
-							.scrollIndicators(.visible)
-							.frame(minHeight: min(model.fitted, 60), maxHeight: model.high > 0 ? min(model.high, model.fitted) : model.fitted)
-							.layoutPriority(1)
-							.background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.1)))
-							.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(red: 0.45, green: 0.6, blue: 0.9).opacity(0.3), lineWidth: 1))
-							.onHover {
-								model.resting = !$0
-								if !$0 {
-									model.fitted = model.grown
+						if !model.hidden.contains("agents") {
+							Crew(tick: model.tick) { crew in
+								if !crew.isEmpty {
+									Color.clear.frame(height: 4)
+										.contentShape(Rectangle())
+										.onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
+										.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+											model.high = max(40, (model.high > 0 ? model.high : model.grown) - drag.translation.height + model.dragged)
+											model.dragged = drag.translation.height
+											UserDefaults.standard.set(model.high, forKey: "high")
+										}.onEnded { _ in model.dragged = 0 })
+										.onTapGesture(count: 2) {
+											model.high = 0
+											UserDefaults.standard.set(0, forKey: "high")
+										}
+										.tip("Drag to resize, double click to fit the agents")
+									ScrollView {
+										agents.fixedSize(horizontal: false, vertical: true)
+											.background(GeometryReader { box in
+												Color.clear.onAppear { model.fit(box.size.height) }.onChange(of: box.size.height) { _, tall in model.fit(tall) }
+											})
+											.background(Thin())
+									}
+									.scrollIndicators(.visible)
+									.frame(minHeight: min(model.fitted, 60), maxHeight: model.high > 0 ? min(model.high, model.fitted) : model.fitted)
+									.layoutPriority(1)
+									.background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.1)))
+									.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(red: 0.45, green: 0.6, blue: 0.9).opacity(0.3), lineWidth: 1))
+									.onHover {
+										model.resting = !$0
+										if !$0 {
+											model.fitted = model.grown
+										}
+									}
 								}
 							}
 						}
-						if !model.meters.isEmpty, !model.hidden.contains("meters") {
-							Color.clear.frame(height: 4)
-							Meters(meters: model.meters, account: model.account, scale: model.scale)
-								.fixedSize(horizontal: false, vertical: true)
-								.layoutPriority(2)
+						if !model.hidden.contains("meters") {
+							Meters(tick: model.tick, scale: model.scale)
 						}
 					}
 					.frame(width: model.width)
@@ -500,7 +505,7 @@ struct Shell: View {
 								Easel(lectern: model.lectern)
 							}
 							if model.boardOpen {
-								Board(model: model, live: model.live).transition(.opacity)
+								Board(model: model, live: model.live, tick: model.tick).transition(.opacity)
 							}
 							if model.kitOpen {
 								KitPanel(model: model).transition(.opacity)

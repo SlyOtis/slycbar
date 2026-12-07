@@ -18,8 +18,10 @@ struct Row: View {
 			if let count = model.counts[node.path] {
 				Counts(added: count.0, removed: count.1)
 			}
-			if let agent = model.agents.first(where: { $0.files.contains(node.path) }) {
-				Badge(text: agent.acts[node.path] ?? "open", color: agent.color, scale: model.scale).tip(agent.name + " " + (agent.acts[node.path] ?? "") + ", " + agent.status)
+			Crew(tick: model.tick) { crew in
+				if let agent = crew.first(where: { $0.files.contains(node.path) }) {
+					Badge(text: agent.acts[node.path] ?? "open", color: agent.color, scale: model.scale).tip(agent.name + " " + (agent.acts[node.path] ?? "") + ", " + agent.status)
+				}
 			}
 			if model.dirty.contains(node.path) {
 				Circle().fill(Color.white.opacity(0.7)).frame(width: 6, height: 6)

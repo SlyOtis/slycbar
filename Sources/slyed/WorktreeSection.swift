@@ -18,7 +18,7 @@ struct WorktreeSection: View {
 			model.status = "task #\(tree.task) is not in the store of " + (tree.repo as NSString).lastPathComponent
 			return
 		}
-		let agent = model.agents.first { $0.name == (row["session"] ?? "") }
+		let agent = model.tick.agents.first { $0.name == (row["session"] ?? "") }
 		model.converse(agent, "#\(tree.task) " + (row["title"] ?? ""), agent?.logs.first ?? "", row["path"] ?? "")
 	}
 

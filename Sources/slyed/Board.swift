@@ -7,6 +7,7 @@ struct Board: View {
 	@State private var tall: CGFloat = 600
 	@State private var across: CGFloat = 900
 	@ObservedObject var live: Live
+	@ObservedObject var tick: Tick
 	@Namespace private var places
 	@State private var grown: Set<String> = []
 	static let order = ["draft", "open", "doing", "staged", "review", "blocked", "done"]
@@ -138,7 +139,7 @@ struct Board: View {
 		.matchedGeometryEffect(id: card.id, in: places)
 		.contentShape(Rectangle())
 		.onTapGesture {
-			let agent = model.agents.first { $0.name == card.session } ?? workers.first.flatMap { feed in model.agents.first { $0.sid == feed.group } }
+			let agent = model.tick.agents.first { $0.name == card.session } ?? workers.first.flatMap { feed in model.tick.agents.first { $0.sid == feed.group } }
 			model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
 		}
 		.tip(card.id + (card.session.isEmpty ? "" : " · " + card.session))
@@ -146,7 +147,7 @@ struct Board: View {
 			Button("Copy Path") { copy(card.id) }
 			Button("Draft Changelog Item") { model.chronicle.draft("#" + card.number) }
 			Gate(model: model, kind: "task", target: card.number, title: "task #" + card.number)
-			Gate(model: model, kind: "session", target: model.agents.first { $0.name == card.session }?.sid ?? "", title: "its session")
+			Gate(model: model, kind: "session", target: model.tick.agents.first { $0.name == card.session }?.sid ?? "", title: "its session")
 			if let tree = live.trees[card.tree] {
 				Button("Open Worktree") {
 					model.boardOpen = false
@@ -200,7 +201,7 @@ struct Board: View {
 		.background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.04)))
 		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(feed.questions.isEmpty ? Ink.line : Board.asked.opacity(0.6), lineWidth: 1))
 		.contentShape(Rectangle())
-		.onTapGesture { model.converse(model.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "") }
+		.onTapGesture { model.converse(model.tick.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "") }
 	}
 
 	var body: some View {
@@ -212,7 +213,7 @@ struct Board: View {
 		let working = live.feeds.reduce(into: [String: [Feed]]()) { found, feed in feed.trees.forEach { found[$0, default: []].append(feed) } }
 		let shown = Board.order.filter { ["draft", "doing", "review", "blocked", "done"].contains($0) || present.contains($0) } + present.subtracting(Board.order).sorted()
 		let found = live.feeds.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-		let groups = found.filter { id in model.agents.first { $0.sid == id }?.state == "blocked" } + found.filter { id in model.agents.first { $0.sid == id }?.state != "blocked" }
+		let groups = found.filter { id in model.tick.agents.first { $0.sid == id }?.state == "blocked" } + found.filter { id in model.tick.agents.first { $0.sid == id }?.state != "blocked" }
 		let chat = !model.hidden.contains("chat")
 		let whole = chat && model.graph && model.whole
 		let usual = 1 / Double(max(shown.count, 1))
@@ -249,12 +250,12 @@ struct Board: View {
 			if chat, model.drawing {
 				Drawing(model: model, scope: "repo").transition(.opacity)
 			} else if chat, model.graph {
-				Orbit(model: model, live: live, cards: picked).transition(.opacity)
+				Orbit(model: model, live: live, tick: tick, cards: picked).transition(.opacity)
 			} else if chat {
 				ScrollView(.horizontal) {
 					HStack(alignment: .top, spacing: 8) {
 						ForEach(groups, id: \.self) { group in
-							let agent = model.agents.first { $0.sid == group }
+							let agent = model.tick.agents.first { $0.sid == group }
 							VStack(alignment: .leading, spacing: 6) {
 								HStack(spacing: 6) {
 									Circle().fill(agent?.color ?? Ink.dim).frame(width: 7, height: 7)

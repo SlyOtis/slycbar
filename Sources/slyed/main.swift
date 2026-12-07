@@ -4,6 +4,7 @@ import Charts
 import Combine
 import Network
 import SQLite3
+import Store
 import SwiftTreeSitter
 import SwiftUI
 import TreeSitterBash
@@ -95,53 +96,44 @@ func tools() -> [String: String] {
 	return env
 }
 
-func each(_ db: OpaquePointer?, _ sql: String, _ args: [String] = [], _ body: ([String]) -> Void) {
-	var statement: OpaquePointer?
-	guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
-	defer { sqlite3_finalize(statement) }
-	let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-	for (at, arg) in args.enumerated() {
-		sqlite3_bind_text(statement, Int32(at + 1), arg, -1, transient)
+let opening = NSLock()
+var opened: Store?
+
+func library() -> Store? {
+	opening.lock()
+	defer { opening.unlock() }
+	if opened == nil {
+		opened = Store(reading: database)
 	}
-	while sqlite3_step(statement) == SQLITE_ROW {
-		body((0..<sqlite3_column_count(statement)).map { sqlite3_column_text(statement, $0).map { String(cString: $0) } ?? "" })
+	return opened
+}
+
+func each(_ sql: String, _ args: [String] = [], _ body: ([String]) -> Void) {
+	for row in library()?.rows(sql, args) ?? [] {
+		body(row.map { ($0 as? String) ?? ($0 as? Int64).map { String($0) } ?? ($0 as? Double).map { String($0) } ?? "" })
 	}
 }
 
 func taskRows(_ main: String) -> [[String: String]] {
-	var db: OpaquePointer?
-	guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-		sqlite3_close(db)
-		return []
-	}
-	defer { sqlite3_close(db) }
-	sqlite3_busy_timeout(db, 2000)
 	var known = false
-	each(db, "SELECT id FROM projects WHERE root = ?", [main]) { _ in known = true }
+	each("SELECT id FROM projects WHERE root = ?", [main]) { _ in known = true }
 	guard known else { return [] }
 	var order: [String] = []
 	var found: [String: [String: String]] = [:]
 	let keys = ["parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images"]
-	each(db, "SELECT t.id, t.file, " + keys.map { "t." + $0 }.joined(separator: ", ") + " FROM tasks t WHERE t.project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY t.id", [main]) { row in
+	each("SELECT t.id, t.file, " + keys.map { "t." + $0 }.joined(separator: ", ") + " FROM tasks t WHERE t.project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY t.id", [main]) { row in
 		order.append(row[0])
 		found[row[0]] = ["id": row[0], "path": main + "/.claude/tasks/" + row[1], "asked": "0"].merging(zip(keys, row.dropFirst(2)).map { ($0, $1) }) { _, new in new }
 	}
-	each(db, "SELECT task_id, count(*) FROM questions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND task_id IS NOT NULL AND answer IS NULL GROUP BY task_id", [main]) { row in
+	each("SELECT task_id, count(*) FROM questions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND task_id IS NOT NULL AND answer IS NULL GROUP BY task_id", [main]) { row in
 		found[row[0]]?["asked"] = row[1]
 	}
 	return order.compactMap { found[$0] }
 }
 
 func taskFocus(_ main: String) -> String {
-	var db: OpaquePointer?
-	guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-		sqlite3_close(db)
-		return ""
-	}
-	defer { sqlite3_close(db) }
-	sqlite3_busy_timeout(db, 2000)
 	var focus = ""
-	each(db, "SELECT coalesce(to_value, '') FROM task_board_revisions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND key = 'focus' ORDER BY id DESC LIMIT 1", [main]) { focus = $0[0] }
+	each("SELECT coalesce(to_value, '') FROM task_board_revisions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND key = 'focus' ORDER BY id DESC LIMIT 1", [main]) { focus = $0[0] }
 	return focus
 }
 
@@ -194,20 +186,8 @@ func projectRoot(_ path: String) -> String {
 	return top.isEmpty ? dir : top
 }
 
-func plate(_ db: String, _ id: Int, _ full: Bool) -> NSImage? {
-	var handle: OpaquePointer?
-	guard sqlite3_open_v2(db, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-		sqlite3_close(handle)
-		return nil
-	}
-	defer { sqlite3_close(handle) }
-	sqlite3_busy_timeout(handle, 2000)
-	var statement: OpaquePointer?
-	guard sqlite3_prepare_v2(handle, full ? "SELECT image FROM design_images WHERE id = ?" : "SELECT thumb FROM design_images WHERE id = ?", -1, &statement, nil) == SQLITE_OK else { return nil }
-	defer { sqlite3_finalize(statement) }
-	sqlite3_bind_int64(statement, 1, Int64(id))
-	guard sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else { return nil }
-	return NSImage(data: Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0))))
+func plate(_ id: Int, _ full: Bool) -> NSImage? {
+	library()?.rows(full ? "SELECT image FROM design_images WHERE id = ?" : "SELECT thumb FROM design_images WHERE id = ?", [id]).first.flatMap { NSImage(data: $0.data(0)) }
 }
 
 if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "default" {

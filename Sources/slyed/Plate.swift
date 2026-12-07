@@ -31,7 +31,7 @@ struct Plate: View {
 		let wanted = key
 		let (db, id, full, url) = (db, id, full, url)
 		guard !url.isEmpty || id > 0 else { return }
-		Plates.shared.get(wanted, { url.isEmpty ? plate(db, id, full) : URL(string: url).flatMap { NSImage(contentsOf: $0) } }) { found in
+		Plates.shared.get(wanted, { url.isEmpty ? plate(id, full) : URL(string: url).flatMap { NSImage(contentsOf: $0) } }) { found in
 			if wanted == key { image = found }
 		}
 	}

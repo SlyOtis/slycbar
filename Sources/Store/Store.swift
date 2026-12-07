@@ -896,6 +896,12 @@ public final class Store {
 		guard migrate(migrations) else { return nil }
 	}
 
+	public init?(reading path: String) {
+		self.path = path
+		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
+		sqlite3_busy_timeout(db, 2000)
+	}
+
 	deinit {
 		sqlite3_close(db)
 	}

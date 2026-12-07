@@ -265,9 +265,7 @@ final class Model: ObservableObject {
 	var actions: [Hit] = []
 	var count: Int { palette == "search" ? hits.count : results.count }
 	@Published var at = 0
-	@Published var agents: [Agent] = []
-	@Published var meters: [Meter] = []
-	@Published var account = ""
+	let tick = Tick()
 	let pulse = Pulse()
 	let sight = Sight()
 	var format: () -> Void = {}
@@ -483,7 +481,7 @@ final class Model: ObservableObject {
 
 	func origin(_ asked: Question) -> String {
 		guard asked.kind == "session" else { return "#" + asked.task }
-		return agents.first { $0.sid == asked.task }?.name ?? "session " + asked.task.prefix(8)
+		return tick.agents.first { $0.sid == asked.task }?.name ?? "session " + asked.task.prefix(8)
 	}
 	@Published var question = -1
 	var openQuestions: () -> Void = {}

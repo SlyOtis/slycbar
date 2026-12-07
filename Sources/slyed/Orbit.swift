@@ -6,6 +6,7 @@ import SceneKit
 struct Orbit: View {
 	@ObservedObject var model: Model
 	@ObservedObject var live: Live
+	@ObservedObject var tick: Tick
 	let cards: [Card]
 	@State private var over = ""
 	@State private var code = Code()
@@ -201,16 +202,16 @@ struct Orbit: View {
 		let key = String(id.dropFirst(2))
 		switch id.prefix(2) {
 		case "s:":
-			if let agent = model.agents.first(where: { $0.sid == key }) {
+			if let agent = model.tick.agents.first(where: { $0.sid == key }) {
 				model.converse(agent, agent.name, agent.logs.first ?? "", "")
 			}
 		case "a:":
 			if let feed = live.feeds.first(where: { $0.id == key }) {
-				model.converse(model.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "")
+				model.converse(model.tick.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "")
 			}
 		case "t:":
 			if let card = cards.first(where: { $0.id == key }) {
-				let agent = model.agents.first { $0.name == card.session }
+				let agent = model.tick.agents.first { $0.name == card.session }
 				model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
 			}
 		case "c:":
@@ -237,10 +238,10 @@ struct Orbit: View {
 		case "o:", "k:", "q:", "m:":
 			let owner = key.components(separatedBy: "\t")[0]
 			if let feed = live.feeds.first(where: { $0.id == owner }) {
-				model.converse(model.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "")
+				model.converse(model.tick.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "")
 			}
 		default:
-			let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid).0
+			let laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid).0
 			if let path = laid.first(where: { $0.id == id })?.target, FileManager.default.fileExists(atPath: path) {
 				model.boardOpen = false
 				model.jump(path, nil)
@@ -272,7 +273,7 @@ struct Orbit: View {
 			let counts = code.read(spot.id)
 			return counts.isEmpty ? head(spot.target, 14) : counts + "\n" + head(spot.target, 8)
 		case "s:":
-			return String((model.agents.first { $0.sid == key }?.last ?? "").prefix(900)).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).joined(separator: "\n")
+			return String((model.tick.agents.first { $0.sid == key }?.last ?? "").prefix(900)).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).joined(separator: "\n")
 		case "a:":
 			return (live.feeds.first { $0.id == key }?.lines.suffix(10) ?? []).joined(separator: "\n")
 		case "o:", "k:", "q:":
@@ -315,7 +316,7 @@ struct Orbit: View {
 	}
 
 	var body: some View {
-		let laid = Orbit.lay(model.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid)
+		let laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid)
 		let counted = Dictionary(grouping: laid.0, by: \.kind).mapValues(\.count)
 		let spot = laid.0.first { $0.id == over }
 		ZStack(alignment: .topLeading) {
@@ -389,7 +390,6 @@ extension Orbit {
 		static let names = ["modules", "packages", "files", "symbols"]
 		static let named = "'function','method','type','const','component','table','view','sql_function'"
 		var root = ""
-		var db: OpaquePointer?
 		var key = ""
 		var shown = ""
 		var center = SCNVector3(0, -14, 0)
@@ -404,19 +404,15 @@ extension Orbit {
 		var sparks: [String: [(String, [Int])]] = [:]
 		var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
 
-		deinit {
-			sqlite3_close(db)
-		}
-
 		func rows(_ sql: String, _ args: [String] = []) -> [[Int]] {
 			var out: [[Int]] = []
-			each(db, sql, [root] + args) { out.append($0.map { Int($0) ?? 0 }) }
+			each(sql, [root] + args) { out.append($0.map { Int($0) ?? 0 }) }
 			return out
 		}
 
 		func texts(_ sql: String, _ args: [String] = []) -> [[String]] {
 			var out: [[String]] = []
-			each(db, sql, [root] + args) { out.append($0) }
+			each(sql, [root] + args) { out.append($0) }
 			return out
 		}
 
@@ -464,8 +460,6 @@ extension Orbit {
 		}
 
 		func open(_ root: String) {
-			sqlite3_close(db)
-			db = nil
 			self.root = root
 			key = ""
 			shown = ""
@@ -480,11 +474,10 @@ extension Orbit {
 			laid = ([], [])
 			guard !root.isEmpty else { return }
 			let started = Date()
-			guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+			guard library() != nil else {
 				shown = "no index at " + database + ", run slybar index in " + root
 				return
 			}
-			sqlite3_busy_timeout(db, 2000)
 			guard !texts("SELECT id FROM projects WHERE root = ?1").isEmpty else {
 				shown = "no index at " + database + ", run slybar index in " + root
 				return
@@ -568,7 +561,7 @@ extension Orbit {
 		}
 
 		func lay(_ far: CGFloat, _ aim: SCNVector3) {
-			guard db != nil else { return }
+			guard !root.isEmpty, library() != nil else { return }
 			let started = Date()
 			let level = Code.level(far)
 			key = key(far, aim)

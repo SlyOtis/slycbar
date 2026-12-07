@@ -64,6 +64,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var listed = Date.distantPast
 	let reader = DispatchQueue(label: "no.slytech.slyed.stream", qos: .utility)
 	var carded: [String: (Date, Card)] = [:]
+	var boarded: (version: Int, repos: [String]) = (-1, [])
 	var primaries: [String: String] = [:]
 	var traced = Date.distantPast
 	var swiped = 0.0
@@ -654,7 +655,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			pad.needsDisplay = true
 		}
 		let sid = body["session"] as? String ?? ""
-		let agent = (model.reviewing ? model.agents.first { $0.sid == sid } : nil) ?? model.agents.first { $0.files.contains(path) } ?? model.agents.first { !$0.dir.isEmpty && path.hasPrefix($0.dir + "/") }
+		let agent = (model.reviewing ? model.tick.agents.first { $0.sid == sid } : nil) ?? model.tick.agents.first { $0.files.contains(path) } ?? model.tick.agents.first { !$0.dir.isEmpty && path.hasPrefix($0.dir + "/") }
 		model.status = "gathering the history of those lines…"
 		DispatchQueue.global(qos: .userInitiated).async {
 			let dir = (path as NSString).deletingLastPathComponent
@@ -690,7 +691,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func retalk() {
-		guard let talk = model.talk, let agent = talk.agent, talk.file.isEmpty, let log = model.agents.first(where: { $0.id == agent.id })?.logs.first else {
+		guard let talk = model.talk, let agent = talk.agent, talk.file.isEmpty, let log = model.tick.agents.first(where: { $0.id == agent.id })?.logs.first else {
 			heard = ("", 0, [])
 			return
 		}
@@ -824,7 +825,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			slyed.copy(message)
 			note("comments.log", "review rereview " + plan)
 			self.leave()
-			guard let agent = self.model.agents.first(where: { $0.sid == sid }), !agent.socket.isEmpty else {
+			guard let agent = self.model.tick.agents.first(where: { $0.sid == sid }), !agent.socket.isEmpty else {
 				self.model.status = "the session is gone, the re-review is copied"
 				return
 			}
@@ -907,11 +908,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		let message = lines.joined(separator: "\n")
 		slyed.copy(message)
-		if let holder = model.agents.first(where: { $0.sid == sid }), !rejected.isEmpty {
+		if let holder = model.tick.agents.first(where: { $0.sid == sid }), !rejected.isEmpty {
 			let body = lines.filter { $0.hasPrefix("rejected ") }.map { "- " + $0 }.joined(separator: "\n")
 			DispatchQueue.global().async { self.minute(self.held(holder), "Review", body) }
 		}
-		guard let agent = model.agents.first(where: { $0.sid == sid }), !agent.socket.isEmpty else { return "the session is gone, the review is copied" }
+		guard let agent = model.tick.agents.first(where: { $0.sid == sid }), !agent.socket.isEmpty else { return "the session is gone, the review is copied" }
 		return post(agent.socket, message) ? "the review is sent to " + agent.name : "not sent to " + agent.name + ", the review is copied"
 	}
 
@@ -1020,7 +1021,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.requesting = false
 				self.model.request = ""
 				self.stream()
-				if let agent = self.model.agents.first(where: { $0.dir == repo && !$0.socket.isEmpty }) {
+				if let agent = self.model.tick.agents.first(where: { $0.dir == repo && !$0.socket.isEmpty }) {
 					self.model.answer(agent, "New task from Slyed, " + kind + ", " + domain + ": " + lines[1] + "\nRead it, run slybar tasks next, and stop every task it names on a stop: line before anything else.")
 				}
 			}
@@ -1065,14 +1066,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			kit.agents = ((try? fm.contentsOfDirectory(atPath: dir + "/agents")) ?? []).filter { $0.hasSuffix(".md") }.sorted().map { dir + "/agents/" + $0 }
 			kit.skills = ((try? fm.contentsOfDirectory(atPath: dir + "/skills")) ?? []).sorted().map { dir + "/skills/" + $0 + "/SKILL.md" }.filter { fm.fileExists(atPath: $0) }
-			var db: OpaquePointer?
-			if sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
-				sqlite3_busy_timeout(db, 2000)
-				each(db, "SELECT r.id, r.c, r.q, r.a FROM memory_records r WHERE r.project_id = (SELECT id FROM projects WHERE root = ?) AND r.replaced_by IS NULL ORDER BY r.id", [base]) { row in
-					kit.memory.append((Int(row[0]) ?? 0, row[1], row[2], row[3]))
-				}
+			each("SELECT r.id, r.c, r.q, r.a FROM memory_records r WHERE r.project_id = (SELECT id FROM projects WHERE root = ?) AND r.replaced_by IS NULL ORDER BY r.id", [base]) { row in
+				kit.memory.append((Int(row[0]) ?? 0, row[1], row[2], row[3]))
 			}
-			sqlite3_close(db)
 			DispatchQueue.main.async { self.model.kit = kit }
 		}
 	}
@@ -1287,7 +1283,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			message += "\nCommits no task holds:\n" + chronicle.loose.prefix(20).map { String($0.id.prefix(9)) + " " + $0.subject }.joined(separator: "\n")
 		}
 		slyed.copy(message)
-		let agent = model.agents.first { !$0.socket.isEmpty && !$0.dir.isEmpty && (repo == $0.dir || repo.hasPrefix($0.dir + "/") || $0.dir.hasPrefix(repo + "/")) }
+		let agent = model.tick.agents.first { !$0.socket.isEmpty && !$0.dir.isEmpty && (repo == $0.dir || repo.hasPrefix($0.dir + "/") || $0.dir.hasPrefix(repo + "/")) }
 		guard let agent else {
 			model.status = "no Claude Code session in " + model.short(repo) + ", the draft request is copied"
 			return
@@ -1962,20 +1958,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			var memos: [Memo] = []
 			var ties: [String: [String]] = [:]
-			var db: OpaquePointer?
-			if sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
-				sqlite3_busy_timeout(db, 2000)
-				each(db, "SELECT source_id, target_kind, target, path FROM links WHERE source_kind = 'record' ORDER BY id") { row in
-					ties[row[0], default: []].append(row[1] + "\t" + row[2] + "\t" + row[3])
-				}
-				each(db, "SELECT coalesce(p.root, 'global'), r.id, r.n, r.t, r.p, r.c, r.k, r.q, r.a, r.s FROM memory_records r LEFT JOIN projects p ON p.id = r.project_id WHERE r.replaced_by IS NULL ORDER BY r.id") { row in
-					guard let at = stores.firstIndex(where: { $0.id == row[0] }) else { return }
-					let p = row[4].isEmpty ? stores[at].label : row[4]
-					stores[at].projects[p, default: 0] += 1
-					memos.append(Memo(id: row[0] + "#" + row[2], store: row[0], n: row[2], t: row[3], p: p, c: row[5], k: row[6].split(separator: ",").map(String.init), q: row[7], a: row[8], s: row[9], ties: ties[row[1]] ?? []))
-				}
+			each("SELECT source_id, target_kind, target, path FROM links WHERE source_kind = 'record' ORDER BY id") { row in
+				ties[row[0], default: []].append(row[1] + "\t" + row[2] + "\t" + row[3])
 			}
-			sqlite3_close(db)
+			each("SELECT coalesce(p.root, 'global'), r.id, r.n, r.t, r.p, r.c, r.k, r.q, r.a, r.s FROM memory_records r LEFT JOIN projects p ON p.id = r.project_id WHERE r.replaced_by IS NULL ORDER BY r.id") { row in
+				guard let at = stores.firstIndex(where: { $0.id == row[0] }) else { return }
+				let p = row[4].isEmpty ? stores[at].label : row[4]
+				stores[at].projects[p, default: 0] += 1
+				memos.append(Memo(id: row[0] + "#" + row[2], store: row[0], n: row[2], t: row[3], p: p, c: row[5], k: row[6].split(separator: ",").map(String.init), q: row[7], a: row[8], s: row[9], ties: ties[row[1]] ?? []))
+			}
 			let sessions = lines(["sessions", "--json", "--all"]).map { one in
 				MemoSession(id: (one["store"] as? String ?? "") + "#" + (one["session"] as? String ?? ""), store: one["store"] as? String ?? "", session: one["session"] as? String ?? "", title: one["title"] as? String ?? "",
 					rows: one["rows"] as? Int ?? 0, t: one["t"] as? String ?? "", transcript: one["transcript"] as? String ?? "")
@@ -2145,13 +2136,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let top = self.top
 		guard !top.isEmpty else { return }
 		DispatchQueue.global().async {
-			var db: OpaquePointer?
 			var waiting = 0
-			if sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
-				sqlite3_busy_timeout(db, 2000)
-				each(db, "SELECT count(*) FROM memory_candidates WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND status = 'waiting'", [top]) { waiting = Int($0[0]) ?? 0 }
-			}
-			sqlite3_close(db)
+			each("SELECT count(*) FROM memory_candidates WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND status = 'waiting'", [top]) { waiting = Int($0[0]) ?? 0 }
 			DispatchQueue.main.async {
 				if self.model.drafted != waiting {
 					self.model.drafted = waiting
@@ -2547,7 +2533,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func trace(_ path: String) {
-		let agents = model.agents
+		let agents = model.tick.agents
 		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
 		let draft = drafts[path]
 		let who = reading
@@ -3365,7 +3351,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func hand(_ path: String, _ message: String, _ spot: String) {
 		slyed.copy(message)
-		let agent = model.agents.first { $0.files.contains(path) } ?? model.agents.first { !$0.dir.isEmpty && path.hasPrefix($0.dir + "/") }
+		let agent = model.tick.agents.first { $0.files.contains(path) } ?? model.tick.agents.first { !$0.dir.isEmpty && path.hasPrefix($0.dir + "/") }
 		guard let agent, !agent.socket.isEmpty else {
 			model.status = "no agent on this file, comment copied"
 			return
@@ -3415,13 +3401,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func stream() {
 		guard !streaming, model.boardOpen, win == nil || model.seen else { return }
 		streaming = true
-		let agents = model.agents
+		let agents = model.tick.agents
 		let known = streamed
 		let start = primaries
 		let wired = worktrees
 		let due = Date().timeIntervalSince(listed) > 30
 		let tracing = model.graph && !model.hidden.contains("chat") && Date().timeIntervalSince(traced) > 4
 		let root = model.root
+		let seen = boarded
+		let shown = (cards: model.live.cards, focus: model.live.focus, kept: carded)
 		reader.async {
 			let fm = FileManager.default
 			func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -3525,10 +3513,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					feeds.append(feed)
 				}
 			}
-			var cards: [Card] = []
-			var kept: [String: (Date, Card)] = [:]
+			let version = library()?.rows("PRAGMA data_version").first?.int(0) ?? -1
+			let same = version >= 0 && version == seen.version && repos == seen.repos
+			var cards = same ? shown.cards : []
+			var kept = same ? shown.kept : [:]
 			let stamp = ISO8601DateFormatter()
-			for repo in repos {
+			for repo in same ? [] : repos {
 				for task in taskRows(repo) {
 					let path = task["path"] ?? ""
 					let updated = stamp.date(from: task["updated_at"] ?? "") ?? .distantPast
@@ -3539,8 +3529,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 			cards.sort { $0.updated > $1.updated }
-			var focus: [String: String] = [:]
-			for repo in repos {
+			var focus = same ? shown.focus : [:]
+			for repo in same ? [] : repos {
 				focus[repo] = taskFocus(repo)
 			}
 			var commits: [Commit] = []
@@ -3564,6 +3554,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				guard self.model.boardOpen else { return }
 				self.streamed = fresh
 				self.carded = kept
+				self.boarded = (version, repos)
 				self.primaries = tops
 				if due {
 					self.worktrees = worktrees
@@ -3777,12 +3768,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 			DispatchQueue.main.async {
-				let before = Dictionary(self.model.agents.map { ($0.id, $0.state) }) { first, _ in first }
+				let before = Dictionary(self.model.tick.agents.map { ($0.id, $0.state) }) { first, _ in first }
 				for agent in agents where agent.state == "blocked" && before[agent.id] != nil && before[agent.id] != "blocked" {
 					self.alert(agent.name + " is blocked", agent.why)
 				}
-				if self.model.agents != agents {
-					self.model.agents = agents
+				if self.model.tick.agents != agents {
+					self.model.tick.agents = agents
 				}
 				self.parsed = fresh
 				self.scans = scans
@@ -3795,16 +3786,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 						self.show(latest)
 					}
 				}
-				if self.model.meters != meters {
-					self.model.meters = meters
+				if self.model.tick.meters != meters {
+					self.model.tick.meters = meters
 				}
 				func share(_ id: String) -> Double { (Double(meters.first { $0.id == id }?.value ?? "") ?? 0) / 100 }
 				let vitals = "cpu \(Int(share("cpu") * 100))% · memory \(Int(share("mem") * 100))% · \(agents.filter { $0.state == "working" }.count) working, \(agents.filter { $0.state == "blocked" }.count) blocked agents"
 				if self.model.sight.vitals != vitals {
 					self.model.sight.vitals = vitals
 				}
-				if self.model.account != account {
-					self.model.account = account
+				if self.model.tick.account != account {
+					self.model.tick.account = account
 				}
 				if self.model.waiting != waiting {
 					if self.model.set["sounds"] as? Bool != false, waiting.contains(where: { set in !self.model.waiting.contains { $0.id == set.id } }) {
@@ -4569,6 +4560,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			if !board {
 				self.streamed = [:]
 				self.carded = [:]
+				self.boarded = (-1, [])
 				self.model.live.feeds = []
 				self.model.live.commits = []
 				self.model.live.cards = []

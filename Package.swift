@@ -30,7 +30,7 @@ let package = Package(
 		.target(name: "Core", dependencies: ["Space", "Store"]),
 		.executableTarget(name: "slybar", dependencies: ["Statusline", "Space", "Core"]),
 		.target(name: "tray"),
-		.executableTarget(name: "slyed", dependencies: ["tray", "SwiftTreeSitter",
+		.executableTarget(name: "slyed", dependencies: ["tray", "Store", "SwiftTreeSitter",
 			.product(name: "TreeSitterJSON", package: "tree-sitter-json"), .product(name: "TreeSitterJavaScript", package: "tree-sitter-javascript"),
 			.product(name: "TreeSitterTypeScript", package: "tree-sitter-typescript"), .product(name: "TreeSitterGo", package: "tree-sitter-go"),
 			.product(name: "TreeSitterPython", package: "tree-sitter-python"), .product(name: "TreeSitterRust", package: "tree-sitter-rust"),
