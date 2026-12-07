@@ -141,7 +141,7 @@ For a file type the catalogue does not know, `server` is `null` and `brew` lists
 
 ## Find where a symbol is defined and used
 
-`slybar index` scans the project's files with code only, no AI, and keeps the files, their symbols, their imports and every use of a symbol's name in the project's `.claude/slycbar.db`.
+`slybar index` scans the project's files with code only, no AI, and keeps the files, their symbols, their imports and every use of a symbol's name in the one shared store `~/.slycbar/slycbar.db` (env `SLYCBAR_DB`). It also records HEAD: every blob is parsed once by its git hash and kept per commit.
 
 ```
 slybar index [--full]       build or refresh by file hash
@@ -149,6 +149,12 @@ slybar index find <symbol>  every definition and every reference as file:line; T
 slybar index deps <file>    what the file imports and which files import it
 slybar index deps --outside the dependencies the manifests declare with the files that import them, and the modules imported that no manifest declares
 slybar index uses [<symbol>|<file>|<folder>] [--limit n]   how a symbol, a file, a folder, a dependency or a shared value is used: callers, files, folders, tasks that changed it, the rulings in memory linked to it; with no argument the most used symbols, files and folders, unused exports, files changed together and shared values
+slybar index tests [<file>...] [--json]   the test files a change reaches through the file links of the index, with the hops and the file it is reached through; with no file, the files git reports as changed or untracked
+slybar index history [n]                  the commits the index has recorded for the project
+slybar index at <sha> find <symbol>       the symbols as they were at a recorded commit
+slybar index at <sha> files [dir]         the files as they were at a recorded commit
+slybar index log <symbol> [--limit n]     the recorded commits in which the symbol's content changed
+slybar index repeats [--min n] [--limit n] [--json]   token sequences that recur across files, at least --min tokens (40 by default), each with its places
 slybar index stat           counts per language and kind, the last run
 ```
 
@@ -181,9 +187,16 @@ slybar graph plan <id>               draws the plan; planned nodes are dashed
 
 Every graph command takes `--json`, `--d2` or `--mermaid`, `--out <path>`, `--limit n` and `--depth n`, the number of layers kept below the scope's root; `--limit` and `--depth` keep the ancestors of what they keep. `--render` with `--d2 --out <path.d2>` runs `d2` and writes the svg beside it, and needs `brew install d2`.
 
-The json has `title`, `root`, `nodes` and `edges`. A node has `id`, `kind`, `label`, `parent`, `layer`, `form` (a symbol's kind: function, method, type, const), `note`, `path`, `line` and `state`. D2 and Mermaid nest by `parent`.
+The json has `title`, `root`, `nodes` and `edges`. A node has `id`, `kind`, `label`, `parent`, `layer`, `form` (a symbol's kind: function, method, type, const), `note`, `path`, `line` and `state`. A `kind` is also `solution`, how a task was solved, on the task's graph, and `recurrence`, a repeated sequence, on a file's box. `graph find --task` adds `read` edges to what the task's sessions read. D2 and Mermaid nest by `parent`.
 
 Planning writes the node graph: the parts of a plan are recorded with `plan node` and `plan edge` as the plan is made.
+
+## Read a task's trail
+
+```
+slybar tasks context <id>   what the sessions of the task looked up and read
+slybar tasks solution <id>  the chain of how the task was solved, from its recorded changes
+```
 
 ## Control the worktrees
 
@@ -193,6 +206,19 @@ slybar project worktrees drop <path>...     removes each worktree, or prunes the
 ```
 
 Each worktree lists its branch, head, date, subject, ahead and behind the primary checkout, merged, dirty count, prunable, its task and status, and stale: prunable, or clean and merged with no task that is not done. `drop` runs `git worktree remove` for each path and `git worktree prune` for a prunable record, never forced; git's refusal on a dirty or locked worktree is printed and the branch is kept. Slyed shows them on the Worktrees page, View menu, ⌘3.
+
+## Draft a changelog entry from a change
+
+```
+slybar changelog draft <commit|range|#task> [--version v] [--path dir]... [--json]   proposes the lines of one changelog entry from one change
+slybar changelog write <version>                                                      writes the entry
+```
+
+Commits are grouped the way git-cliff groups them: Features, Bug Fixes, Refactor, Documentation, Performance, Styling, Testing, Miscellaneous Tasks, Security, Revert, Other. Merges, version bumps and dependency chores are skipped, and `--path` keeps only what is under those folders. The lines arrive pending on Slyed's Changelog page to accept or reject; a change with nothing a user can see proposes no line and says why. `#task` must be quoted in zsh. `write` adds a compare link to the previous `v` tag when the origin is on GitHub.
+
+The json has `version`, `lines` (each `id`, `text`, `route`, `task`, `group`), `skipped` and `material` (`commits`, `files`, `cut`).
+
+In Slyed the same draft runs from a task card's menu on the board (Draft Changelog Item), from the sparkles button on a commit in the Git panel, and from a task or commit on the Changelog page's range part.
 
 ## Find what repeats in the sessions
 
