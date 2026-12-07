@@ -218,7 +218,6 @@ final class Model: ObservableObject {
 	var flip: () -> Void = {}
 	var flipSides: () -> Void = {}
 	var show: (String) -> Void = { _ in }
-	@Published var side = true
 	@Published var width = UserDefaults.standard.double(forKey: "width") == 0 ? 214 : UserDefaults.standard.double(forKey: "width")
 	@Published var over = false
 	@Published var scale = UserDefaults.standard.double(forKey: "scale") == 0 ? 1.1 : UserDefaults.standard.double(forKey: "scale")

@@ -279,7 +279,6 @@ struct Shell: View {
 		return 		VStack(spacing: 0) {
 			HStack(spacing: 6) {
 				Spacer().frame(width: 70)
-				Icon(name: "sidebar.left", tip: "Files, ⌘1") { withAnimation(.easeOut(duration: 0.2)) { model.side.toggle() } }
 				Icon(name: "chevron.left", tip: "Back, ⌘[") { model.back() }.disabled(!model.earlier).opacity(model.earlier ? 1 : 0.3)
 				Icon(name: "chevron.right", tip: "Forward, ⌘]") { model.forward() }.disabled(!model.later).opacity(model.later ? 1 : 0.3)
 				Text(!model.screen.isEmpty ? Shell.titles[model.screen] ?? "" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
@@ -397,7 +396,7 @@ struct Shell: View {
 			.padding(.trailing, 8)
 			.frame(height: 26)
 			HStack(spacing: 0) {
-				if model.side, !(model.boardOpen && model.graph && model.whole && !model.hidden.contains("chat")) {
+				Group {
 					VStack(spacing: 0) {
 						let open = (model.roots.contains(model.root) ? model.roots : model.roots + [model.root]).split(separator: model.root, omittingEmptySubsequences: false)
 						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
@@ -522,7 +521,7 @@ struct Shell: View {
 							Feedback(model: model)
 						}
 					}
-					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
+					.padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 6))
 					HStack(spacing: 10) {
 						if model.boardOpen {
 							let chat = !model.hidden.contains("chat")
@@ -575,7 +574,7 @@ struct Shell: View {
 		}
 		.foregroundStyle(Ink.fg)
 		.background(alignment: .leading) {
-			if model.side {
+			Group {
 				Ink.accent.opacity(0.14).frame(width: model.width + 9)
 			}
 		}

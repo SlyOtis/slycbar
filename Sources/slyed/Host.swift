@@ -128,7 +128,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.phase = read["state"] as? String ?? "open"
 			model.round = read["round"] as? Int ?? 1
 			model.folder = read["dir"] as? String ?? ""
-			model.side = true
 			model.boardOpen = false
 			model.kitOpen = false
 			model.memoryOpen = false
@@ -169,7 +168,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.phase = read["state"] as? String ?? "open"
 		model.round = read["round"] as? Int ?? 1
 		model.folder = read["dir"] as? String ?? ""
-		model.side = true
 		model.view = read["view"] as? String == "single" ? "single" : "sides"
 		let focus = Set(read["focus"] as? [String] ?? [])
 		let groups = (read["groups"] as? [[String: Any]] ?? []).map { (title: $0["title"] as? String ?? "", hunks: $0["hunks"] as? [String] ?? [], collapsed: $0["collapsed"] as? Bool ?? false) }
@@ -3004,7 +3002,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	@objc func zoomOut(_ sender: Any?) { zoom(model.over, -0.1) }
 	@objc func zoomReset(_ sender: Any?) { zoom(model.over, 0) }
 
-	@objc func side(_ sender: Any?) { withAnimation(.easeOut(duration: 0.2)) { model.side.toggle() } }
 
 	@objc func tuning(_ sender: Any?) {
 		store("", "")
@@ -4105,7 +4102,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -4179,7 +4176,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let commands: [(String, String, String, Selector)] = [("Go to File…", "⇧⌘O", "doc.text.magnifyingglass", #selector(goFile(_:))), ("Recent Files", "⌘E", "clock", #selector(goRecent(_:))),
 			("Go to Line…", "⌘L", "number", #selector(goLine(_:))), ("Go to Declaration", "⌘B", "arrow.turn.down.right", #selector(declaration(_:))), ("Back", "⌘[", "chevron.left", #selector(back(_:))),
 			("Forward", "⌘]", "chevron.right", #selector(forward(_:))), ("Format File", "", "wand.and.stars", #selector(format(_:))), ("Save", "⌘S", "square.and.arrow.down", #selector(save(_:))),
-			("Open…", "⌘O", "folder", #selector(pick(_:))), ("Toggle Files Sidebar", "⌘1", "sidebar.left", #selector(side(_:))), ("Inline Diff", "⇧⌘D", "plusminus", #selector(flip(_:))),
+			("Open…", "⌘O", "folder", #selector(pick(_:))), ("Inline Diff", "⇧⌘D", "plusminus", #selector(flip(_:))),
 			("Side by Side Diff", "", "square.split.2x1", #selector(flipSides(_:))), ("Comment to Agent…", "⇧⌘M", "text.bubble", #selector(goComment(_:))), ("Mention to Claude Code", "⌥⌘K", "at", #selector(mention(_:))), ("Copy Path", "", "doc.on.doc", #selector(copyPath(_:))),
 			("Copy Path and Line", "", "doc.on.doc", #selector(copySpot(_:))), ("Reveal in Finder", "", "folder", #selector(reveal(_:))), ("Zoom In", "⌘=", "plus.magnifyingglass", #selector(zoomIn(_:))),
 			("Zoom Out", "⌘−", "minus.magnifyingglass", #selector(zoomOut(_:))), ("Actual Size", "⌘0", "1.magnifyingglass", #selector(zoomReset(_:))), ("Find a Language Server", "", "shippingbox", #selector(findServer(_:))),
