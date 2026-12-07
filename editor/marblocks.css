@@ -193,7 +193,7 @@ body {
   background: color-mix(in srgb, var(--mar-surface-200), transparent 45%);
   color: var(--mar-text-color);
   font-family: var(--mar-font-mono);
-  font-size: 0.85em;
+  font-size: 1em;
   overflow-wrap: normal;
   word-break: normal;
 }

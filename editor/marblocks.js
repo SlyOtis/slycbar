@@ -3,7 +3,8 @@ import '@nimling/marblocks/dist/element/style.css'
 import './marblocks.css'
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
-const FRONT = /^\uFEFF?---\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)\r?(?:\n|$)/
+const FRONT = /^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*\r?(?:\n|$)/
+const YAML_LINE = /^(?:\s*$|\s*#|\s*-(?:\s|$)|\s+\S|[\w.-]+\s*:)/
 const SLASH = new Set(['Text', 'Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Bulleted list', 'Numbered list', 'Task list', 'Quote', 'Code block', 'Mermaid diagram', 'Divider', 'Table', 'Toggle', 'Callout'])
 const KEYS = new Set(['Enter', 'ArrowUp', 'ArrowDown', 'Escape'])
 const POST_DELAY = 400
@@ -29,7 +30,10 @@ const h = (tag, props, children) => {
   return el
 }
 
-const frontOf = (text) => (marDocumentFromMarkdown(text).frontmatter.length ? FRONT.exec(text)?.[0] ?? '' : '')
+const frontOf = (text) => {
+  const found = FRONT.exec(text)?.[0] ?? ''
+  return found.replace(/\r?\n$/, '').split(/\r?\n/).slice(1, -1).every((line) => YAML_LINE.test(line)) ? found : ''
+}
 
 registerBlockView({
   type: 'codeBlock',
