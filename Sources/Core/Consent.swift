@@ -1,8 +1,8 @@
 import Foundation
 
 enum Consent {
-	static let usage = "usage: slybar project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design, slides; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
-	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design", "slides"]
+	static let usage = "usage: slybar project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
+	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
 	static let kinds = ["path", "session", "task", "record", "draft", "agent", "node", "image", "board", "item", "source"]
 	static let path = Base.env["SLYCBAR_PROJECTS"] ?? Base.home + "/.slycbar/projects.db"
 	static let migrations: [String] = [
@@ -92,7 +92,7 @@ enum Consent {
 
 	static func question(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		return "slycbar has not been set up for \(root). Before any other work, ask the user one question under Questions, naming this repo: which parts of slycbar to turn on here, as choices: memory (the judge, drafts and recall of rulings), index (the code store, code graph and Grep context), tasks (the task board), improve (the daily improve pass), scout (the feed search for repos), guard (output compression and hints beyond the safety denies), changelog, design, slides (decks and illustrations from markdown and svg in Slyed); or none, which leaves the repo excluded. Until the answer, slycbar creates nothing here. Write the answer with slybar project on <parts> --root \(root), or slybar project off --root \(root) for none."
+		return "slycbar has not been set up for \(root). Before any other work, ask the user one question under Questions, naming this repo: which parts of slycbar to turn on here, as choices: memory (the judge, drafts and recall of rulings), index (the code store, code graph and Grep context), tasks (the task board), improve (the daily improve pass), scout (the feed search for repos), guard (output compression and hints beyond the safety denies), changelog, design; or none, which leaves the repo excluded. Until the answer, slycbar creates nothing here. Write the answer with slybar project on <parts> --root \(root), or slybar project off --root \(root) for none."
 	}
 
 	static func show(_ root: String, _ piped: Bool) {

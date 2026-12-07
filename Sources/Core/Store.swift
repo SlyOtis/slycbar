@@ -525,6 +525,11 @@ final class Store {
 			at TEXT NOT NULL
 		);
 		CREATE INDEX slide_journal_deck ON slide_journal(deck, id);
+		""",
+		"""
+		DROP TABLE slide_journal;
+		DROP TABLE slide_links;
+		DROP TABLE slide_nodes;
 		"""
 	]
 
