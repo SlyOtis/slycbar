@@ -20,5 +20,6 @@ struct Icon: View {
 		.buttonStyle(.plain).focusable(false)
 		.onHover { over = $0 }
 		.tip(tip)
+		.accessibilityLabel(tip)
 	}
 }
