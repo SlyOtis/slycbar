@@ -89,6 +89,7 @@ func tools() -> [String: String] {
 	let home = NSHomeDirectory()
 	env["PATH"] = ["/opt/homebrew/bin", home + "/Library/pnpm", home + "/.cargo/bin", home + "/go/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
 	env["S"] = cache + "/servers"
+	env["SLYCBAR_FROM"] = "slyed"
 	return env
 }
 
@@ -1111,29 +1112,26 @@ final class Model: ObservableObject {
 	let recall = Recall()
 	var openMemory: () -> Void = {}
 	@Published var drafted = 0
-	@Published var changelogOpen = false
 	let chronicle = Chronicle()
 	var openChangelog: () -> Void = {}
 	var stepLine: (Bool) -> Void = { _ in }
 	var addLine: () -> Void = {}
 	var judgeLine: (String) -> Void = { _ in }
-	@Published var designOpen = false
 	let studio = Studio()
 	var openDesign: () -> Void = {}
 	var stepDesign: (Bool) -> Void = { _ in }
 	var judgeDesign: (String) -> Void = { _ in }
 	var urlDesign: () -> Void = {}
 	@Published var standing = Standing()
-	@Published var projectOpen = false
 	var gate: (String, String, String, Bool) -> Void = { _, _, _, _ in }
 	var allow: (String, Bool) -> Void = { _, _ in }
 	var unrule: (Int) -> Void = { _ in }
 	var openProject: () -> Void = {}
-	@Published var scoutOpen = false
 	let lookout = Lookout()
-	@Published var slidesOpen = false
+	@Published var screen = ""
+	@Published var unseen: [String: Int] = [:]
+	@Published var canvas = ""
 	let lectern = Lectern()
-	var openSlides: () -> Void = {}
 	var openScout: () -> Void = {}
 	var stepScout: (Bool) -> Void = { _ in }
 	var judgeScout: (String) -> Void = { _ in }
@@ -1639,10 +1637,10 @@ struct Ops: View {
 				}
 			}
 			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
-			Button(model.changelogOpen ? "Hide Changelog" : "Changelog") { model.openChangelog() }
-			Button(model.designOpen ? "Hide Designer" : "Designer") { model.openDesign() }
-			Button(model.slidesOpen ? "Hide Slides" : "Slides") { model.openSlides() }
-			Button(model.scoutOpen ? "Hide Inspiration" : "Inspiration") { model.openScout() }
+			Button(model.screen == "changelog" ? "Close Changelog" : "Changelog") { model.openChangelog() }
+			Button(model.screen == "design" ? "Close Designer" : "Designer") { model.openDesign() }
+			Button(model.screen == "scout" ? "Close Inspiration" : "Inspiration") { model.openScout() }
+			Button(model.screen == "project" ? "Close Project Settings" : "Project Settings") { model.openProject() }
 			Switches(model: model)
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
@@ -4070,6 +4068,17 @@ struct Icon: View {
 		.buttonStyle(.plain).focusable(false)
 		.onHover { over = $0 }
 		.tip(tip)
+	}
+}
+
+struct Tally: View {
+	let count: Int
+
+	var body: some View {
+		if count > 0 {
+			Text("\(count)").font(.system(size: 8, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
+				.padding(.horizontal, 3).background(Capsule().fill(Ink.accent)).offset(x: 3, y: -2).allowsHitTesting(false)
+		}
 	}
 }
 
@@ -7813,6 +7822,29 @@ struct Composer: ViewModifier {
 	}
 }
 
+struct Screen: ViewModifier {
+	@ObservedObject var model: Model
+
+	func body(content: Content) -> some View {
+		content
+			.foregroundStyle(Ink.fg)
+			.padding(10)
+			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+			.background(Ink.pane)
+			.clipShape(RoundedRectangle(cornerRadius: 10))
+			.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+			.environment(\.openURL, OpenURLAction { model.follow($0) })
+	}
+}
+
+struct Dock: ViewModifier {
+	func body(content: Content) -> some View {
+		content
+			.padding(.top, 6)
+			.overlay(alignment: .top) { Rectangle().fill(Ink.line).frame(height: 1) }
+	}
+}
+
 struct Glass: ViewModifier {
 	@ObservedObject var model: Model
 
@@ -8103,7 +8135,7 @@ struct ChangelogSection: View {
 				Icon(name: "square.and.arrow.down", tip: chronicle.written.isEmpty ? "Write the accepted lines as " + chronicle.version + ".md" : "Written to " + chronicle.written + "; write it again with the accepted lines") { chronicle.write() }
 				Text("\(chronicle.decided)/\(chronicle.lines.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
 					.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover))
-				Icon(name: "xmark", tip: "Close, esc") { model.changelogOpen = false }
+				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
 			}
 			TextField("One sentence saying what the release is", text: $chronicle.summary).textFieldStyle(.plain).font(.system(size: 12))
 				.padding(.horizontal, 7).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
@@ -8115,10 +8147,9 @@ struct ChangelogSection: View {
 				default: lines
 				}
 			}
-			.frame(maxHeight: model.deep > 0 ? .infinity : 240)
-			.fixedSize(horizontal: false, vertical: model.deep == 0)
+			.frame(maxHeight: .infinity)
 			VStack(spacing: 4) {
-				Draft(pulse: model.pulse, hint: line == nil ? "Write a line, + adds it to the entry" : "Comment on line \(chronicle.at + 1), it goes with accept or reject; + adds the text as a new line", deep: model.deep)
+				Draft(pulse: model.pulse, hint: line == nil ? "Write a line, + adds it to the entry" : "Comment on line \(chronicle.at + 1), it goes with accept or reject; + adds the text as a new line", deep: 0)
 				HStack(spacing: 2) {
 					Icon(name: "chevron.up", tip: "Previous line, ⌥↑") { model.stepLine(false) }
 					Icon(name: "chevron.down", tip: "Next line, ⌥↓") { model.stepLine(true) }
@@ -8132,9 +8163,9 @@ struct ChangelogSection: View {
 					}
 				}
 			}
-			.modifier(Composer(deep: model.deep))
+			.modifier(Dock())
 		}
-		.modifier(Glass(model: model))
+		.modifier(Screen(model: model))
 	}
 }
 
@@ -8704,7 +8735,7 @@ struct DesignSection: View {
 				}
 				Icon(name: "photo.badge.plus", tip: "Add image files") { studio.files() }
 				Icon(name: "doc.on.clipboard", tip: "Paste an image, files or a url") { studio.paste() }
-				Icon(name: "xmark", tip: "Close, esc") { model.designOpen = false }
+				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
 			}
 			Group {
 				switch studio.part {
@@ -8715,11 +8746,10 @@ struct DesignSection: View {
 					if studio.opened > 0 { large } else { grid }
 				}
 			}
-			.frame(maxHeight: model.deep > 0 ? .infinity : 320)
+			.frame(maxHeight: .infinity)
 			.frame(minHeight: studio.opened > 0 && studio.part == "grid" ? 260 : nil)
-			.fixedSize(horizontal: false, vertical: model.deep == 0 && !(studio.opened > 0 && studio.part == "grid"))
 			VStack(spacing: 4) {
-				Draft(pulse: model.pulse, hint: studio.part == "spec" ? "Edit the spec above and keep it" : studio.opened > 0 ? "Drag a rectangle on the image, write the finding here and pin it" : shot != nil ? "A note on image \(studio.at + 1), it goes with accept or reject; or a url to add, or a name for a new concept" : pin != nil ? "A comment on finding \(pin?.n ?? 0), it goes with its status" : "A name for a new concept, or a url to add", deep: model.deep)
+				Draft(pulse: model.pulse, hint: studio.part == "spec" ? "Edit the spec above and keep it" : studio.opened > 0 ? "Drag a rectangle on the image, write the finding here and pin it" : shot != nil ? "A note on image \(studio.at + 1), it goes with accept or reject; or a url to add, or a name for a new concept" : pin != nil ? "A comment on finding \(pin?.n ?? 0), it goes with its status" : "A name for a new concept, or a url to add", deep: 0)
 				HStack(spacing: 2) {
 					if studio.part != "spec" {
 						Icon(name: "chevron.up", tip: "Previous, ⌥↑") { model.stepDesign(false) }
@@ -8760,9 +8790,9 @@ struct DesignSection: View {
 					}
 				}
 			}
-			.modifier(Composer(deep: model.deep))
+			.modifier(Dock())
 		}
-		.modifier(Glass(model: model))
+		.modifier(Screen(model: model))
 	}
 }
 
@@ -8939,7 +8969,7 @@ struct ScoutSection: View {
 					Icon(name: "chart.line.uptrend.xyaxis", on: lookout.order == "rising", tip: "Rising: the most growth per day first") { lookout.order = "rising" }
 					Icon(name: "star", on: lookout.order == "top", tip: "Top: the highest score first") { lookout.order = "top" }
 				}
-				Icon(name: "xmark", tip: "Close, esc") { model.scoutOpen = false }
+				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
 			}
 			ScrollViewReader { proxy in
 				ScrollView {
@@ -8957,8 +8987,7 @@ struct ScoutSection: View {
 					withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
 				}
 			}
-			.frame(maxHeight: model.deep > 0 ? .infinity : 340)
-			.fixedSize(horizontal: false, vertical: model.deep == 0)
+			.frame(maxHeight: .infinity)
 			HStack(spacing: 2) {
 				Icon(name: "chevron.up", tip: "Previous, ⌥↑") { model.stepScout(false) }
 				Icon(name: "chevron.down", tip: "Next, ⌥↓") { model.stepScout(true) }
@@ -8974,9 +9003,9 @@ struct ScoutSection: View {
 					Verdict(accept: true, on: item.mark == "look", tip: "Look at it: marked for analysis, ⌘↩") { model.judgeScout("look") }
 				}
 			}
-			.modifier(Composer(deep: 0))
+			.modifier(Dock())
 		}
-		.modifier(Glass(model: model))
+		.modifier(Screen(model: model))
 	}
 }
 
@@ -9000,7 +9029,7 @@ struct ProjectSection: View {
 				Spacer(minLength: 6)
 				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 11))
 					.tip("Off stops every part for every session in this repo at once; on picks up where it was, nothing is deleted")
-				Icon(name: "xmark", tip: "Close, esc") { model.projectOpen = false }
+				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
 			}
 			ScrollView {
 				VStack(alignment: .leading, spacing: 4) {
@@ -9033,10 +9062,9 @@ struct ProjectSection: View {
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.scrollIndicators(.visible)
-			.frame(maxHeight: model.deep > 0 ? .infinity : 300)
-			.fixedSize(horizontal: false, vertical: model.deep == 0)
+			.frame(maxHeight: .infinity)
 		}
-		.modifier(Glass(model: model))
+		.modifier(Screen(model: model))
 	}
 }
 
@@ -9050,35 +9078,25 @@ struct Leaf: Identifiable, Equatable {
 final class Lectern: ObservableObject {
 	@Published var path = ""
 	@Published var root = ""
-	@Published var decks: [String] = []
 	@Published var leaves: [Leaf] = []
 	@Published var at = 0
 	@Published var busy = ""
-	var ready = false
-	var web: WKWebView?
+	@Published var web: WKWebView?
 	@Published var selected: [String] = []
 	@Published var journal: [String] = []
 	@Published var colors = ["#111111", "#ffffff", "#7c9cff", "#ff9f6b", "#f2f2f2", "#9a9ca3"]
+	var ready = false
 	var editing = false
-	var seen = Date.distantPast
-	var load: () -> Void = {}
-	var pick: (String) -> Void = { _ in }
-	var choose: () -> Void = {}
 	var apply: ([[String: Any]]) -> Void = { _ in }
 	var run: (String) -> Void = { _ in }
 	var undo: (Bool) -> Void = { _ in }
 	var export: (String) -> Void = { _ in }
 	var picture: () -> Void = {}
 	var ask: () -> Void = {}
-	var draw: () -> Void = {}
 
 	static let layouts = ["default", "cover", "center", "section", "statement", "two-cols", "image-right", "image-left"]
 	static let roles = ["text", "muted", "accent", "accent2", "surface", "background"]
 	static let steps = ["small", "body", "lead", "h3", "h2", "h1"]
-
-	var rel: String {
-		path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
-	}
 
 	var leaf: Leaf? {
 		at >= 0 && at < leaves.count ? leaves[at] : nil
@@ -9089,198 +9107,160 @@ final class Lectern: ObservableObject {
 	}
 }
 
-struct SlidesSection: View {
-	@ObservedObject var model: Model
+struct Choice<Content: View>: View {
+	let name: String
+	let tip: String
+	@ViewBuilder let content: () -> Content
+
+	var body: some View {
+		Menu(content: content) {
+			Image(systemName: name).font(.system(size: 13.2)).foregroundStyle(Ink.dim).frame(width: 22.2, height: 20.2).contentShape(Rectangle())
+		}
+		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip(tip)
+	}
+}
+
+struct CanvasBar: View {
 	@ObservedObject var lectern: Lectern
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 6) {
-			HStack(spacing: 7) {
-				if let leaf = lectern.leaf {
-					Text("\(leaf.n)").font(.system(size: 13, weight: .bold)).monospacedDigit()
-					Text("\(leaf.n) of \(lectern.leaves.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
-				} else {
-					Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: 12)).foregroundStyle(Ink.accent)
-				}
-				Text("Slides").font(.system(size: 13, weight: .semibold))
-				Menu {
-					ForEach(lectern.decks, id: \.self) { deck in
-						Button(deck) { lectern.pick(lectern.root + "/" + deck) }
+		HStack(spacing: 6) {
+			if !lectern.busy.isEmpty {
+				ProgressView().controlSize(.small)
+			}
+			if let leaf = lectern.leaf {
+				Text("\(leaf.n) of \(lectern.leaves.count) · " + leaf.layout).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+			}
+			if lectern.drawing {
+				Choice(name: "square.on.circle", tip: "Pathfinder, groups, layers and artboards of the selection") {
+					ForEach([("union", "Unite"), ("subtract", "Subtract the Others from the First"), ("intersect", "Intersect"), ("exclude", "Exclude Overlap")], id: \.0) { pair in
+						Button(pair.1) { lectern.run("slides.board.boolean('" + pair.0 + "')") }
 					}
 					Divider()
-					Button("Open Deck or Illustration…") { lectern.choose() }
-					Button("New Illustration…") { lectern.draw() }
+					Button("Group, ⌘G") { lectern.run("slides.board.group()") }
+					Button("Ungroup, ⇧⌘G") { lectern.run("slides.board.ungroup()") }
 					Divider()
-					Gate(model: model, kind: "path", target: lectern.rel, title: "this deck")
-				} label: {
-					Label(lectern.path.isEmpty ? "no deck" : lectern.rel, systemImage: "doc.richtext").font(.system(size: 11, weight: .medium))
+					ForEach([("front", "Bring to Front"), ("forward", "Bring Forward"), ("backward", "Send Backward"), ("back", "Send to Back")], id: \.0) { pair in
+						Button(pair.1) { lectern.run("slides.board.layer('" + pair.0 + "')") }
+					}
+					Divider()
+					Button("New Artboard") { lectern.run("slides.board.artboard()") }
 				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The deck: a markdown file whose slides are split by --- lines")
-				if let leaf = lectern.leaf {
-					Text(leaf.title).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
-					Text(leaf.layout).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Ink.accent)
-						.padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill(Ink.accent.opacity(0.16))).fixedSize()
-				}
-				Spacer(minLength: 6)
-				if !lectern.busy.isEmpty {
-					ProgressView().controlSize(.small)
-					Text(lectern.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
-				}
-				if lectern.drawing {
-					Menu {
-						ForEach([("union", "Unite"), ("subtract", "Subtract the Others from the First"), ("intersect", "Intersect"), ("exclude", "Exclude Overlap")], id: \.0) { pair in
-							Button(pair.1) { lectern.run("slides.board.boolean('" + pair.0 + "')") }
+				Choice(name: "paintbrush", tip: "Fill and stroke of the selection from the design spec's colours") {
+					ForEach(lectern.colors, id: \.self) { colour in
+						Menu(colour) {
+							Button("Fill") { lectern.run("slides.board.style({ fill: '" + colour + "' })") }
+							Button("Stroke") { lectern.run("slides.board.style({ stroke: '" + colour + "' })") }
 						}
-						Divider()
-						Button("Group, ⌘G") { lectern.run("slides.board.group()") }
-						Button("Ungroup, ⇧⌘G") { lectern.run("slides.board.ungroup()") }
-						Divider()
+					}
+					Divider()
+					Button("No Fill") { lectern.run("slides.board.style({ fill: '' })") }
+					Button("No Stroke") { lectern.run("slides.board.style({ stroke: '' })") }
+					Menu("Stroke Width") {
+						ForEach(["1", "2", "4", "8", "16"], id: \.self) { width in Button(width) { lectern.run("slides.board.style({ weight: " + width + " })") } }
+					}
+					Menu("Text Size") {
+						ForEach(["16", "24", "40", "64", "96"], id: \.self) { size in Button(size) { lectern.run("slides.board.style({ size: " + size + " })") } }
+					}
+				}
+				Icon(name: "trash", tip: "Delete the selection, ⌫") { lectern.run("slides.board.remove()") }
+			} else {
+				Choice(name: "plus.square.on.square", tip: "Insert text, an image, a shape or a 3D scene on this slide, or a slide after it") {
+					Button("Heading") { lectern.run("slides.insert('heading')") }
+					Button("Text") { lectern.run("slides.insert('text')") }
+					Button("List") { lectern.run("slides.insert('list')") }
+					Button("Quote") { lectern.run("slides.insert('quote')") }
+					Button("Code") { lectern.run("slides.insert('code')") }
+					Button("Image…") { lectern.picture() }
+					Divider()
+					ForEach(["rect", "ellipse", "line", "arrow"], id: \.self) { shape in
+						Button("Shape: " + shape) { lectern.run("slides.insert('shape', { shape: '" + shape + "' })") }
+					}
+					Divider()
+					Button("New Slide After This") { lectern.apply([["op": "slide.create", "after": lectern.leaf?.id ?? "", "text": "## New slide"]]) }
+					if let leaf = lectern.leaf, lectern.leaves.count > 1 {
+						Button("Delete This Slide") { lectern.apply([["op": "slide.delete", "slide": leaf.id]]) }
+					}
+				}
+				if let leaf = lectern.leaf {
+					Choice(name: "rectangle.split.2x1", tip: "The layout of this slide; an element dragged keeps its own place") {
+						ForEach(Lectern.layouts, id: \.self) { layout in
+							Button((layout == leaf.layout ? "✓ " : "") + layout) { lectern.apply([["op": "layout.set", "slide": leaf.id, "layout": layout]]) }
+						}
+					}
+				}
+				if !lectern.selected.isEmpty {
+					Choice(name: "align.horizontal.left", tip: "Align the selection to each other, or one element to the slide") {
+						ForEach([("left", "Left"), ("center", "Center"), ("right", "Right"), ("top", "Top"), ("middle", "Middle"), ("bottom", "Bottom"), ("distribute-x", "Distribute Across"), ("distribute-y", "Distribute Down")], id: \.0) { pair in
+							Button(pair.1) { lectern.run("slides.align('" + pair.0 + "')") }
+						}
+					}
+					Choice(name: "square.3.layers.3d", tip: "Layers and groups of the selection") {
 						ForEach([("front", "Bring to Front"), ("forward", "Bring Forward"), ("backward", "Send Backward"), ("back", "Send to Back")], id: \.0) { pair in
-							Button(pair.1) { lectern.run("slides.board.layer('" + pair.0 + "')") }
+							Button(pair.1) { lectern.run("slides.layer('" + pair.0 + "')") }
 						}
 						Divider()
-						Button("New Artboard") { lectern.run("slides.board.artboard()") }
-					} label: {
-						Image(systemName: "square.on.circle").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						Button("Group, ⌘G") { lectern.run("slides.group()") }
+						Button("Ungroup, ⇧⌘G") { lectern.run("slides.ungroup()") }
+						Button("Duplicate, ⌘D") { lectern.run("slides.duplicate()") }
 					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Pathfinder, groups, layers and artboards of the selection")
-					Menu {
-						ForEach(lectern.colors, id: \.self) { colour in
-							Menu(colour) {
-								Button("Fill") { lectern.run("slides.board.style({ fill: '" + colour + "' })") }
-								Button("Stroke") { lectern.run("slides.board.style({ stroke: '" + colour + "' })") }
-							}
+					Choice(name: "paintbrush", tip: "Style the selection from the design spec: its colour roles and type steps") {
+						Menu("Colour") {
+							ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ color: '" + role + "' })") } }
 						}
-						Divider()
-						Button("No Fill") { lectern.run("slides.board.style({ fill: '' })") }
-						Button("No Stroke") { lectern.run("slides.board.style({ stroke: '' })") }
-						Menu("Stroke Width") {
-							ForEach(["1", "2", "4", "8", "16"], id: \.self) { width in Button(width) { lectern.run("slides.board.style({ weight: " + width + " })") } }
+						Menu("Fill") {
+							ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ fill: '" + role + "' })") } }
 						}
-						Menu("Text Size") {
-							ForEach(["16", "24", "40", "64", "96"], id: \.self) { size in Button(size) { lectern.run("slides.board.style({ size: " + size + " })") } }
+						Menu("Type") {
+							ForEach(Lectern.steps, id: \.self) { step in Button(step) { lectern.run("slides.style({ type: '" + step + "' })") } }
 						}
-					} label: {
-						Image(systemName: "paintbrush").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						Menu("Align Text") {
+							ForEach(["left", "center", "right"], id: \.self) { align in Button(align) { lectern.run("slides.style({ align: '" + align + "' })") } }
+						}
+						Menu("Weight") {
+							ForEach(["regular", "bold"], id: \.self) { weight in Button(weight) { lectern.run("slides.style({ weight: '" + weight + "' })") } }
+						}
 					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Fill and stroke of the selection from the design spec's colours")
-					Icon(name: "trash", tip: "Delete the selection, ⌫") { lectern.run("slides.board.remove()") }
-				} else {
-					Menu {
-						Button("Heading") { lectern.run("slides.insert('heading')") }
-						Button("Text") { lectern.run("slides.insert('text')") }
-						Button("List") { lectern.run("slides.insert('list')") }
-						Button("Quote") { lectern.run("slides.insert('quote')") }
-						Button("Code") { lectern.run("slides.insert('code')") }
-						Button("Image…") { lectern.picture() }
-						Divider()
-						ForEach(["rect", "ellipse", "line", "arrow"], id: \.self) { shape in
-							Button("Shape: " + shape) { lectern.run("slides.insert('shape', { shape: '" + shape + "' })") }
-						}
-						Divider()
-						Button("New Slide After This") { lectern.apply([["op": "slide.create", "after": lectern.leaf?.id ?? "", "text": "## New slide"]]) }
-						if let leaf = lectern.leaf, lectern.leaves.count > 1 {
-							Button("Delete This Slide") { lectern.apply([["op": "slide.delete", "slide": leaf.id]]) }
-						}
-					} label: {
-						Image(systemName: "plus.square.on.square").font(.system(size: 12)).foregroundStyle(Ink.dim)
-					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Insert text, an image or a shape on this slide, or a slide after it")
-					if let leaf = lectern.leaf {
-						Menu {
-							ForEach(Lectern.layouts, id: \.self) { layout in
-								Button((layout == leaf.layout ? "✓ " : "") + layout) { lectern.apply([["op": "layout.set", "slide": leaf.id, "layout": layout]]) }
-							}
-						} label: {
-							Image(systemName: "rectangle.split.2x1").font(.system(size: 12)).foregroundStyle(Ink.dim)
-						}
-						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The layout of this slide; an element dragged keeps its own place")
-					}
-					if !lectern.selected.isEmpty {
-						Menu {
-							ForEach([("left", "Left"), ("center", "Center"), ("right", "Right"), ("top", "Top"), ("middle", "Middle"), ("bottom", "Bottom"), ("distribute-x", "Distribute Across"), ("distribute-y", "Distribute Down")], id: \.0) { pair in
-								Button(pair.1) { lectern.run("slides.align('" + pair.0 + "')") }
-							}
-						} label: {
-							Image(systemName: "align.horizontal.left").font(.system(size: 12)).foregroundStyle(Ink.dim)
-						}
-						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Align the selection to each other, or one element to the slide")
-						Menu {
-							ForEach([("front", "Bring to Front"), ("forward", "Bring Forward"), ("backward", "Send Backward"), ("back", "Send to Back")], id: \.0) { pair in
-								Button(pair.1) { lectern.run("slides.layer('" + pair.0 + "')") }
-							}
-							Divider()
-							Button("Group, ⌘G") { lectern.run("slides.group()") }
-							Button("Ungroup, ⇧⌘G") { lectern.run("slides.ungroup()") }
-							Button("Duplicate, ⌘D") { lectern.run("slides.duplicate()") }
-						} label: {
-							Image(systemName: "square.3.layers.3d").font(.system(size: 12)).foregroundStyle(Ink.dim)
-						}
-						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Layers and groups of the selection")
-						Menu {
-							Menu("Colour") {
-								ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ color: '" + role + "' })") } }
-							}
-							Menu("Fill") {
-								ForEach(Lectern.roles, id: \.self) { role in Button(role) { lectern.run("slides.style({ fill: '" + role + "' })") } }
-							}
-							Menu("Type") {
-								ForEach(Lectern.steps, id: \.self) { step in Button(step) { lectern.run("slides.style({ type: '" + step + "' })") } }
-							}
-							Menu("Align Text") {
-								ForEach(["left", "center", "right"], id: \.self) { align in Button(align) { lectern.run("slides.style({ align: '" + align + "' })") } }
-							}
-							Menu("Weight") {
-								ForEach(["regular", "bold"], id: \.self) { weight in Button(weight) { lectern.run("slides.style({ weight: '" + weight + "' })") } }
-							}
-						} label: {
-							Image(systemName: "paintbrush").font(.system(size: 12)).foregroundStyle(Ink.dim)
-						}
-						.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Style the selection from the design spec: its colour roles and type steps")
-						Icon(name: "trash", tip: "Delete the selection, ⌫") { lectern.run("slides.remove()") }
-					}
+					Icon(name: "trash", tip: "Delete the selection, ⌫") { lectern.run("slides.remove()") }
 				}
-				Icon(name: "arrow.uturn.backward", tip: "Undo the newest change of the deck, ⌘Z") { lectern.undo(false) }
-				Icon(name: "arrow.uturn.forward", tip: "Redo, ⇧⌘Z") { lectern.undo(true) }
-				Menu {
-					ForEach(lectern.journal, id: \.self) { Text($0) }
-				} label: {
-					Image(systemName: "clock.arrow.circlepath").font(.system(size: 12)).foregroundStyle(Ink.dim)
-				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The journal of the deck: every change, by whom, done or undone")
-				Menu {
+				Choice(name: "square.and.arrow.up", tip: "Export the deck beside its file") {
 					Button("PowerPoint (.pptx)") { lectern.export("pptx") }
 					Button("PDF") { lectern.export("pdf") }
 					Button("PNG, One per Slide") { lectern.export("png") }
 					Button("SVG, One per Slide") { lectern.export("svg") }
 					Button("Video (.mp4)") { lectern.export("mp4") }
-				} label: {
-					Image(systemName: "square.and.arrow.up").font(.system(size: 12)).foregroundStyle(Ink.dim)
-				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Export the deck beside its file")
-				Icon(name: "arrow.clockwise", tip: "Read the deck again from its file") { lectern.load() }
-				Icon(name: "xmark", tip: "Close, esc") { model.slidesOpen = false }
-			}
-			Group {
-				if let web = lectern.web, !lectern.path.isEmpty {
-					Web(view: web).clipShape(RoundedRectangle(cornerRadius: 8))
-				} else {
-					Text("No deck open. Open a markdown file whose slides are split by --- lines, or pick one above.").font(.system(size: 12)).foregroundStyle(Ink.dim)
-						.frame(maxWidth: .infinity, maxHeight: .infinity)
 				}
 			}
-			.frame(minHeight: 320, maxHeight: model.deep > 0 ? .infinity : 520)
-			VStack(spacing: 4) {
-				Draft(pulse: model.pulse, hint: lectern.selected.isEmpty ? "Ask the agent to change the deck or this slide; it plans, then edits through slybar slides" : "Ask the agent about the \(lectern.selected.count) selected", deep: 0)
-				HStack(spacing: 2) {
-					Text(lectern.selected.isEmpty ? "" : lectern.selected.joined(separator: ", ")).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
-					Spacer(minLength: 6)
-					Verdict(accept: true, on: false, tip: "Send to the Claude Code session of this repo, ⌘↩", symbol: "sparkles") { lectern.ask() }
-				}
+			Icon(name: "arrow.uturn.backward", tip: "Undo the newest change, ⌘Z") { lectern.undo(false) }
+			Icon(name: "arrow.uturn.forward", tip: "Redo, ⇧⌘Z") { lectern.undo(true) }
+			Choice(name: "clock.arrow.circlepath", tip: "The journal: every change, by whom, done or undone") {
+				ForEach(lectern.journal, id: \.self) { Text($0) }
 			}
-			.modifier(Composer(deep: 0))
 		}
-		.modifier(Glass(model: model))
+	}
+}
+
+struct Easel: View {
+	@ObservedObject var model: Model
+	@ObservedObject var lectern: Lectern
+
+	var body: some View {
+		VStack(spacing: 0) {
+			if let web = lectern.web {
+				Web(view: web).frame(maxWidth: .infinity, maxHeight: .infinity)
+			} else {
+				Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+			}
+			HStack(alignment: .bottom, spacing: 6) {
+				Draft(pulse: model.pulse, hint: lectern.selected.isEmpty ? "Ask the agent to change this " + (lectern.drawing ? "drawing" : "deck") + "; it plans, then edits through slybar slides, ⌘↩" : "Ask the agent about " + lectern.selected.joined(separator: ", ") + ", ⌘↩", deep: 0)
+				Icon(name: "sparkles", tip: "Send to the Claude Code session of this repo, ⌘↩") { lectern.ask() }
+			}
+			.padding(.horizontal, 8).padding(.bottom, 6)
+			.modifier(Dock())
+		}
+		.background(Ink.pane)
+		.clipShape(RoundedRectangle(cornerRadius: 10))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
 	}
 }
 
@@ -9579,6 +9559,7 @@ struct Hover<Content: View>: View {
 }
 
 struct Shell: View {
+	static let titles = ["changelog": "Changelog", "design": "Designer", "scout": "Inspiration", "project": "Project Settings"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -9839,17 +9820,19 @@ struct Shell: View {
 
 	var body: some View {
 		let coding = !model.file.isEmpty && model.media.isEmpty
+		let easel = coding && model.screen.isEmpty && model.mode == "canvas" && !model.canvas.isEmpty && !model.boardOpen && !model.kitOpen && !model.memoryOpen
+		let framed = !model.screen.isEmpty || easel
 		return 		VStack(spacing: 0) {
 			HStack(spacing: 6) {
 				Spacer().frame(width: 70)
 				Icon(name: "sidebar.left", tip: "Files, ⌘1") { withAnimation(.easeOut(duration: 0.2)) { model.side.toggle() } }
 				Icon(name: "chevron.left", tip: "Back, ⌘[") { model.back() }.disabled(!model.earlier).opacity(model.earlier ? 1 : 0.3)
 				Icon(name: "chevron.right", tip: "Forward, ⌘]") { model.forward() }.disabled(!model.later).opacity(model.later ? 1 : 0.3)
-				Text(model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
-				if model.dirty.contains(model.file) {
+				Text(!model.screen.isEmpty ? Shell.titles[model.screen] ?? "" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
+				if model.screen.isEmpty, model.dirty.contains(model.file) {
 					Circle().fill(Ink.dim).frame(width: 6, height: 6)
 				}
-				if !model.file.isEmpty {
+				if model.screen.isEmpty, !model.file.isEmpty {
 					Text(model.short(model.file)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 						.textSelection(.enabled)
 						.tip("Click to copy the path")
@@ -9872,12 +9855,21 @@ struct Shell: View {
 					}
 					.tip("An agent touched this file recently")
 				}
-				if model.preview, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+				if model.preview || !model.canvas.isEmpty, model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 					Toggles {
 						Icon(name: "chevron.left.forwardslash.chevron.right", on: model.mode == "code", tip: "Code") { model.show("code") }
 						Icon(name: "rectangle.split.2x1", on: model.mode == "both", tip: "Code and preview") { model.show("both") }
 						Icon(name: "eye", on: model.mode == "preview", tip: "Preview") { model.show("preview") }
+						if !model.canvas.isEmpty {
+							Icon(name: model.canvas == "drawing" ? "scribble.variable" : "rectangle.on.rectangle.angled", on: model.mode == "canvas", tip: model.canvas == "drawing" ? "Drawing: the artboards, pen, shapes and layers" : "Slides: the deck laid out, dragged and played") { model.show("canvas") }
+						}
 					}
+				}
+				if easel {
+					CanvasBar(lectern: model.lectern)
+				}
+				if !model.screen.isEmpty {
+					Icon(name: "xmark", tip: "Close " + (Shell.titles[model.screen] ?? "") + ", esc or ⌘W") { model.screen = "" }
 				}
 				if !model.comparing.isEmpty {
 					Text(model.comparing + (model.region.isEmpty ? "" : " · " + model.region)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
@@ -9933,17 +9925,15 @@ struct Shell: View {
 				}
 				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
 				Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8" + (model.drafted > 0 ? "; \(model.drafted) drafts of this repo wait for accept or reject" : "")) { model.openMemory() }
-					.overlay(alignment: .topTrailing) {
-						if model.drafted > 0 {
-							Text("\(model.drafted)").font(.system(size: 8, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
-								.padding(.horizontal, 3).background(Capsule().fill(Ink.accent)).offset(x: 3, y: -2).allowsHitTesting(false)
-						}
-					}
-				Icon(name: "list.bullet.rectangle", on: model.changelogOpen, tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
-				Icon(name: "paintpalette", on: model.designOpen, tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
-				Icon(name: "rectangle.on.rectangle.angled", on: model.slidesOpen, tip: "Slides: a deck written as markdown, its slides rendered, dragged and laid out, edited by hand and by the agent, ⌘3") { model.openSlides() }
-				Icon(name: "binoculars", on: model.scoutOpen, tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
-				Icon(name: "switch.2", on: model.projectOpen, tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
+					.overlay(alignment: .topTrailing) { Tally(count: model.drafted) }
+				Icon(name: "list.bullet.rectangle", on: model.screen == "changelog", tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
+					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["changelog"] ?? 0) }
+				Icon(name: "paintpalette", on: model.screen == "design", tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
+					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["design"] ?? 0) }
+				Icon(name: "binoculars", on: model.screen == "scout", tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
+					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
+				Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
+					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -10030,7 +10020,7 @@ struct Shell: View {
 					VStack(spacing: 6) {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
-							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || model.questioning ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !model.questioning)
+							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || model.questioning || framed ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !model.questioning && !framed)
 							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
@@ -10041,6 +10031,17 @@ struct Shell: View {
 							}
 							if model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								QuestionsPanel(model: model).transition(.opacity)
+							}
+							if !model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen, !model.questioning {
+								switch model.screen {
+								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
+								case "design": DesignSection(model: model, studio: model.studio)
+								case "scout": ScoutSection(model: model, lookout: model.lookout)
+								default: ProjectSection(model: model)
+								}
+							}
+							if easel, !model.sheeted, !model.questioning {
+								Easel(model: model, lectern: model.lectern)
 							}
 							if model.boardOpen {
 								Board(model: model, live: model.live).transition(.opacity)
@@ -10057,21 +10058,6 @@ struct Shell: View {
 						}
 						if model.reviewing || model.sheeted || model.noting || model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							Feedback(model: model)
-						}
-						if model.changelogOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
-							ChangelogSection(model: model, chronicle: model.chronicle)
-						}
-						if model.designOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
-							DesignSection(model: model, studio: model.studio)
-						}
-						if model.slidesOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
-							SlidesSection(model: model, lectern: model.lectern)
-						}
-						if model.scoutOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
-							ScoutSection(model: model, lookout: model.lookout)
-						}
-						if model.projectOpen, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
-							ProjectSection(model: model)
 						}
 					}
 					.padding(EdgeInsets(top: 2, leading: model.side ? 0 : 6, bottom: 2, trailing: 6))
@@ -10422,12 +10408,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var spotted = ""
 	var folders: AnyCancellable?
 	var closing: AnyCancellable?
+	var easing: AnyCancellable?
+	var heeding: NSObjectProtocol?
 	var body: [String: Any] = [:]
 	var stamped = Date.distantPast
 	var firstPlan = ""
 	var searched = 0
 	var firstPair: (String, String)?
-	var exporting = ""
 	var drawn = false
 	var cutRound = 0
 	var repos: [String: String] = [:]
@@ -11440,15 +11427,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func changelogPanel(_ sender: Any?) {
-		model.changelogOpen.toggle()
-		if model.changelogOpen {
-			model.projectOpen = false
-			model.designOpen = false
-			model.scoutOpen = false
-			model.slidesOpen = false
-			loadChangelog()
-			surface()
-		}
+		openScreen("changelog")
 	}
 
 	func loadChangelog() {
@@ -11635,15 +11614,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func projectPanel(_ sender: Any?) {
-		model.projectOpen.toggle()
-		if model.projectOpen {
-			model.changelogOpen = false
-			model.designOpen = false
-			model.scoutOpen = false
-			model.slidesOpen = false
-			loadStanding()
-			surface()
-		}
+		openScreen("project")
 	}
 
 	func loadStanding() {
@@ -11695,15 +11666,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func scoutPanel(_ sender: Any?) {
-		model.scoutOpen.toggle()
-		if model.scoutOpen {
-			model.projectOpen = false
-			model.changelogOpen = false
-			model.designOpen = false
-			model.slidesOpen = false
-			loadScout()
-			surface()
-		}
+		openScreen("scout")
 	}
 
 	func finds(_ out: Data) -> [Find] {
@@ -11795,7 +11758,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func boardFind(_ item: Find) {
 		guard !item.image.isEmpty else { return }
 		design(["add", item.image, "--board", model.studio.mood?.name ?? "inspiration", "--note", item.title]) { done in
-			if done, self.model.designOpen {
+			if done, self.model.screen == "design" {
 				self.loadDesign()
 			}
 		}
@@ -11817,72 +11780,109 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func designPanel(_ sender: Any?) {
-		model.designOpen.toggle()
-		if model.designOpen {
-			model.projectOpen = false
-			model.changelogOpen = false
-			model.scoutOpen = false
-			model.slidesOpen = false
-			loadDesign()
-			surface()
-		}
+		openScreen("design")
 	}
 
-	@objc func slidesPanel(_ sender: Any?) {
-		model.slidesOpen.toggle()
-		guard model.slidesOpen else { return }
-		model.projectOpen = false
-		model.changelogOpen = false
-		model.designOpen = false
-		model.scoutOpen = false
-		let lectern = model.lectern
-		if lectern.path.isEmpty, model.file.hasSuffix(".md") {
-			lectern.path = model.file
+	func openScreen(_ name: String) {
+		guard model.screen != name else {
+			model.screen = ""
+			return
 		}
-		stageSlides()
-		loadSlides()
+		model.boardOpen = false
+		model.kitOpen = false
+		model.memoryOpen = false
+		model.screen = name
+		model.unseen[name] = nil
+		loadScreen(name)
 		surface()
 	}
 
-	func stageSlides() {
+	func loadScreen(_ name: String) {
+		switch name {
+		case "changelog": loadChangelog()
+		case "project": loadStanding()
+		case "scout": loadScout()
+		case "design": loadDesign()
+		default: break
+		}
+	}
+
+	func changed(_ view: String, _ root: String) {
+		if view == "slides" {
+			if model.lectern.path == root { loadSlides() }
+			return
+		}
+		let here = top.isEmpty ? model.root : top
+		guard root.isEmpty || here.isEmpty || root == here || here.hasPrefix(root + "/") else { return }
+		if model.screen == view {
+			loadScreen(view)
+		} else {
+			model.unseen[view, default: 0] += 1
+		}
+	}
+
+	func syncCanvas(_ screen: String, _ mode: String, _ file: String, _ canvas: String) {
 		let lectern = model.lectern
-		guard let web = lectern.web, web.url == nil else { return }
-		let assets = "slyed://file" + (pages.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pages)
-		let page = "<!doctype html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"" + assets + "/slides.css\"></head><body><div id=\"app\"></div><script type=\"module\" src=\"" + assets + "/slides.js\"></script></body></html>"
-		web.loadHTMLString(page, baseURL: URL(string: "slyed://file/"))
+		let wanted = screen.isEmpty && mode == "canvas" && !canvas.isEmpty ? file : ""
+		guard wanted != lectern.path || (wanted.isEmpty && lectern.web != nil) else { return }
+		if wanted.isEmpty {
+			lectern.web?.configuration.userContentController.removeScriptMessageHandler(forName: "slides")
+			lectern.web = nil
+			lectern.ready = false
+			lectern.path = ""
+			lectern.root = ""
+			lectern.leaves = []
+			lectern.selected = []
+			lectern.journal = []
+			lectern.at = 0
+			return
+		}
+		lectern.path = wanted
+		lectern.at = 0
+		lectern.selected = []
+		if lectern.web == nil {
+			let stage = WKWebViewConfiguration()
+			stage.setURLSchemeHandler(Files(), forURLScheme: "slyed")
+			stage.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "slides")
+			let made = WKWebView(frame: .zero, configuration: stage)
+			made.setValue(false, forKey: "drawsBackground")
+			let assets = "slyed://file" + (pages.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pages)
+			made.loadHTMLString("<!doctype html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"" + assets + "/slides.css\"></head><body><div id=\"app\"></div><script type=\"module\" src=\"" + assets + "/slides.js\"></script></body></html>", baseURL: URL(string: "slyed://file/"))
+			lectern.web = made
+			return
+		}
+		loadSlides()
 	}
 
 	func loadSlides() {
 		let lectern = model.lectern
-		let dir = lectern.path.isEmpty ? (top.isEmpty ? model.root : top) : (lectern.path as NSString).deletingLastPathComponent
+		guard lectern.ready, !lectern.path.isEmpty else { return }
+		let dir = (lectern.path as NSString).deletingLastPathComponent
 		let path = lectern.path
 		let at = lectern.at
-		lectern.busy = "reading the deck"
+		lectern.busy = "reading"
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			let listed = String(decoding: call(cli, ["slides", "--json"], dir: dir).out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.compactMap { $0["deck"] as? String }
 			if path.hasSuffix(".svg") {
 				let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
 				let spec = (try? JSONSerialization.jsonObject(with: call(cli, ["design", "get", "--json"], dir: dir).out)) as? [String: Any]
 				let colors = ((spec?["colors"] as? [String: String]) ?? [:]).sorted { $0.key < $1.key }.map(\.value)
 				DispatchQueue.main.async {
+					guard lectern.path == path else { return }
 					lectern.busy = ""
-					lectern.decks = listed
 					lectern.leaves = []
 					lectern.root = projectRoot(path)
 					if !colors.isEmpty { lectern.colors = Array(NSOrderedSet(array: colors + ["#111111", "#ffffff"]).array as? [String] ?? colors) }
-					lectern.seen = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
 					self.drawSlides(text)
 					self.journalSlides()
 				}
 				return
 			}
-			let ran = path.isEmpty ? (code: Int32(0), out: Data()) : call(cli, ["slides", "get", path, "--json"], dir: dir)
+			let ran = call(cli, ["slides", "get", path, "--json"], dir: dir)
 			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
 			DispatchQueue.main.async {
+				guard lectern.path == path else { return }
 				lectern.busy = ""
-				lectern.decks = listed
-				guard !path.isEmpty else { return }
 				guard let found else {
 					self.model.status = "slybar slides could not read " + self.model.short(path)
 					return
@@ -11891,12 +11891,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				lectern.leaves = (found["slides"] as? [[String: Any]] ?? []).map { Leaf(id: $0["id"] as? String ?? "", n: $0["n"] as? Int ?? 0, title: $0["title"] as? String ?? "", layout: $0["layout"] as? String ?? "") }
 				lectern.at = min(at, max(0, lectern.leaves.count - 1))
 				self.pushSlides(ran.out)
-				if !self.exporting.isEmpty, lectern.ready {
-					let format = self.exporting
-					self.exporting = ""
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.exportSlides(format) }
-				}
-				lectern.seen = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? Date()
 				self.journalSlides()
 			}
 		}
@@ -11928,33 +11922,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.status = found?["error"] as? String ?? "slybar slides draw refused the drawing"
 				return
 			}
-			lectern.seen = (try? FileManager.default.attributesOfItem(atPath: lectern.path)[.modificationDate] as? Date) ?? Date()
 			self.journalSlides()
 		}
-	}
-
-	func newDrawing() {
-		let panel = NSSavePanel()
-		panel.allowedContentTypes = [.svg]
-		panel.nameFieldStringValue = "illustration.svg"
-		panel.message = "A new illustration, an svg file in the repo; nothing is written until the first change"
-		guard panel.runModal() == .OK, let url = panel.url else { return }
-		pickSlides(url.path)
-	}
-
-	func pickSlides(_ path: String) {
-		model.lectern.path = path
-		model.lectern.at = 0
-		loadSlides()
-	}
-
-	func chooseSlides() {
-		let panel = NSOpenPanel()
-		panel.canChooseDirectories = false
-		panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText, .svg]
-		panel.message = "A deck: a markdown file whose slides are split by --- lines"
-		guard panel.runModal() == .OK, let url = panel.url else { return }
-		pickSlides(url.path)
 	}
 
 	func slidesMessage(_ body: [String: Any]) {
@@ -11998,7 +11967,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			lectern.at = at
 		}
 		lectern.at = min(lectern.at, max(0, lectern.leaves.count - 1))
-		lectern.seen = (try? FileManager.default.attributesOfItem(atPath: lectern.path)[.modificationDate] as? Date) ?? Date()
 		if let svg = found["svg"] as? String { drawSlides(svg) } else { pushSlides(Data(out.utf8)) }
 		journalSlides()
 	}
@@ -12027,14 +11995,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				"\(entry["id"] as? Int ?? 0)  " + (entry["state"] as? String ?? "") + "  " + (entry["by"] as? String ?? "") + "  " + (entry["ops"] as? [String] ?? []).joined(separator: ", ")
 			}
 		}
-	}
-
-	func watchSlides() {
-		let lectern = model.lectern
-		guard model.slidesOpen, !lectern.path.isEmpty, lectern.busy.isEmpty, let stamp = try? FileManager.default.attributesOfItem(atPath: lectern.path)[.modificationDate] as? Date, stamp > lectern.seen else { return }
-		lectern.seen = stamp
-		loadSlides()
-		journalSlides()
 	}
 
 	func pictureSlides() {
@@ -12238,7 +12198,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		model.pulse.draft = ""
 		model.status = post(agent.socket, message) ? "asked of " + agent.name : "not sent to " + agent.name + ", the request is copied"
-		note("comments.log", agent.name + " slides " + lectern.rel)
+		note("comments.log", agent.name + " slides " + (lectern.path as NSString).lastPathComponent)
 	}
 
 	func design(_ args: [String], _ done: @escaping (Bool) -> Void = { _ in }) {
@@ -13477,6 +13437,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.boardOpen = false
 			model.kitOpen = false
 			model.memoryOpen = false
+			model.screen = ""
 		}
 		let was = here(model.root)
 		let moved = model.file != path || model.step >= 0 || !model.comparing.isEmpty
@@ -13518,6 +13479,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					self.win.representedURL = URL(fileURLWithPath: path)
 					let kind = !media.isEmpty ? "" : ["md", "markdown", "mdx"].contains(ext) ? "markdown" : ["html", "htm"].contains(ext) ? "html" : ext == "svg" ? "svg" : ""
 					self.model.preview = !kind.isEmpty
+					let canvas = path.hasSuffix(".slides.md") ? "slides" : path.hasSuffix(".draw.svg") ? "drawing" : ""
+					self.model.canvas = canvas
+					if !canvas.isEmpty {
+						self.model.mode = "canvas"
+					} else if self.model.mode == "canvas" {
+						self.model.mode = "both"
+					}
 					if media.isEmpty {
 						self.pad.load(path, text)
 						self.scale(self.zooms[self.kind(path)] ?? (self.model.zoomed * 0.8))
@@ -14628,20 +14596,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				memoryPanel(nil)
 				continue
 			}
-			if url.host == "slides" {
-				if let deck = items.first(where: { $0.name == "deck" })?.value { model.lectern.path = deck }
-				exporting = items.first(where: { $0.name == "export" })?.value ?? ""
-				if model.slidesOpen { loadSlides() } else { slidesPanel(nil) }
-				continue
-			}
-			if url.host == "changelog" {
-				if model.changelogOpen {
-					loadChangelog()
-				} else {
-					changelogPanel(nil)
-				}
-				continue
-			}
 			if url.host == "compare", let left = items.first(where: { $0.name == "a" })?.value, let right = items.first(where: { $0.name == "b" })?.value {
 				if ready {
 					compare(left, right)
@@ -14702,7 +14656,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Slides", #selector(slidesPanel(_:)), "3", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -14714,11 +14668,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		config.userContentController.addUserScript(WKUserScript(source: probing, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 		web = WKWebView(frame: .zero, configuration: config)
 		web.setValue(false, forKey: "drawsBackground")
-		let stage = WKWebViewConfiguration()
-		stage.setURLSchemeHandler(Files(), forURLScheme: "slyed")
-		stage.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "slides")
-		model.lectern.web = WKWebView(frame: .zero, configuration: stage)
-		model.lectern.web?.setValue(false, forKey: "drawsBackground")
 		model.ask = { [unowned self] in self.show($0) }
 		model.flip = { [unowned self] in self.flip(nil) }
 		model.flipSides = { [unowned self] in self.flipSides(nil) }
@@ -14854,7 +14803,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.pulse.draft = ""
 				return nil
 			}
-			if self.model.changelogOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+			if self.model.screen == "changelog", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepLine(event.keyCode == 125)
 					return nil
@@ -14868,11 +14817,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.memoryOpen = false
 				return nil
 			}
-			if event.keyCode == 53, self.model.changelogOpen, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.gitOpen {
-				self.model.changelogOpen = false
+			if !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.gitOpen, event.charactersIgnoringModifiers == "w", event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+				self.model.screen = ""
 				return nil
 			}
-			if self.model.slidesOpen, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen, !self.model.lectern.editing {
+			if self.model.lectern.web != nil, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen, !self.model.lectern.editing {
 				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
 				let staged = self.model.lectern.web.map { stage in (event.window?.firstResponder as? NSView).map { $0 === stage || $0.isDescendant(of: stage) } ?? false } ?? false
 				if staged, event.charactersIgnoringModifiers == "z", held == .command || held == [.command, .shift] {
@@ -14887,16 +14836,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					self.model.lectern.web?.evaluateJavaScript("slides.select([])")
 					return nil
 				}
-				if event.keyCode == 53 {
-					self.model.slidesOpen = false
-					return nil
-				}
 			}
-			if event.keyCode == 53, self.model.projectOpen, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen {
-				self.model.projectOpen = false
-				return nil
-			}
-			if self.model.scoutOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+			if self.model.screen == "scout", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepScout(event.keyCode == 125)
 					return nil
@@ -14905,12 +14846,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					self.judgeScout(self.struck("reject", event) ? "dropped" : "look")
 					return nil
 				}
-				if event.keyCode == 53 {
-					self.model.scoutOpen = false
-					return nil
-				}
 			}
-			if self.model.designOpen, !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+			if self.model.screen == "design", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepDesign(event.keyCode == 125)
 					return nil
@@ -14924,10 +14861,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					self.model.studio.region = nil
 					return nil
 				}
-				if event.keyCode == 53 {
-					self.model.designOpen = false
-					return nil
-				}
+			}
+			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen, !self.model.setOpen, self.model.talk == nil, !self.model.requesting {
+				self.model.screen = ""
+				return nil
 			}
 			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.requesting {
@@ -15010,17 +14947,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.chronicle.write = { [unowned self] in self.writeChangelog() }
 		model.chronicle.target = { [unowned self] in self.targetChangelog() }
 		model.openDesign = { [unowned self] in self.designPanel(nil) }
-		model.openSlides = { [unowned self] in self.slidesPanel(nil) }
-		model.lectern.load = { [unowned self] in self.loadSlides() }
-		model.lectern.pick = { [unowned self] in self.pickSlides($0) }
-		model.lectern.choose = { [unowned self] in self.chooseSlides() }
 		model.lectern.apply = { [unowned self] in self.applySlides($0) }
 		model.lectern.run = { [unowned self] in self.model.lectern.web?.evaluateJavaScript($0) }
 		model.lectern.undo = { [unowned self] in self.undoSlides($0) }
 		model.lectern.export = { [unowned self] in self.exportSlides($0) }
 		model.lectern.picture = { [unowned self] in self.pictureSlides() }
 		model.lectern.ask = { [unowned self] in self.askSlides() }
-		model.lectern.draw = { [unowned self] in self.newDrawing() }
 		model.stepDesign = { [unowned self] in self.stepDesign($0) }
 		model.judgeDesign = { [unowned self] in self.judgeDesign($0) }
 		model.urlDesign = { [unowned self] in self.urlDesign() }
@@ -15176,8 +15108,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.withdraw { $0.client == client }
 		}
 		folders = model.$roots.combineLatest(model.$root).receive(on: DispatchQueue.main).sink { [unowned self] _ in self.ide.write() }
-		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$changelogOpen.combineLatest(model.$designOpen, model.$scoutOpen)).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, sections in
-			let (changelog, design, scout) = sections
+		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$screen).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, screen in
+			let (changelog, design, scout) = (screen == "changelog", screen == "design", screen == "scout")
 			if !scout, !self.model.lookout.items.isEmpty {
 				self.model.lookout.items = []
 				self.model.lookout.ranks = [:]
@@ -15215,6 +15147,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.kit = Model.Kit()
 			}
 		}
+		easing = model.$screen.combineLatest(model.$mode, model.$file, model.$canvas).receive(on: DispatchQueue.main).sink { [unowned self] screen, mode, file, canvas in self.syncCanvas(screen, mode, file, canvas) }
+		heeding = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("slycbar.changed"), object: nil, queue: .main) { [unowned self] note in
+			let parts = (note.object as? String ?? "").components(separatedBy: "\t")
+			if parts.count == 2 { self.changed(parts[0], parts[1]) }
+		}
 		signal(SIGTERM, SIG_IGN)
 		quit.setEventHandler { [unowned self] in
 			self.ending = true
@@ -15229,7 +15166,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.tune()
 		}
 		Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [unowned self] _ in
-			self.watchSlides()
 			if self.model.boardOpen {
 				self.stream()
 			}

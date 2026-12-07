@@ -44,6 +44,11 @@ enum Base {
 		return code
 	}
 
+	static func notify(_ view: String, _ root: String) {
+		guard env["SLYCBAR_FROM"] != "slyed" else { return }
+		DistributedNotificationCenter.default().postNotificationName(Notification.Name("slycbar.changed"), object: view + "\t" + root, userInfo: nil, deliverImmediately: true)
+	}
+
 	static func say(_ text: String) {
 		FileHandle.standardOutput.write(Data((text + "\n").utf8))
 	}

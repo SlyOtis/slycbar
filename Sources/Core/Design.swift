@@ -253,6 +253,8 @@ enum Design {
 		guard let store = Tasks.store(true) else { return Base.fail("design: no store at \(Index.database(Tasks.main))") }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)
+		let changing = ["add", "note", "drop", "pin", "finding", "round", "concept", "spec"].contains(args.first ?? "")
+		defer { if changing { Base.notify("design", Tasks.main) } }
 		let piped = named["json"] != nil || isatty(1) == 0
 		switch args.first ?? "" {
 		case "add":

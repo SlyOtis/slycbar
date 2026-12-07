@@ -153,11 +153,6 @@ enum Changelog {
 		guard !lines.isEmpty else { return Base.fail("changelog: propose reads a JSON array of {\"text\", \"route\", \"task\"} on stdin and it held none", 2) }
 		let made = add(version, lines, origin: "draft", store)
 		Base.say("changelog: \(made.count) lines proposed for \(version), waiting in Slyed")
-		var allowed = CharacterSet.alphanumerics
-		allowed.insert(charactersIn: "-_.~")
-		if FileManager.default.fileExists(atPath: Base.editApp) {
-			Base.run("/usr/bin/open", ["-g", "slyed://changelog?root=" + (Tasks.main.addingPercentEncoding(withAllowedCharacters: allowed) ?? Tasks.main)])
-		}
 		return 0
 	}
 
@@ -195,6 +190,8 @@ enum Changelog {
 		guard !Tasks.main.isEmpty else { return Base.fail("changelog: not inside a git repository", 2) }
 		guard Consent.allows(Tasks.main, "changelog") else { return Base.fail("changelog: the changelog is off for \(Tasks.main); slybar project on changelog turns it on", 3) }
 		guard let store = Tasks.store(true) else { return Base.fail("changelog: no store at \(Index.database(Tasks.main))") }
+		let changing = ["folder", "entry", "include", "add", "line", "propose", "write"].contains(args.first ?? "")
+		defer { if changing { Base.notify("changelog", Tasks.main) } }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)
 		switch args.first ?? "" {

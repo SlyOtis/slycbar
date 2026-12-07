@@ -1,8 +1,9 @@
 :root {
   color-scheme: dark;
-  --line: rgba(255, 255, 255, 0.14);
+  --line: rgba(255, 255, 255, 0.08);
   --dim: rgba(255, 255, 255, 0.6);
-  --pick: #7c9cff;
+  --pick: #b4632f;
+  --hover: rgba(255, 255, 255, 0.1);
 }
 
 html,
@@ -102,7 +103,7 @@ body,
   width: 100%;
   overflow: hidden;
   container-type: inline-size;
-  box-shadow: 0 0.4em 1.6em rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .slide > .el {

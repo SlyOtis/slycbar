@@ -117,6 +117,8 @@ enum Consent {
 		let piped = named["json"] != nil || isatty(1) == 0
 		guard let root = root(named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath) else { return Base.fail("project: not inside a git repository; pass --root <path>", 2) }
 		guard let store = store() else { return Base.fail("project: no store at \(path)") }
+		let changing = ["on", "off", "rule"].contains(args.first ?? "")
+		defer { if changing { Base.notify("project", root) } }
 		let stamp = Tasks.stamp()
 		switch args.first ?? "" {
 		case "", "--json", "--root":

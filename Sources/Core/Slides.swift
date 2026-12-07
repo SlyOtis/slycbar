@@ -1,7 +1,7 @@
 import Foundation
 
 enum Slides {
-	static let usage = "usage: slybar slides [--json]|show <deck.md> [--export pptx|pdf|png|svg|mp4]|list <deck.md>|get <deck.md> [<id>]|apply <deck.md> [--ops json] [--by name]|plan <deck.md> [--set json]|draw <art.svg> [--from file] [--by name]|undo <deck.md|art.svg>|redo <deck.md|art.svg>|history <deck.md|art.svg> [--limit 30]|search <terms> [--top 8]; ops and plans come as JSON in a pipe or by flag, json out in a pipe; ops: slide.create, slide.update, slide.move, slide.delete, element.create, element.update, element.move, element.delete, layout.set, style.set, group, ungroup, layer, align; a deck is a markdown file whose slides are split by --- lines, each slide with its own frontmatter"
+	static let usage = "usage: slybar slides [--json]|list <deck.md>|get <deck.md> [<id>]|apply <deck.md> [--ops json] [--by name]|plan <deck.md> [--set json]|draw <art.svg> [--from file] [--by name]|undo <deck.md|art.svg>|redo <deck.md|art.svg>|history <deck.md|art.svg> [--limit 30]|search <terms> [--top 8]; ops and plans come as JSON in a pipe or by flag, json out in a pipe; ops: slide.create, slide.update, slide.move, slide.delete, element.create, element.update, element.move, element.delete, layout.set, style.set, group, ungroup, layer, align; a deck is a .slides.md file whose slides are split by --- lines, each slide with its own frontmatter, and a drawing a .draw.svg file; Slyed opens both as editor views"
 	static let layouts = ["default", "cover", "center", "section", "statement", "two-cols", "image-right", "image-left"]
 	static let kinds = ["heading", "text", "list", "image", "code", "quote", "table", "shape", "scene"]
 	static let shapes = ["rect", "ellipse", "line", "arrow"]
@@ -485,14 +485,7 @@ enum Slides {
 	}
 
 	static func decks(_ root: String, _ store: Store) -> [String] {
-		var found = Set(store.rows("SELECT id FROM slide_nodes WHERE kind IN ('deck', 'illustration')").map { $0.text(0) })
-		let listed = Base.run("/usr/bin/git", ["-C", root, "ls-files", "-co", "--exclude-standard", "*.md"]).out.split(separator: "\n").map(String.init)
-		for rel in listed where !rel.hasPrefix(".claude/") && !found.contains(rel) {
-			let lines = Base.read(root + "/" + rel).components(separatedBy: "\n")
-			let skip = lines.first == "---" ? (lines.dropFirst().firstIndex(of: "---") ?? 0) + 1 : 0
-			if lines.dropFirst(skip).contains("---") { found.insert(rel) }
-		}
-		return found.filter { FileManager.default.fileExists(atPath: root + "/" + $0) && !Consent.ruled(root, "path", $0, "slides") }.sorted()
+		Base.run("/usr/bin/git", ["-C", root, "ls-files", "-co", "--exclude-standard", "*.slides.md", "*.draw.svg"]).out.split(separator: "\n").map(String.init).filter { !Consent.ruled(root, "path", $0, "slides") }.sorted()
 	}
 
 	static func search(_ store: Store, _ words: String, _ top: Int) -> [Json] {
@@ -973,6 +966,7 @@ enum Slides {
 		let fresh = parse(deck.path, deck.root, after)
 		sync(store, fresh)
 		for id in Set(touched) { store.exec("UPDATE slide_nodes SET uses = uses + 1 WHERE id = ?", [deck.rel + "#" + id]) }
+		Base.notify("slides", deck.path)
 		var out = json(fresh, store)
 		out["created"] = created
 		out["journal"] = entry
@@ -990,6 +984,7 @@ enum Slides {
 		store.exec("UPDATE slide_journal SET state = ? WHERE id = ?", [redo ? "done" : "undone", row.int(0)])
 		let fresh = parse(deck.path, deck.root, row.text(1))
 		sync(store, fresh)
+		Base.notify("slides", deck.path)
 		if deck.path.hasSuffix(".svg") { return (["id": deck.rel, "path": deck.path, "svg": row.text(1), "journal": row.int(0)], nil) }
 		var out = json(fresh, store)
 		out["journal"] = row.int(0)
@@ -1008,6 +1003,7 @@ enum Slides {
 		found.store.exec("UPDATE slide_journal SET state = 'dropped' WHERE deck = ? AND state = 'undone'", [rel])
 		found.store.exec("INSERT INTO slide_journal (deck, ops, before, after, by, state, at) VALUES (?, ?, ?, ?, ?, 'done', ?)", [rel, "[{\"op\":\"draw\"}]", before, svg, by, Tasks.stamp()])
 		let entry = found.store.last
+		Base.notify("slides", found.path)
 		art(found.store, deck)
 		return (["id": rel, "path": found.path, "journal": entry], nil)
 	}
@@ -1116,13 +1112,6 @@ enum Slides {
 				Base.say(piped ? Base.text(hit) : "[\(Design.number(hit["score"] as? Double ?? 0))] \(hit["kind"] as? String ?? "")  \(hit["id"] as? String ?? "")  \(hit["name"] as? String ?? "")")
 			}
 			return 0
-		case "show":
-			guard let given = words.first, let found = located(given) else { return Base.fail(usage, 2) }
-			var allowed = CharacterSet.alphanumerics
-			allowed.insert(charactersIn: "-_.~")
-			let format = named["export"] ?? ""
-			guard format.isEmpty || ["pptx", "pdf", "png", "svg", "mp4"].contains(format) else { return Base.fail("slides: --export is one of pptx, pdf, png, svg, mp4", 2) }
-			return Base.run("/usr/bin/open", ["slyed://slides?deck=" + (found.path.addingPercentEncoding(withAllowedCharacters: allowed) ?? found.path) + (format.isEmpty ? "" : "&export=" + format)]).code
 		case "list", "get":
 			guard let given = words.first else { return Base.fail(usage, 2) }
 			guard let (deck, store) = read(given) else { return Base.fail("slides: no deck at \(given) inside a git repository", 2) }
