@@ -185,3 +185,86 @@ import Testing
 	#expect(store.rows("SELECT count(*) FROM task_revisions").first?.int(0) == 0)
 	#expect(store.rows("SELECT count(*) FROM task_accepts").first?.int(0) == 0)
 }
+
+private final class Anchor {}
+
+private struct Served {
+	let root = NSTemporaryDirectory() + "slycbar-serve-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	var app: String { root + "/app" }
+	var env: [String: String] {
+		let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
+		let scratch = ["HOME": root + "/home", "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude"]
+		return Base.tools().merging(identity) { $1 }.merging(scratch) { $1 }
+	}
+
+	@discardableResult
+	func git(_ dir: String, _ args: [String]) -> String {
+		Base.run("/usr/bin/git", ["-C", dir] + args, env: env).out.trimmingCharacters(in: .whitespacesAndNewlines)
+	}
+
+	func slybar(_ args: [String], input: String? = nil) -> (code: Int32, out: String) {
+		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
+		return Base.run(products + "/slybar", args, input: input, dir: app, env: env)
+	}
+
+	func must(_ args: [String], input: String? = nil) -> String? {
+		let ran = slybar(args, input: input)
+		guard ran.code == 0 else {
+			Issue.record("slybar \(args.joined(separator: " ")) exited \(ran.code): \(ran.out)")
+			return nil
+		}
+		return ran.out
+	}
+
+	func commit(_ dir: String, _ file: String) {
+		Base.write(dir + "/" + file, file + "\n")
+		git(dir, ["add", "-A"])
+		git(dir, ["commit", "-q", "-m", file])
+	}
+
+	func serve(movedBy file: String) -> (code: Int32, out: String, before: String, after: String, status: String, shown: String)? {
+		try? FileManager.default.createDirectory(atPath: root + "/home", withIntermediateDirectories: true)
+		git(root, ["init", "-q", "--bare", "-b", "main", "origin"])
+		git(root, ["init", "-q", "-b", "main", "app"])
+		try? FileManager.default.createDirectory(atPath: app + "/.claude", withIntermediateDirectories: true)
+		Base.write(app + "/.claude/slyed.json", "{\"gate\": \"[ ! -e first.txt ] || [ ! -e second.txt ]\"}")
+		commit(app, "a.txt")
+		git(app, ["remote", "add", "origin", root + "/origin"])
+		git(app, ["push", "-q", "-u", "origin", "main"])
+		guard must(["project", "off", "scout"]) != nil,
+			must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil,
+			must(["tasks", "scope", "1", "first.txt"]) != nil,
+			must(["tasks", "section", "1", "Trace"], input: "the first file is added\n") != nil,
+			let cut = must(["tasks", "tree", "1"]), let tree = cut.split(separator: "\n").last.map(String.init) else { return nil }
+		commit(tree, "first.txt")
+		guard must(["tasks", "gate", "1"]) != nil else { return nil }
+		commit(app, file)
+		let before = git(app, ["rev-parse", "HEAD"])
+		let served = slybar(["tasks", "serve", "1"])
+		return (served.code, served.out, before, git(app, ["rev-parse", "HEAD"]), slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines), slybar(["tasks", "show", "1"]).out)
+	}
+}
+
+@Test func serveRunsTheGateAfterMergeAndFailsWhenTheBranchMovedUnderTheTree() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	let result = try #require(x.serve(movedBy: "second.txt"))
+	#expect(result.code == 5)
+	#expect(result.out.contains("the gate fails on main with feat/1-first-file merged"))
+	#expect(result.after == result.before)
+	#expect(!FileManager.default.fileExists(atPath: x.app + "/first.txt"))
+	#expect(result.status == "doing")
+	#expect(!result.shown.contains("-> testing"))
+}
+
+@Test func serveMergesAndTurnsTheTaskWhenTheBranchMovedByAnUnrelatedFile() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	let result = try #require(x.serve(movedBy: "unrelated.txt"))
+	#expect(result.code == 0)
+	#expect(result.out.contains("merged into main, testing"))
+	#expect(result.after != result.before)
+	#expect(Base.read(x.app + "/first.txt") == "first.txt\n")
+	#expect(Base.read(x.app + "/unrelated.txt") == "unrelated.txt\n")
+	#expect(result.shown.contains("doing -> testing"))
+}

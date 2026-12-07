@@ -39,7 +39,7 @@ let package = Package(
 			.product(name: "TreeSitterSvelte", package: "tree-sitter-svelte")]),
 		.executableTarget(name: "widget", swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
 		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "Core", "Store"]),
-		.testTarget(name: "CoreTests", dependencies: ["Core", "Store"]),
+		.testTarget(name: "CoreTests", dependencies: ["Core", "Store", "slybar"]),
 	],
 	swiftLanguageModes: [.v5]
 )
