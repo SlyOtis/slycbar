@@ -27,6 +27,13 @@ The generic part of the tasks system ships with the plugin. This skill writes th
    - `gate_paths`: paths the gate needs in a sparse worktree.
    - `improve`: true lets `slybar tasks next` start `slybar improve` in the background once a day.
    - `regrade`, `fanout`, `mutate`, `grade`: true turns on `slybar tasks regrade`, `fanout`, `mutate`, and the refusal of `done` for a size l or xl task whose diff misses a step or a scope entry.
+   - `format`: `{extension: command}`, the command `slybar guard` runs on a file of that extension after an edit and tells the session when it fails.
+   - `labels`: true or `{open, sent, approved}`, the labels Slyed puts on the pull request of the branch as a review plan's state changes, `review/open`, `review/sent` and `review/approved` by default.
+   - `expire`: days a doing task may stay quiet with no live session before `slybar tasks` sets it back to draft and keeps its branch, 14 by default.
+   - `slots`: how many gate runs may hold the gate lock at once, 1 by default.
+   - `gate_args`: true runs the gate of a task with the test files its change reaches appended as arguments, and `slybar tasks gate --all` runs the whole suite.
+   - `ledger`: true makes `slybar tasks scope` and `steps` print which recorded property covers each scope entry, `NO RULE` for one that none covers, and the seams between the planned steps.
+   - `wave`: the most tasks in one wave of `slybar tasks fanout waves`, 3 by default.
 2. `.claude/agents/task.md`, the orchestrator of one unit of work, `.claude/agents/docs.md`, the only writer of markdown and markup documentation, and one specialist agent per surface the repo has. Each is rendered from `templates/` by `scripts/agents.sh`.
 3. A repo skill for each procedure the repo has that no plugin skill covers.
 4. `.claude/slycbar.db`, built by `slybar index`: a sqlite index of the project's files, symbols, imports and references, git excluded locally, that `slybar index find <symbol>` and `slybar index deps <file>` read.

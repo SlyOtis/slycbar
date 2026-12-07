@@ -6,9 +6,7 @@ import { ancestorContentLocked, isRefOp, normalize } from '@nimling/marblocks/co
 import '@nimling/marblocks/dist/svelte/style.css'
 import './marblocks.css'
 
-const PAGE_TYPES = new Set(['doc', 'hero', 'fullpage', 'section', 'changelog', 'roadmap', 'team', 'pricing', 'glossary', 'tags', 'component', 'dbml', 'openapi', '404', 'custom', 'milestone', 'epic', 'feature', 'bug'])
 const BAND_TYPES = new Set(['hero', 'fullpage', 'dbml'])
-const ISSUE_TYPES = new Set(['milestone', 'epic', 'feature', 'bug'])
 const CALLOUT_GLYPHS = { tip: '✦', note: 'ℹ', warning: '⚠', info: 'ℹ', check: '✓', abstract: '≡', success: '✔', question: '?', failure: '✕', danger: '⚡', bug: '✱', example: '❯', quote: '❝' }
 const KEY_GLYPHS = { ctrl: 'Ctrl', control: 'Ctrl', alt: 'Alt', option: '⌥', opt: '⌥', shift: '⇧', cmd: '⌘', command: '⌘', meta: '⌘', win: '⊞', windows: '⊞', super: '⊞', enter: '↵', return: '↵', tab: '⇥', esc: 'Esc', escape: 'Esc', space: 'Space', backspace: '⌫', delete: 'Del', del: 'Del', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pgup: 'PgUp', pgdn: 'PgDn', plus: '+', minus: '−' }
 const SYNTAX = /(\[\^[^\]\s]+\]|\+\+[a-z0-9+\- ]+\+\+|\$[^$\s](?:[^$\n]*[^$\s])?\$(?!\d)|~[^~\s]+~|\^\^|\^[^^\s]+\^|==)/i
@@ -28,7 +26,7 @@ const POST_DELAY = 400
 const GROUP_LIMIT = 200
 const NOTICE = 'Read only here: this file holds markdown the preview cannot write back unchanged. Edit it in the code editor.'
 
-const empty = { meta: [], body: '', notes: [], refs: [], titles: {}, terms: null, front: '', editable: false, note: '' }
+const empty = { body: '', notes: [], refs: [], titles: {}, terms: null, front: '', editable: false, note: '' }
 let page = empty
 
 const kids = (value) => [value].flat(Infinity).filter((item) => item != null && item !== false).map((item) => (item instanceof Node ? item : document.createTextNode(String(item))))
@@ -57,7 +55,6 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const sentence = (word) => word.charAt(0).toUpperCase() + word.slice(1)
 const slug = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
 const object = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
-const list = (value) => (Array.isArray(value) ? value : typeof value === 'string' ? value.split(',').map((item) => item.trim()).filter(Boolean) : [])
 const hide = (event) => {
   event.target.style.display = 'none'
 }
@@ -108,7 +105,6 @@ const prepare = (text) => {
   }
   const names = Object.keys(abbrs).sort((a, b) => b.length - a.length)
   return {
-    meta,
     front,
     editable: false,
     note: NOTICE,
@@ -406,106 +402,6 @@ registerBlockView({ type: 'orderedList', component: ordered((props) => props.blo
 registerBlockEditView({ type: 'orderedList', component: ordered((props) => ({ id: props.node.id, options: props.node.options })) })
 registerBlockEditView({ type: 'codeBlock', component: CodeEdit })
 
-const scalar = (value) => value === null || typeof value !== 'object'
-
-const metaValue = (value) => {
-  if (Array.isArray(value) && value.every(scalar)) return h('span', { class: 'np-meta-tags' }, value.map((item) => h('span', { class: 'np-tag' }, String(item))))
-  if (scalar(value)) return h('span', String(value))
-  return metaList(Array.isArray(value) ? value.map((item, index) => ({ key: String(index + 1), value: item })) : Object.entries(value).map(([key, item]) => ({ key, value: item })))
-}
-
-const metaList = (entries) =>
-  h('dl', { class: 'np-meta' }, entries.flatMap((entry) => [h('dt', entry.key), h('dd', metaValue(entry.value))]))
-
-const actionLink = (action) => h('a', { class: 'np-action np-action-' + (action.variant ?? 'primary'), href: action.link }, action.text)
-
-const band = (fm, data) => {
-  const align = ['start', 'end', 'center'].includes(data.align) ? data.align : 'start'
-  const image = typeof data.image === 'string' ? data.image : ''
-  const banner = typeof (data.banner ?? data.background ?? fm.background) === 'string' ? data.banner ?? data.background ?? fm.background : ''
-  const tagline = data.tagline ?? data.subtitle ?? fm.description
-  return h('section', { class: ['np-hero', 'np-hero-align-' + align, image ? 'np-hero-side' : ''] }, [
-    banner ? h('div', { class: 'np-hero-banner', style: { backgroundImage: 'url("' + banner + '")' } }) : null,
-    h('div', { class: 'np-hero-inner' }, [
-      h('div', { class: 'np-hero-copy' }, [
-        typeof data.logo === 'string' ? h('img', { class: 'np-hero-logo', src: data.logo, alt: '', onError: hide }) : null,
-        data.eyebrow ? h('p', { class: 'np-hero-eyebrow' }, String(data.eyebrow)) : null,
-        h('h1', { class: 'np-hero-title' }, String(fm.title)),
-        tagline ? h('p', { class: 'np-hero-tagline' }, String(tagline)) : null,
-        data.lead ? h('p', { class: 'np-hero-lead' }, String(data.lead)) : null,
-      ]),
-      image ? h('div', { class: 'np-hero-art' }, h('img', { src: image, alt: '', onError: hide })) : null,
-    ]),
-  ])
-}
-
-const head = (fm, data) => {
-  if (ISSUE_TYPES.has(fm.type)) {
-    return h('header', { class: 'np-head np-issue-head' }, [
-      h('span', { class: ['np-chip', 'np-issue-kind-' + fm.type] }, fm.type),
-      data.date ? h('span', { class: 'np-issue-date' }, String(data.date).slice(0, 10)) : null,
-      h('h1', { class: 'np-title' }, String(fm.title)),
-      fm.description ? h('p', { class: 'np-description' }, String(fm.description)) : null,
-    ])
-  }
-  if (fm.type === 'changelog') {
-    return h('header', { class: 'np-head np-changelog-head' }, [
-      data.version ? h('span', { class: 'np-chip' }, 'v' + data.version) : null,
-      data.release_date ? h('span', { class: 'np-issue-date' }, String(data.release_date).slice(0, 10)) : null,
-      h('h1', { class: 'np-title' }, String(data.title ?? fm.title)),
-      data.description ? h('p', { class: 'np-description' }, String(data.description)) : null,
-    ])
-  }
-  return h('header', { class: 'np-head' }, [h('h1', { class: 'np-title' }, String(fm.title)), fm.description ? h('p', { class: 'np-description' }, String(fm.description)) : null])
-}
-
-const team = (data) => {
-  const members = Array.isArray(data.members) ? data.members.map(object) : []
-  return h('div', { class: ['np-team-grid', 'np-team-align-' + (data.align === 'center' ? 'center' : 'start')], style: data.columns ? { gridTemplateColumns: 'repeat(' + data.columns + ', minmax(0, 1fr))' } : undefined }, members.map((member) =>
-    h('article', { class: 'np-team-member' }, [
-      member.image ? h('img', { class: 'np-team-image', src: member.image, alt: member.name, onError: hide }) : h('div', { class: 'np-team-monogram' }, String(member.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('')),
-      h('h2', { class: 'np-team-name' }, String(member.name ?? '')),
-      member.role ? h('p', { class: 'np-team-role' }, String(member.role)) : null,
-      member.bio ? h('p', { class: 'np-team-bio' }, inlineMarkdown(String(member.bio))) : null,
-      Array.isArray(member.links) && member.links.length ? h('div', { class: 'np-team-links' }, member.links.map((link) => h('a', { class: 'np-team-link', href: link.link }, link.text))) : null,
-    ])))
-}
-
-const pricing = (data) => {
-  const tiers = Array.isArray(data.tiers) ? data.tiers.map(object) : []
-  return [
-    h('div', { class: 'np-pricing-grid', style: { '--np-pricing-columns': typeof data.columns === 'number' ? data.columns : Math.min(tiers.length, 4) } }, tiers.map((tier) =>
-      h('article', { class: ['np-pricing-tier', tier.highlight ? 'np-pricing-tier-highlight' : ''] }, [
-        h('h2', { class: 'np-pricing-name' }, String(tier.name ?? '')),
-        tier.price ? h('p', { class: 'np-pricing-price' }, [h('span', String(tier.price)), tier.period ? h('span', { class: 'np-pricing-period' }, String(tier.period)) : null]) : null,
-        tier.description ? h('p', { class: 'np-pricing-description' }, String(tier.description)) : null,
-        Array.isArray(tier.benefits) ? h('ul', { class: 'np-pricing-benefits' }, tier.benefits.map((benefit) => h('li', { class: 'np-pricing-benefit' }, [h('span', { class: 'np-pricing-check', 'aria-hidden': 'true' }, '✓'), h('span', inlineMarkdown(String(benefit)))]))) : null,
-        tier.action ? actionLink({ ...object(tier.action), variant: object(tier.action).variant ?? 'primary' }) : null,
-      ]))),
-    data.footnote ? h('p', { class: 'np-pricing-footnote' }, inlineMarkdown(String(data.footnote))) : null,
-  ]
-}
-
-const top = (meta) => {
-  if (!meta.length) return null
-  const fm = Object.fromEntries(meta.map((entry) => [entry.key, entry.value]))
-  const known = fm.type === undefined ? 'title' in fm : PAGE_TYPES.has(String(fm.type))
-  if (!known || !('title' in fm)) return metaList(meta)
-  const data = object(fm.data)
-  return [BAND_TYPES.has(fm.type) ? band(fm, data) : head(fm, data), fm.type === 'team' ? team(data) : null, fm.type === 'pricing' ? pricing(data) : null]
-}
-
-const tail = (meta) => {
-  const fm = Object.fromEntries(meta.map((entry) => [entry.key, entry.value]))
-  const known = fm.type === undefined ? 'title' in fm : PAGE_TYPES.has(String(fm.type))
-  if (!known || !('title' in fm)) return null
-  const tags = list(fm.tags)
-  return [
-    tags.length ? h('div', { class: 'np-tags' }, tags.map((tag) => h('span', { class: 'np-tag' }, tag))) : null,
-    typeof fm.footer === 'string' ? h('p', { class: 'np-page-footer' }, fm.footer) : null,
-  ]
-}
-
 const notes = (items) =>
   items.length
     ? h('section', { class: 'np-footnotes' }, [h('ol', items.map((item) => h('li', { id: 'fn-' + item.label }, inlineMarkdown(item.text))))])
@@ -763,12 +659,11 @@ const engine = createBlockEditor({
 engine.config.slashCommands = engine.config.slashCommands.filter((command) => SLASH.has(command.title))
 engine.setEditable(false)
 
-const topEl = h('div')
 const noteEl = h('p', { class: 'np-readonly' })
 const editorEl = h('div', { class: 'np-editor' })
 const bottomEl = h('div')
 const menuEl = h('div', { class: 'np-overlays' })
-const docEl = h('div', { class: 'np-doc' }, [topEl, noteEl, editorEl, bottomEl, menuEl])
+const docEl = h('div', { class: 'np-doc' }, [noteEl, editorEl, bottomEl, menuEl])
 docEl.addEventListener('keydown', (event) => {
   const menu = [...open.values()].find((held) => held.overlay.type === 'slashMenu')
   if (menu && !menu.overlay.props.state.items.length && KEYS.has(event.key)) event.stopPropagation()
@@ -776,10 +671,9 @@ docEl.addEventListener('keydown', (event) => {
 document.getElementById('app').append(docEl)
 
 const paint = () => {
-  fill(topEl, top(page.meta))
   noteEl.textContent = page.note
   noteEl.hidden = !page.note
-  fill(bottomEl, [page.editable ? null : notes(page.notes), tail(page.meta)])
+  fill(bottomEl, [page.editable ? null : notes(page.notes)])
   if (app) unmount(app)
   app = mount(MarBlockEditor, { target: editorEl, props: { engine, mode: page.editable ? 'edit' : 'read' } })
   flushSync()

@@ -643,7 +643,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				planned = "\nWrite the answer into the review so it shows under those lines: read the plan with review_status and the plan path " + model.plan + ", set answer on the comment with this text under change \(hunk.change + 1), and call review_open with that plan path and that change as its path and its comments."
 			}
 			path = hunk.change < sheet.paths.count ? sheet.paths[hunk.change] : model.file
-			what = model.reviewing ? "the review \"" + model.heading + "\", change " + hunk.label : !model.comparing.isEmpty ? "the comparison " + model.comparing : "the diff of " + model.short(path) + " against " + model.base
+			what = model.reviewing ? "the review \"" + model.heading + "\", change " + hunk.label : !model.comparing.isEmpty ? "the comparison " + model.comparing : "the diff of " + model.short(path) + " against " + model.depot.base
 			why = model.reviewing ? hunk.why : ""
 		} else {
 			guard pad.path == model.file, !model.file.isEmpty else { return }
@@ -2893,7 +2893,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let ext = (path as NSString).pathExtension.lowercased()
 			let media = ["mp4", "mov", "m4v", "webm"].contains(ext) ? "video" : ["mp3", "m4a", "wav", "aac", "flac", "ogg", "aiff"].contains(ext) ? "audio" : ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff", "ico", "icns"].contains(ext) ? "image" : ext == "pdf" ? "pdf" : ""
 			let draft = self.drafts[path]
-			let ref = self.model.base
+			let ref = self.model.depot.base
 			self.loading += 1
 			let mine = self.loading
 			DispatchQueue.global(qos: .userInitiated).async {
@@ -3072,7 +3072,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func reloadGit() {
 		guard !top.isEmpty else {
-			model.branch = ""
+			model.depot.branch = ""
 			return
 		}
 		let top = self.top
@@ -3111,29 +3111,29 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let state = fm.fileExists(atPath: dir + "/MERGE_HEAD") ? "merging" : fm.fileExists(atPath: dir + "/CHERRY_PICK_HEAD") ? "cherry-picking"
 				: fm.fileExists(atPath: dir + "/rebase-merge") || fm.fileExists(atPath: dir + "/rebase-apply") ? "rebasing" : ""
 			DispatchQueue.main.async {
-				self.model.branch = branch
-				self.model.tracking = tracking
-				self.model.changes = changes
-				self.model.branches = branches
-				self.model.commits = commits
-				self.model.stashes = stashes
-				self.model.state = state
+				self.model.depot.branch = branch
+				self.model.depot.tracking = tracking
+				self.model.depot.changes = changes
+				self.model.depot.branches = branches
+				self.model.depot.commits = commits
+				self.model.depot.stashes = stashes
+				self.model.depot.state = state
 			}
 		}
 	}
 
 	func gitRun(_ args: [String]) {
 		guard !top.isEmpty else { return }
-		model.said = "git " + args.prefix(3).joined(separator: " ") + "…"
-		model.failed = false
+		model.depot.said = "git " + args.prefix(3).joined(separator: " ") + "…"
+		model.depot.failed = false
 		DispatchQueue.global().async {
 			let result = self.gitText(args)
 			DispatchQueue.main.async {
 				let lines = result.text.split(separator: "\n").map(String.init)
-				self.model.failed = result.code != 0
-				self.model.said = (result.code != 0 ? lines.last { $0.contains("error") || $0.contains("fatal") || $0.contains("CONFLICT") } ?? lines.last : lines.last) ?? "done"
+				self.model.depot.failed = result.code != 0
+				self.model.depot.said = (result.code != 0 ? lines.last { $0.contains("error") || $0.contains("fatal") || $0.contains("CONFLICT") } ?? lines.last : lines.last) ?? "done"
 				if result.code == 0, args.first == "commit" {
-					self.model.message = ""
+					self.model.depot.message = ""
 				}
 				self.refresh()
 				self.reloadGit()
@@ -4122,7 +4122,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.flip = { [unowned self] in self.flip(nil) }
 		model.flipSides = { [unowned self] in self.flipSides(nil) }
 		model.format = { [unowned self] in self.format(nil) }
-		model.act = { [unowned self] in self.gitRun($0) }
+		model.depot.act = { [unowned self] in self.gitRun($0) }
 		model.openGit = { [unowned self] in self.gitPanel(nil) }
 		model.choose = { [unowned self] in self.pick(nil) }
 		model.changed = { [unowned self] in self.refresh() }
@@ -4168,8 +4168,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			try? "open \(Int(Date().timeIntervalSince1970))\nimpact".write(toFile: tray + "/play", atomically: true, encoding: .utf8)
 		}
-		model.compare = { [unowned self] ref in
-			self.model.base = ref
+		model.depot.compare = { [unowned self] ref in
+			self.model.depot.base = ref
 			self.model.diff = true
 			self.model.sides = false
 			self.model.gitOpen = false

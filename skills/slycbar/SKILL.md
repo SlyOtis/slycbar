@@ -46,7 +46,7 @@ A plan is real proposed file contents, never prose alone. Slyed, the slycbar edi
 ### In plan mode
 
 1. Research, then put the intended changes up with the slycbar MCP tool `review_open` (`mcp__plugin_slycbar_slycbar__review_open`): `title`, and `changes`, each with `title`, `why`, the absolute target `path` and the full proposed `contents`. slycbar writes each proposed file beside the plan file under `~/.cache/slycbar/plans/` and returns the plan path. Without the MCP tool: `slybar review - <<'EOF'` with the same json on stdin.
-2. Wait with `review_wait` and the plan path (`slybar review <plan.json> wait [seconds]`), up to 600 seconds by default and 3600 at most. It returns when the user sends the review, with `state` `sent` or `approved`, or with `waited` set when nothing came.
+2. Wait with `review_wait` and the plan path (`slybar review <plan.json> wait [seconds]`), for 1 to 3600 seconds, 600 by default; any other number is refused. It returns when the user sends the review, with `state` `sent` or `approved`, or with `waited` set when nothing came.
 3. On `sent`, read every comment with `review_status` (`slybar review <plan.json> status`). Answer each question in that comment's `answer` field, rewrite the proposals, and call `review_open` again with the same `plan` path, the revised `changes`, and the `comments` with their answers (`slybar review <plan.json> put` with the plan on stdin). The round goes up by one and the state back to `open`; a change whose proposed contents did not change keeps its status. Then wait again.
 4. Call ExitPlanMode only when every change is accepted or the state is `approved`. The plugin's hook on ExitPlanMode refuses it while the review is open, with the counts and what to do; when the session never put a plan up, it refuses once with a reminder and lets the second call through, for a plan that changes no file. `SLYCBAR_PLAN=off` in the environment or in the checkout's `.env` turns the hook off.
 5. Apply exactly what was accepted.
@@ -54,6 +54,7 @@ A plan is real proposed file contents, never prose alone. Slyed, the slycbar edi
 7. When the user asks for single view or side by side, call `review_open` with the plan path and `view` `single` or `sides`.
 8. When the user asks to compare two files, two versions of an api or two applications, put the comparison up the same way: one change per pair of files with `base` the left file, `proposed` the right file, `path` the right file and no `contents`, after bringing both sides to the same shape where that removes noise, such as sorted keys and one formatting for json, and for two folders one change per file that differs. Then sort the hunks into `groups` by what they mean, collapse the groups the user did not ask about, and send them.
 9. The user can select lines in the diff, in one or several hunks, and ask about them. The question arrives as a message with the path, the lines, the selected rows and the commits that touched them, and in a review also as a comment on that change with `question` true, `side`, `line` and `end`. Answer it by setting `answer` on that comment and calling `review_open` with the plan path and that change as only its `path` and its `comments`; Slyed shows the question and the answer under those lines. A comment of your own with `side`, `line`, `end` and `text` is shown the same way, as a note under the lines it is about.
+10. `slybar review <plan.json> verify` has an independent reviewer read the plan, every change as its current and its proposed lines, and writes what it finds as `blocker:` and `nit:` comments marked `by` `verify` on the changes, with a verdict of `pass` or `block` for the round. A plan keeps `head`, the commit it was put up on; `review_status` reports `current` and sets `stale` true when the checkout has moved to another commit since.
 
 The session is found by itself: `review_open` and `slybar review` walk up their parent processes to the Claude Code session and write its id as `session` and its folder as `dir`.
 
@@ -117,11 +118,11 @@ Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next a
 2. `slybar use <email>` switches the signed in Claude account. Only on the user's word.
 3. `slybar free <target>...` kills or removes a row the tray lists. Only on the user's word for that exact target.
 4. `slybar install` rebuilds and reinstalls the widget, the tray and Slyed, and makes Slyed the default for text and source files.
-5. `slybar plugin install` installs the skills, the guard hook and the `slycbar` MCP server (`slybar mcp`, stdio) with `review_open`, `review_status` and `review_wait` for the one host it finds, and lists the hosts when it finds several; `--claude`, `--codex`, `--gemini`, `--opencode`, `--desktop`, `--chatgpt` and `--antigravity` pick the host. Claude Code gets the plugin with the hook on SessionStart, PreToolUse, PostToolUse and ExitPlanMode; Codex and ChatGPT desktop get `~/.agents/skills`, `~/.codex/config.toml` and `~/.codex/hooks.json`; Gemini CLI an extension with its hooks; opencode and Antigravity the skills and the server; Claude Desktop the server. `slybar plugin status` says whether each installed host is current.
+5. `slybar plugin install` installs the skills, the guard hook and the `slycbar` MCP server (`slybar mcp`, stdio) with `review_open`, `review_status` and `review_wait` for the one host it finds, and lists the hosts when it finds several; `--claude`, `--codex`, `--gemini`, `--opencode`, `--desktop`, `--chatgpt` and `--antigravity` and `--cursor` pick the host. Claude Code gets the plugin with the hook on SessionStart, PreToolUse, PostToolUse and ExitPlanMode; Codex and ChatGPT desktop get `~/.agents/skills`, `~/.codex/config.toml` and `~/.codex/hooks.json`; Gemini CLI an extension with its hooks; opencode and Antigravity the skills and the server; Cursor a local plugin under `~/.cursor/plugins/local/slycbar` with the skills and an `mcp.json`; Claude Desktop the server. `slybar plugin status` says whether each installed host is current.
 
 ## Slyed
 
-Slyed is native: the editor, the diff view and the previews are AppKit and SwiftUI views. A markdown, html or svg file opens with its preview beside the code, and images, pdf, video and audio open in place.
+Slyed is native: the editor, the diff view and the previews are AppKit and SwiftUI views. A markdown, html or svg file opens with its preview beside the code, and images, pdf, video and audio open in place. The markdown preview is an editor: an edit made in it is written back into the file's text. Settings is a page, opened from the Slyed menu as Settings… (⌘,).
 
 Keys: ⌘K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E recent, ⌘L line, ⌘B declaration, ⌘[ and ⌘] back and forward, ⌘1 sidebar, ⌘F find, ⇧⌘D inline diff with the change marks in the gutter, ⇧⌘M comment to the agent on the selected lines.
 
@@ -148,7 +149,7 @@ slybar index [--full]       build or refresh by file hash
 slybar index find <symbol>  every definition and every reference as file:line; Type.member narrows it
 slybar index deps <file>    what the file imports and which files import it
 slybar index deps --outside the dependencies the manifests declare with the files that import them, and the modules imported that no manifest declares
-slybar index uses [<symbol>|<file>|<folder>] [--limit n]   how a symbol, a file, a folder, a dependency or a shared value is used: callers, files, folders, tasks that changed it, the rulings in memory linked to it; with no argument the most used symbols, files and folders, unused exports, files changed together and shared values
+slybar index uses [<symbol>|<file>|<folder>] [--limit n]   how a symbol, a file, a folder, a dependency or a shared value is used: callers, files, folders, tasks that changed it, the rulings in memory linked to it, and for a file or folder its owners from git: the people by commits, and the bus factor, how few of them made 80% of the commits; with no argument the most used symbols, files and folders, unused exports, files changed together and shared values
 slybar index tests [<file>...] [--json]   the test files a change reaches through the file links of the index, with the hops and the file it is reached through; with no file, the files git reports as changed or untracked
 slybar index history [n]                  the commits the index has recorded for the project
 slybar index at <sha> find <symbol>       the symbols as they were at a recorded commit
@@ -156,13 +157,29 @@ slybar index at <sha> files [dir]         the files as they were at a recorded c
 slybar index log <symbol> [--limit n]     the recorded commits in which the symbol's content changed
 slybar index repeats [--min n] [--limit n] [--json]   token sequences that recur across files, at least --min tokens (40 by default), each with its places
 slybar index stat           counts per language and kind, the last run
+slybar index toc <file.md> [--json]       the headings of a markdown file: level, line, text
+slybar index generated [<path>...] [--json]   the files carrying a generated marker, with the marker
+slybar index manifest [<folder>]          json of every file under the folder: path, name, bytes, kind, and the size of an image or the length of an audio file
+slybar index baseline       records every path and symbol the markdown files of the project name, and whether each exists
+slybar index drift [--json] the names the markdown files make that changed since the baseline, as doc:line, kind, target and change; exit 1 when there is no baseline
 ```
+
+Markdown files are indexed like code files, as language `markdown`, which is what `baseline` reads.
 
 `slybar index` also links the memory records to the files, symbols, routes, tasks and commits they name.
 
 ```
 slybar memory link [--all]                  link the records not yet linked, or every one
 slybar memory search [<terms>] --file <path> --symbol <name>   the records linked to that file or symbol, or those of the terms that are
+```
+
+```
+slybar memory store --q <question> --a <answer> [--sem syn,syn] ...   one record; --sem adds synonyms the search also matches
+slybar memory store --term <word> --a <meaning> [--sem syn,syn]       a glossary record, the question "What does <word> mean in this project?" in the glossary domain
+slybar memory glossary [<terms>] [--json]                             the glossary terms with their meanings, or those the terms match
+slybar memory private [on|off] [--store repo|global]                  on: the store's records link only into its own index and no other store's record links into it; with no word it says which
+slybar memory verify                                                  every proof with its check and its state, current or stale once a file it covers changed
+slybar memory verify <rule> --what <text> --check <command> --covers <path,path> [--model name]   records the proof that a rule holds: the command that checks it and the files it covers, stale once they change
 ```
 
 Run `slybar index` before `find`, `deps` or `uses` when files changed since the last run. A reference is every identifier with the symbol's name, so a name defined in many places lists every use of all of them; `->n` ties a reference to the numbered definition when one is certain and `->?` when it is not.
@@ -212,7 +229,11 @@ Each worktree lists its branch, head, date, subject, ahead and behind the primar
 ```
 slybar changelog draft <commit|range|#task> [--version v] [--path dir]... [--json]   proposes the lines of one changelog entry from one change
 slybar changelog write <version>                                                      writes the entry
+slybar changelog propose <version> [--changes <folder>]                               proposes the lines of a version from [{"text","route","task"}] on stdin, or from a folder of files whose `bump:` is patch, minor or major and whose body is the line; the highest bump is reported
+slybar changelog entry <version> [--description text] [--not-before YYYY-MM-DD[THH:MM]|none]   sets the entry's description and the local time before which `write` is refused; `none` lifts it
 ```
+
+`.claude/changelog.json` `{parsers, order, kinds}` replaces the built in groups: each parser matches a commit `message` or `body` and puts it in a `group` or skips it.
 
 Commits are grouped the way git-cliff groups them: Features, Bug Fixes, Refactor, Documentation, Performance, Styling, Testing, Miscellaneous Tasks, Security, Revert, Other. Merges, version bumps and dependency chores are skipped, and `--path` keeps only what is under those folders. The lines arrive pending on Slyed's Changelog page to accept or reject; a change with nothing a user can see proposes no line and says why. `#task` must be quoted in zsh. `write` adds a compare link to the previous `v` tag when the origin is on GitHub.
 
@@ -236,9 +257,54 @@ slybar evaluate                                      the five questions, numbere
 slybar evaluate answer <n> <text...> [--session id]  stores one answer for the repo of the current directory
 slybar evaluate list [--all] [--json]                the answers
 slybar evaluate search [--top n] [--json]            ranks the scouted items on the words of this repo's answers of the last 30 days
+slybar evaluate method [--json]                      how `search` takes its words and how scout ranks, with the weights
+slybar evaluate bench <name> --ran <text> --verdict <word> [--num key=value,key=value]   keeps one run of a bench with its numbers
+slybar evaluate runs [<name>] [--all] [--json]       the kept runs, newest first, with a count per verdict
+slybar evaluate skills [<path>...] [--json]          checks each skill folder: the frontmatter name is the folder, the description is set and under 1024 characters, every `references/`, `scripts/`, `assets/`, `templates/` and `fixtures/` path it names exists, and each fixture's `.check` lines hold on its `.input`
+slybar evaluate adversarial [--json]                 plants adversarial records in a scratch memory store and reports each case held or broken
+slybar evaluate audio <folder> [--json]              flags audio files that are empty, silent, clipped, with a silent tail or a near duplicate of another
+slybar evaluate d2 <file.d2>... [--json]             validates each diagram with `d2`
+slybar evaluate verify [<ref|rule>...] [--sync] [--json]   runs the check of each memory proof, kept as a run; `--sync` records the covered files again after a pass
 ```
 
-The words of the answers are also part of what `slybar improve` searches Scout with. The scout skill carries the process.
+`skills`, `adversarial`, `audio`, `d2` and `verify` exit 1 when they find a problem. The words of the answers are also part of what `slybar improve` searches Scout with. The scout skill carries the process.
+
+## Hold a project to what it declares
+
+```
+slybar guard sizes                          each file of `sizes` against its byte budget
+slybar guard registry                       the json list of `registry` against its shape, and its `unique` key
+slybar guard pr <body-file> [--title text]  a pull request title and body against `pr`
+```
+
+`.claude/guard.json` declares `sizes {path: bytes}`, `registry {file, items, shape, unique}` and `pr {title: {pattern, max}, body: {max, sections: [{name, max}], match, forbid, boxes}}`. Each command prints the problems and exits 1 when it finds one, and exits 2 when the project declares none of that kind.
+
+With no command `slybar guard` is the hook the plugin installs, and it also acts on what the session runs:
+
+1. A `git push` the session runs first runs the project's `gate` from `.claude/slyed.json`, once for the same HEAD and working tree, and is refused with the last lines of its output when the gate fails.
+2. A `gh pr create` or `gh pr edit` is refused when its title or body breaks the shape `pr` declares; `create` is refused too when the title or body is not given with `--title` and `--body` or `--body-file`, since a body from stdin or `--fill` cannot be checked. When `.claude/guard.json` declares no `pr`, nothing is checked.
+3. A file whose extension is a key of `format` in `.claude/slyed.json` is run through that command after an edit, and a failure is told to the session.
+
+## Collect and judge a design
+
+```
+slybar design [--json]                             the boards, concepts, ledger and the images of the project
+slybar design add <file|url>... [--board name] [--note text] [--source where] [--licence l] [--author a]
+slybar design shot <url|file.html>... [--board name] [--note text] [--width px] [--height px]   a screenshot of a page through a Chromium browser, 1280 by 800 by default, onto the `screens` board
+slybar design finding <pin> | --n <number> [--board name] [--status resolved|present|partial|unverified] [--text t]
+slybar design finding import <report.json> [--image id]
+slybar design fix [<number>...] [--board name]      the findings to fix: those named, or every one present or partial; exit 1 when none
+slybar design round [--board name] [--findings n,n] the next round: the findings named, or every one not resolved, turn unverified
+slybar design concept <name> [--add id,id] [--remove id,id] [--take <image>=palette,type,layout,motion,components] [--entry <json|file>] [--choose] [--drop]
+slybar design spec <concept> --set <json|tokens file>|--build [--tokens file] [--rule id,id]
+slybar design get [--concept name]                  the chosen concept's spec
+slybar design ledger [image|font|icon [<subject>] [--source s] [--licence l] [--author a]]   the source, licence and author of what the design uses
+slybar design ledger drop <font|icon> <subject>
+slybar design ledger check                          exit 1 for an entry with no source or no licence, and for a font a spec uses that the ledger does not hold
+slybar design rules [import <file.csv|file.json>|search <word>... [--limit n]|check]   the rule catalogue; `check` exits 1 when a rule is malformed
+```
+
+Every design command is refused with exit 3 while the designer is off for the project; `slybar project on design` turns it on.
 
 ## Keep long output out of the context
 
@@ -246,5 +312,8 @@ The words of the answers are also part of what `slybar improve` searches Scout w
 slybar compress wrap -- <command>   runs the command and prints a long output of a known family, such as go, hurl, smig, lint, tests, grep and git, shortened with an id
 slybar compress get <id>            the whole output kept under that id
 slybar compress stats               the outputs kept and the tokens saved per kind
+slybar compress check               every pipeline run again on the outputs kept for it: bytes before and after, the percent cut; exit 1 when a pipeline names an unknown step or cuts under 20%
 slybar compress discover [--since days] [dir]   the transcripts of the last days, 30 by default: the outputs over budget and the tokens compressing them would have saved
 ```
+
+A family is a declared pipeline: `{name, match, steps}`, the command matched by a regular expression and the steps run in order, a step a word or `{step, ...options}`. The built in ones are go, hurl, smig, lint, tests, grep, status, gitlog, diff, lock and log; `~/.slycbar/pipelines.json` holds the user's own, and one of the same name replaces the built in.

@@ -223,7 +223,7 @@ struct Orbit: View {
 				}
 				model.boardOpen = false
 				model.jump(commit.repo + "/" + file, nil)
-				model.compare(commit.id + "^")
+				model.depot.compare(commit.id + "^")
 				model.status = commit.id + " · " + commit.subject + " · \(commit.files.count) files"
 			}
 		case "y:":

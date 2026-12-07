@@ -28,7 +28,7 @@ A session meets friction it cannot fix from inside: a tool it lacked, a place it
 ## Commands
 
 ```
-slybar scout [--json] [--limit n]                       the items
+slybar scout [--json] [--limit n] [--sort week]         the items, each with its score gained in the week as `+N week`; --sort week orders them by that gain
 slybar scout fetch [--force]                            reads every active source once a day
 slybar scout search <terms|/regexp/> [--source s] [--mark m] [--top n]
 slybar scout show <id>
@@ -41,7 +41,17 @@ slybar evaluate                                         the five questions
 slybar evaluate answer <n> <text...> [--session id]     stores one answer for the repo of the current directory
 slybar evaluate list [--all] [--json]
 slybar evaluate search [--top n] [--json]
+slybar evaluate method [--json]                         how the words are taken and how an item is ranked, with the weights
+slybar evaluate bench <name> --ran <text> --verdict <word> [--num key=value,key=value]   keeps one run of a bench
+slybar evaluate runs [<name>] [--all] [--json]          the kept runs, newest first
+slybar evaluate skills [<path>...] [--json]             checks each skill folder's frontmatter, the paths it names and its fixtures
+slybar evaluate adversarial [--json]                    plants adversarial records in a scratch memory store, each case held or broken
+slybar evaluate audio <folder> [--json]                 flags empty, silent, clipped and duplicate audio files
+slybar evaluate d2 <file.d2>... [--json]                validates each diagram with d2
+slybar evaluate verify [<ref|rule>...] [--sync] [--json]   runs the check of each memory proof
 ```
+
+`skills`, `adversarial`, `audio`, `d2` and `verify` exit 1 when they find a problem. The gain is the item's score now less its score at the latest snapshot a week or more old, or its first snapshot when it is younger.
 
 ## Sources
 

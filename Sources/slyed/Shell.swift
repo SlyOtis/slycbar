@@ -363,8 +363,8 @@ struct Shell: View {
 				}
 				if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
 					Toggles {
-						Icon(name: "plus.forwardslash.minus", on: model.diff, tip: "Inline diff against " + model.base + ", ⇧⌘D", action: model.flip)
-						Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.base, action: model.flipSides)
+						Icon(name: "plus.forwardslash.minus", on: model.diff, tip: "Inline diff against " + model.depot.base + ", ⇧⌘D", action: model.flip)
+						Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.depot.base, action: model.flipSides)
 					}
 				}
 				if !model.top.isEmpty {
@@ -597,7 +597,7 @@ struct Shell: View {
 			if model.gitOpen {
 				ZStack(alignment: .top) {
 					Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { model.gitOpen = false }
-					GitPanel(model: model).movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
+					GitPanel(model: model, depot: model.depot).movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
 				}
 			}
 			if !model.palette.isEmpty {
