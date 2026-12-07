@@ -170,7 +170,23 @@ enum Parse {
 		"go": "go", "ts": "ts", "tsx": "ts", "mts": "ts", "cts": "ts", "js": "js", "jsx": "js", "mjs": "js", "cjs": "js",
 		"vue": "vue", "svelte": "svelte", "swift": "swift", "rs": "rust", "sql": "sql", "sh": "shell", "bash": "shell", "zsh": "shell",
 	]
+	static let documents: [String: String] = ["md": "markdown", "mdx": "markdown"]
 	static let manifests: [String: String] = ["go.mod": "gomod", "Cargo.toml": "cargo", "package.json": "npm"]
+	static let generating = try? NSRegularExpression(pattern: "@generated\\b|\\b(auto-?generated|generated)\\b.*(do not|don't|never) (edit|modify|change)|\\b(auto-?generated|generated)\\b.*(by hand|will be overwritten)|(do not|don't) (edit|modify).*\\bgenerated\\b", options: [.caseInsensitive])
+
+	static func document(_ path: String) -> Bool {
+		documents[(path as NSString).pathExtension.lowercased()] != nil
+	}
+
+	static func generated(_ bytes: [UInt8]) -> String {
+		for line in lines(Array(bytes.prefix(2048))).prefix(12) {
+			let text = String(decoding: line, as: UTF8.self)
+			if generating?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
+				return String(text.trimmingCharacters(in: CharacterSet(charactersIn: "/*#<>!-; \t\r")).prefix(160))
+			}
+		}
+		return ""
+	}
 	static let groups: [String: String] = ["ts": "web", "js": "web", "vue": "web", "svelte": "web"]
 
 	static func language(_ path: String) -> String? {
@@ -911,11 +927,13 @@ enum Parse {
 	}
 
 	static func run(_ path: String, _ data: Data) -> Parsed {
-		let language = Self.language(path) ?? "text"
+		let language = Self.language(path) ?? documents[(path as NSString).pathExtension.lowercased()] ?? "text"
 		let bytes = [UInt8](data)
 		var parsed = Parsed(language: language, lines: bytes.isEmpty ? 0 : bytes.reduce(1) { $0 + ($1 == 10 ? 1 : 0) })
 		let name = (path as NSString).lastPathComponent
 		switch language {
+		case "markdown":
+			return parsed
 		case "gomod":
 			let text = String(decoding: bytes, as: UTF8.self)
 			var requiring = false

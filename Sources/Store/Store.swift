@@ -877,6 +877,58 @@ public final class Store {
 			PRIMARY KEY (recurrence_id, project_id, path, line)
 		) WITHOUT ROWID;
 		CREATE INDEX recurrence_uses_path ON recurrence_uses(project_id, path);
+		""",
+		"""
+		ALTER TABLE files ADD COLUMN generated TEXT NOT NULL DEFAULT '';
+		UPDATE files SET mtime = 0;
+		CREATE TABLE doc_baselines (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			doc TEXT NOT NULL,
+			line INTEGER NOT NULL,
+			kind TEXT NOT NULL,
+			target TEXT NOT NULL,
+			state TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX doc_baselines_project ON doc_baselines(project_id, doc);
+		ALTER TABLE design_boards ADD COLUMN findings INTEGER NOT NULL DEFAULT 0;
+		UPDATE design_boards SET findings = coalesce((SELECT max(p.n) FROM design_pins p JOIN design_images i ON i.id = p.image_id WHERE i.board_id = design_boards.id), 0);
+		ALTER TABLE design_images ADD COLUMN tab BLOB NOT NULL DEFAULT x'';
+		ALTER TABLE design_images ADD COLUMN small TEXT NOT NULL DEFAULT '';
+		ALTER TABLE design_concepts ADD COLUMN entry TEXT NOT NULL DEFAULT '';
+		CREATE TABLE design_ledger (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			image_id INTEGER REFERENCES design_images(id) ON DELETE CASCADE,
+			source TEXT NOT NULL,
+			licence TEXT NOT NULL,
+			author TEXT NOT NULL,
+			at TEXT NOT NULL,
+			UNIQUE (project_id, kind, subject)
+		);
+		CREATE INDEX design_ledger_image ON design_ledger(image_id);
+		INSERT INTO design_ledger (project_id, kind, subject, image_id, source, licence, author, at)
+			SELECT b.project_id, 'image', CAST(i.id AS TEXT), i.id, i.source, '', '', i.at FROM design_images i JOIN design_boards b ON b.id = i.board_id;
+		CREATE TABLE design_rules (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			category TEXT NOT NULL,
+			pattern TEXT NOT NULL,
+			style TEXT NOT NULL,
+			colour TEXT NOT NULL,
+			type TEXT NOT NULL,
+			effects TEXT NOT NULL,
+			decision TEXT NOT NULL,
+			anti TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			confidence REAL,
+			at TEXT NOT NULL,
+			UNIQUE (project_id, category)
+		);
 		"""
 	]
 

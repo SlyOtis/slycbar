@@ -18,7 +18,7 @@ struct Plate: View {
 			if let image {
 				Image(nsImage: image).resizable().aspectRatio(contentMode: full ? .fit : .fill)
 			} else {
-				Rectangle().fill(Color.white.opacity(0.05))
+				Rectangle().fill(Ink.tile)
 			}
 		}
 		.onAppear { fetch() }

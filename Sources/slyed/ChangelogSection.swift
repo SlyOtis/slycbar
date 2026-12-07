@@ -23,7 +23,7 @@ struct ChangelogSection: View {
 				}
 			}
 		} label: {
-			Label(chronicle.lines[at].route.isEmpty ? "no route" : chronicle.lines[at].route, systemImage: "link").font(.system(size: 10.5)).foregroundStyle(chronicle.lines[at].route.isEmpty ? Ink.dim : Ink.fg)
+			Label(chronicle.lines[at].route.isEmpty ? "no route" : chronicle.lines[at].route, systemImage: "link").font(.system(size: 11)).foregroundStyle(chronicle.lines[at].route.isEmpty ? Ink.dim : Ink.fg)
 		}
 		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The router path the line links to, where the page has one")
 	}
@@ -57,12 +57,12 @@ struct ChangelogSection: View {
 								Text(one.origin == "draft" ? "drafted" : "yours").font(.system(size: 9.5)).foregroundStyle(Ink.dim)
 							}
 							if !one.comment.isEmpty {
-								Label(one.comment, systemImage: "text.bubble").font(.system(size: 10.5)).foregroundStyle(Ink.dim).padding(.leading, 30)
+								Label(one.comment, systemImage: "text.bubble").font(.system(size: 11)).foregroundStyle(Ink.dim).padding(.leading, 30)
 							}
 						}
 						.padding(.horizontal, 7).padding(.vertical, 4)
-						.background(RoundedRectangle(cornerRadius: 7).fill(current ? Ink.hover : Color.white.opacity(0.03)))
-						.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+						.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Ink.tile))
+						.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 						.contentShape(Rectangle())
 						.onTapGesture { chronicle.at = at }
 						.contextMenu { Gate(model: model, kind: "task", target: one.task > 0 ? String(one.task) : "", title: "task #\(one.task)") }
@@ -184,7 +184,7 @@ struct ChangelogSection: View {
 				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
 			}
 			TextField("One sentence saying what the release is", text: $chronicle.summary).textFieldStyle(.plain).font(.system(size: 12))
-				.padding(.horizontal, 7).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+				.padding(.horizontal, 7).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 				.onSubmit { chronicle.describe() }
 			Group {
 				switch chronicle.part {

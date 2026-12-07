@@ -45,7 +45,7 @@ struct FunctionGraph: View {
 			Text(mark).font(.system(size: 10)).foregroundStyle(Ink.dim).frame(width: 12)
 			Button { go(item.path, item.line) } label: {
 				HStack(spacing: 6) {
-					Text(item.title).font(.system(size: 11.5)).foregroundStyle(Ink.fg).lineLimit(1)
+					Text(item.title).font(.system(size: 12)).foregroundStyle(Ink.fg).lineLimit(1)
 					Text(item.path + ":\(item.line)").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				}
 			}
@@ -93,7 +93,7 @@ struct FunctionGraph: View {
 				Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.accent)
 				Text(seen.relative.isEmpty ? (path as NSString).lastPathComponent : seen.relative).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.head)
 				Text(loading ? "reading the index" : seen.problem.isEmpty ? String(format: "%d functions and types · %d constants · %d shared values · %d dependencies · %.0f ms", seen.symbols.count, seen.constants.count, seen.values.count, seen.dependencies.count, seen.millis) : seen.problem)
-					.font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+					.font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 				Spacer(minLength: 8)
 				Button("Index Now") { model.indexNow(path) }.controlSize(.small)
 				Button("Code Graph") { model.aim(seen.root, seen.relative, 0) }.controlSize(.small)
@@ -120,7 +120,7 @@ struct FunctionGraph: View {
 								HStack(spacing: 6) {
 									Text(value.kind).font(.system(size: 9.5)).foregroundStyle(Ink.dim).frame(width: 68, alignment: .leading)
 									Button { go(seen.relative, Int(value.lines.split(separator: ",").first ?? "") ?? 1) } label: {
-										Text(value.kind == "string" ? "\"" + value.value + "\"" : value.value).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.fg).lineLimit(1)
+										Text(value.kind == "string" ? "\"" + value.value + "\"" : value.value).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.fg).lineLimit(1)
 									}
 									.buttonStyle(.plain)
 									Text("at " + value.lines).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
@@ -140,7 +140,7 @@ struct FunctionGraph: View {
 						}
 						ForEach(seen.dependencies) { dep in
 							HStack(spacing: 6) {
-								Text(dep.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+								Text(dep.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
 								Text(dep.version).font(.system(size: 10)).foregroundStyle(Ink.dim)
 								if dep.manifest.isEmpty {
 									Text("no manifest, standard library or undeclared").font(.system(size: 10)).foregroundStyle(Ink.dim)
@@ -163,8 +163,8 @@ struct FunctionGraph: View {
 		}
 		.padding(12)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-		.background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .windowBackgroundColor)))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Color(nsColor: .windowBackgroundColor)))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 		.onAppear { load() }
 		.onChange(of: path) { load() }
 		.onChange(of: model.indexed) { load() }

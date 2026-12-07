@@ -25,6 +25,6 @@ struct Agent: Identifiable, Equatable {
 	}
 
 	var color: Color {
-		state == "working" ? Color(red: 0.95, green: 0.65, blue: 0.42) : state == "idle" ? Color.white.opacity(0.4) : Color(red: 0.92, green: 0.74, blue: 0.33)
+		state == "working" ? Ink.busy : state == "idle" ? Color.white.opacity(0.4) : Ink.warn
 	}
 }

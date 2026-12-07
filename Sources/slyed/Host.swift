@@ -3007,10 +3007,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	@objc func side(_ sender: Any?) { withAnimation(.easeOut(duration: 0.2)) { model.side.toggle() } }
 
 	@objc func tuning(_ sender: Any?) {
-		model.setOpen.toggle()
-		if model.setOpen {
-			store("", "")
-		}
+		store("", "")
+		openScreen("settings")
 	}
 
 	func store(_ key: String, _ value: String) {
@@ -3958,6 +3956,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			if let body = message.body as? [String: Any] { slidesMessage(body) }
 			return
 		}
+		if message.frameInfo.isMainFrame, model.sight.kind == "markdown", !model.reviewing, let text = (message.body as? [String: Any])?["markdown"] as? String {
+			let whole = NSRange(location: 0, length: (pad.string as NSString).length)
+			if text != pad.string, pad.shouldChangeText(in: whole, replacementString: text) {
+				pad.textStorage?.replaceCharacters(in: whole, with: text)
+				pad.didChangeText()
+			}
+			return
+		}
 		guard message.frameInfo.isMainFrame, model.sight.kind == "html", !model.reviewing, let body = message.body as? [String: Any], let found = body["picked"] as? [String: Any] else { return }
 		let source = pad.string
 		let id = found["id"] as? String ?? ""
@@ -4293,11 +4299,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					return nil
 				}
 			}
-			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen, !self.model.setOpen, self.model.talk == nil, !self.model.requesting {
+			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen, self.model.talk == nil, !self.model.requesting {
 				self.model.screen = ""
 				return nil
 			}
-			guard event.keyCode == 53, self.model.gitOpen || self.model.setOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
+			guard event.keyCode == 53, self.model.gitOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.requesting {
 				self.model.requesting = false
 				return nil
@@ -4306,15 +4312,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.talk = nil
 				return nil
 			}
-			if self.model.boardOpen, !self.model.needle.isEmpty, !self.model.gitOpen, !self.model.setOpen, !self.model.kitOpen, self.model.palette.isEmpty {
+			if self.model.boardOpen, !self.model.needle.isEmpty, !self.model.gitOpen, !self.model.kitOpen, self.model.palette.isEmpty {
 				self.model.needle = ""
 				return nil
 			}
-			if !self.model.gitOpen && !self.model.setOpen && !self.model.kitOpen && self.model.palette.isEmpty {
+			if !self.model.gitOpen && !self.model.kitOpen && self.model.palette.isEmpty {
 				self.model.boardOpen = false
 			}
 			self.model.gitOpen = false
-			self.model.setOpen = false
 			self.model.kitOpen = false
 			if !self.model.palette.isEmpty {
 				self.model.close()

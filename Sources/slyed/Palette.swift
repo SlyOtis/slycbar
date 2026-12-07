@@ -64,7 +64,7 @@ struct Palette: View {
 				if model.busy && model.palette == "search" {
 					ProgressView().controlSize(.small)
 				}
-				Text("esc").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.dim).padding(.horizontal, 6).padding(.vertical, 2).overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Ink.line, lineWidth: 1))
+				Text("esc").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.dim).padding(.horizontal, 6).padding(.vertical, 2).overlay(RoundedRectangle(cornerRadius: Ink.chip).strokeBorder(Ink.line, lineWidth: 1))
 					.onTapGesture { model.close() }
 			}
 			.padding(.horizontal, 12)
@@ -103,11 +103,11 @@ struct Palette: View {
 								Spacer(minLength: 6)
 								if !hit.hint.isEmpty {
 									Text(hit.hint).font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.dim).padding(.horizontal, 5).padding(.vertical, 1)
-										.overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.line, lineWidth: 1))
+										.overlay(RoundedRectangle(cornerRadius: Ink.chip).strokeBorder(Ink.line, lineWidth: 1))
 								}
 							}
 							.padding(.horizontal, 10).padding(.vertical, 5)
-							.background(RoundedRectangle(cornerRadius: 7).fill(at == model.at ? Ink.accent.opacity(0.55) : Color.clear).padding(.horizontal, 4))
+							.background(RoundedRectangle(cornerRadius: Ink.row).fill(at == model.at ? Ink.accent.opacity(0.55) : Color.clear).padding(.horizontal, 4))
 							.contentShape(Rectangle())
 							.onTapGesture {
 								model.at = at
@@ -154,8 +154,8 @@ struct Palette: View {
 		}
 		.foregroundStyle(Ink.fg)
 		.frame(width: 560)
-		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-		.overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(model.palette == "answer" ? AnyShapeStyle(LinearGradient(colors: [Ink.accent, Ink.accent.opacity(0.15), Color(red: 0.34, green: 0.66, blue: 0.96).opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(Ink.line), lineWidth: 1))
+		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.float))
+		.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(model.palette == "answer" ? AnyShapeStyle(LinearGradient(colors: [Ink.accent, Ink.accent.opacity(0.15), Ink.info.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(Ink.line), lineWidth: 1))
 		.shadow(color: .black.opacity(0.4), radius: 24, y: 8)
 		.onAppear { focus = true }
 	}

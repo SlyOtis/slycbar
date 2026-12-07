@@ -8,7 +8,7 @@ struct Remark: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 1) {
 			HStack(alignment: .firstTextBaseline, spacing: 6) {
-				Image(systemName: note.question ? "questionmark.bubble" : "text.bubble").font(.system(size: 10)).foregroundStyle(note.question ? Color(red: 0.34, green: 0.66, blue: 0.96) : Ink.accent)
+				Image(systemName: note.question ? "questionmark.bubble" : "text.bubble").font(.system(size: 10)).foregroundStyle(note.question ? Ink.info : Ink.accent)
 				Text(note.spot).font(.system(size: 10, weight: .medium)).monospacedDigit().foregroundStyle(Ink.accent)
 				Markdown(text: note.text, base: base)
 				if !note.sent {

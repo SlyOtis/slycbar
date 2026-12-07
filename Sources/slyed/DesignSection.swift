@@ -7,14 +7,14 @@ struct DesignSection: View {
 
 	func chip(_ text: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
 		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(on ? Color.white : Ink.dim)
-			.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(on ? Ink.accent : Color.white.opacity(0.06))).fixedSize()
+			.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(on ? Ink.accent : Ink.well)).fixedSize()
 			.contentShape(Capsule()).onTapGesture(perform: action)
 	}
 
 	func swatches(_ palette: [String], _ size: Double = 12) -> some View {
 		HStack(spacing: 2) {
 			ForEach(palette, id: \.self) { hex in
-				RoundedRectangle(cornerRadius: 3).fill(Look.tone(hex)).frame(width: size, height: size).tip(hex)
+				RoundedRectangle(cornerRadius: Ink.chip).fill(Look.tone(hex)).frame(width: size, height: size).tip(hex)
 			}
 		}
 	}
@@ -27,7 +27,7 @@ struct DesignSection: View {
 				.frame(height: studio.zoom * 0.75)
 				.frame(maxWidth: .infinity)
 				.clipped()
-				.clipShape(RoundedRectangle(cornerRadius: 7))
+				.clipShape(RoundedRectangle(cornerRadius: Ink.row))
 				.overlay(alignment: .topLeading) {
 					Text("\(at + 1)").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
 						.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.black.opacity(0.55))).padding(4)
@@ -43,7 +43,7 @@ struct DesignSection: View {
 							.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.black.opacity(0.55))).padding(4)
 					}
 				}
-				.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(studio.picked.contains(shot.id) ? Ink.accent : current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: studio.picked.contains(shot.id) ? 2 : 1))
+				.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(studio.picked.contains(shot.id) ? Ink.accent : current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: studio.picked.contains(shot.id) ? 2 : 1))
 			swatches(shot.palette, 9)
 			if !shot.note.isEmpty {
 				Text(shot.note).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(2)
@@ -141,12 +141,12 @@ struct DesignSection: View {
 					ForEach(Array(studio.pins.enumerated()), id: \.element.id) { at, pin in
 						let current = at == studio.at
 						HStack(alignment: .top, spacing: 8) {
-							Plate(db: studio.store, id: pin.image).frame(width: 56, height: 40).clipShape(RoundedRectangle(cornerRadius: 5))
+							Plate(db: studio.store, id: pin.image).frame(width: 56, height: 40).clipShape(RoundedRectangle(cornerRadius: Ink.chip))
 							VStack(alignment: .leading, spacing: 2) {
 								HStack(spacing: 6) {
 									Image(systemName: pin.mark).font(.system(size: 11)).foregroundStyle(pin.tint)
 									Text("\(pin.n)").font(.system(size: 12, weight: .bold)).monospacedDigit()
-									Text(pin.status == "present" ? "still present" : pin.status == "partial" ? "partly resolved" : pin.status).font(.system(size: 10.5)).foregroundStyle(pin.tint)
+									Text(pin.status == "present" ? "still present" : pin.status == "partial" ? "partly resolved" : pin.status).font(.system(size: 11)).foregroundStyle(pin.tint)
 									Text("round \(pin.round)").font(.system(size: 10)).foregroundStyle(Ink.dim)
 								}
 								Text(pin.text).font(.system(size: 12)).textSelection(.enabled)
@@ -154,8 +154,8 @@ struct DesignSection: View {
 							Spacer(minLength: 0)
 						}
 						.padding(6)
-						.background(RoundedRectangle(cornerRadius: 7).fill(current ? Ink.hover : Color.white.opacity(0.03)))
-						.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+						.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Ink.tile))
+						.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 						.contentShape(Rectangle())
 						.onTapGesture { studio.at = at }
 						.onTapGesture(count: 2) {
@@ -189,7 +189,7 @@ struct DesignSection: View {
 							Text("\(at + 1)").font(.system(size: 12, weight: .bold)).monospacedDigit()
 							Text(one.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
 							if one.chosen {
-								Label("chosen", systemImage: "checkmark.seal.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(red: 0.42, green: 0.78, blue: 0.56))
+								Label("chosen", systemImage: "checkmark.seal.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.good)
 							}
 							Spacer(minLength: 2)
 							Image(systemName: studio.compare.contains(one.id) ? "rectangle.split.2x1.fill" : "rectangle.split.2x1").font(.system(size: 11)).foregroundStyle(studio.compare.contains(one.id) ? Ink.accent : Ink.dim)
@@ -201,9 +201,9 @@ struct DesignSection: View {
 						swatches(one.palette, 16)
 						ForEach(one.takes.keys.sorted(), id: \.self) { image in
 							HStack(alignment: .top, spacing: 6) {
-								Plate(db: studio.store, id: image).frame(width: 64, height: 46).clipShape(RoundedRectangle(cornerRadius: 5))
+								Plate(db: studio.store, id: image).frame(width: 64, height: 46).clipShape(RoundedRectangle(cornerRadius: Ink.chip))
 								VStack(alignment: .leading, spacing: 3) {
-									Text(studio.shots.first { $0.id == image }?.name ?? "image \(image)").font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+									Text(studio.shots.first { $0.id == image }?.name ?? "image \(image)").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 									HStack(spacing: 3) {
 										ForEach(Studio.takes, id: \.self) { take in
 											let on = one.takes[image]?.contains(take) == true
@@ -220,8 +220,8 @@ struct DesignSection: View {
 					}
 					.padding(8)
 					.frame(width: 300, alignment: .topLeading)
-					.background(RoundedRectangle(cornerRadius: 8).fill(current ? Ink.hover : Color.white.opacity(0.03)))
-					.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(one.chosen ? Color(red: 0.42, green: 0.78, blue: 0.56).opacity(0.7) : current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+					.background(RoundedRectangle(cornerRadius: Ink.group).fill(current ? Ink.hover : Ink.tile))
+					.overlay(RoundedRectangle(cornerRadius: Ink.group).strokeBorder(one.chosen ? Ink.good.opacity(0.7) : current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 					.contentShape(Rectangle())
 					.onTapGesture {
 						studio.at = at
@@ -241,10 +241,10 @@ struct DesignSection: View {
 		HStack(spacing: 6) {
 			Text(title).font(.system(size: 11)).foregroundStyle(Ink.dim).frame(width: 52, alignment: .leading)
 			TextField("base", text: base).textFieldStyle(.plain).font(.system(size: 12)).monospacedDigit().frame(width: 56)
-				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06)))
+				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
 			Text("×").foregroundStyle(Ink.dim)
 			TextField("ratio", value: ratio, format: .number.precision(.fractionLength(0...3))).textFieldStyle(.plain).font(.system(size: 12)).monospacedDigit().frame(width: 48)
-				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06)))
+				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
 		}
 	}
 
@@ -266,12 +266,12 @@ struct DesignSection: View {
 				}
 				HStack(spacing: 6) {
 					Text("family").font(.system(size: 11)).foregroundStyle(Ink.dim).frame(width: 52, alignment: .leading)
-					TextField("family", text: $studio.look.family).textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06)))
+					TextField("family", text: $studio.look.family).textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
 				}
 				ratio("type", $studio.look.type, $studio.look.typeRatio)
 				ratio("radius", $studio.look.radius, $studio.look.radiusRatio)
 				ratio("spacing", $studio.look.spacing, $studio.look.spacingRatio)
-				Text("Bases are rem or em, scales are ratios; nothing is a pixel size.").font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+				Text("Bases are rem or em, scales are ratios; nothing is a pixel size.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 			}
 			.frame(width: 260, alignment: .topLeading)
 			VStack(alignment: .leading, spacing: gap * 0.75) {
@@ -294,7 +294,7 @@ struct DesignSection: View {
 			.foregroundStyle(Look.tone(look.colors["text"] ?? "#f2f2f2"))
 			.padding(gap * 1.5)
 			.frame(maxWidth: .infinity, alignment: .topLeading)
-			.background(RoundedRectangle(cornerRadius: 10).fill(Look.tone(look.colors["background"] ?? "#16171a")))
+			.background(RoundedRectangle(cornerRadius: Ink.card).fill(Look.tone(look.colors["background"] ?? "#16171a")))
 		}
 	}
 

@@ -11,7 +11,7 @@ struct GitPanel: View {
 
 	func file(_ change: Change, _ staged: Bool) -> some View {
 		let code = change.conflict ? "!" : staged ? change.staged : change.work == "?" ? "U" : change.work
-		let tint = change.conflict ? Color(red: 1, green: 0.49, blue: 0.43) : code == "U" || code == "A" ? Color(red: 0.42, green: 0.78, blue: 0.56) : code == "D" ? Color(red: 1, green: 0.49, blue: 0.43) : Color(red: 0.92, green: 0.74, blue: 0.33)
+		let tint = change.conflict ? Ink.bad : code == "U" || code == "A" ? Ink.good : code == "D" ? Ink.bad : Ink.warn
 		return HStack(spacing: 6) {
 			Text(code).font(.system(size: 10, weight: .bold)).foregroundStyle(tint).frame(width: 12)
 			Text((change.path as NSString).lastPathComponent).font(.system(size: 12)).lineLimit(1)
@@ -70,7 +70,7 @@ struct GitPanel: View {
 					}
 					ScrollView { VStack(spacing: 0) { ForEach(work) { file($0, false) } } }.scrollIndicators(.never)
 					TextField("Commit message", text: $model.message, axis: .vertical).textFieldStyle(.plain).font(.system(size: 12)).lineLimit(1...4)
-						.padding(7).background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
+						.padding(7).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 						.onSubmit { model.commit(false) }
 					HStack(spacing: 6) {
 						Pill(title: "commit", on: !staged.isEmpty && !model.message.isEmpty) { model.commit(false) }
@@ -84,7 +84,7 @@ struct GitPanel: View {
 				VStack(alignment: .leading, spacing: 3) {
 					head("Branches")
 					HStack(spacing: 6) {
-						TextField("new branch", text: $name).textFieldStyle(.plain).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+						TextField("new branch", text: $name).textFieldStyle(.plain).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 							.onSubmit {
 								if !name.isEmpty {
 									model.git(["switch", "-c", name], "")
@@ -157,9 +157,9 @@ struct GitPanel: View {
 			Rectangle().fill(Ink.line).frame(height: 1)
 			HStack(spacing: 8) {
 				if !model.armedGit.isEmpty {
-					Text("click again to " + model.armedGit).foregroundStyle(Color(red: 1, green: 0.49, blue: 0.43))
+					Text("click again to " + model.armedGit).foregroundStyle(Ink.bad)
 				} else {
-					Text(model.said).foregroundStyle(model.failed ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim).lineLimit(2)
+					Text(model.said).foregroundStyle(model.failed ? Ink.bad : Ink.dim).lineLimit(2)
 				}
 				Spacer(minLength: 0)
 				Text("comparing against " + model.base).foregroundStyle(Ink.dim)
@@ -171,8 +171,8 @@ struct GitPanel: View {
 		}
 		.foregroundStyle(Ink.fg)
 		.frame(width: 1000, height: 580)
-		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-		.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
+		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.float))
+		.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(Ink.line, lineWidth: 1))
 		.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
 	}
 }

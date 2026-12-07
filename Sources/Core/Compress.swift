@@ -1,7 +1,8 @@
 import Foundation
 
 enum Compress {
-	static let usage = "usage: slybar compress wrap -- <command>|get <id>|stats|discover [--since days] [dir]"
+	static let usage = "usage: slybar compress wrap -- <command>|get <id>|stats|check|discover [--since days] [dir]"
+	static let floor = 20
 	static let budgets = ["bash": 800, "read": 40000, "webfetch": 12000]
 	static var dir: String { Base.cache + "/compress" }
 
@@ -22,17 +23,51 @@ enum Compress {
 		pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: with)
 	}
 
-	static let families: [(NSRegularExpression, String)] = [
-		(#"^go\s+(test|build|vet)\b"#, "go"),
-		(#"^(hurl|just\s+test-hurl)\b"#, "hurl"),
-		(#"^(\S*/)?smig\b"#, "smig"),
-		(#"^((npx\s+|pnpm\s+(exec\s+|dlx\s+)?)?(eslint|vue-tsc|tsc|svelte-check)|(npm|pnpm|yarn|bun)(\s+run)?\s+(lint|type-check|typecheck)|just\s+(lint|lint-sql|vet|type-check))\b"#, "lint"),
-		(#"^((npx\s+|pnpm\s+(exec\s+|dlx\s+)?)?(jest|vitest)|(npm|pnpm|yarn|bun)(\s+run)?\s+test|just\s+(test|check|gate))\b"#, "tests"),
-		(#"^(git(\s+-C\s+\S+)?\s+grep|rg|grep|ag)\b"#, "grep"),
-		(#"^git(\s+-C\s+\S+)?\s+status\b"#, "status"),
-		(#"^git(\s+-C\s+\S+)?\s+(log|reflog|shortlog)\b"#, "gitlog"),
-		(#"^git(\s+-C\s+\S+)?\s+(diff|show)\b"#, "diff"),
-	].map { (re($0.0), $0.1) }
+	static let file = Base.home + "/.slycbar/pipelines.json"
+	static let builtin = #"""
+[
+	{"name": "go", "match": "^go\\s+(test|build|vet)\\b", "steps": ["go"]},
+	{"name": "hurl", "match": "^(hurl|just\\s+test-hurl)\\b", "steps": ["tests"]},
+	{"name": "smig", "match": "^(\\S*/)?smig\\b", "steps": ["tests"]},
+	{"name": "lint", "match": "^((npx\\s+|pnpm\\s+(exec\\s+|dlx\\s+)?)?(eslint|vue-tsc|tsc|svelte-check)|(npm|pnpm|yarn|bun)(\\s+run)?\\s+(lint|type-check|typecheck)|just\\s+(lint|lint-sql|vet|type-check))\\b", "steps": ["lint"]},
+	{"name": "tests", "match": "^((npx\\s+|pnpm\\s+(exec\\s+|dlx\\s+)?)?(jest|vitest)|(npm|pnpm|yarn|bun)(\\s+run)?\\s+test|just\\s+(test|check|gate))\\b", "steps": ["tests"]},
+	{"name": "grep", "match": "^(git(\\s+-C\\s+\\S+)?\\s+grep|rg|grep|ag)\\b", "steps": ["grep_group"]},
+	{"name": "status", "match": "^git(\\s+-C\\s+\\S+)?\\s+status\\b", "steps": ["status"]},
+	{"name": "gitlog", "match": "^git(\\s+-C\\s+\\S+)?\\s+(log|reflog|shortlog)\\b", "steps": ["gitlog"]},
+	{"name": "diff", "match": "^git(\\s+-C\\s+\\S+)?\\s+(diff|show)\\b", "steps": ["diff"]},
+	{"name": "lock", "match": "^(cat|bat)\\s+(\\S*/)?(package-lock\\.json|npm-shrinkwrap\\.json|Cargo\\.lock|pnpm-lock\\.yaml|yarn\\.lock)\\b", "steps": ["lockfile"]},
+	{"name": "log", "steps": ["dedup", {"step": "truncate", "lines": 200}]}
+]
+"""#
+
+	struct Chain {
+		let name: String
+		let match: NSRegularExpression?
+		let steps: [(name: String, option: Json)]
+	}
+
+	static func load(_ builtin: String, _ own: String) -> [Chain] {
+		func read(_ text: String) -> [Chain] {
+			let rows = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [Json] ?? []
+			return rows.compactMap { row in
+				guard let name = row["name"] as? String, !name.isEmpty, let steps = row["steps"] as? [Any] else { return nil }
+				var match: NSRegularExpression?
+				if let pattern = row["match"] as? String {
+					guard let made = try? NSRegularExpression(pattern: pattern) else { return nil }
+					match = made
+				}
+				return Chain(name: name, match: match, steps: steps.compactMap { step in
+					if let word = step as? String { return (word, [:]) }
+					guard let option = step as? Json, let word = option["step"] as? String else { return nil }
+					return (word, option)
+				})
+			}
+		}
+		let mine = read(own)
+		return mine + read(builtin).filter { base in !mine.contains { $0.name == base.name } }
+	}
+
+	static let chains = load(builtin, Base.read(file))
 	static let envs = re(#"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+"#)
 	static let quotes = re(#""(\\.|[^"\\])*"|'[^']*'"#)
 	static let redirect = re(#"(?<![0-9>])>{1,2}(?!&)|\btee\b|(?<!&)&\s*$"#)
@@ -47,7 +82,7 @@ enum Compress {
 
 	static func family(_ command: String) -> String? {
 		let seg = segment(command)
-		return families.first { hit($0.0, seg) }?.1
+		return chains.first { $0.match.map { hit($0, seg) } ?? false }?.name
 	}
 
 	static func wanted(_ fields: Json) -> Bool {
@@ -320,19 +355,128 @@ enum Compress {
 	}
 
 	static func squeeze(_ kind: String, _ text: String) -> String {
-		let all = lines(swap(ansi, text, ""))
-		let out: [String]
-		switch kind {
-		case "go": out = go(all)
-		case "tests", "hurl", "smig": out = tests(all)
-		case "lint": out = lint(all)
-		case "status": out = status(all)
-		case "gitlog": out = all.contains { $0.hasPrefix("diff --git ") } ? diff(all) : gitlog(all)
-		case "diff": out = diff(all)
-		case "grep": out = grep(all)
-		default: out = Array(dedupe(all).prefix(200))
+		var out = lines(swap(ansi, text, ""))
+		for (name, option) in chains.first(where: { $0.name == kind })?.steps ?? [] {
+			out = steps[name]?(option, out) ?? out
 		}
 		return out.joined(separator: "\n")
+	}
+
+	static let steps: [String: (Json, [String]) -> [String]] = [
+		"dedup": { _, all in dedupe(all) },
+		"rle": { option, all in rle(all, option["min"] as? Int ?? 3) },
+		"truncate": { option, all in
+			let clipped = (option["chars"] as? Int).map { n in all.map { clip($0, n) } } ?? all
+			guard let n = option["lines"] as? Int else { return clipped }
+			return (option["more"] as? String).map { capped(clipped, n, $0) } ?? Array(clipped.prefix(n))
+		},
+		"lockfile": { _, all in lockfile(all) },
+		"grep_group": { _, all in grep(all) },
+		"minify_json": { _, all in minify(all) },
+		"go": { _, all in go(all) },
+		"tests": { _, all in tests(all) },
+		"lint": { _, all in lint(all) },
+		"status": { _, all in status(all) },
+		"gitlog": { _, all in all.contains { $0.hasPrefix("diff --git ") } ? diff(all) : gitlog(all) },
+		"diff": { _, all in diff(all) },
+	]
+
+	static func rle(_ all: [String], _ min: Int) -> [String] {
+		var out: [String] = []
+		var at = 0
+		while at < all.count {
+			let key = all[at].trimmingCharacters(in: .whitespaces)
+			var next = at + 1
+			while !key.isEmpty, next < all.count, all[next].trimmingCharacters(in: .whitespaces) == key { next += 1 }
+			out += next - at >= min ? [all[at], "[… ×\(next - at) identical lines …]"] : Array(all[at..<next])
+			at = next
+		}
+		return out
+	}
+
+	static func minify(_ all: [String]) -> [String] {
+		guard let value = try? JSONSerialization.jsonObject(with: Data(all.joined(separator: "\n").utf8)), JSONSerialization.isValidJSONObject(value),
+			let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]) else { return all }
+		return [String(decoding: data, as: UTF8.self)]
+	}
+
+	static let pnpmLine = re(#"^\s{2}/?'?(@?[A-Za-z0-9._/-]+)@([^:('\s]+)'?[:(]"#)
+
+	static func npm(_ text: String) -> [String] {
+		guard let root = Base.parse(text) else { return [] }
+		var found: [String] = []
+		if let map = root["packages"] as? Json {
+			for (key, entry) in map where !key.isEmpty {
+				if let version = (entry as? Json)?["version"] as? String { found.append((key.components(separatedBy: "node_modules/").last ?? key) + "@" + version) }
+			}
+		} else if let map = root["dependencies"] as? Json {
+			for (name, entry) in map {
+				if let version = (entry as? Json)?["version"] as? String { found.append(name + "@" + version) }
+			}
+		}
+		return found
+	}
+
+	static func cargo(_ all: [String]) -> [String] {
+		var found: [String] = []
+		var name: String?
+		for line in all {
+			if line.hasPrefix("[[package]]") {
+				name = nil
+			} else if line.hasPrefix("name = \""), line.hasSuffix("\"") {
+				name = String(line.dropFirst(8).dropLast())
+			} else if line.hasPrefix("version = \""), line.hasSuffix("\""), let held = name {
+				found.append(held + "@" + String(line.dropFirst(11).dropLast()))
+				name = nil
+			}
+		}
+		return found
+	}
+
+	static func pnpm(_ all: [String]) -> [String] {
+		guard let start = all.firstIndex(where: { $0.hasPrefix("packages:") }) else { return [] }
+		var found: [String] = []
+		for line in all[(start + 1)...] {
+			if !line.hasPrefix(" "), !line.trimmingCharacters(in: .whitespaces).isEmpty { break }
+			if let item = parts(pnpmLine, line) { found.append(item[1] + "@" + item[2]) }
+		}
+		return found
+	}
+
+	static func yarn(_ all: [String]) -> [String] {
+		var found: [String] = []
+		var name: String?
+		for line in all {
+			if !line.hasPrefix(" "), line.hasSuffix(":"), line.contains("@") {
+				let first = (line.dropLast().components(separatedBy: ",").first ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+				name = first.lastIndex(of: "@").flatMap { $0 > first.startIndex ? String(first[..<$0]) : nil }
+			} else if line.trimmingCharacters(in: .whitespaces).hasPrefix("version \""), let held = name, line.hasSuffix("\"") {
+				found.append(held + "@" + String(line.trimmingCharacters(in: .whitespaces).dropFirst(9).dropLast()))
+				name = nil
+			}
+		}
+		return found
+	}
+
+	static func lockfile(_ all: [String]) -> [String] {
+		let text = all.joined(separator: "\n")
+		let head = String(text.prefix(512))
+		let kind: String
+		let found: [String]
+		if head.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{"), text.contains("\"lockfileVersion\"") {
+			(kind, found) = ("package-lock.json", npm(text))
+		} else if text.contains("[[package]]") {
+			(kind, found) = ("Cargo.lock", cargo(all))
+		} else if head.contains("lockfileVersion:") {
+			(kind, found) = ("pnpm-lock.yaml", pnpm(all))
+		} else if head.contains("yarn lockfile v1") {
+			(kind, found) = ("yarn.lock", yarn(all))
+		} else {
+			return all
+		}
+		let sorted = Array(Set(found)).sorted()
+		let summary = ["\(kind): \(sorted.count) packages"] + sorted
+		return !sorted.isEmpty && summary.joined(separator: "\n").utf8.count < text.utf8.count ? summary : all
 	}
 
 	static func fit(_ text: String, _ budget: Int) -> String {
@@ -371,8 +515,8 @@ enum Compress {
 		return id
 	}
 
-	static func ledger(_ kind: String, _ before: Int, _ after: Int) {
-		let line = Base.text(["kind": kind, "before": before, "after": after, "at": Int(Base.now)] as Json) + "\n"
+	static func ledger(_ kind: String, _ before: Int, _ after: Int, _ id: String) {
+		let line = Base.text(["kind": kind, "before": before, "after": after, "id": id, "at": Int(Base.now)] as Json) + "\n"
 		let path = dir + "/ledger.jsonl"
 		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 		if let handle = FileHandle(forWritingAtPath: path) {
@@ -393,7 +537,7 @@ enum Compress {
 		let after = out.utf8.count
 		guard after > 0, after <= before * 3 / 4 else { return raw }
 		let id = keep(raw)
-		ledger(kind, before, after)
+		ledger(kind, before, after, id)
 		return out + "\n[compressed \(kind): \(before) to \(after) bytes, \(100 - after * 100 / before)% off. The whole output is at slybar compress get \(id)]\n"
 	}
 
@@ -410,7 +554,7 @@ enum Compress {
 		let summary = fit(text, limit)
 		guard summary.utf8.count <= text.utf8.count * 3 / 4 else { return nil }
 		let id = keep(text)
-		ledger(kind, text.utf8.count, summary.utf8.count)
+		ledger(kind, text.utf8.count, summary.utf8.count, id)
 		return summary + "\n[offloaded \(kind): \(text.utf8.count) to \(summary.utf8.count) bytes. The whole output is at slybar compress get \(id)\(kind == "read" ? "; a Read with offset and limit reaches any part" : "")]\n"
 	}
 
@@ -438,6 +582,10 @@ enum Compress {
 		return 0
 	}
 
+	static func off(_ before: Int, _ after: Int) -> Int {
+		before > 0 ? (before - after) * 100 / before : 0
+	}
+
 	static func stats() -> Int32 {
 		let kept = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasPrefix("c-") }
 		let bytes = kept.reduce(0) { $0 + (((try? FileManager.default.attributesOfItem(atPath: dir + "/" + $1))?[.size] as? Int) ?? 0) }
@@ -449,10 +597,49 @@ enum Compress {
 			let was = kinds[kind] ?? (0, 0, 0)
 			kinds[kind] = (was.0 + 1, was.1 + (row["before"] as? Int ?? 0), was.2 + (row["after"] as? Int ?? 0))
 		}
-		for (kind, (count, before, after)) in kinds.sorted(by: { $0.key < $1.key }) {
-			Base.say("  \(kind.padding(toLength: 10, withPad: " ", startingAt: 0)) \(count) outputs, \(before) to \(after) bytes, ~\((before - after) / 4) tokens saved")
+		var rows = kinds.sorted(by: { $0.key < $1.key }).map { ($0.key, $0.value.0, $0.value.1, $0.value.2) }
+		if !rows.isEmpty { rows.append(("total", rows.reduce(0) { $0 + $1.1 }, rows.reduce(0) { $0 + $1.2 }, rows.reduce(0) { $0 + $1.3 })) }
+		for (kind, count, before, after) in rows {
+			Base.say("  \(kind.padding(toLength: 10, withPad: " ", startingAt: 0)) \(count) outputs, \(before) to \(after) bytes, \(off(before, after))% off, ~\((before - after) / 4) tokens saved")
 		}
 		return 0
+	}
+
+	static func cutting(_ name: String, _ raws: [String]) -> (before: Int, after: Int) {
+		raws.reduce((0, 0)) { held, raw in
+			let size = raw.utf8.count
+			var out = squeeze(name, raw)
+			while out.hasSuffix("\n") { out.removeLast() }
+			return (held.0 + size, held.1 + (out.isEmpty ? size : out.utf8.count))
+		}
+	}
+
+	static func check() -> Int32 {
+		var kept: [String: Set<String>] = [:]
+		for line in Base.read(dir + "/ledger.jsonl").split(separator: "\n") {
+			guard let row = Base.parse(String(line)), let kind = row["kind"] as? String, let id = row["id"] as? String, id.hasPrefix("c-"), !id.contains("/") else { continue }
+			kept[kind, default: []].insert(id)
+		}
+		var weak = 0
+		for chain in chains {
+			let name = chain.name.padding(toLength: 10, withPad: " ", startingAt: 0)
+			let unknown = chain.steps.map(\.name).filter { steps[$0] == nil }
+			let raws = (kept[chain.name] ?? []).sorted().filter { FileManager.default.fileExists(atPath: dir + "/" + $0) }.map { Base.read(dir + "/" + $0) }
+			if !unknown.isEmpty {
+				weak += 1
+				Base.say("  \(name) unknown step \(unknown.joined(separator: ", "))")
+				continue
+			}
+			guard !raws.isEmpty else {
+				Base.say("  \(name) no kept outputs")
+				continue
+			}
+			let (before, after) = cutting(chain.name, raws)
+			let cut = off(before, after)
+			weak += cut < floor ? 1 : 0
+			Base.say("  \(name) \(raws.count) outputs, \(before) to \(after) bytes, \(cut)% off" + (cut < floor ? ", under \(floor)%" : ""))
+		}
+		return weak > 0 ? 1 : 0
 	}
 
 	static func saving(_ tool: String, _ what: String, _ body: String) -> (key: String, after: Int, already: Bool)? {
@@ -562,6 +749,7 @@ enum Compress {
 			return wrap(words.joined(separator: " "))
 		case "get": return args.count > 1 ? get(args[1]) : Base.fail(usage, 2)
 		case "stats": return stats()
+		case "check": return check()
 		case "discover": return discover(Array(args.dropFirst()))
 		default: return Base.fail(usage, 2)
 		}

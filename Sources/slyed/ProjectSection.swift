@@ -31,10 +31,10 @@ struct ProjectSection: View {
 						ForEach(Standing.systems, id: \.self) { system in
 							HStack(spacing: 6) {
 								Toggle(system, isOn: toggle(system)).toggleStyle(.switch).controlSize(.mini).font(.system(size: 12, weight: .medium)).disabled(standing.state != "on")
-								Text(ProjectSection.about[system] ?? "").font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2)
+								Text(ProjectSection.about[system] ?? "").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
 							}
 							.padding(6).frame(maxWidth: .infinity, alignment: .leading)
-							.background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.04)))
+							.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
 						}
 					}
 					Text("LEFT OUT · \(standing.rules.count)").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).padding(.top, 6)
@@ -46,11 +46,11 @@ struct ProjectSection: View {
 							Text(rule.kind).font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 52, alignment: .leading)
 							Text(rule.target).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
 							Spacer(minLength: 4)
-							Text(rule.systems.isEmpty ? "every part" : rule.systems.joined(separator: ", ")).font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+							Text(rule.systems.isEmpty ? "every part" : rule.systems.joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(Ink.dim)
 							Act(name: "trash", tip: "Include it again", danger: true) { model.unrule(rule.id) }
 						}
 						.padding(.horizontal, 6).padding(.vertical, 3)
-						.background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.03)))
+						.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
 					}
 				}
 				.frame(maxWidth: .infinity, alignment: .leading)

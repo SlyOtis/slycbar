@@ -14,7 +14,7 @@ struct Easel: View {
 		}
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.background(Ink.pane)
-		.clipShape(RoundedRectangle(cornerRadius: 10))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 	}
 }

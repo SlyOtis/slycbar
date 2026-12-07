@@ -28,7 +28,7 @@ struct MemoryPanel: View {
 				Text(detail).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 			}
 			.padding(.leading, 4 + Double(depth) * 14).padding(.trailing, 6).padding(.vertical, 4)
-			.background(RoundedRectangle(cornerRadius: 6).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.clear))
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
 			.onTapGesture(perform: action)
 		}
@@ -95,7 +95,7 @@ struct MemoryPanel: View {
 			head(title)
 			TextEditor(text: text).font(.system(size: 12)).scrollContentBackground(.hidden).padding(4)
 				.frame(minHeight: tall, maxHeight: tall > 60 ? .infinity : tall)
-				.background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 		}
 	}
 
@@ -126,8 +126,8 @@ struct MemoryPanel: View {
 			}
 			.padding(8)
 			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.08)))
-			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: Ink.card).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Ink.line))
+			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
 			.onTapGesture { recall.pick(memo) }
 			.contextMenu { Gate(model: model, kind: "record", target: (memo.store == "global" ? "g" : "p") + memo.n, title: "this record") }
@@ -240,13 +240,13 @@ struct MemoryPanel: View {
 					Spacer(minLength: 8)
 					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, click a record opens it, click a domain filters").foregroundStyle(Ink.dim.opacity(0.7))
 				}
-				.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+				.font(.system(size: 11)).foregroundStyle(Ink.dim)
 			}
 			.padding(10)
 			.allowsHitTesting(false)
 		}
-		.clipShape(RoundedRectangle(cornerRadius: 10))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 	}
 
@@ -256,7 +256,7 @@ struct MemoryPanel: View {
 			VStack(alignment: .leading, spacing: 4) {
 				HStack(alignment: .firstTextBaseline, spacing: 6) {
 					Image(systemName: one.mark).font(.system(size: 11)).foregroundStyle(one.tint)
-					Text("d\(one.n)").font(.system(size: 10.5, weight: .bold)).monospacedDigit()
+					Text("d\(one.n)").font(.system(size: 11, weight: .bold)).monospacedDigit()
 					Text(one.status == "auto" ? "auto approved" : one.status).font(.system(size: 9.5, weight: .medium)).foregroundStyle(one.tint)
 					Text(one.q).font(.system(size: 12, weight: .semibold)).lineLimit(2)
 					Spacer(minLength: 4)
@@ -276,8 +276,8 @@ struct MemoryPanel: View {
 			}
 			.padding(8)
 			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.08)))
-			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: Ink.card).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Ink.line))
+			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
 			.onTapGesture { recall.choose(one) }
 			.contextMenu { Gate(model: model, kind: "draft", target: "d\(one.n)", title: "this draft") }
@@ -308,7 +308,7 @@ struct MemoryPanel: View {
 				VStack(alignment: .leading, spacing: 3) {
 					head("Nearest records the judge was shown")
 					ForEach(one.near, id: \.self) { line in
-						Text(line).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2)
+						Text(line).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
 					}
 				}
 			}
@@ -349,7 +349,7 @@ struct MemoryPanel: View {
 				Text("Memory").font(.system(size: 14, weight: .semibold))
 				TextField("Search every record, words or /regexp/", text: $recall.query)
 					.textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 4)
-					.background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 340)
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 340)
 					.onChange(of: recall.query) { _ in recall.seek() }
 				Menu {
 					Button("every domain") { recall.domain = "" }

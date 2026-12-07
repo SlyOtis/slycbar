@@ -8,7 +8,7 @@ struct Composer: ViewModifier {
 		content
 			.frame(maxHeight: deep > 0 ? .infinity : nil)
 			.padding(8)
-			.background(RoundedRectangle(cornerRadius: 12).fill(LinearGradient(colors: [Color.white.opacity(0.1), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
-			.overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Ink.accent.opacity(0.3), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: Ink.float).fill(LinearGradient(colors: [Ink.hover, Ink.tile], startPoint: .top, endPoint: .bottom)))
+			.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Ink.accent.opacity(0.3), Ink.line], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
 	}
 }

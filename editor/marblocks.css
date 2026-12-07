@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  --mar-font-size: 1rem;
+  --mar-font-size: 0.875rem;
   --mar-text-base: var(--mar-font-size);
   --mar-text-sm: calc(var(--mar-font-size) * 0.8125);
   --mar-text-xs: calc(var(--mar-font-size) * 0.75);
@@ -70,12 +70,13 @@ body {
 }
 
 .np-doc {
+  --np-pad: clamp(0.75rem, 4vw, 2rem);
   box-sizing: border-box;
-  max-width: 56rem;
+  max-width: calc(72ch + 2 * var(--np-pad));
   margin: 0 auto;
-  padding: 0 1.5rem 2rem;
+  padding: 0 var(--np-pad) 2rem;
   font-size: var(--mar-text-base);
-  line-height: 1.7;
+  line-height: 1.6;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface {
@@ -96,7 +97,7 @@ body {
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface p {
-  margin: 0 0 1rem;
+  margin: 0 0 0.9em;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface h1,
@@ -113,64 +114,51 @@ body {
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface h1 {
-  margin: 0 0 1.125rem;
+  margin: 0 0 1em;
   color: var(--mar-primary-color);
-  font-size: 2.125em;
+  font-size: 1.75em;
   font-weight: 700;
   line-height: 1.2;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface h2 {
-  margin: 3rem 0 1rem;
-  padding-top: 1.5rem;
+  margin: 2.25em 0 0.6em;
+  padding-top: 1em;
   border-top: 1px solid var(--mar-surface-200);
-  font-size: 1.625em;
+  font-size: 1.4em;
   font-weight: 600;
   line-height: 1.3;
 }
 
-.np-doc .mar-block-editor-content .mar-block-surface h2::before {
-  content: '';
-  position: absolute;
-  top: -1px;
-  left: 0;
-  width: 3rem;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--mar-primary-color);
-}
-
 .np-doc .mar-block-editor-content .mar-block-surface h3 {
-  margin: 2.25rem 0 0.75rem;
-  padding-left: 0.75rem;
-  border-left: 3px solid var(--mar-primary-color);
-  font-size: 1.25em;
+  margin: 1.75em 0 0.5em;
+  font-size: 1.15em;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: 0;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface h4 {
-  margin: 1.75rem 0 0.625rem;
-  font-size: 1.0625em;
+  margin: 1.4em 0 0.4em;
+  font-size: 1em;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface h5 {
-  margin: 1.5rem 0 0.5rem;
+  margin: 1.4em 0 0.4em;
   color: var(--mar-primary-color);
-  font-size: 0.875em;
+  font-size: 0.85em;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface h6 {
-  margin: 1.25rem 0 0.375rem;
+  margin: 1.25em 0 0.4em;
   color: var(--mar-text-muted-color);
-  font-size: 0.75em;
+  font-size: 0.8em;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -179,7 +167,7 @@ body {
 .np-doc .mar-block-editor-content .mar-block-surface h1 + h2,
 .np-doc .mar-block-editor-content .mar-block-surface h2 + h3,
 .np-doc .mar-block-editor-content .mar-block-surface h3 + h4 {
-  margin-top: 1.5rem;
+  margin-top: 1em;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface a {
@@ -199,34 +187,34 @@ body {
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface code {
-  padding: 0.0625em 0.375em;
-  border: 1px solid var(--mar-content-border-color);
-  border-radius: var(--mar-block-radius);
-  background: var(--mar-surface-100);
+  padding: 0.05em 0.3em;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--mar-surface-200), transparent 45%);
   color: var(--mar-text-color);
   font-family: var(--mar-font-mono);
-  font-size: 0.875em;
+  font-size: 0.85em;
   overflow-wrap: normal;
   word-break: normal;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface ul.mar-block-edit-block,
 .np-doc .mar-block-editor-content .mar-block-surface ol.mar-block-edit-block {
-  margin: 0 0 1rem !important;
-  padding-left: 1.5rem !important;
+  margin: 0 0 0.9em !important;
+  padding-left: 1.5em !important;
 }
 
-.np-doc .mar-block-editor-content .mar-block-surface li {
-  margin-bottom: 0.375rem;
+ li {
+  margin-bottom: 0.4em;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface li > ul.mar-block-edit-block,
 .np-doc .mar-block-editor-content .mar-block-surface li > ol.mar-block-edit-block {
-  margin: 0.375rem 0 0 !important;
+  margin: 0.4em 0 0 !important;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface li > p {
-  margin: 0 0 0.375rem;
+  margin: 0 0 0.4em;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface li::marker {
@@ -282,7 +270,7 @@ body {
   border-spacing: 0;
   border-radius: var(--mar-content-border-radius);
   table-layout: auto;
-  font-size: 0.875em;
+  font-size: 0.93em;
   overflow: hidden;
 }
 
@@ -292,7 +280,6 @@ body {
   padding: 0.625rem 0.875rem;
   border: 0;
   border-bottom: 1px solid var(--mar-surface-200);
-  text-align: left;
   vertical-align: top;
 }
 
@@ -326,38 +313,6 @@ body {
   margin: 0;
 }
 
-.np-doc .mar-block-editor-content .mar-block-surface .np-image,
-.np-doc .mar-block-editor-content .mar-block-surface .np-figure {
-  margin: 1.5rem 0;
-  text-align: center;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface .np-image img,
-.np-doc .mar-block-editor-content .mar-block-surface .np-figure img {
-  display: inline-block;
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  margin: 0;
-  border-radius: var(--mar-content-border-radius);
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface .np-figcaption {
-  margin-top: 0.5rem;
-  color: var(--mar-surface-500);
-  font-size: 0.8125em;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface .np-img-missing {
-  display: inline-block;
-  padding: 0.375rem 0.75rem;
-  border: 1px dashed var(--mar-content-border-color);
-  border-radius: var(--mar-content-border-radius);
-  color: var(--mar-surface-500);
-  font-family: var(--mar-font-mono);
-  font-size: 0.8125em;
-}
-
 .np-doc .mar-block-editor-content .mar-block-surface .np-inline-image {
   display: inline-block;
   width: auto;
@@ -380,10 +335,6 @@ body {
   max-width: 45%;
   max-height: none;
   margin: 0.25rem 0 0.75rem 1.5rem;
-}
-
-.np-doc .np-hidden {
-  display: none;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface mark {
@@ -475,7 +426,6 @@ body {
 .np-doc .mar-block-editor-content .mar-block-surface p.np-dt,
 .np-doc .mar-block-editor-content .mar-block-surface p.np-dd {
   margin: 0;
-  border-left: 2px solid var(--mar-primary-color);
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface p.np-dt {
@@ -609,172 +559,6 @@ body {
   background: var(--mar-surface-50);
 }
 
-.np-doc .np-callout {
-  --mar-callout-color: var(--mar-text-muted-color);
-  margin: 1rem 0;
-  padding: 0.75rem 1rem;
-  border: 1px solid color-mix(in srgb, var(--mar-callout-color), transparent 55%);
-  border-radius: var(--mar-content-border-radius);
-  background: color-mix(in srgb, var(--mar-callout-color), transparent 90%);
-}
-
-.np-doc .np-callout-tip {
-  --mar-callout-color: var(--mar-primary-color);
-}
-
-.np-doc .np-callout-note,
-.np-doc .np-callout-abstract {
-  --mar-callout-color: var(--mar-blue-500);
-}
-
-.np-doc .np-callout-warning,
-.np-doc .np-callout-question {
-  --mar-callout-color: var(--mar-amber-500);
-}
-
-.np-doc .np-callout-info,
-.np-doc .np-callout-example {
-  --mar-callout-color: var(--mar-violet-500);
-}
-
-.np-doc .np-callout-check,
-.np-doc .np-callout-success {
-  --mar-callout-color: var(--mar-success-color);
-}
-
-.np-doc .np-callout-failure,
-.np-doc .np-callout-danger,
-.np-doc .np-callout-bug {
-  --mar-callout-color: var(--mar-danger-color);
-}
-
-.np-doc .np-callout-body > :last-child {
-  margin-bottom: 0;
-}
-
-.np-doc .np-callout-title {
-  display: inline-flex;
-  gap: 0.375rem;
-  align-items: center;
-  margin: 0 0 0.5rem;
-  padding: 0.1875rem 0.625rem;
-  border: 1px solid color-mix(in srgb, var(--mar-callout-color), transparent 60%);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--mar-callout-color), transparent 86%);
-  color: var(--mar-callout-color);
-  font-size: 0.6875em;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  line-height: 1.2;
-  text-transform: uppercase;
-}
-
-.np-doc .np-callout-glyph {
-  font-size: 1.0909em;
-  line-height: 1;
-}
-
-.np-doc .np-callout-collapsible {
-  padding: 0;
-}
-
-.np-doc .np-callout-collapsible > .np-callout-title {
-  display: flex;
-  margin: 0.5rem 0.75rem;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-
-.np-doc .np-callout-collapsible > .np-callout-title::-webkit-details-marker {
-  display: none;
-}
-
-.np-doc .np-callout-collapsible > .np-callout-title::after {
-  content: '›';
-  margin-left: auto;
-  font-size: 1.25em;
-  line-height: 1;
-  transition: transform 150ms ease;
-}
-
-.np-doc .np-callout-collapsible[open] > .np-callout-title::after {
-  transform: rotate(90deg);
-}
-
-.np-doc .np-callout-collapsible > .np-callout-body {
-  padding: 0 1rem 0.75rem;
-}
-
-.np-doc .np-callout-inline {
-  width: 40%;
-  margin-top: 0;
-}
-
-.np-doc .np-callout-inline-start {
-  float: left;
-  margin-right: 1rem;
-}
-
-.np-doc .np-callout-inline-end {
-  float: right;
-  margin-left: 1rem;
-}
-
-@media (width <= 50rem) {
-  .np-doc .np-callout-inline {
-    float: none;
-    width: auto;
-    margin: 1rem 0;
-  }
-}
-
-.np-doc .np-details {
-  margin: 1rem 0;
-  border: 1px solid var(--mar-content-border-color);
-  border-radius: var(--mar-content-border-radius);
-  background: var(--mar-surface-50);
-  overflow: hidden;
-}
-
-.np-doc .np-details-summary {
-  display: flex;
-  align-items: center;
-  padding: 0.625rem 0.75rem;
-  color: var(--mar-text-color);
-  font-size: 0.8125em;
-  font-weight: 500;
-  line-height: 1.4;
-  cursor: pointer;
-  list-style: none;
-}
-
-.np-doc .np-details-summary::-webkit-details-marker {
-  display: none;
-}
-
-.np-doc .np-details-summary::before {
-  content: '›';
-  display: inline-block;
-  margin-right: 0.5rem;
-  font-size: 1.25em;
-  line-height: 1;
-  transition: transform 150ms ease;
-}
-
-.np-doc .np-details[open] > .np-details-summary::before {
-  transform: rotate(90deg);
-}
-
-.np-doc .np-details-body {
-  padding: 0.75rem 1rem;
-  border-top: 1px solid var(--mar-surface-200);
-}
-
-.np-doc .np-details-body > :last-child {
-  margin-bottom: 0;
-}
-
 .np-doc .mar-block-editor-content .mar-block-surface .mar-be-actions {
   gap: 0.75rem;
   margin: 1.5rem 0;
@@ -886,10 +670,6 @@ body {
 
 .np-doc .mar-block-editor-content .mar-be-component {
   background: var(--mar-surface-50);
-}
-
-.np-doc .np-html {
-  margin: 1rem 0;
 }
 
 .np-doc .np-head {
@@ -1241,4 +1021,102 @@ body {
 .np-doc .np-pricing-footnote {
   color: var(--mar-text-muted-color);
   font-size: 0.8125em;
+}
+
+.np-doc .np-readonly {
+  margin: 0 0 1.5em;
+  padding: 0.5em 0.75em;
+  border: 1px solid var(--mar-content-border-color);
+  border-radius: var(--mar-block-radius);
+  background: var(--mar-surface-50);
+  color: var(--mar-text-muted-color);
+  font-size: 0.9em;
+}
+
+.np-doc .np-readonly[hidden] {
+  display: none;
+}
+
+.np-doc img[src$='#only-light'] {
+  display: none;
+}
+
+.np-doc .np-code-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 1rem 1.25rem;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--mar-text-color);
+  font-family: var(--mar-font-mono);
+  font-size: 0.8125em;
+  line-height: 1.65;
+  resize: none;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.np-doc .np-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.np-doc .np-menu {
+  position: fixed;
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(20rem, calc(100vw - 1rem));
+  padding: 0.25rem;
+  border: 1px solid var(--mar-content-border-color);
+  border-radius: var(--mar-content-border-radius);
+  background: var(--mar-surface-50);
+  overflow-y: auto;
+}
+
+.np-doc .np-menu[hidden] {
+  display: none;
+}
+
+.np-doc .np-menu-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.375rem 0.625rem;
+  border: 0;
+  border-radius: var(--mar-block-radius);
+  background: transparent;
+  color: var(--mar-text-color);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.np-doc .np-menu-row:hover,
+.np-doc .np-menu-active {
+  background: var(--mar-content-hover-background);
+}
+
+.np-doc .np-menu-note {
+  color: var(--mar-text-muted-color);
+  font-size: 0.85em;
+}
+
+.np-doc .np-menu-sub {
+  padding: 0 0 0.25rem 0.75rem;
+}
+
+.np-doc .np-menu-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--mar-content-border-color);
+  border-radius: var(--mar-block-radius);
+  background: var(--mar-surface-0);
+  color: var(--mar-text-color);
+  font: inherit;
 }

@@ -10,7 +10,7 @@ struct Act: View {
 
 	var body: some View {
 		Button(action: action) {
-			Image(systemName: name).font(.system(size: 13.2)).foregroundStyle(over ? (danger ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.fg) : Ink.dim)
+			Image(systemName: name).font(.system(size: 13)).foregroundStyle(over ? (danger ? Ink.bad : Ink.fg) : Ink.dim)
 				.frame(width: 22.2, height: 20.2).contentShape(Rectangle())
 		}
 		.buttonStyle(.plain).focusable(false).onHover { over = $0 }.tip(tip)

@@ -11,7 +11,7 @@ struct Board: View {
 	@Namespace private var places
 	@State private var grown: Set<String> = []
 	static let order = ["draft", "open", "doing", "staged", "review", "blocked", "done"]
-	static let asked = Color(red: 0.92, green: 0.74, blue: 0.33)
+	static let asked = Ink.warn
 	static let domains: [(String, Int)] = [("frontend", 0x56a8f5), ("data", 0x6aab73), ("access", 0xe8bf6a), ("backend", 0xc77dbb), ("documentation", 0x9aa0a8)]
 
 	static func place(_ card: Card, _ focus: String) -> Int {
@@ -62,7 +62,7 @@ struct Board: View {
 				Hover { over in
 					HStack(alignment: .firstTextBaseline, spacing: 5) {
 						Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
-						Text(shown).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.fg)
+						Text(shown).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.fg)
 							.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
 						if over, !wide {
 							Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
@@ -70,7 +70,7 @@ struct Board: View {
 					}
 					.padding(.horizontal, 4).padding(.vertical, 1)
 					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(RoundedRectangle(cornerRadius: 4).fill(over ? Ink.hover : open && !wide ? Color.white.opacity(0.04) : Color.clear))
+					.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : open && !wide ? Ink.tile : Color.clear))
 					.contentShape(Rectangle())
 					.onTapGesture {
 						guard !wide else { return }
@@ -95,13 +95,13 @@ struct Board: View {
 		let asking = card.questions > 0 || workers.contains { !$0.questions.isEmpty }
 		let moved = live.moves.first { $0.card == card.id && !$0.from.isEmpty && Date().timeIntervalSince($0.at) < 90 }
 		let glow: Color = moved.map { Board.tone($0.to) } ?? .clear
-		let fill: Color = moved == nil ? Color.white.opacity(0.05) : glow.opacity(0.12)
+		let fill: Color = moved == nil ? Ink.tile : glow.opacity(0.12)
 		let edge: Color = asking ? Board.asked.opacity(0.6) : moved == nil ? Ink.line : glow.opacity(0.7)
 		return VStack(alignment: .leading, spacing: 3) {
 			HStack(spacing: 5) {
 				Text("#" + card.number).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent)
 				if !card.kind.isEmpty {
-					label(card.kind, card.kind == "bug" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim)
+					label(card.kind, card.kind == "bug" ? Ink.bad : Ink.dim)
 				}
 				if let tone = Board.domains.first(where: { $0.0 == card.domain }) {
 					label(card.domain, Color(nsColor: Sheet.tone(tone.1)))
@@ -111,7 +111,7 @@ struct Board: View {
 				}
 				Spacer(minLength: 2)
 				ForEach(workers) { feed in
-					Circle().fill(feed.busy ? Color(red: 0.95, green: 0.65, blue: 0.42) : Color.white.opacity(0.4)).frame(width: 6, height: 6).tip(feed.name + " · " + feed.detail)
+					Circle().fill(feed.busy ? Ink.busy : Color.white.opacity(0.4)).frame(width: 6, height: 6).tip(feed.name + " · " + feed.detail)
 				}
 				if asking {
 					Image(systemName: "questionmark.bubble.fill").font(.system(size: 10)).foregroundStyle(Board.asked).tip("Open questions")
@@ -133,8 +133,8 @@ struct Board: View {
 		}
 		.padding(8)
 		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(RoundedRectangle(cornerRadius: 9).fill(fill))
-		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(edge, lineWidth: 1))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(fill))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(edge, lineWidth: 1))
 		.shadow(color: glow.opacity(0.45), radius: 8)
 		.matchedGeometryEffect(id: card.id, in: places)
 		.contentShape(Rectangle())
@@ -161,7 +161,7 @@ struct Board: View {
 		let wide = grown.contains(feed.id)
 		return VStack(alignment: .leading, spacing: 4) {
 			HStack(spacing: 6) {
-				Circle().fill(feed.busy ? Color(red: 0.95, green: 0.65, blue: 0.42) : Color.white.opacity(0.4)).frame(width: 6, height: 6)
+				Circle().fill(feed.busy ? Ink.busy : Color.white.opacity(0.4)).frame(width: 6, height: 6)
 				Text(feed.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).layoutPriority(1)
 				Text(feed.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
 				Spacer(minLength: 2)
@@ -198,8 +198,8 @@ struct Board: View {
 			}
 		}
 		.padding(8)
-		.background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.04)))
-		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(feed.questions.isEmpty ? Ink.line : Board.asked.opacity(0.6), lineWidth: 1))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(feed.questions.isEmpty ? Ink.line : Board.asked.opacity(0.6), lineWidth: 1))
 		.contentShape(Rectangle())
 		.onTapGesture { model.converse(model.tick.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "") }
 	}
@@ -238,7 +238,7 @@ struct Board: View {
 						.padding(8)
 						.frame(width: room * CGFloat(shares[at]) / sum)
 						.frame(maxHeight: .infinity, alignment: .top)
-						.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
+						.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.pane))
 					}
 				}
 				.frame(height: chat ? max(80, (tall - 8) * (model.splits["split.board"] ?? 0.5)) : nil)
@@ -282,7 +282,7 @@ struct Board: View {
 							}
 							.padding(8)
 							.frame(maxHeight: .infinity, alignment: .top)
-							.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
+							.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.pane))
 							.containerRelativeFrame(.horizontal, count: min(max(groups.count, 1), 4), spacing: 8)
 						}
 					}

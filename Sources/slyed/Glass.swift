@@ -13,9 +13,9 @@ struct Glass: ViewModifier {
 			.background(GeometryReader { box in
 				Color.clear.onAppear { model.depth = box.size.height }.onChange(of: box.size.height) { _, tall in model.depth = tall }
 			})
-			.background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.02), Ink.accent.opacity(0.1)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-			.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-			.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.06), Color.white.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: Ink.float).fill(LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.02), Ink.accent.opacity(0.1)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+			.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Ink.float))
+			.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Ink.well, Color.white.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
 			.shadow(color: .black.opacity(0.35), radius: 16, y: 6)
 			.environment(\.openURL, OpenURLAction { model.follow($0) })
 			.overlay(alignment: .top) {

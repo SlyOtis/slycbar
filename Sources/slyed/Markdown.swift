@@ -62,7 +62,7 @@ struct Markdown: View {
 		var out = (try? AttributedString(markdown: text, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
 		let code = out.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map { $0.range }
 		for range in code {
-			out[range].foregroundColor = Color(red: 0.34, green: 0.66, blue: 0.96)
+			out[range].foregroundColor = Ink.info
 			out[range].font = .system(size: 11.5 * scale, design: .monospaced)
 		}
 		let plain = String(out.characters)
@@ -94,9 +94,9 @@ struct Markdown: View {
 				case "head":
 					Text(inline(block.text)).font(.system(size: 13 * scale, weight: .semibold)).padding(.top, 4)
 				case "code":
-					Text(block.text).font(.system(size: 11 * scale, design: .monospaced)).foregroundStyle(Color(red: 0.34, green: 0.66, blue: 0.96))
+					Text(block.text).font(.system(size: 11 * scale, design: .monospaced)).foregroundStyle(Ink.info)
 						.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-						.background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
+						.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 				case "ask":
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
 						Text(block.mark).font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Color.white).padding(.horizontal, 6).padding(.vertical, 1)
@@ -104,7 +104,7 @@ struct Markdown: View {
 						Text(inline(block.text)).font(.system(size: 12 * scale))
 					}
 					.padding(7).frame(maxWidth: .infinity, alignment: .leading)
-					.background(RoundedRectangle(cornerRadius: 7).fill(Ink.accent.opacity(0.14)))
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.accent.opacity(0.14)))
 				case "row":
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
 						ForEach(Array(block.text.components(separatedBy: "|").enumerated()), id: \.offset) { _, cell in

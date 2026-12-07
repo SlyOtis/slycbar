@@ -20,7 +20,7 @@ struct Question: Identifiable {
 	}
 
 	var tint: Color {
-		status == "answered" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "skipped" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim
+		status == "answered" ? Ink.good : status == "skipped" ? Ink.bad : Ink.dim
 	}
 
 	var mark: String {

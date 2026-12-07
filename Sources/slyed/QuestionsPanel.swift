@@ -42,9 +42,9 @@ struct QuestionsPanel: View {
 							}
 							.padding(10)
 							.frame(maxWidth: .infinity, alignment: .leading)
-							.background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: Sheet.tone(0x2b2d33))))
-							.background(RoundedRectangle(cornerRadius: 8).fill(current ? Ink.hover : Color.clear))
-							.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+							.background(RoundedRectangle(cornerRadius: Ink.group).fill(Color(nsColor: Sheet.tone(0x2b2d33))))
+							.background(RoundedRectangle(cornerRadius: Ink.group).fill(current ? Ink.hover : Color.clear))
+							.overlay(RoundedRectangle(cornerRadius: Ink.group).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 							.contentShape(Rectangle())
 							.onTapGesture { model.visit(asked.id) }
 							.id(asked.id)

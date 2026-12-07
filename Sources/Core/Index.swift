@@ -187,7 +187,7 @@ struct Resolver {
 }
 
 enum Index {
-	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n]|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]"
+	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n]|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
 	static let largest = 1_500_000
 	static let common = 40
 	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
@@ -232,7 +232,7 @@ enum Index {
 			}
 		}
 		return out.filter { path in
-			Parse.language(path) != nil && !path.split(separator: "/").contains { skipped.contains(String($0)) } && !Consent.ruled(root, "path", path, "index") && !Consent.ruled(root, "node", path, "index")
+			(Parse.language(path) != nil || Parse.document(path)) && !path.split(separator: "/").contains { skipped.contains(String($0)) } && !Consent.ruled(root, "path", path, "index") && !Consent.ruled(root, "node", path, "index")
 		}
 	}
 
@@ -250,6 +250,7 @@ enum Index {
 
 	struct Result {
 		var hash = ""
+		var generated = ""
 		var parsed: Parsed?
 		var same = false
 	}
@@ -572,10 +573,11 @@ enum Index {
 				let job = jobs[at]
 				guard let data = FileManager.default.contents(atPath: root + "/" + job.path) else { return }
 				let hash = digest(data)
+					let marker = Parse.generated([UInt8](data.prefix(2048)))
 				if job.id != nil, hash == job.hash {
-					slots[at] = Result(hash: hash, parsed: nil, same: true)
+					slots[at] = Result(hash: hash, generated: marker, parsed: nil, same: true)
 				} else {
-					slots[at] = Result(hash: hash, parsed: Parse.run(job.path, data), same: false)
+					slots[at] = Result(hash: hash, generated: marker, parsed: Parse.run(job.path, data), same: false)
 				}
 			}
 		}
@@ -594,7 +596,7 @@ enum Index {
 				let result = results[at]
 				guard !result.hash.isEmpty else { continue }
 				if result.same, let id = job.id {
-					store.exec("UPDATE files SET size = ?, mtime = ? WHERE id = ?", [job.size, job.mtime, id])
+					store.exec("UPDATE files SET size = ?, mtime = ?, generated = ? WHERE id = ?", [job.size, job.mtime, result.generated, id])
 					unchanged += 1
 					continue
 				}
@@ -606,11 +608,11 @@ enum Index {
 					store.exec("DELETE FROM refs WHERE file_id = ?", [id])
 					store.exec("DELETE FROM literals WHERE file_id = ?", [id])
 					store.exec("DELETE FROM dependencies WHERE file_id = ?", [id])
-					store.exec("UPDATE files SET language = ?, hash = ?, size = ?, mtime = ?, lines = ?, indexed_at = ? WHERE id = ?", [parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp, id])
+					store.exec("UPDATE files SET language = ?, hash = ?, size = ?, mtime = ?, lines = ?, indexed_at = ?, generated = ? WHERE id = ?", [parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp, result.generated, id])
 					summary.changed += 1
 					moved.append([job.path, "changed"])
 				} else {
-					store.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [project, job.path, parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp])
+					store.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at, generated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, job.path, parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp, result.generated])
 					id = store.last
 					summary.added += 1
 					moved.append([job.path, "added"])
@@ -730,6 +732,11 @@ enum Index {
 		case "uses": return uses(Array(args.dropFirst()), top, here)
 		case "tests": return tests(Array(args.dropFirst()), top, here)
 		case "stat": return status(top)
+		case "toc": return Docs.toc(Array(args.dropFirst()), here)
+		case "generated": return Docs.generated(Array(args.dropFirst()), top, here)
+		case "manifest": return Manifest.run(Array(args.dropFirst()), here)
+		case "baseline": return Docs.baseline(top)
+		case "drift": return Docs.drift(Array(args.dropFirst()), top)
 		default: return Base.fail(usage, 2)
 		}
 	}
@@ -898,6 +905,9 @@ enum Index {
 		func plural(_ count: Int, _ word: String) -> String {
 			"\(count) \(word)\(count == 1 ? "" : "s")"
 		}
+		func owners(_ found: (total: Int, bus: Int, people: [Row])) {
+			list("owners \(found.people.count), bus factor \(found.bus), \(plural(found.total, "commit"))", Array(found.people.prefix(limit))) { "\($0.text(0))\t\($0.int(1)) of \(found.total) commits (\($0.int(1) * 100 / max(found.total, 1))%)\tlast \($0.text(2))" }
+		}
 		let symbolLine: (Row) -> String = { "\($0.text(0))\t\($0.has(1) ? $0.text(1) + "." : "")\($0.text(2))\t\($0.text(3)):\($0.int(4))\trefs \($0.int(5)) from \(plural($0.int(6), "file")) in \(plural($0.int(7), "caller")), \($0.int(8)) outside, calls \($0.int(9)), \(plural($0.int(10), "task"))\($0.int(11) == 1 ? ", unused" : "")" }
 		let symbolColumns = "s.kind, s.container, s.name, f.path, s.line, u.refs, u.files, u.callers, u.outside, u.calls, u.tasks, u.unused"
 		func tasks(_ rows: [Row]) {
@@ -931,6 +941,7 @@ enum Index {
 				list("changes with", store.rows("SELECT f.path, p.tasks, p.commits FROM file_pairs p JOIN files f ON f.id = CASE WHEN p.a_id = ?1 THEN p.b_id ELSE p.a_id END WHERE p.project_id = ?3 AND (p.a_id = ?1 OR p.b_id = ?1) ORDER BY p.commits DESC, p.tasks DESC LIMIT ?2", [id, limit, project])) { "\($0.text(0))\t\(plural($0.int(1), "task")), \(plural($0.int(2), "commit"))" }
 				list("dependencies", store.rows("SELECT d.name, d.version, m.path, i.uses, coalesce(u.files, 0), coalesce(u.uses, 0) FROM imports i JOIN dependencies d ON d.id = i.dependency_id JOIN files m ON m.id = d.file_id LEFT JOIN dependency_uses u ON u.project_id = ? AND u.dependency_id = d.id WHERE i.file_id = ? ORDER BY i.uses DESC LIMIT ?", [project, id, limit])) { "\($0.text(0))\t\($0.text(1))\t\($0.text(2))\t\(plural($0.int(3), "use")) here, imported by \(plural($0.int(4), "file")), \(plural($0.int(5), "use"))" }
 				list("shared values", store.rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.project_id = ? AND u.kind = l.kind AND u.value = l.value WHERE l.file_id = ? AND u.files >= 2 GROUP BY l.kind, l.value ORDER BY u.files DESC LIMIT ?", [project, id, limit])) { "\($0.text(0))\t\($0.text(1))\tat \($0.text(2))\t\(plural($0.int(3), "place")) in \(plural($0.int(4), "file"))" }
+				owners(Owners.commits(root, path, follow: true))
 				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ? AND c.path = ? ORDER BY t.id DESC LIMIT ?", [project, path, limit]))
 				rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "l.path = ?"), [path]))
 				return 0
@@ -944,6 +955,7 @@ enum Index {
 				list("most used files", store.rows("SELECT f.path, u.used_by, u.refs_in FROM files f JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = ?3 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY u.used_by DESC, u.refs_in DESC LIMIT ?2", [path, limit, project])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")), \($0.int(2)) refs in" }
 				list("most used symbols", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.project_id = ?3 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY u.outside DESC, u.refs DESC LIMIT ?2", [path, limit, project]), symbolLine)
 				list("unused exports", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.project_id = ?3 AND u.unused = 1 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY f.path, s.line LIMIT ?2", [path, limit, project]), symbolLine)
+				owners(Owners.commits(root, path, follow: false))
 				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ?3 AND c.path LIKE ?1 || '/%' ORDER BY t.id DESC LIMIT ?2", [path, limit, project]))
 				rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "(l.path = ?1 OR l.path LIKE ?1 || '/%')"), [path]))
 				return 0

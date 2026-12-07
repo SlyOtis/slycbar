@@ -4,7 +4,7 @@ import WebKit
 import tray
 
 struct Shell: View {
-	static let titles = ["changelog": "Changelog", "design": "Designer", "scout": "Inspiration", "project": "Project Settings", "worktrees": "Worktrees"]
+	static let titles = ["changelog": "Changelog", "design": "Designer", "scout": "Inspiration", "project": "Project Settings", "worktrees": "Worktrees", "settings": "Settings"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -19,7 +19,7 @@ struct Shell: View {
 					Text(model.label(model.root)).font(.system(size: 12 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail).tip(model.root)
 						.contextMenu { Ops(model: model, path: model.root, dir: true, top: true) }
 					if model.standing.state != "on", !model.standing.root.isEmpty {
-						Text(model.standing.state.isEmpty ? "waits on the slycbar choice" : "slycbar off").font(.system(size: 9.5 * model.scale, weight: .semibold)).foregroundStyle(Color(red: 0.92, green: 0.74, blue: 0.33))
+						Text(model.standing.state.isEmpty ? "waits on the slycbar choice" : "slycbar off").font(.system(size: 9.5 * model.scale, weight: .semibold)).foregroundStyle(Ink.warn)
 							.onTapGesture { model.openProject() }.tip("Open the slycbar settings of this project")
 					}
 					Trail(model: model)
@@ -43,8 +43,8 @@ struct Shell: View {
 		VStack(spacing: 0) {
 			ForEach(paths, id: \.self) { path in
 				Project(model: model, path: path)
-					.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
-					.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+					.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.pane))
+					.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 					.padding(.bottom, 4)
 			}
 		}
@@ -73,8 +73,8 @@ struct Shell: View {
 									if model.questions.isEmpty {
 										Counts(added: model.steps.reduce(0) { $0 + $1.added }, removed: model.steps.reduce(0) { $0 + $1.removed })
 									}
-									Text("\(accepted)").foregroundStyle(Color(red: 0.42, green: 0.78, blue: 0.56))
-									Text("\(rejected)").foregroundStyle(Color(red: 1, green: 0.49, blue: 0.43))
+									Text("\(accepted)").foregroundStyle(Ink.good)
+									Text("\(rejected)").foregroundStyle(Ink.bad)
 									Text("\(total - accepted - rejected) pending")
 									if notes > 0 {
 										Label("\(notes)", systemImage: "text.bubble").labelStyle(.titleAndIcon).foregroundStyle(Ink.accent)
@@ -109,8 +109,8 @@ struct Shell: View {
 						detail
 					}
 				}
-				.background(RoundedRectangle(cornerRadius: 6).fill(current ? Ink.hover : Color.clear))
-				.overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(open ? Ink.line : Color.clear, lineWidth: 1))
+				.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Color.clear))
+				.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(open ? Ink.line : Color.clear, lineWidth: 1))
 			}
 			} header: {
 				HStack(spacing: 4) {
@@ -143,7 +143,7 @@ struct Shell: View {
 				}
 				.font(.system(size: 12 * model.scale))
 				.padding(.horizontal, 4).padding(.vertical, 2)
-				.background(RoundedRectangle(cornerRadius: 6).fill(asked.id == model.question ? Ink.hover : Color.clear))
+				.background(RoundedRectangle(cornerRadius: Ink.row).fill(asked.id == model.question ? Ink.hover : Color.clear))
 				.contentShape(Rectangle())
 				.onTapGesture { model.visit(asked.id) }
 				.tip(asked.text)
@@ -161,7 +161,7 @@ struct Shell: View {
 				}
 				.font(.system(size: 12 * model.scale))
 				.padding(.horizontal, 4).padding(.vertical, 2)
-				.background(RoundedRectangle(cornerRadius: 6).fill(at == model.step ? Ink.hover : Color.clear))
+				.background(RoundedRectangle(cornerRadius: Ink.row).fill(at == model.step ? Ink.hover : Color.clear))
 				.contentShape(Rectangle())
 				.onTapGesture { model.visit(at) }
 				.tip(model.short(step.path) + (step.why.isEmpty ? "" : " · " + step.why))
@@ -208,7 +208,7 @@ struct Shell: View {
 								.font(.system(size: 12 * model.scale))
 								.padding(.leading, 17).padding(.vertical, 2)
 								.frame(maxWidth: .infinity, alignment: .leading)
-								.background(RoundedRectangle(cornerRadius: 6).fill(path == model.file ? Ink.hover : Color.clear))
+								.background(RoundedRectangle(cornerRadius: Ink.row).fill(path == model.file ? Ink.hover : Color.clear))
 								.contentShape(Rectangle())
 								.onTapGesture { model.review(path, agent.acts[path] == "reads" ? agent.name : "") }
 								.tip(model.hint(agent, path))
@@ -240,15 +240,15 @@ struct Shell: View {
 		let left: CGFloat? = twinned && !both ? across * CGFloat(model.splits["split.sides"] ?? 0.5) : nil
 		let middle: CGFloat? = both && !twinned ? across * CGFloat(model.splits["split.preview"] ?? 0.5) : nil
 		return HStack(spacing: both && twinned ? 6 : 0) {
-			Native(view: twin).frame(width: left).frame(maxWidth: twinned ? .infinity : 0, maxHeight: .infinity)
-				.clipShape(RoundedRectangle(cornerRadius: 10))
+			Native(view: twin).frame(width: left).frame(maxWidth: left ?? (twinned ? .infinity : 0), maxHeight: .infinity)
+				.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 				.opacity(coding && model.twinned ? 1 : 0)
 			if twinned, !both {
 				Splitter(model: model, key: "split.sides", total: across)
 			}
-			Native(view: pad).frame(width: middle).frame(maxWidth: coding && !(model.preview && model.mode == "preview") ? .infinity : 0, maxHeight: .infinity)
-				.clipShape(RoundedRectangle(cornerRadius: 10))
-				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(model.pane == "code" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
+			Native(view: pad).frame(width: middle).frame(maxWidth: middle ?? (coding && !(model.preview && model.mode == "preview") ? .infinity : 0), maxHeight: .infinity)
+				.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(model.pane == "code" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				.opacity(coding && !(model.preview && model.mode == "preview") ? 1 : 0)
 				.overlay(alignment: .bottomTrailing) {
 					if coding, !(model.preview && model.mode == "preview") {
@@ -259,8 +259,8 @@ struct Shell: View {
 				Splitter(model: model, key: "split.preview", total: across)
 			}
 			Stage(sight: model.sight, web: web, shown: model.seen && (!coding || (model.preview && model.mode != "code")) && !model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted).frame(maxWidth: !coding || (model.preview && model.mode != "code") ? .infinity : 0, maxHeight: .infinity)
-				.clipShape(RoundedRectangle(cornerRadius: 10))
-				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(model.pane == "preview" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
+				.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(model.pane == "preview" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				.opacity(!coding || (model.preview && model.mode != "code") ? 1 : 0)
 				.overlay(alignment: .bottomTrailing) {
 					if !coding || (model.preview && model.mode != "code") {
@@ -268,7 +268,7 @@ struct Shell: View {
 					}
 				}
 		}
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1).opacity(coding && model.preview && model.mode == "both" ? 0 : 1))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1).opacity(coding && model.preview && model.mode == "both" ? 0 : 1))
 		.shadow(color: .black.opacity(0.4), radius: 9, y: 2)
 	}
 
@@ -390,7 +390,7 @@ struct Shell: View {
 					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["design"] ?? 0) }
 				Icon(name: "binoculars", on: model.screen == "scout", tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
 					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
-				Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
+				Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
 				Icon(name: "arrow.triangle.branch", on: model.screen == "worktrees", tip: "Worktrees: every linked worktree of every project with its branch, task, drift from the primary checkout and what is stale, ⌘3") { model.openWorktrees() }
 			}
@@ -403,8 +403,8 @@ struct Shell: View {
 						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
 							if index > 0 {
 								files.frame(minHeight: 120, maxHeight: .infinity)
-									.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
-									.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.3), Color.white.opacity(0.05), Color.white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+									.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.pane))
+									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.3), Ink.tile, Color.white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
 									.padding(.bottom, 4)
 							}
 							if !group.isEmpty {
@@ -421,8 +421,8 @@ struct Shell: View {
 							.scrollIndicators(.visible)
 							.frame(maxHeight: 300)
 							.fixedSize(horizontal: false, vertical: true)
-							.background(RoundedRectangle(cornerRadius: 9).fill(Ink.accent.opacity(0.1)))
-							.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
+							.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.accent.opacity(0.1)))
+							.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
 							.padding(.bottom, 4)
 						}
 						if !model.hidden.contains("agents") {
@@ -451,8 +451,8 @@ struct Shell: View {
 									.scrollIndicators(.visible)
 									.frame(minHeight: min(model.fitted, 60), maxHeight: model.high > 0 ? min(model.high, model.fitted) : model.fitted)
 									.layoutPriority(1)
-									.background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.1)))
-									.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(red: 0.45, green: 0.6, blue: 0.9).opacity(0.3), lineWidth: 1))
+									.background(RoundedRectangle(cornerRadius: Ink.card).fill(Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.1)))
+									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Color(red: 0.45, green: 0.6, blue: 0.9).opacity(0.3), lineWidth: 1))
 									.onHover {
 										model.resting = !$0
 										if !$0 {
@@ -486,8 +486,8 @@ struct Shell: View {
 							}
 							if model.sheeted, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								Native(view: sheet).frame(maxWidth: .infinity, maxHeight: .infinity)
-									.clipShape(RoundedRectangle(cornerRadius: 10))
-									.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+									.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 							}
 							if model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								QuestionsPanel(model: model).transition(.opacity)
@@ -495,6 +495,7 @@ struct Shell: View {
 							if !model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen, !model.questioning {
 								switch model.screen {
 								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
+								case "settings": Tuning(model: model)
 								case "design": DesignSection(model: model, studio: model.studio)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
 								case "worktrees": WorktreeSection(model: model, grove: model.grove)
@@ -591,12 +592,6 @@ struct Shell: View {
 				ZStack {
 					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.requesting = false }
 					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
-				}
-			}
-			if model.setOpen {
-				ZStack(alignment: .top) {
-					Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { model.setOpen = false }
-					Tuning(model: model).movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
 				}
 			}
 			if model.gitOpen {

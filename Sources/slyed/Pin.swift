@@ -11,7 +11,7 @@ struct Pin: Identifiable, Equatable {
 	let round: Int
 
 	var tint: Color {
-		status == "resolved" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "present" ? Color(red: 1, green: 0.49, blue: 0.43) : status == "partial" ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.dim
+		status == "resolved" ? Ink.good : status == "present" ? Ink.bad : status == "partial" ? Ink.warn : Ink.dim
 	}
 
 	var mark: String {

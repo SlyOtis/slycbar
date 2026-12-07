@@ -76,7 +76,37 @@ import Testing
 	#expect(History.files(store, project, third, "other").isEmpty)
 
 	let refreshed = try #require(Index.refresh(root))
-	#expect(refreshed.files == 1)
+	#expect(refreshed.files == 2)
 	#expect(store.rows("SELECT count(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.key_id IS NULL", [project]).first?.int(0) == 0)
 	#expect(store.rows("SELECT k.key FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_keys k ON k.id = s.key_id WHERE f.project_id = ? AND s.name = 'HistKeep'", [project]).map { $0.text(0) } == ["go:.HistKeep:function"])
+}
+
+@Test func ownersCountCommitsAndBusFactor() throws {
+	let fm = FileManager.default
+	let root = NSTemporaryDirectory() + "slycbar-owners-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: root) }
+	try fm.createDirectory(atPath: root + "/pkg", withIntermediateDirectories: true)
+	var tick = 0
+	func commit(_ who: String, _ path: String, _ text: String) {
+		tick += 1
+		let date = "2024-01-0\(tick)T10:00:00Z"
+		let identity = ["GIT_AUTHOR_NAME": who, "GIT_AUTHOR_EMAIL": who + "@example.com", "GIT_COMMITTER_NAME": who, "GIT_COMMITTER_EMAIL": who + "@example.com", "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
+		fm.createFile(atPath: root + "/" + path, contents: Data(text.utf8))
+		for args in [["add", "-A"], ["commit", "-q", "-m", "change \(tick)"]] {
+			Base.run("/usr/bin/git", ["-C", root] + args, env: Base.tools().merging(identity) { $1 })
+		}
+	}
+	Base.run("/usr/bin/git", ["-C", root, "init", "-q", "-b", "main"])
+	for version in 1...4 { commit("Ada", "pkg/x.go", "package pkg\n// \(version)\n") }
+	commit("Bob", "pkg/x.go", "package pkg\n// 5\n")
+	commit("Bob", "pkg/y.go", "package pkg\n")
+	try fm.moveItem(atPath: root + "/pkg/y.go", toPath: root + "/pkg/z.go")
+	commit("Bob", "pkg/z.go", "package pkg\n")
+
+	let file = Owners.commits(root, "pkg/x.go", follow: true)
+	#expect(file.total == 5 && file.bus == 1)
+	#expect(file.people.map { $0.text(0) + ":" + String($0.int(1)) + ":" + $0.text(2) } == ["Ada:4:2024-01-04", "Bob:1:2024-01-05"])
+	let folder = Owners.commits(root, "pkg", follow: false)
+	#expect(folder.total == 6 && folder.bus == 2)
+	#expect(folder.people.map { $0.text(0) + ":" + String($0.int(1)) } == ["Ada:4", "Bob:2"])
 }

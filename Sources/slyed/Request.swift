@@ -21,8 +21,8 @@ struct Request: View {
 				.textFieldStyle(.plain).font(.system(size: 13)).lineLimit(3...12).focused($focus)
 				.onSubmit { model.take(repo, model.wanted, model.layer, model.request) }
 				.padding(8)
-				.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
-				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focus ? Ink.accent : Ink.line, lineWidth: 1))
+				.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
+				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(focus ? Ink.accent : Ink.line, lineWidth: 1))
 			HStack(spacing: 5) {
 				ForEach(["feature", "bug"], id: \.self) { kind in
 					Pill(title: kind, on: model.wanted == kind) { model.wanted = kind }
@@ -37,7 +37,7 @@ struct Request: View {
 						Image(systemName: "paperplane.fill").font(.system(size: 11))
 						Text("Take").font(.system(size: 12, weight: .medium))
 						Text("↵").font(.system(size: 10, weight: .medium, design: .monospaced))
-							.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.18)))
+							.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Color.white.opacity(0.18)))
 					}
 					.foregroundStyle(Color.white).padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
 					.background(Capsule().fill(Ink.accent))
@@ -48,8 +48,8 @@ struct Request: View {
 		.padding(14)
 		.foregroundStyle(Ink.fg)
 		.focusEffectDisabled()
-		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-		.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
+		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.float))
+		.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(Ink.line, lineWidth: 1))
 		.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
 		.frame(maxWidth: 760)
 		.onAppear { focus = true }

@@ -10,7 +10,7 @@ struct Row: View {
 		let name = (node.path as NSString).lastPathComponent
 		let hidden = model.under(node.path, model.ignored)
 		let mark = model.mark(node.path, node.dir)
-		let tint = mark == "?" ? Color(red: 0.42, green: 0.78, blue: 0.56) : mark.isEmpty ? Color.white.opacity(0.88) : Color(red: 0.92, green: 0.74, blue: 0.33)
+		let tint = mark == "?" ? Ink.good : mark.isEmpty ? Color.white.opacity(0.88) : Ink.warn
 		HStack(spacing: 5) {
 			Text(node.dir ? (model.open.contains(node.path) ? "▾" : "▸") : "").font(.system(size: 9)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 10)
 			Image(systemName: node.dir ? "folder" : "doc").font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 14)
@@ -35,7 +35,7 @@ struct Row: View {
 		.padding(.leading, 8 + Double(node.depth) * 12)
 		.padding(.trailing, 8)
 		.padding(.vertical, 3)
-		.background(RoundedRectangle(cornerRadius: 8).fill(node.path == model.file ? Ink.hover : over ? Color.white.opacity(0.05) : Color.clear))
+		.background(RoundedRectangle(cornerRadius: Ink.group).fill(node.path == model.file ? Ink.hover : over ? Ink.tile : Color.clear))
 		.contentShape(Rectangle())
 		.onHover { over = $0 }
 		.onTapGesture(count: 2) {

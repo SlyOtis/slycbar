@@ -1,6 +1,9 @@
-import { createApp, defineComponent, h, ref, shallowRef } from 'vue'
-import { MarBlockReader, NodeViewContent, isRefOp, marDocumentFromMarkdown, registerBlockView } from '@nimling/marblocks'
-import '@nimling/marblocks/dist/style.css'
+import 'svelte/internal/init-operations'
+import * as $ from 'svelte/internal/client'
+import { flushSync, mount, unmount } from 'svelte'
+import { MarBlockEditor, createBlockEditor, marDocumentFromMarkdown, marDocumentToMarkdown, registerBlockEditView, registerBlockView } from '@nimling/marblocks/svelte'
+import { ancestorContentLocked, isRefOp, normalize } from '@nimling/marblocks/core'
+import '@nimling/marblocks/dist/svelte/style.css'
 import './marblocks.css'
 
 const PAGE_TYPES = new Set(['doc', 'hero', 'fullpage', 'section', 'changelog', 'roadmap', 'team', 'pricing', 'glossary', 'tags', 'component', 'dbml', 'openapi', '404', 'custom', 'milestone', 'epic', 'feature', 'bug'])
@@ -15,10 +18,40 @@ const ABBR = /^\*\[([^\]\n]+)\]:[ \t]*(.+?)[ \t]*$/
 const LINK_TITLE = /\[[^\]]*\]\(([^)\s]+)\s+"([^"]*)"\)/g
 const DT = '\uE001'
 const DD = '\uE002'
-const VIEW = ['node', 'selected', 'editable', 'engine', 'editor', 'extension', 'getPos', 'setText', 'updateAttributes', 'deleteNode', 'contenteditable']
+const FRONT = /^\uFEFF?---\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)\r?(?:\n|$)/
+const ABBR_DEF = /^\*\[[^\]\n]+\]:/m
+const MARKER = /^[ \t]*\d+[.)][ \t]/gm
+const DEFINITION = /^[^\s:>#|*+-][^\n]*\n:[ \t]+\S/m
+const SLASH = new Set(['Text', 'Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Bulleted list', 'Numbered list', 'Task list', 'Quote', 'Code block', 'Mermaid diagram', 'Divider', 'Table', 'Toggle', 'Callout'])
+const KEYS = new Set(['Enter', 'ArrowUp', 'ArrowDown', 'Escape'])
+const POST_DELAY = 400
+const GROUP_LIMIT = 200
+const NOTICE = 'Read only here: this file holds markdown the preview cannot write back unchanged. Edit it in the code editor.'
 
-const empty = { meta: [], body: '', notes: [], refs: [], titles: {}, terms: null }
-const page = shallowRef(empty)
+const empty = { meta: [], body: '', notes: [], refs: [], titles: {}, terms: null, front: '', editable: false, note: '' }
+let page = empty
+
+const kids = (value) => [value].flat(Infinity).filter((item) => item != null && item !== false).map((item) => (item instanceof Node ? item : document.createTextNode(String(item))))
+
+const fill = (parent, value) => parent.replaceChildren(...kids(value))
+
+const h = (tag, props, children) => {
+  if (props instanceof Node || Array.isArray(props) || typeof props !== 'object' || props === null) {
+    children = props
+    props = {}
+  }
+  const el = document.createElement(tag)
+  for (const [key, value] of Object.entries(props)) {
+    if (value == null || value === false) continue
+    if (key.startsWith('on')) el.addEventListener(key.slice(2).toLowerCase(), value)
+    else if (key === 'class') el.className = [value].flat().filter(Boolean).join(' ')
+    else if (key === 'innerHTML') el.innerHTML = value
+    else if (key === 'style' && typeof value === 'object') for (const [name, entry] of Object.entries(value)) name.startsWith('--') ? el.style.setProperty(name, String(entry)) : (el.style[name] = entry)
+    else el.setAttribute(key, value === true ? '' : String(value))
+  }
+  el.append(...kids(children))
+  return el
+}
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const sentence = (word) => word.charAt(0).toUpperCase() + word.slice(1)
@@ -29,15 +62,10 @@ const hide = (event) => {
   event.target.style.display = 'none'
 }
 
-const split = (text) => {
-  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
-  const end = lines.findIndex((line, index) => index > 0 && (line === '---' || line === '...'))
-  return lines[0] === '---' && end > 0 ? lines.slice(end + 1) : lines
-}
-
 const prepare = (text) => {
   const meta = marDocumentFromMarkdown(text).frontmatter
-  const lines = meta.length ? split(text) : text.replace(/\r\n/g, '\n').split('\n')
+  const front = meta.length ? FRONT.exec(text)?.[0] ?? '' : ''
+  const lines = text.slice(front.length).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
   const out = []
   const defs = {}
   const abbrs = {}
@@ -81,6 +109,9 @@ const prepare = (text) => {
   const names = Object.keys(abbrs).sort((a, b) => b.length - a.length)
   return {
     meta,
+    front,
+    editable: false,
+    note: NOTICE,
     body: out.join('\n'),
     refs,
     notes: refs.filter((label) => label in defs).map((label) => ({ label, text: defs[label] })),
@@ -101,14 +132,12 @@ const wrapMarks = (node, marks, title) => {
 }
 
 const imageSource = (raw) => {
-  const titled = /^(\S+)\s+(?:"([^"]*)"|'([^']*)')$/.exec(raw)
-  const src = titled ? titled[1] : raw
-  const theme = /#only-(light|dark)$/.exec(src)
-  return { src: theme ? src.slice(0, -theme[0].length) : src, caption: titled ? (titled[2] ?? titled[3]) : '', light: theme?.[1] === 'light' }
+  const theme = /#only-(light|dark)$/.exec(raw)
+  return { src: theme ? raw.slice(0, -theme[0].length) : raw, light: theme?.[1] === 'light' }
 }
 
 const abbreviate = (text, used) => {
-  const terms = page.value.terms
+  const terms = page.terms
   if (!terms) return [text]
   const nodes = []
   let rest = text
@@ -137,8 +166,8 @@ const keysNode = (body) =>
 const pieceNode = (piece, used) => {
   const { text } = piece
   if (piece.kind === 'note') {
-    const number = page.value.refs.indexOf(piece.label) + 1
-    const note = page.value.notes.find((item) => item.label === piece.label)
+    const number = page.refs.indexOf(piece.label) + 1
+    const note = page.notes.find((item) => item.label === piece.label)
     return note ? h('sup', { class: 'np-footnote-ref', title: note.text.replace(/[`*_[\]]/g, '') }, h('a', { href: '#fn-' + piece.label }, String(number))) : text
   }
   if (piece.kind === 'keys') return keysNode(text.slice(2, -2))
@@ -147,7 +176,7 @@ const pieceNode = (piece, used) => {
   if (piece.kind === 'sup') return h('sup', text.slice(1, -1))
   const marks = piece.marks ?? {}
   const nodes = marks.code || marks.link ? [text] : abbreviate(text, used)
-  return wrapMarks(nodes, marks, marks.link ? page.value.titles[marks.link.href] : undefined)
+  return wrapMarks(nodes, marks, marks.link ? page.titles[marks.link.href] : undefined)
 }
 
 const refNode = (piece) => {
@@ -252,10 +281,6 @@ const inlineMarkdown = (text) => {
   return block && Array.isArray(block.content) ? inline(block.content) : [text]
 }
 
-const blockOf = (props) => props.engine.doc.value.blocks[props.node.id]
-
-const view = (render) => defineComponent({ props: VIEW, setup: (props) => () => render(props) })
-
 const cardOf = (content) => {
   const link = content[0]?.marks?.link
   const tail = textOf(content.slice(1))
@@ -264,107 +289,122 @@ const cardOf = (content) => {
   const icon = /icon=(\S+)/.exec(attrs[1])?.[1]
   return h('a', { class: 'np-card', href: link.href }, [icon ? h('span', { class: 'np-card-icon' }, icon) : null, h('span', { class: 'np-card-title' }, textOf(content.slice(0, 1)))])
 }
-
-const Paragraph = view((props) => {
-  const content = blockOf(props)?.content ?? []
+const paragraph = (el, content) => {
+  if (!content.length) return
   const text = textOf(content)
-  if (!content.length) return h('p', { class: 'mar-be-text' }, [h('br')])
   const card = cardOf(content)
-  if (card) return h('div', { class: 'np-card-wrap' }, card)
+  if (card) {
+    el.className = 'np-card-wrap'
+    fill(el, card)
+    return
+  }
   const math = /^\$\$([\s\S]+)\$\$$/.exec(text.trim())
-  if (math) return h('div', { class: 'np-math np-math-display' }, math[1].trim())
+  if (math) {
+    el.className = 'np-math np-math-display'
+    el.textContent = math[1].trim()
+    return
+  }
   const lead = text.charAt(0)
   if (lead === DT || lead === DD) {
     const [first, ...rest] = content
-    const stripped = typeof first.insert === 'string' ? [{ ...first, insert: first.insert.slice(1) }, ...rest] : content
-    return h('p', { class: ['mar-be-text', lead === DT ? 'np-dt' : 'np-dd'] }, inline(stripped))
+    el.classList.add(lead === DT ? 'np-dt' : 'np-dd')
+    fill(el, inline(typeof first.insert === 'string' ? [{ ...first, insert: first.insert.slice(1) }, ...rest] : content))
+    return
   }
-  return h('p', { class: 'mar-be-text' }, inline(content))
-})
-
-const Heading = view((props) => {
-  const content = blockOf(props)?.content ?? []
-  return h('h' + (Number(props.node.options.level) || 1), { class: 'mar-be-text', id: slug(textOf(content)) || undefined }, inline(content))
-})
-
-const Image = defineComponent({
-  props: VIEW,
-  setup(props) {
-    const failed = ref(false)
-    return () => {
-      const { src, caption, light } = imageSource(String(props.node.options.src ?? ''))
-      if (light) return h('div', { class: 'np-hidden' })
-      const body = failed.value ? h('span', { class: 'np-img-missing' }, src) : h('img', { src, alt: caption, onError: () => (failed.value = true) })
-      return caption ? h('figure', { class: 'np-figure' }, [body, h('figcaption', { class: 'np-figcaption' }, caption)]) : h('div', { class: 'np-image' }, body)
-    }
-  },
-})
-
-const Callout = defineComponent({
-  props: VIEW,
-  setup(props) {
-    return () => {
-      const options = props.node.options
-      const variant = String(options.variant ?? 'info')
-      const title = 'title' in options ? String(options.title) : sentence(variant)
-      const inlineSide = options.inline === 'start' || options.inline === 'end' ? options.inline : ''
-      const classes = ['np-callout', 'np-callout-' + variant, options.collapsible ? 'np-callout-collapsible' : '', inlineSide ? 'np-callout-inline np-callout-inline-' + inlineSide : '']
-      const head = (tag) => h(tag, { class: 'np-callout-title' }, [h('span', { class: 'np-callout-glyph', 'aria-hidden': 'true' }, CALLOUT_GLYPHS[variant] ?? 'ℹ'), title])
-      const body = h(NodeViewContent, { class: 'np-callout-body' })
-      if (options.collapsible) return h('details', { class: classes, open: options.open === true }, [head('summary'), body])
-      return h('div', { class: classes }, [title ? head('div') : null, body])
-    }
-  },
-})
-
-const Toggle = view((props) =>
-  h('details', { class: 'np-details' }, [h('summary', { class: 'np-details-summary' }, String(props.node.options.summary || 'Details')), h(NodeViewContent, { class: 'np-details-body' })]))
-
-const CodeBlock = defineComponent({
-  props: VIEW,
-  setup(props) {
-    const copied = ref(false)
-    return () => {
-      const code = textOf(blockOf(props)?.content)
-      const language = String(props.node.options.language ?? '')
-      const label = language && language !== 'plaintext' ? language : 'text'
-      const title = String(props.node.options.title ?? '')
-      const copy = () => {
-        navigator.clipboard?.writeText(code)
-        copied.value = true
-        setTimeout(() => (copied.value = false), 1200)
-      }
-      return h('div', { class: 'np-code' }, [
-        h('div', { class: 'np-code-bar' }, [
-          h('span', { class: title ? 'np-code-title' : 'np-code-lang' }, title || label),
-          h('div', { class: 'np-code-tools' }, [title ? h('span', { class: 'np-code-lang-tag' }, label) : null, h('button', { class: 'np-code-copy', type: 'button', onClick: copy }, copied.value ? 'Copied' : 'Copy')]),
-        ]),
-        h('pre', h('code', { class: 'language-' + language }, code)),
-      ])
-    }
-  },
-})
-
-const sanitize = (html) => {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  for (const node of doc.querySelectorAll('script, style, iframe, object, embed, link, meta, base, form')) node.remove()
-  for (const node of doc.querySelectorAll('*')) {
-    for (const attr of Array.from(node.attributes)) {
-      if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) node.removeAttribute(attr.name)
-    }
-  }
-  return doc.body.innerHTML
+  fill(el, inline(content))
 }
 
-const Html = view((props) => h('div', { class: 'np-html', innerHTML: sanitize(String(props.node.options.html ?? '')) }))
+const decorate = (root, doc) => {
+  for (const el of root.querySelectorAll('.mar-be-text[data-block-id]')) {
+    const block = doc.blocks[el.getAttribute('data-block-id')]
+    if (!block || !Array.isArray(block.content)) continue
+    if (block.kind === 'heading') {
+      el.id = block.options.anchor || slug(textOf(block.content))
+      fill(el, inline(block.content))
+    } else if (block.kind === 'paragraph') {
+      paragraph(el, block.content)
+    }
+  }
+}
 
-registerBlockView({ type: 'paragraph', component: Paragraph })
-registerBlockView({ type: 'heading', component: Heading })
-registerBlockView({ type: 'image', component: Image })
-registerBlockView({ type: 'callout', component: Callout })
-registerBlockView({ type: 'toggle', component: Toggle })
-registerBlockView({ type: 'codeBlock', component: CodeBlock })
-registerBlockView({ type: 'html', component: Html })
+const component = (html, init, update) => {
+  const template = $.from_html(html)
+  return ($$anchor, $$props) => {
+    $.push($$props, true)
+    const root = template()
+    init(root, $$props)
+    $.template_effect(() => update(root, $$props))
+    $.append($$anchor, root)
+    $.pop()
+  }
+}
+
+const codeBar = (root, code, language, title) => {
+  const label = language && language !== 'plaintext' ? language : 'text'
+  const [name, tools] = root.firstChild.children
+  name.className = title ? 'np-code-title' : 'np-code-lang'
+  name.textContent = title || label
+  if (tools) {
+    tools.firstChild.textContent = label
+    tools.firstChild.style.display = title ? '' : 'none'
+  }
+}
+
+const CodeRead = component(
+  '<div class="np-code"><div class="np-code-bar"><span></span><div class="np-code-tools"><span class="np-code-lang-tag"></span><button class="np-code-copy" type="button">Copy</button></div></div><pre><code></code></pre></div>',
+  (root, props) => {
+    const copy = root.querySelector('button')
+    copy.addEventListener('click', () => {
+      navigator.clipboard?.writeText(textOf(props.block.content))
+      copy.textContent = 'Copied'
+      setTimeout(() => (copy.textContent = 'Copy'), 1200)
+    })
+  },
+  (root, props) => {
+    const code = textOf(props.block.content)
+    const language = String(props.block.options.language ?? '')
+    codeBar(root, code, language, String(props.block.options.title ?? ''))
+    const el = root.querySelector('code')
+    el.className = 'language-' + language
+    el.textContent = code
+  },
+)
+
+const CodeEdit = component(
+  '<div class="np-code"><div class="np-code-bar"><span></span></div><textarea class="np-code-input" spellcheck="false" wrap="off"></textarea></div>',
+  (root, props) => root.querySelector('textarea').addEventListener('input', (event) => props.setText(event.target.value)),
+  (root, props) => {
+    const area = root.querySelector('textarea')
+    const code = props.node.textContent
+    codeBar(root, code, String(props.node.options.language ?? ''), String(props.node.options.title ?? ''))
+    if (area.value !== code) area.value = code
+    area.rows = code.split('\n').length
+    area.readOnly = props.node.edit === 'lockContent' || props.node.edit === 'locked' || ancestorContentLocked(props.engine.doc.value, props.node.id)
+  },
+)
+
+const ordered = (node) =>
+  component(
+    '<ol><!></ol>',
+    (root, props) => {
+      const slot = $.child(root)
+      $.snippet(slot, () => props.children ?? $.noop)
+      $.reset(root)
+    },
+    (root, props) => {
+      const block = node(props)
+      const start = block.options.start
+      root.setAttribute('data-block-id', block.id)
+      root.className = props.class ?? 'mar-block-edit-block'
+      if (Number.isInteger(start) && start !== 1) root.setAttribute('start', start)
+      else root.removeAttribute('start')
+    },
+  )
+
+registerBlockView({ type: 'codeBlock', component: CodeRead })
+registerBlockView({ type: 'orderedList', component: ordered((props) => props.block) })
+registerBlockEditView({ type: 'orderedList', component: ordered((props) => ({ id: props.node.id, options: props.node.options })) })
+registerBlockEditView({ type: 'codeBlock', component: CodeEdit })
 
 const scalar = (value) => value === null || typeof value !== 'object'
 
@@ -471,15 +511,300 @@ const notes = (items) =>
     ? h('section', { class: 'np-footnotes' }, [h('ol', items.map((item) => h('li', { id: 'fn-' + item.label }, inlineMarkdown(item.text))))])
     : null
 
-const App = defineComponent({
-  setup: () => () => {
-    const current = page.value
-    return h('div', { class: 'np-doc' }, [top(current.meta), h(MarBlockReader, { modelValue: current.body, contentType: 'markdown' }), notes(current.notes), tail(current.meta)])
-  },
-})
+const sigOf = (doc, id) => marDocumentToMarkdown({ ...doc, root: [id], frontmatter: [] }).trim()
 
-createApp(App).mount('#app')
+const rootsOf = (doc) => doc.root.map((id) => ({ id, sig: sigOf(doc, id), start: Number.isInteger(doc.blocks[id].options.start) ? doc.blocks[id].options.start : 1 })).filter((root) => root.sig)
+
+const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+const lossy = (unit) => {
+  if (ABBR_DEF.test(unit.text) || DEFINITION.test(unit.text)) return true
+  const bare = (text) => (unit.start !== 1 ? text.replace(MARKER, '') : text)
+  const kept = new Set(wordsOf(bare(unit.sigs.join('\n'))))
+  return wordsOf(bare(unit.text)).some((word) => !kept.has(word))
+}
+
+const chunksOf = (core) => {
+  const chunks = []
+  const colons = []
+  let body = []
+  let gap = []
+  let fence = null
+  const track = (line) => {
+    if (fence) {
+      if (fence.test(line)) fence = null
+      return
+    }
+    const ticks = FENCE.exec(line)
+    if (ticks) {
+      fence = new RegExp('^ {0,3}' + ticks[1][0] + '{' + ticks[1].length + ',}\\s*$')
+      return
+    }
+    const colon = /^(:{3,})[ \t]*(\S.*)?$/.exec(line)
+    if (!colon) return
+    if (colon[2]) colons.push(colon[1].length)
+    else if (colons.length && colon[1].length >= colons[colons.length - 1]) colons.pop()
+  }
+  for (const line of core.split('\n')) {
+    const inside = fence || colons.length
+    if (!inside && !line.trim()) {
+      if (body.length) gap.push(line)
+      continue
+    }
+    if (!inside && gap.length) {
+      chunks.push({ text: body.join('\n'), sep: '\n' + gap.map((blank) => blank + '\n').join('') })
+      body = []
+      gap = []
+    }
+    body.push(line)
+    track(line)
+  }
+  if (body.length) chunks.push({ text: body.join('\n'), sep: '' })
+  return chunks
+}
+
+const mapSource = (rest) => {
+  if (marDocumentFromMarkdown(rest).frontmatter.length) return null
+  const lead = /^\uFEFF?(?:[ \t]*\r?\n)*/.exec(rest)[0]
+  const trimmed = rest.slice(lead.length).trimEnd()
+  const core = trimmed.replace(/\r\n/g, '\n')
+  const roots = rootsOf(normalize(marDocumentFromMarkdown(core)))
+  const chunks = chunksOf(core)
+  const units = []
+  let at = 0
+  for (let i = 0; i < chunks.length; ) {
+    let unit = null
+    for (let j = i; j < Math.min(chunks.length, i + GROUP_LIMIT) && !unit; j += 1) {
+      const text = chunks.slice(i, j + 1).map((chunk, x) => (x < j - i ? chunk.text + chunk.sep : chunk.text)).join('')
+      const sigs = rootsOf(normalize(marDocumentFromMarkdown(text))).map((root) => root.sig)
+      if (sigs.length && sigs.every((sig, x) => sig === roots[at + x]?.sig)) unit = { text, sep: chunks[j].sep, from: at, sigs, start: 1, next: j + 1 }
+    }
+    if (!unit) return null
+    units.push(unit)
+    at += unit.sigs.length
+    i = unit.next
+  }
+  if (at !== roots.length) return null
+  const doc = normalize(marDocumentFromMarkdown(core))
+  doc.blocks = { ...doc.blocks }
+  const ids = rootsOf(doc).map((root) => root.id)
+  for (const unit of units) {
+    const lists = unit.sigs.map((_, x) => doc.blocks[ids[unit.from + x]]).filter((block) => block.kind === 'orderedList')
+    const first = lists.length === 1 ? /^(\d+)[.)][ \t]/m.exec(unit.text.replace(/^(`{3,}|~{3,})[\s\S]*?^\1/gm, '')) : null
+    unit.start = first ? Number(first[1]) : 1
+    if (unit.start !== 1) doc.blocks[lists[0].id] = { ...lists[0], options: { ...lists[0].options, start: unit.start } }
+    if (!lossy(unit)) continue
+    for (let x = 0; x < unit.sigs.length; x += 1) doc.blocks[ids[unit.from + x]] = { ...doc.blocks[ids[unit.from + x]], edit: 'lockContent' }
+  }
+  const owner = units.flatMap((unit, index) => unit.sigs.map(() => index))
+  return { doc, units, owner, sigs: roots.map((root) => root.sig), lead, trail: rest.slice(lead.length + trimmed.length), eol: rest.includes('\r\n') ? '\r\n' : '\n', front: '' }
+}
+
+const align = (before, after) => {
+  const table = Array.from({ length: before.length + 1 }, () => new Uint32Array(after.length + 1))
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    for (let j = after.length - 1; j >= 0; j -= 1) table[i][j] = before[i] === after[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+  }
+  const into = new Array(after.length).fill(-1)
+  for (let i = 0, j = 0; i < before.length && j < after.length; ) {
+    if (before[i] === after[j]) {
+      into[j] = i
+      i += 1
+      j += 1
+    } else if (table[i + 1][j] >= table[i][j + 1]) {
+      i += 1
+    } else {
+      j += 1
+    }
+  }
+  return into
+}
+
+const compose = (source, doc) => {
+  const roots = rootsOf(doc)
+  const into = align(source.sigs, roots.map((root) => root.sig))
+  const placed = new Map()
+  into.forEach((old, index) => {
+    if (old >= 0) placed.set(old, index)
+  })
+  const intact = source.units.map((unit) => unit.sigs.every((_, x) => placed.has(unit.from + x) && placed.get(unit.from + x) === placed.get(unit.from) + x))
+  const parts = []
+  roots.forEach((root, index) => {
+    const old = into[index]
+    const unit = old >= 0 && intact[source.owner[old]] ? source.units[source.owner[old]] : null
+    if (!unit) parts.push({ text: root.start !== 1 ? root.sig.replace(/^(\d+)\. /gm, (_, n) => Number(n) + root.start - 1 + '. ') : root.sig, sep: '' })
+    else if (old === unit.from) parts.push({ text: unit.text, sep: unit.sep })
+  })
+  const core = parts.map((part, index) => part.text + (index < parts.length - 1 ? part.sep || '\n\n' : '')).join('')
+  return source.front + source.lead + core.replace(/\n/g, source.eol) + (core && !source.trail && !source.sigs.length ? '\n' : source.trail)
+}
+
+
+let source = null
+let shown = null
+let pending = []
+let timer = 0
+let app = null
+const open = new Map()
+
+const flush = () => {
+  if (!source) return
+  const text = compose(source, engine.doc.value)
+  if (text === shown) return
+  shown = text
+  pending = [...pending, text].slice(-16)
+  window.webkit?.messageHandlers?.editor?.postMessage({ markdown: text })
+}
+
+const schedule = () => {
+  clearTimeout(timer)
+  timer = setTimeout(flush, POST_DELAY)
+}
+
+const closeOverlay = (id) => {
+  const held = open.get(id)
+  if (!held) return
+  held.stop?.()
+  held.el.remove()
+  open.delete(id)
+}
+
+const rectOf = (anchor) => {
+  const value = typeof anchor === 'function' ? anchor() : anchor
+  return value instanceof Element ? value.getBoundingClientRect() : value
+}
+
+const place = (el, rect) => {
+  const below = window.innerHeight - rect.bottom
+  const flip = below < 192 && rect.top > below
+  el.style.top = flip ? '' : rect.bottom + 4 + 'px'
+  el.style.bottom = flip ? window.innerHeight - rect.top + 4 + 'px' : ''
+  el.style.maxHeight = (flip ? rect.top : below) - 12 + 'px'
+  el.style.left = 'max(0.5rem, min(' + rect.left + 'px, calc(100vw - 20.5rem)))'
+}
+
+const row = (title, note, active, onClick) =>
+  h('button', { type: 'button', class: ['np-menu-row', active ? 'np-menu-active' : ''], onMousedown: (event) => event.preventDefault(), onClick }, [h('span', { class: 'np-menu-title' }, title), note ? h('span', { class: 'np-menu-note' }, note) : null])
+
+const slashMenu = (overlay) => {
+  const el = h('div', { class: 'np-menu', role: 'listbox' })
+  const draw = () => {
+    const { state } = overlay.props
+    const rect = rectOf(overlay.anchor)
+    el.hidden = !rect || state.loading || !state.items.length
+    if (el.hidden) return
+    place(el, rect)
+    fill(el, state.items.map((item, index) => {
+      const entry = row(item.title, item.description, index === state.selectedIndex, () => overlay.on.select(index))
+      entry.addEventListener('mouseenter', () => overlay.on['update:selectedIndex'](index))
+      return entry
+    }))
+  }
+  open.set(overlay.id, { el, overlay, stop: overlay.props.subscribe(draw) })
+  menuEl.append(el)
+  draw()
+}
+
+const blockMenu = (overlay) => {
+  const el = h('div', { class: 'np-menu' })
+  const backdrop = h('div', { class: 'np-menu-backdrop' })
+  const host = h('div', { class: 'np-overlay' }, [backdrop, el])
+  const done = () => {
+    overlay.on.close?.()
+    closeOverlay(overlay.id)
+  }
+  backdrop.addEventListener('mousedown', done)
+  const rect = rectOf(overlay.anchor)
+  const options = overlay.props.options.filter((option) => !option.shared)
+  if (!rect || !options.length) return
+  let expanded = -1
+  const draw = () => {
+    place(el, rect)
+    fill(el, options.flatMap((option, index) => {
+      const entry = row(option.title, option.description, expanded === index, () => {
+        if (option.choices || option.input) {
+          expanded = expanded === index ? -1 : index
+          draw()
+          return
+        }
+        option.run?.(rect)
+        done()
+      })
+      if (expanded !== index) return [entry]
+      if (option.choices) return [entry, h('div', { class: 'np-menu-sub' }, option.choices.map((choice) => row(choice.title, choice.description, choice.active, () => { choice.run(); done() })))]
+      const input = h('input', { class: 'np-menu-input', value: option.input.value ?? '', placeholder: option.input.placeholder ?? '' })
+      input.value = option.input.value ?? ''
+      input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return
+        option.input.apply(input.value)
+        done()
+      })
+      queueMicrotask(() => input.focus())
+      return [entry, h('div', { class: 'np-menu-sub' }, input)]
+    }))
+  }
+  open.set(overlay.id, { el: host, overlay })
+  menuEl.append(host)
+  draw()
+}
+
+const openOverlay = (overlay) => {
+  closeOverlay(overlay.id)
+  if (overlay.type === 'slashMenu') slashMenu(overlay)
+  else if (overlay.type === 'blockMenu') blockMenu(overlay)
+}
+
+const engine = createBlockEditor({
+  contentType: 'markdown',
+  onUpdate: schedule,
+  onOpenOverlay: openOverlay,
+  onCloseOverlay: closeOverlay,
+})
+engine.config.slashCommands = engine.config.slashCommands.filter((command) => SLASH.has(command.title))
+engine.setEditable(false)
+
+const topEl = h('div')
+const noteEl = h('p', { class: 'np-readonly' })
+const editorEl = h('div', { class: 'np-editor' })
+const bottomEl = h('div')
+const menuEl = h('div', { class: 'np-overlays' })
+const docEl = h('div', { class: 'np-doc' }, [topEl, noteEl, editorEl, bottomEl, menuEl])
+docEl.addEventListener('keydown', (event) => {
+  const menu = [...open.values()].find((held) => held.overlay.type === 'slashMenu')
+  if (menu && !menu.overlay.props.state.items.length && KEYS.has(event.key)) event.stopPropagation()
+}, true)
+document.getElementById('app').append(docEl)
+
+const paint = () => {
+  fill(topEl, top(page.meta))
+  noteEl.textContent = page.note
+  noteEl.hidden = !page.note
+  fill(bottomEl, [page.editable ? null : notes(page.notes), tail(page.meta)])
+  if (app) unmount(app)
+  app = mount(MarBlockEditor, { target: editorEl, props: { engine, mode: page.editable ? 'edit' : 'read' } })
+  flushSync()
+  if (!page.editable) decorate(editorEl, engine.doc.value)
+}
 
 window.marblocks = (value) => {
-  page.value = prepare(value)
+  const echo = pending.lastIndexOf(value)
+  if (value === shown || echo >= 0) {
+    pending = pending.slice(echo + 1)
+    return
+  }
+  clearTimeout(timer)
+  pending = []
+  shown = value
+  page = prepare(value)
+  source = mapSource(value.slice(page.front.length))
+  page.editable = source !== null
+  if (source) {
+    page.note = ''
+    source.front = page.front
+    engine.setContent(source.doc)
+  } else {
+    engine.setContent(page.body)
+  }
+  engine.setEditable(page.editable)
+  paint()
 }

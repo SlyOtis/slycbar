@@ -10,8 +10,8 @@ struct Verdict: View {
 	@State private var over = false
 
 	var body: some View {
-		let green = Color(red: 0.42, green: 0.78, blue: 0.56)
-		let red = symbol.isEmpty ? Color(red: 1, green: 0.49, blue: 0.43) : Color(red: 0.34, green: 0.66, blue: 0.96)
+		let green = Ink.good
+		let red = symbol.isEmpty ? Ink.bad : Ink.info
 		let filled = accept || on
 		Button(action: action) {
 			Image(systemName: !symbol.isEmpty ? symbol : accept ? "checkmark" : "xmark")

@@ -215,7 +215,7 @@ struct Drawing: View {
 				Hover { over in
 					Text(node.kind == "dir" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: node.id == base ? .semibold : .regular)).foregroundStyle(node.id == base ? Ink.fg : over ? Color.white : Ink.dim).lineLimit(1)
 						.padding(.horizontal, 6).padding(.vertical, 2)
-						.background(RoundedRectangle(cornerRadius: 5).fill(over ? Ink.hover : Color.clear))
+						.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : Color.clear))
 						.contentShape(Rectangle())
 						.onTapGesture { climb(node) }
 				}
@@ -230,13 +230,13 @@ struct Drawing: View {
 		let tint = Color(nsColor: Drawing.tint(node.kind))
 		let root = node.id == base
 		return VStack(spacing: 1) {
-			Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 10.5, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
+			Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
 			Text(Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
 		}
 		.padding(.horizontal, 4)
 		.frame(width: width, height: height)
-		.background(RoundedRectangle(cornerRadius: 7).fill(tint.opacity(node.state == "planned" ? 0.08 : over == node.id ? 0.3 : 0.16)))
-		.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(root ? Ink.accent : tint.opacity(over == node.id ? 1 : 0.55), lineWidth: root ? 2 : 1))
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(tint.opacity(node.state == "planned" ? 0.08 : over == node.id ? 0.3 : 0.16)))
+		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(root ? Ink.accent : tint.opacity(over == node.id ? 1 : 0.55), lineWidth: root ? 2 : 1))
 		.contentShape(Rectangle())
 		.onHover { inside in
 			over = inside ? node.id : ""
@@ -380,7 +380,7 @@ struct Drawing: View {
 		Hover { over in
 			Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(shown == value ? Ink.fg : over ? Color.white : Ink.dim)
 				.padding(.horizontal, 7).padding(.vertical, 3)
-				.background(RoundedRectangle(cornerRadius: 6).fill(shown == value ? Ink.accent.opacity(0.22) : Color.clear))
+				.background(RoundedRectangle(cornerRadius: Ink.row).fill(shown == value ? Ink.accent.opacity(0.22) : Color.clear))
 				.contentShape(Rectangle())
 				.onTapGesture { chosen = value }
 		}
@@ -420,15 +420,15 @@ struct Drawing: View {
 			}
 			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The plans drawn in this repo")
 			TextField("Find words or /regexp/", text: $term)
-				.textFieldStyle(.plain).font(.system(size: 11.5)).padding(.horizontal, 8).padding(.vertical, 3)
-				.background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 220)
+				.textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 3)
+				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 220)
 				.onSubmit { find() }
 			Toggles {
 				Icon(name: "circle.hexagongrid", on: !model.layers, tip: "Web: the graph in 3D, clustered by the folder that holds each node") { model.layers = false }
 				Icon(name: "list.bullet.indent", on: model.layers, tip: "Layers: the graph top down, one band per layer, parents joined to what they contain") { model.layers = true }
 			}
 			Text(loading ? "reading the index" : problem.isEmpty ? title + " · \(nodes.count) nodes · \(ties.count) edges" : problem)
-				.font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				.font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 			Spacer(minLength: 8)
 			if model.layers {
 				Icon(name: "minus.magnifyingglass", tip: "Zoom out, or pinch") { zoom = max(0.3, zoom / 1.25) }
@@ -460,13 +460,13 @@ struct Drawing: View {
 				Text(node.note).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(3).padding(.leading, 15)
 			}
 			if !node.path.isEmpty {
-				Text(node.path + (node.line.map { ":\($0)" } ?? "")).font(.system(size: 10.5)).foregroundStyle(Ink.accent).lineLimit(1).truncationMode(.head).padding(.leading, 15)
+				Text(node.path + (node.line.map { ":\($0)" } ?? "")).font(.system(size: 11)).foregroundStyle(Ink.accent).lineLimit(1).truncationMode(.head).padding(.leading, 15)
 			}
-			Text(tied.isEmpty ? "no links" : "\(tied.count) links · " + rels).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
+			Text(tied.isEmpty ? "no links" : "\(tied.count) links · " + rels).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
 		}
 		.padding(8)
 		.frame(maxWidth: 460, alignment: .leading)
-		.background(RoundedRectangle(cornerRadius: 8).fill(Ink.pane))
+		.background(RoundedRectangle(cornerRadius: Ink.group).fill(Ink.pane))
 	}
 
 	var body: some View {
@@ -508,14 +508,14 @@ struct Drawing: View {
 						Spacer(minLength: 8)
 						Text(model.layers ? "scroll pans, pinch zooms, click a folder or file re-roots the tree on it, a symbol opens the code, dashed lines are imports and calls" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
 					}
-					.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+					.font(.system(size: 11)).foregroundStyle(Ink.dim)
 				}
 				.padding(10)
 				.allowsHitTesting(false)
 			}
 		}
-		.clipShape(RoundedRectangle(cornerRadius: 10))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear {
 			load()

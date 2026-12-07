@@ -11,7 +11,7 @@ struct LogLine: Identifiable, Equatable {
 	var comment: String
 
 	var tint: Color {
-		status == "accepted" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "rejected" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim
+		status == "accepted" ? Ink.good : status == "rejected" ? Ink.bad : Ink.dim
 	}
 
 	var mark: String {

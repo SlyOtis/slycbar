@@ -19,7 +19,7 @@ struct Lesson: Identifiable, Equatable {
 	let at: String
 
 	var tint: Color {
-		status == "accepted" || status == "superseded" ? Color(red: 0.42, green: 0.78, blue: 0.56) : status == "rejected" ? Color(red: 1, green: 0.49, blue: 0.43) : status == "auto" ? Color(red: 0.34, green: 0.66, blue: 0.96) : Ink.dim
+		status == "accepted" || status == "superseded" ? Ink.good : status == "rejected" ? Ink.bad : status == "auto" ? Ink.info : Ink.dim
 	}
 
 	var mark: String {

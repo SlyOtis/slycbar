@@ -1130,12 +1130,13 @@ enum Tasks {
 
 	static func heard(_ said: String, _ session: String) {
 		guard !main.isEmpty, !session.isEmpty, let store = store() else { return }
-		let lines = said.components(separatedBy: "\n")
+		let every = said.components(separatedBy: "\n")
+		let lines = every.lastIndex { $0.firstMatch(of: #/^\s*\**Questions\**\s*$/#) != nil }.map { Array(every[($0 + 1)...]) } ?? []
 		for line in lines {
 			guard let found = line.firstMatch(of: #/^\s*\**(Q\d+)\**[,:.]?\s*(?:on\s+([^:]{1,80}):)?\s*(.+)$/#) else { continue }
 			let label = String(found.1)
 			let point = found.2.map(String.init) ?? ""
-			let text = String(found.3).trimmingCharacters(in: .whitespaces)
+			let text = String(found.3).trimmingCharacters(in: CharacterSet(charactersIn: " \t*"))
 			guard text.count >= 8, store.rows("SELECT 1 FROM questions WHERE project_id = ? AND session = ? AND label = ?", [project, session, label]).isEmpty else { continue }
 			guard (prior(store, text).first?.score ?? 0) < 0.85 else { continue }
 			if let number = (point + " " + text).firstMatch(of: #/#(\d+)/#).map({ String($0.1) }), let file = find(number), store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ?", [project, row(file), label]).isEmpty {
@@ -1147,7 +1148,7 @@ enum Tasks {
 		}
 		for held in store.rows("SELECT task_id, label FROM questions WHERE project_id = ? AND session = ? AND answer = 'you decide' AND answered_by = 'session'", [project, session]) {
 			let label = held.text(1)
-			guard let decided = lines.first(where: { $0.range(of: "\\b" + label + "\\b", options: .regularExpression) != nil && !$0.trimmingCharacters(in: .whitespaces).hasSuffix("?") })?.trimmingCharacters(in: .whitespaces) else { continue }
+			guard let decided = every.first(where: { $0.range(of: "\\b" + label + "\\b", options: .regularExpression) != nil && !$0.trimmingCharacters(in: .whitespaces).hasSuffix("?") })?.trimmingCharacters(in: .whitespaces) else { continue }
 			let words = "you decide; decided: " + decided
 			if held.has(0) {
 				store.exec("UPDATE questions SET answer = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer = 'you decide'", [words, project, held.int(0), label])
@@ -1157,7 +1158,8 @@ enum Tasks {
 		}
 	}
 
-	static func told(_ prompt: String, _ session: String) {
+	static func told(_ typed: String, _ session: String) {
+		let prompt = typed.replacing(#/(?s)<(agent-message|task-notification|cross-session-message|system-reminder)\b.*?<\/\1>/#, with: "")
 		guard !main.isEmpty, !session.isEmpty, let store = store() else { return }
 		let marks = prompt.matches(of: #/(?i)\bq(\d+)\b[,:.]?/#)
 		var named: Set<String> = []

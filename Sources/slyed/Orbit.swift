@@ -357,14 +357,14 @@ struct Orbit: View {
 					}
 					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, come close to read, click opens, ⌘↵ fills the window").foregroundStyle(Ink.dim.opacity(0.7))
 				}
-				.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+				.font(.system(size: 11)).foregroundStyle(Ink.dim)
 			}
 			.padding(10)
 			.allowsHitTesting(false)
 			.animation(.easeOut(duration: 0.15), value: over)
 		}
-		.clipShape(RoundedRectangle(cornerRadius: 10))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear { chart() }
 		.onChange(of: model.atlas) { chart() }

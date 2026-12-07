@@ -71,7 +71,7 @@ struct Talking: View {
 					.onSubmit { send() }
 				HStack(spacing: 5) {
 					Text("↵").font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(Ink.dim)
-						.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+						.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.line))
 					Text("sends").font(.system(size: 10)).foregroundStyle(Ink.dim)
 					Spacer(minLength: 8)
 					Button(action: { send() }) {
@@ -79,21 +79,21 @@ struct Talking: View {
 							Image(systemName: "paperplane.fill").font(.system(size: 11))
 							Text("Send").font(.system(size: 12, weight: .medium))
 							Text("↵").font(.system(size: 10, weight: .medium, design: .monospaced))
-								.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.18)))
+								.padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Color.white.opacity(0.18)))
 						}
 						.foregroundStyle(Color.white).padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
 						.background(Capsule().fill(Ink.accent))
 					}
 					.buttonStyle(.plain).focusable(false).disabled(empty).opacity(empty ? 0.5 : 1).tip("Send to " + agent.name)
 					.padding(3)
-					.background(Capsule().fill(Color.white.opacity(0.06)))
+					.background(Capsule().fill(Ink.well))
 					.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
 				}
 			}
 			.padding(10)
-			.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
-			.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(edge, lineWidth: 1))
-			.background(RoundedRectangle(cornerRadius: 10).stroke(ring, lineWidth: 6))
+			.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
+			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(edge, lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: Ink.card).stroke(ring, lineWidth: 6))
 			.contentShape(Rectangle())
 			.onTapGesture { focus = true }
 			.padding(12)
@@ -104,7 +104,7 @@ struct Talking: View {
 		VStack(alignment: .leading, spacing: 10) {
 			ForEach(Array(talk.lines.enumerated()), id: \.offset) { _, line in
 				if line.hasPrefix("· ") {
-					Text(line).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled)
+					Text(line).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled)
 				} else {
 					Markdown(text: line, base: talk.agent?.dir ?? "")
 				}
@@ -146,8 +146,8 @@ struct Talking: View {
 			}
 			.foregroundStyle(Ink.fg)
 			.focusEffectDisabled()
-			.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-			.overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
+			.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.float))
+			.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(Ink.line, lineWidth: 1))
 			.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
 			.frame(maxWidth: 900, maxHeight: 720)
 			.environment(\.openURL, OpenURLAction { model.follow($0) })

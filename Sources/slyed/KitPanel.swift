@@ -23,7 +23,7 @@ struct KitPanel: View {
 				Text(detail).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
 			}
 			.padding(.horizontal, 4).padding(.vertical, 3)
-			.background(RoundedRectangle(cornerRadius: 6).fill(over ? Ink.hover : Color.clear))
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
 			.onTapGesture { open(path, nil) }
 		}
@@ -89,7 +89,7 @@ struct KitPanel: View {
 									}
 									.padding(.horizontal, 4).padding(.vertical, 4)
 									.frame(maxWidth: .infinity, alignment: .leading)
-									.background(RoundedRectangle(cornerRadius: 6).fill(over ? Ink.hover : Color.clear))
+									.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
 									.contentShape(Rectangle())
 								}
 							}

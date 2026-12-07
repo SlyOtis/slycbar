@@ -31,7 +31,7 @@ struct WorktreeSection: View {
 	}
 
 	func drift(_ tree: Worktree) -> some View {
-		(Text("+\(tree.ahead)").foregroundColor(Grove.tone("merged")) + Text(" ") + Text("−\(tree.behind)").foregroundColor(Color(red: 1, green: 0.49, blue: 0.43)))
+		(Text("+\(tree.ahead)").foregroundColor(Grove.tone("merged")) + Text(" ") + Text("−\(tree.behind)").foregroundColor(Ink.bad))
 			.font(.system(size: 10, weight: .medium, design: .monospaced)).monospacedDigit().fixedSize()
 			.tip("\(tree.ahead) commits ahead of and \(tree.behind) behind the primary checkout" + (tree.primary.isEmpty ? "" : ", " + tree.primary))
 	}
@@ -51,19 +51,19 @@ struct WorktreeSection: View {
 				.disabled(tree.dirty > 0).opacity(tree.dirty > 0 ? 0.35 : 1)
 		}
 		.padding(.horizontal, 2)
-		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-		.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Ink.line, lineWidth: 1))
+		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.row))
+		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.line, lineWidth: 1))
 		.padding(2)
 	}
 
 	func head(_ all: [Worktree]) -> some View {
 		let stale = all.filter(\.stale).map(\.path)
-		let red = Color(red: 1, green: 0.49, blue: 0.43)
+		let red = Ink.bad
 		return HStack(spacing: 7) {
 			Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Ink.accent)
 			Text("Worktrees").font(.system(size: 13, weight: .semibold))
 			TextField("Search the branch, repo and task", text: $grove.query).textFieldStyle(.plain).font(.system(size: 12))
-				.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 300)
+				.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 300)
 			Spacer(minLength: 6)
 			Toggles {
 				ForEach(Grove.views, id: \.0) { one in
@@ -90,12 +90,12 @@ struct WorktreeSection: View {
 				Hover { over in
 					VStack(alignment: .leading, spacing: 0) {
 						Text("\(chip.2)").font(.system(size: 20, weight: .bold)).monospacedDigit().foregroundStyle(chip.3)
-						Text(chip.1).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+						Text(chip.1).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 					}
 					.padding(.horizontal, 10).padding(.vertical, 6)
 					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(RoundedRectangle(cornerRadius: 9).fill(on ? chip.3.opacity(0.16) : over ? Ink.hover : Color.white.opacity(0.04)))
-					.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? chip.3.opacity(0.7) : Ink.line, lineWidth: 1))
+					.background(RoundedRectangle(cornerRadius: Ink.card).fill(on ? chip.3.opacity(0.16) : over ? Ink.hover : Ink.tile))
+					.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(on ? chip.3.opacity(0.7) : Ink.line, lineWidth: 1))
 					.contentShape(Rectangle())
 					.onTapGesture { grove.filter = on ? "" : chip.0 }
 				}
@@ -151,17 +151,17 @@ struct WorktreeSection: View {
 					HStack(spacing: 6) {
 						branch(tree)
 						Spacer(minLength: 4)
-						Text(tree.age).font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+						Text(tree.age).font(.system(size: 11)).foregroundStyle(Ink.dim)
 					}
 					if !tree.subject.isEmpty {
-						Text(tree.subject).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
+						Text(tree.subject).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
 					}
 					chips(tree)
 				}
 				.padding(.vertical, 5).padding(.trailing, 6)
 				.frame(maxWidth: .infinity, alignment: .leading)
 			}
-			.background(RoundedRectangle(cornerRadius: 7).fill(over ? Ink.hover : Color.clear))
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
 			.overlay(alignment: .topTrailing) {
 				if over {
@@ -180,9 +180,9 @@ struct WorktreeSection: View {
 			HStack(spacing: 6) {
 				Circle().strokeBorder(Ink.dim, lineWidth: 1.5).frame(width: 9, height: 9).padding(.leading, 1)
 				Text((repo as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold)).lineLimit(1).tip(repo)
-				Text("\(trees.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim).padding(.horizontal, 5).background(Capsule().fill(Color.white.opacity(0.08)))
+				Text("\(trees.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim).padding(.horizontal, 5).background(Capsule().fill(Ink.line))
 				Spacer(minLength: 4)
-				Label(primary.isEmpty ? "detached" : primary, systemImage: "arrow.triangle.branch").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).tip("The branch of the primary checkout")
+				Label(primary.isEmpty ? "detached" : primary, systemImage: "arrow.triangle.branch").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).tip("The branch of the primary checkout")
 			}
 			.padding(.bottom, 2)
 			ForEach(Array(trees.enumerated()), id: \.element.id) { at, tree in
@@ -190,8 +190,8 @@ struct WorktreeSection: View {
 			}
 		}
 		.padding(10)
-		.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 	}
 
 	func cards(_ shown: [Worktree]) -> some View {
@@ -210,7 +210,7 @@ struct WorktreeSection: View {
 	func line(_ tree: Worktree) -> some View {
 		Hover { over in
 			Columns(weights: Grove.columns.map(\.2)) {
-				Text((tree.repo as NSString).lastPathComponent).font(.system(size: 11.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				Text((tree.repo as NSString).lastPathComponent).font(.system(size: 12)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 				HStack(spacing: 6) {
 					Circle().fill(Grove.tone(tree.state)).frame(width: 7, height: 7)
 					branch(tree)
@@ -226,7 +226,7 @@ struct WorktreeSection: View {
 				Text(tree.age).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 			}
 			.padding(.horizontal, 10).padding(.vertical, 6)
-			.background(RoundedRectangle(cornerRadius: 7).fill(over ? Ink.hover : Color.clear))
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
 			.overlay(alignment: .trailing) {
 				if over {
@@ -275,8 +275,8 @@ struct WorktreeSection: View {
 			.scrollIndicators(.visible)
 			.frame(maxHeight: .infinity)
 		}
-		.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 	}
 
 	func tile(_ tree: Worktree) -> some View {
@@ -289,7 +289,7 @@ struct WorktreeSection: View {
 					Text(tree.age).font(.system(size: 10)).foregroundStyle(Ink.dim)
 				}
 				if !tree.subject.isEmpty {
-					Text(tree.subject).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2)
+					Text(tree.subject).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
 				}
 				HStack(spacing: 4) {
 					Label((tree.repo as NSString).lastPathComponent, systemImage: "folder").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
@@ -299,8 +299,8 @@ struct WorktreeSection: View {
 			}
 			.padding(8)
 			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: 9).fill(over ? Ink.hover : Color.white.opacity(0.05)))
-			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(tint.opacity(over ? 0.8 : 0.35), lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: Ink.card).fill(over ? Ink.hover : Ink.tile))
+			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(tint.opacity(over ? 0.8 : 0.35), lineWidth: 1))
 			.contentShape(Rectangle())
 			.overlay(alignment: .topTrailing) {
 				if over {
@@ -322,7 +322,7 @@ struct WorktreeSection: View {
 					HStack(spacing: 6) {
 						Circle().fill(Grove.tone(state)).frame(width: 7, height: 7)
 						Text(Grove.names[state] ?? state).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-						Text("\(held.count)").font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim)
+						Text("\(held.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
 						Spacer(minLength: 2)
 					}
 					ScrollView {
@@ -334,8 +334,8 @@ struct WorktreeSection: View {
 				}
 				.padding(8)
 				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-				.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
-				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+				.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
+				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 			}
 		}
 		.frame(maxHeight: .infinity)
@@ -399,13 +399,13 @@ struct WorktreeSection: View {
 					Spacer(minLength: 8)
 					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, click a worktree opens its folder").foregroundStyle(Ink.dim.opacity(0.7))
 				}
-				.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+				.font(.system(size: 11)).foregroundStyle(Ink.dim)
 			}
 			.padding(10)
 			.allowsHitTesting(false)
 		}
-		.clipShape(RoundedRectangle(cornerRadius: 10))
-		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 	}
 

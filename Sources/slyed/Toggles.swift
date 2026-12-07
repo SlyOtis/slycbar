@@ -7,7 +7,7 @@ struct Toggles<Content: View>: View {
 	var body: some View {
 		HStack(spacing: 0) { content() }
 			.padding(.horizontal, 2).padding(.vertical, 1)
-			.background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
-			.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.line, lineWidth: 1))
+			.background(RoundedRectangle(cornerRadius: Ink.group).fill(Ink.tile))
+			.overlay(RoundedRectangle(cornerRadius: Ink.group).strokeBorder(Ink.line, lineWidth: 1))
 	}
 }

@@ -18,7 +18,7 @@ struct Zoomer: View {
 		HStack(spacing: 6) {
 			if pulse.cursor.contains(" selected") {
 				Button(action: { model.remark() }) {
-					Image(systemName: "text.bubble").font(.system(size: 13.2)).foregroundStyle(Ink.fg)
+					Image(systemName: "text.bubble").font(.system(size: 13)).foregroundStyle(Ink.fg)
 						.frame(width: 22.2, height: 20.2).contentShape(Capsule())
 				}
 				.buttonStyle(.plain).focusable(false).tip("Comment on the selected lines and send it to the agent with the file and line range, ⇧⌘M")

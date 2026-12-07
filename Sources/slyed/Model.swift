@@ -101,7 +101,6 @@ final class Model: ObservableObject {
 	@Published var inspected = ""
 	@Published var graphAim = ""
 	@Published var indexed = 0
-	@Published var setOpen = false
 	@Published var set: [String: Any] = [:]
 	var store: (String, String) -> Void = { _, _ in }
 	let live = Live()

@@ -26,7 +26,7 @@ struct Project: View {
 			}
 		}
 		.padding(.horizontal, 6).padding(.vertical, 3)
-		.background(RoundedRectangle(cornerRadius: 8).fill(on ? Ink.hover : over ? Color.white.opacity(0.05) : Color.clear))
+		.background(RoundedRectangle(cornerRadius: Ink.group).fill(on ? Ink.hover : over ? Ink.tile : Color.clear))
 		.contentShape(Rectangle())
 		.onHover { over = $0 }
 		.onTapGesture {

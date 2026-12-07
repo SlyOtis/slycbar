@@ -12,7 +12,7 @@ struct ScoutSection: View {
 	func picture(_ item: Find) -> some View {
 		ZStack {
 			if item.image.isEmpty {
-				Rectangle().fill(Color.white.opacity(0.04))
+				Rectangle().fill(Ink.tile)
 				Image(systemName: item.kind == "repo" ? "chevron.left.forwardslash.chevron.right" : "text.bubble").font(.system(size: 22)).foregroundStyle(Ink.dim)
 			} else {
 				Plate(url: item.image)
@@ -21,7 +21,7 @@ struct ScoutSection: View {
 		.frame(height: 110)
 		.frame(maxWidth: .infinity)
 		.clipped()
-		.clipShape(RoundedRectangle(cornerRadius: 7))
+		.clipShape(RoundedRectangle(cornerRadius: Ink.row))
 	}
 
 	func card(_ at: Int, _ item: Find) -> some View {
@@ -48,11 +48,11 @@ struct ScoutSection: View {
 				Spark(title: "growth", values: growth(item.history)).tip(item.history.map(String.init).joined(separator: " → "))
 			}
 			if !item.description.isEmpty {
-				Text(item.description).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(3)
+				Text(item.description).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(3)
 			}
 			HStack(spacing: 3) {
 				ForEach(([item.language] + item.topics).filter { !$0.isEmpty }.prefix(4), id: \.self) { tag in
-					Text(tag).font(.system(size: 9)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 0.5).background(Capsule().fill(Color.white.opacity(0.06))).lineLimit(1)
+					Text(tag).font(.system(size: 9)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 0.5).background(Capsule().fill(Ink.well)).lineLimit(1)
 				}
 				Spacer(minLength: 0)
 				Act(name: "safari", tip: "Open in Slyb") { lookout.open(item) }
@@ -68,8 +68,8 @@ struct ScoutSection: View {
 			}
 		}
 		.padding(6)
-		.background(RoundedRectangle(cornerRadius: 9).fill(current ? Ink.hover : Color.white.opacity(0.03)))
-		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(current ? Ink.hover : Ink.tile))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 		.contentShape(Rectangle())
 		.onTapGesture { lookout.at = at }
 		.tip(item.url)
@@ -91,7 +91,7 @@ struct ScoutSection: View {
 				}
 				Text("Inspiration").font(.system(size: 13, weight: .semibold))
 				TextField("Search the posts and repos, words or /regexp/", text: $lookout.query).textFieldStyle(.plain).font(.system(size: 12))
-					.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 300)
+					.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 300)
 					.onChange(of: lookout.query) { _, _ in lookout.seek() }
 				Menu {
 					Button("every source") { lookout.source = "" }
