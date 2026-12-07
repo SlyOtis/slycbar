@@ -1,6 +1,7 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
+import Store
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -12,8 +13,8 @@ enum Design {
 	static let roles = ["background", "surface", "text", "muted", "accent", "accent2"]
 
 	static func board(_ store: Store, _ name: String) -> (id: Int, round: Int) {
-		if let found = store.rows("SELECT id, round FROM design_boards WHERE name = ?", [name]).first { return (found.int(0), found.int(1)) }
-		store.exec("INSERT INTO design_boards (name, kind, round, at) VALUES (?, ?, 1, ?)", [name, name == screens ? "screens" : "inspiration", Tasks.stamp()])
+		if let found = store.rows("SELECT id, round FROM design_boards WHERE project_id = ? AND name = ?", [Tasks.project, name]).first { return (found.int(0), found.int(1)) }
+		store.exec("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, ?, ?, 1, ?)", [Tasks.project, name, name == screens ? "screens" : "inspiration", Tasks.stamp()])
 		return (store.last, 1)
 	}
 
@@ -180,11 +181,11 @@ enum Design {
 				merged.append(colour)
 			}
 		}
-		store.exec("UPDATE design_concepts SET palette = ?, at = ? WHERE id = ?", [merged.prefix(8).joined(separator: ","), Tasks.stamp(), concept])
+		store.exec("UPDATE design_concepts SET palette = ?, at = ? WHERE project_id = ? AND id = ?", [merged.prefix(8).joined(separator: ","), Tasks.stamp(), Tasks.project, concept])
 	}
 
 	static func spec(_ store: Store, _ name: String?) -> Json? {
-		let row = name.map { store.rows("SELECT id, name, palette, spec FROM design_concepts WHERE name = ?", [$0]).first } ?? store.rows("SELECT id, name, palette, spec FROM design_concepts WHERE chosen = 1").first
+		let row = name.map { store.rows("SELECT id, name, palette, spec FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, $0]).first } ?? store.rows("SELECT id, name, palette, spec FROM design_concepts WHERE project_id = ? AND chosen = 1", [Tasks.project]).first
 		guard let row else { return nil }
 		if let held = Base.parse(row.text(3)), !held.isEmpty { return held }
 		return build(row.text(1), row.text(2).split(separator: ",").map(String.init), shown(store, row.int(0)))
@@ -209,29 +210,29 @@ enum Design {
 
 	static func dump(_ store: Store) -> Json {
 		var pins: [Int: [Json]] = [:]
-		for pin in store.rows("SELECT id, image_id, n, x, y, w, h, text, status, round FROM design_pins ORDER BY n") {
+		for pin in store.rows("SELECT p.id, p.image_id, p.n, p.x, p.y, p.w, p.h, p.text, p.status, p.round FROM design_pins p JOIN design_images i ON i.id = p.image_id JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ? ORDER BY p.n", [Tasks.project]) {
 			pins[pin.int(1), default: []].append(["id": pin.int(0), "n": pin.int(2), "x": pin.real(3), "y": pin.real(4), "w": pin.real(5), "h": pin.real(6), "text": pin.text(7), "status": pin.text(8), "round": pin.int(9)])
 		}
-		let boards = store.rows("SELECT b.id, b.name, b.kind, b.round, (SELECT count(*) FROM design_images WHERE board_id = b.id) FROM design_boards b ORDER BY b.kind = 'screens', b.id").filter { !Consent.ruled(Tasks.main, "board", $0.text(1), "design") }.map { ["id": $0.int(0), "name": $0.text(1), "kind": $0.text(2), "round": $0.int(3), "images": $0.int(4)] as Json }
-		let images = store.rows("SELECT id, board_id, name, source, width, height, palette, note, round, at FROM design_images ORDER BY id").filter { !Consent.ruled(Tasks.main, "image", String($0.int(0)), "design") }.map { row -> Json in
+		let boards = store.rows("SELECT b.id, b.name, b.kind, b.round, (SELECT count(*) FROM design_images WHERE board_id = b.id) FROM design_boards b WHERE b.project_id = ? ORDER BY b.kind = 'screens', b.id", [Tasks.project]).filter { !Consent.ruled(Tasks.main, "board", $0.text(1), "design") }.map { ["id": $0.int(0), "name": $0.text(1), "kind": $0.text(2), "round": $0.int(3), "images": $0.int(4)] as Json }
+		let images = store.rows("SELECT i.id, i.board_id, i.name, i.source, i.width, i.height, i.palette, i.note, i.round, i.at FROM design_images i JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ? ORDER BY i.id", [Tasks.project]).filter { !Consent.ruled(Tasks.main, "image", String($0.int(0)), "design") }.map { row -> Json in
 			["id": row.int(0), "board": row.int(1), "name": row.text(2), "source": row.text(3), "width": row.int(4), "height": row.int(5), "palette": row.text(6).split(separator: ",").map(String.init), "note": row.text(7), "round": row.int(8), "at": row.text(9), "pins": pins[row.int(0)] ?? []]
 		}
-		let concepts = store.rows("SELECT id, name, chosen, palette, spec FROM design_concepts ORDER BY id").map { row -> Json in
+		let concepts = store.rows("SELECT id, name, chosen, palette, spec FROM design_concepts WHERE project_id = ? ORDER BY id", [Tasks.project]).map { row -> Json in
 			["id": row.int(0), "name": row.text(1), "chosen": row.int(2) == 1, "palette": row.text(3).split(separator: ",").map(String.init), "spec": spec(store, row.text(1)) ?? [:],
 				"images": store.rows("SELECT image_id, takes FROM design_concept_images WHERE concept_id = ? ORDER BY image_id", [row.int(0)]).map { ["image": $0.int(0), "takes": $0.text(1).split(separator: ",").map(String.init)] as Json }]
 		}
-		return ["store": Index.database(Tasks.main), "boards": boards, "images": images, "concepts": concepts]
+		return ["store": Index.database, "boards": boards, "images": images, "concepts": concepts]
 	}
 
 	static func concept(_ store: Store, _ name: String, _ named: [String: String]) -> Int32 {
 		guard !name.isEmpty else { return Base.fail(usage, 2) }
 		if named["drop"] != nil {
-			store.exec("DELETE FROM design_concepts WHERE name = ?", [name])
+			store.exec("DELETE FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name])
 			Base.say("design: concept \(name) dropped")
 			return 0
 		}
-		store.exec("INSERT OR IGNORE INTO design_concepts (name, chosen, palette, spec, at) VALUES (?, 0, '', '', ?)", [name, Tasks.stamp()])
-		guard let id = store.rows("SELECT id FROM design_concepts WHERE name = ?", [name]).first?.int(0) else { return Base.fail("design: concept \(name) could not be written") }
+		store.exec("INSERT OR IGNORE INTO design_concepts (project_id, name, chosen, palette, spec, at) VALUES (?, ?, 0, '', '', ?)", [Tasks.project, name, Tasks.stamp()])
+		guard let id = store.rows("SELECT id FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name]).first?.int(0) else { return Base.fail("design: concept \(name) could not be written") }
 		let ids = { (key: String) in (named[key] ?? "").split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) } }
 		ids("add").forEach { store.exec("INSERT OR IGNORE INTO design_concept_images (concept_id, image_id, takes) VALUES (?, ?, '')", [id, $0]) }
 		ids("remove").forEach { store.exec("DELETE FROM design_concept_images WHERE concept_id = ? AND image_id = ?", [id, $0]) }
@@ -240,7 +241,7 @@ enum Design {
 			store.exec("INSERT INTO design_concept_images (concept_id, image_id, takes) VALUES (?, ?, ?) ON CONFLICT (concept_id, image_id) DO UPDATE SET takes = excluded.takes", [id, image, picked.joined(separator: ",")])
 		}
 		if named["choose"] != nil {
-			store.exec("UPDATE design_concepts SET chosen = (id = ?)", [id])
+			store.exec("UPDATE design_concepts SET chosen = (id = ?) WHERE project_id = ?", [id, Tasks.project])
 		}
 		palette(store, id)
 		Base.say("design: concept \(name)" + (named["choose"] != nil ? " chosen" : ""))
@@ -250,7 +251,7 @@ enum Design {
 	static func run(_ args: [String]) -> Int32 {
 		guard !Tasks.main.isEmpty else { return Base.fail("design: not inside a git repository", 2) }
 		guard Consent.allows(Tasks.main, "design") else { return Base.fail("design: the designer is off for \(Tasks.main); slybar project on design turns it on", 3) }
-		guard let store = Tasks.store(true) else { return Base.fail("design: no store at \(Index.database(Tasks.main))") }
+		guard let store = Tasks.store(true) else { return Base.fail("design: no store at \(Index.database)") }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)
 		let changing = ["add", "note", "drop", "pin", "finding", "round", "concept", "spec"].contains(args.first ?? "")
@@ -264,18 +265,18 @@ enum Design {
 			return said.contains { $0.hasPrefix("design: image ") } ? 0 : 1
 		case "note":
 			guard let id = words.first.flatMap({ Int($0) }) else { return Base.fail(usage, 2) }
-			store.exec("UPDATE design_images SET note = ? WHERE id = ?", [words.dropFirst().joined(separator: " "), id])
+			store.exec("UPDATE design_images SET note = ? WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [words.dropFirst().joined(separator: " "), id, Tasks.project])
 			Base.say("design: note on image \(id)")
 			return 0
 		case "drop":
 			let ids = words.compactMap { Int($0) }
 			guard !ids.isEmpty else { return Base.fail(usage, 2) }
-			ids.forEach { store.exec("DELETE FROM design_images WHERE id = ?", [$0]) }
+			ids.forEach { store.exec("DELETE FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [$0, Tasks.project]) }
 			Base.say("design: \(ids.count) images dropped")
 			return 0
 		case "pin":
-			guard let id = words.first.flatMap({ Int($0) }), let image = store.rows("SELECT board_id FROM design_images WHERE id = ?", [id]).first, let text = named["text"], !text.isEmpty else { return Base.fail(usage, 2) }
-			let round = store.rows("SELECT round FROM design_boards WHERE id = ?", [image.int(0)]).first?.int(0) ?? 1
+			guard let id = words.first.flatMap({ Int($0) }), let image = store.rows("SELECT board_id FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [id, Tasks.project]).first, let text = named["text"], !text.isEmpty else { return Base.fail(usage, 2) }
+			let round = store.rows("SELECT round FROM design_boards WHERE project_id = ? AND id = ?", [Tasks.project, image.int(0)]).first?.int(0) ?? 1
 			let n = (store.rows("SELECT coalesce(max(p.n), 0) FROM design_pins p JOIN design_images i ON i.id = p.image_id WHERE i.board_id = ?", [image.int(0)]).first?.int(0) ?? 0) + 1
 			let at = { (key: String) in min(1, max(0, Double(named[key] ?? "") ?? 0)) }
 			store.exec("INSERT INTO design_pins (image_id, n, x, y, w, h, text, status, round, at) VALUES (?, ?, ?, ?, ?, ?, ?, 'present', ?, ?)", [id, n, at("x"), at("y"), at("w"), at("h"), text, round, Tasks.stamp()])
@@ -285,22 +286,22 @@ enum Design {
 			guard let id = words.first.flatMap({ Int($0) }) else { return Base.fail(usage, 2) }
 			if let status = named["status"] {
 				guard statuses.contains(status) else { return Base.fail("design: the status is one of " + statuses.joined(separator: ", "), 2) }
-				store.exec("UPDATE design_pins SET status = ?, at = ? WHERE id = ?", [status, Tasks.stamp(), id])
+				store.exec("UPDATE design_pins SET status = ?, at = ? WHERE id = ? AND image_id IN (SELECT i.id FROM design_images i JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ?)", [status, Tasks.stamp(), id, Tasks.project])
 			}
-			if let text = named["text"], !text.isEmpty { store.exec("UPDATE design_pins SET text = ?, at = ? WHERE id = ?", [text, Tasks.stamp(), id]) }
+			if let text = named["text"], !text.isEmpty { store.exec("UPDATE design_pins SET text = ?, at = ? WHERE id = ? AND image_id IN (SELECT i.id FROM design_images i JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ?)", [text, Tasks.stamp(), id, Tasks.project]) }
 			Base.say("design: finding \(id) " + (named["status"] ?? "changed"))
 			return 0
 		case "round":
 			let held = board(store, named["board"] ?? screens)
 			store.transaction {
-				store.exec("UPDATE design_boards SET round = round + 1 WHERE id = ?", [held.id])
+				store.exec("UPDATE design_boards SET round = round + 1 WHERE project_id = ? AND id = ?", [Tasks.project, held.id])
 				store.exec("UPDATE design_pins SET status = 'unverified', round = ? WHERE status != 'resolved' AND image_id IN (SELECT id FROM design_images WHERE board_id = ?)", [held.round + 1, held.id])
 			}
 			Base.say("design: \(named["board"] ?? screens) round \(held.round + 1), every finding not resolved is unverified")
 			return 0
 		case "concept": return concept(store, words.first ?? "", named)
 		case "spec":
-			guard let name = words.first, let id = store.rows("SELECT id, palette FROM design_concepts WHERE name = ?", [name]).first else { return Base.fail(usage, 2) }
+			guard let name = words.first, let id = store.rows("SELECT id, palette FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name]).first else { return Base.fail(usage, 2) }
 			var made: Json?
 			if let given = named["set"] {
 				guard let parsed = Base.parse(given) else { return Base.fail("design: --set takes the spec as one JSON object", 2) }
@@ -309,7 +310,7 @@ enum Design {
 				made = build(name, id.text(1).split(separator: ",").map(String.init), shown(store, id.int(0)))
 			}
 			guard let made else { return Base.fail(usage, 2) }
-			store.exec("UPDATE design_concepts SET spec = ?, at = ? WHERE id = ?", [Base.text(made), Tasks.stamp(), id.int(0)])
+			store.exec("UPDATE design_concepts SET spec = ?, at = ? WHERE project_id = ? AND id = ?", [Base.text(made), Tasks.stamp(), Tasks.project, id.int(0)])
 			Base.say("design: spec of \(name) kept")
 			return 0
 		case "get":

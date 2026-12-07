@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import Store
 
 enum Improve {
 	static let usage = "usage: slybar improve [--since <days>] [--plan]|history"
@@ -101,7 +101,7 @@ enum Improve {
 		let started = Date()
 		let dirs = projects(root)
 		guard !dirs.isEmpty else { return Base.fail("improve: no transcripts for \(root) under \(Base.claude)/projects", 1) }
-		var found = analyse(root, dirs, since: since, db: Index.database(root))
+		var found = analyse(root, dirs, since: since)
 		for repo in Scout.worth(root, found.findings.map { $0.title + " " + $0.examples.joined(separator: " ") }) {
 			found.findings.append(Finding(kind: "repo", key: "repo " + repo.full, title: "Look at " + repo.full + ": " + repo.why, count: 1, extra: repo.url + ", read on your word with slybar scout analyse"))
 		}
@@ -547,7 +547,7 @@ enum Improve {
 		}
 	}
 
-	static func analyse(_ root: String, _ dirs: [String], since: Double, db: String) -> Analysis {
+	static func analyse(_ root: String, _ dirs: [String], since: Double) -> Analysis {
 		var analysis = Analysis(root: root, since: since)
 		let cutoff = Base.now - since * day
 		var files: [(path: String, label: String, main: Bool)] = []
@@ -581,7 +581,7 @@ enum Improve {
 		analysis.findings += refusals(all, root: root)
 		analysis.findings += talk(all, root: root)
 		analysis.findings += slow(all, root: root)
-		analysis.findings += tasks(db, cutoff: cutoff, root: root)
+		analysis.findings += tasks(cutoff: cutoff, root: root)
 		return analysis
 	}
 
@@ -636,7 +636,7 @@ enum Improve {
 		if browsed.count >= 20 {
 			let top = Dictionary(grouping: browsed, by: \.shape).sorted { $0.value.count > $1.value.count }.prefix(5).map { "\($0.key) x\($0.value.count)" }
 			var finding = Finding(kind: "browse", key: "browse", title: "code read through Bash (grep, sed, cat, find, git log) instead of the Read and Grep tools or slybar index", count: browsed.count, sessions: Set(browsed.map(\.file)).count, seconds: browsed.reduce(0) { $0 + $1.seconds }, tokens: browsed.reduce(0) { $0 + $1.tokens }, examples: seen(browsed), extra: "top shapes: " + top.joined(separator: ", "))
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root + "/.claude/memory.jsonl", code: memory(root, question: "How is code in this repo found and read?", answer: "With the Read and Grep tools, and slybar index find <symbol>, deps <file> and uses <symbol|file> for where a symbol lives and who uses it. \(browsed.count) Bash calls of grep, sed and cat in \(finding.sessions) transcripts did this by hand.", keys: ["read", "grep", "index"]))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "How is code in this repo found and read?", answer: "With the Read and Grep tools, and slybar index find <symbol>, deps <file> and uses <symbol|file> for where a symbol lives and who uses it. \(browsed.count) Bash calls of grep, sed and cat in \(finding.sessions) transcripts did this by hand.", keys: ["read", "grep", "index"]))
 			out.append(finding)
 		}
 		return out
@@ -750,7 +750,7 @@ enum Improve {
 			let again = relaunch[key] ?? []
 			var finding = Finding(kind: "refusal", key: "refusal " + key, title: key, count: list.count, sessions: Set(list.map { session($0.file) }).count, seconds: again.reduce(0) { $0 + $1.seconds }, tokens: list.reduce(0) { $0 + $1.tokens } + again.reduce(0) { $0 + $1.tokens }, examples: seen(list), extra: "\(again.count) relaunched with the same tool, tools refused: " + Set(list.map(\.tool)).sorted().joined(separator: ", "))
 			let tools = Set(list.map(\.tool)).sorted().joined(separator: ", ")
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root + "/.claude/memory.jsonl", code: memory(root, question: "Why is a \(tools) call refused with \(key), and what is done instead?", answer: "Refused \(list.count) times in \(finding.sessions) sessions, relaunched \(again.count) times. The call that passes is the one that meets the refusal before it is made: \(key). The first relaunch that passed is at \(again.first.map { "\($0.file):\($0.line)" } ?? "none").", keys: ["refusal", key.components(separatedBy: ":").first ?? key]))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "Why is a \(tools) call refused with \(key), and what is done instead?", answer: "Refused \(list.count) times in \(finding.sessions) sessions, relaunched \(again.count) times. The call that passes is the one that meets the refusal before it is made: \(key). The first relaunch that passed is at \(again.first.map { "\($0.file):\($0.line)" } ?? "none").", keys: ["refusal", key.components(separatedBy: ":").first ?? key]))
 			out.append(finding)
 		}
 		return Array(out.sorted { $0.weight > $1.weight }.prefix(8))
@@ -761,12 +761,12 @@ enum Improve {
 		for group in cluster(all.flatMap(\.questions), threshold: 0.5).prefix(6) {
 			let answer = group.map(\.answer).first { !$0.isEmpty } ?? ""
 			var finding = Finding(kind: "question", key: "question " + String(abstract(group[0].text).prefix(80)), title: String(group[0].text.prefix(160)), count: group.count, sessions: Set(group.map(\.session)).count, examples: group.prefix(3).map { "\($0.file):\($0.line)" })
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root + "/.claude/memory.jsonl", code: memory(root, question: group[0].text, answer: answer, keys: Array(bag(group[0].text).sorted().prefix(6))))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: group[0].text, answer: answer, keys: Array(bag(group[0].text).sorted().prefix(6))))
 			out.append(finding)
 		}
 		for group in cluster(all.flatMap(\.prompts), threshold: 0.5).prefix(6) {
 			var finding = Finding(kind: "ruling", key: "ruling " + String(abstract(group[0].text).prefix(80)), title: String(group[0].text.prefix(160)), count: group.count, sessions: Set(group.map(\.session)).count, examples: group.prefix(3).map { "\($0.file):\($0.line)" })
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root + "/.claude/memory.jsonl", code: memory(root, question: "What did the user rule on: " + String(group[0].text.prefix(120)), answer: group.max { $0.text.count < $1.text.count }?.text ?? group[0].text, keys: Array(bag(group[0].text).sorted().prefix(6))))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "What did the user rule on: " + String(group[0].text.prefix(120)), answer: group.max { $0.text.count < $1.text.count }?.text ?? group[0].text, keys: Array(bag(group[0].text).sorted().prefix(6))))
 			out.append(finding)
 		}
 		return out
@@ -797,7 +797,7 @@ enum Improve {
 		var out: [Finding] = []
 		for (key, list) in long where list.count >= 2 {
 			var finding = Finding(kind: "slow", key: "slow " + key, title: key, count: list.count, sessions: Set(list.map { session($0.file) }).count, seconds: list.reduce(0) { $0 + $1.seconds }, tokens: list.reduce(0) { $0 + $1.tokens }, examples: seen(list), extra: String(format: "longest %.0fs", list.map(\.seconds).max() ?? 0))
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root + "/.claude/memory.jsonl", code: memory(root, question: "How is `\(key)` run so it does not hold the session?", answer: "It took \(Int(finding.seconds / Double(list.count)))s on average over \(list.count) runs. Run it with run_in_background and wait for its exit notification; never poll it.", keys: ["slow", String(key.split(separator: " ").first ?? "")]))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "How is `\(key)` run so it does not hold the session?", answer: "It took \(Int(finding.seconds / Double(list.count)))s on average over \(list.count) runs. Run it with run_in_background and wait for its exit notification; never poll it.", keys: ["slow", String(key.split(separator: " ").first ?? "")]))
 			out.append(finding)
 		}
 		for (key, runs) in polls where runs.flatMap({ $0 }).count >= 3 {
@@ -811,23 +811,22 @@ enum Improve {
 		return Array(out.sorted { $0.weight > $1.weight }.prefix(8))
 	}
 
-	static func query(_ path: String, _ sql: String) -> [[String]]? {
-		var db: OpaquePointer?
-		guard FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
-		defer { sqlite3_close(db) }
-		sqlite3_busy_timeout(db, 5000)
-		var stmt: OpaquePointer?
-		guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-		defer { sqlite3_finalize(stmt) }
-		var out: [[String]] = []
-		while sqlite3_step(stmt) == SQLITE_ROW {
-			out.append((0..<sqlite3_column_count(stmt)).map { sqlite3_column_text(stmt, $0).map { String(cString: $0) } ?? "" })
+	static func query(_ store: Store, _ sql: String, _ args: [Any?] = []) -> [[String]] {
+		store.rows(sql, args).map { row in
+			row.map { value in
+				switch value {
+				case let value as Int64: return String(value)
+				case let value as Double: return String(value)
+				case let value as String: return value
+				default: return ""
+				}
+			}
 		}
-		return out
 	}
 
-	static func tasks(_ db: String, cutoff: Double, root: String) -> [Finding] {
-		guard let rows = query(db, "SELECT c.path, t.slug, min(c.at), max(c.at) FROM task_changes c JOIN tasks t ON t.id = c.task_id GROUP BY c.path, c.task_id") else { return [] }
+	static func tasks(cutoff: Double, root: String) -> [Finding] {
+		guard let store = Index.open(), let project = Index.project(store, root) else { return [] }
+		let rows = query(store, "SELECT c.path, t.slug, min(c.at), max(c.at) FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ? GROUP BY c.path, c.task_id", [project])
 		let dates = ISO8601DateFormatter()
 		var byPath: [String: [(slug: String, first: Double, last: Double)]] = [:]
 		for row in rows {
@@ -847,19 +846,19 @@ enum Improve {
 			guard redone.count >= 3 else { continue }
 			let span = (ordered.last?.last ?? 0) - (ordered.first?.first ?? 0)
 			var finding = Finding(kind: "redone", key: "redone " + path, title: path, count: redone.count, sessions: 0, seconds: 0, examples: Array(redone.prefix(4)), extra: String(format: "%d tasks over %.1f days", ordered.count, span / day))
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root + "/.claude/memory.jsonl", code: memory(root, question: "What do the tasks that keep changing \(path) have in common, and what is read before it is changed again?", answer: "\(redone.count) tasks changed \(path) within three days of each other: " + redone.joined(separator: ", ") + ". Read their notes with slybar tasks before the next change to it.", keys: ["redone", (path as NSString).lastPathComponent]))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "What do the tasks that keep changing \(path) have in common, and what is read before it is changed again?", answer: "\(redone.count) tasks changed \(path) within three days of each other: " + redone.joined(separator: ", ") + ". Read their notes with slybar tasks before the next change to it.", keys: ["redone", (path as NSString).lastPathComponent]))
 			out.append(finding)
 		}
-		let reopened = query(db, "SELECT t.slug, count(*) FROM task_revisions r JOIN tasks t ON t.id = r.task_id WHERE r.key IN ('status','state') AND r.from_value = 'done' AND coalesce(r.to_value,'') <> 'done' GROUP BY t.slug HAVING count(*) >= 1") ?? []
+		let reopened = query(store, "SELECT t.slug, count(*) FROM task_revisions r JOIN tasks t ON t.project_id = r.project_id AND t.id = r.task_id WHERE r.project_id = ? AND r.key IN ('status','state') AND r.from_value = 'done' AND coalesce(r.to_value,'') <> 'done' GROUP BY t.slug HAVING count(*) >= 1", [project])
 		for row in reopened {
 			out.append(Finding(kind: "reopened", key: "reopened " + row[0], title: row[0], count: Int(row[1]) ?? 1, sessions: 1, examples: [row[0]]))
 		}
-		for table in (query(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE '%gate%' OR name LIKE '%outcome%')") ?? []).map({ $0[0] }) {
-			let columns = (query(db, "SELECT name FROM pragma_table_info('\(table)')") ?? []).map { $0[0] }
+		for table in query(store, "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE '%gate%' OR name LIKE '%outcome%')").map({ $0[0] }) {
+			let columns = query(store, "SELECT name FROM pragma_table_info('\(table)')").map { $0[0] }
 			let keys = columns.filter { ["gate", "name", "kind", "status", "result", "outcome"].contains($0) }
 			guard !keys.isEmpty else { continue }
 			let list = keys.joined(separator: ", ")
-			for row in query(db, "SELECT \(list), count(*) FROM \(table) GROUP BY \(list) ORDER BY count(*) DESC LIMIT 5") ?? [] {
+			for row in query(store, "SELECT \(list), count(*) FROM \(table) WHERE project_id = ? GROUP BY \(list) ORDER BY count(*) DESC LIMIT 5", [project]) {
 				out.append(Finding(kind: "gate", key: "gate \(table) " + row.dropLast().joined(separator: " "), title: "\(table): " + row.dropLast().joined(separator: " "), count: Int(row.last ?? "") ?? 0, sessions: 0))
 			}
 		}

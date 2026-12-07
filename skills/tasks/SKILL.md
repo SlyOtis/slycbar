@@ -1,7 +1,7 @@
 ---
 name: tasks
 description: Moves work through a repo as local task files under .claude/tasks, one file per task with lcp frontmatter, a kind and a domain, queued by domain with one domain in focus, built in git worktrees cut from the working branch and merged back as soon as they build. Use when the user hands over a task, a bug or a list of them, when the user names the domain to focus on, when a task is to be picked up, built or served, when a running task must give way to one in front of it, when an agent reports, when a question to the user must be recorded on a task or its answer written back, when a merged branch is to be cleaned up, or when the user asks what is in motion or what is next, and when a board is to be cleaned up or a repo moved onto this skill from a tasks system of its own.
-argument-hint: "[board|next|focus <domain>|take <title> <slug> <kind> <domain>|label <id> <kind> <domain>|stop <id>|tree <id> [id ...]|serve [id ...]|ask <id> <Q> <words>|answer <id> <Q> <words>|section <id> <heading>|show <id>|land <id>|audit|upgrade]"
+argument-hint: "[board|next [n]|focus <domain>|take <title> <slug> <kind> <domain>|scope <id>|steps <id>|align <id>|label <id> <kind> <domain> [size]|stop <id>|tree <id> [id ...]|gate <id>|serve [id ...]|ask <id> <Q> <words>|answer <id> <Q> <words>|section <id> <heading>|show <id>|brief <id>|land <id>|audit|upgrade]"
 allowed-tools: Bash(slybar tasks *), Bash(git *), Agent, SendMessage, TaskStop, Read, Grep, Glob
 ---
 
@@ -15,19 +15,33 @@ Run from inside the repo as `slybar tasks <command>`.
 
 ```
 board                              the focus, every open task in queue order, every worktree, the removal command of each worktree no longer needed, what the primary checkout serves
-next                               the focus, the queue, the next task to pick up, a stop: line per running task that sits behind it, how many documentation tasks are held, a clear: line when no task is doing, in review or in testing
-focus [<domain>|none]              the domain worked first; with no argument the one set
-take "<title>" <slug> <feature|bug> <domain> [words]   the task stored in .claude/slycbar.db and its file <id>-<slug>.md holding only the title and the words, written once, numbered after the last, then next
-label <id> <feature|bug> <domain>  the kind and the domain of a task that exists
+next [n]                           the focus, the queue, the next n tasks to pick up, a waits: line per task behind an unfinished depends, an overlaps: line per task whose scope meets a doing task, a stop: line per running task that sits behind the first, a resume: line per doing task whose session is not alive, how many documentation tasks are held, a clear: line when no task is doing, in review or in testing, an improve: line when a daily improve run was started
+focus [<domain>|none]              the domain worked first, kept in the store; with no argument the one set
+take "<title>" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]   the task stored in .claude/slycbar.db and its file <id>-<slug>.md holding only the title and the words, written once, numbered after the last, then next; refused when the slug is held, the title is a task's or is in the git history, or an open task has a title 60% alike, unless --anyway; a follows: line names a task of the last seven days that it resembles
+scope <id> [path|glob ...]         the repo relative paths the task owns, or the ones set when none is given; the authority tree, serve, next and brief read
+steps <id>                         the planned changes read from stdin, one `path:line symbol what` per line, `-` for no symbol; with no stdin the ones held
+align <id>                         the open tasks, and those done in the last 14 days, that share a file or a symbol with the task
+label <id> <feature|bug> <domain> [s|m|l|xl]   the kind, the domain and the size of a task that exists
 stop <id>                          a doing task back to draft, its tree and what is uncommitted there kept, its session emptied
-tree <id> [id ...]                 the worktree ../<repo>-<slug> of the first id on its branch, cut from the working branch; every id named turns doing there; a stopped task is taken up in the tree it left
-serve [id ...]                     the primary checkout on the working branch with the newest origin/main and those branches merged; each task's commits from its base recorded with their files and the symbols each hunk touches, its graph updated at the merged commit; the tasks turn done through pass
+tree <id> [id ...]                 the worktree ../<repo>-<slug> of the first id on its branch, cut from the working branch; refused for a task without a scope or a Trace section; the `links` of the facts linked from the primary checkout, or node_modules, vendor, target and .venv when it names none, with `sparse` only the scope and `gate_paths` checked out, the `cut` commands run, the gate run once at the base as baseline; every id named turns doing there; a stopped task is taken up in the tree it left
+gate <id> [--cause code|env|data|scope]   the gate run in the task's tree under a lock, the result stored with the HEAD it ran on; a failure that also failed at the baseline is cause env; a bug that passes is proved against its base, see When a task is done
+serve [id ...]                     refused for a tree with uncommitted changes, with a file outside the scope of its tasks (`.claude/` and `test/` aside) or without a gate pass at its HEAD; then the primary checkout on the working branch with the newest origin/main and those branches merged; each task's commits from its base recorded with their files and the symbols each hunk touches, its graph updated at the merged commit; the tasks turn done through pass
 pass                               every task in testing turns done
-ask <id> <Q<n>> <words>            the question stored on the task, the task blocked on it
+ask <id> <Q<n>> <words> --why "<at least 6 words>" [--shape text|yes-no|choice] [--choices "a|b"] [--anyway]   the question stored on the task, the task blocked on it; refused when the same question was answered before in the store or in memory, which prints that answer, unless --anyway; the answers of near questions are printed
 answer <id> <Q<n>> <words>         the answer stored on the question, the task unblocked when none is left
+questions [status|wait [seconds]]  every open question put before the user in Slyed, then its state
 report <id> [n]                   the full report n of a task, the latest when n is left out
-report <id> put <agent> <state> <commit|-> "<sentence>"   the full report read from stdin stored as a note of the task, one line printed
+report <id> put <agent> <state> <commit|-> "<sentence>"   the full report read from stdin stored as a note of the task, one line printed; `done` is refused for a size l or xl task while a step or a scope entry is untouched by its diff, when `grade` is on
 reports [id ...]                   every report: task, number, agent, time, commit, state, one sentence
+brief <id> [--for <agent>]         the input of an agent, at most 8000 bytes: the task, its budget, words, questions, review rejections, results, scope, steps, the instruction files and the indexed code the scope reaches, earlier changes to the same files and symbols, related tasks, memory; with --for the scope, steps and rules cut to those the agent's definition names
+cost [id]                          tokens, turns, seconds, gate runs, rejections and lines per task from the session logs, the models of one task with an id
+agents                             per agent that a task names: tasks, done, first pass rate, rejections, tokens
+wait [id|status|all] [seconds]     returns at the first change of a task or a status in the store, 300 seconds by default, exit 1 when none
+regrade [days]                     with `regrade` on: the gate run again at the last commit of every task done in the last days, 7 by default, in a detached worktree
+fanout <id> <n>                    with `fanout` on: n trees of one task, 2 to 6, each cut from the working branch; gate runs in each, serve takes the one that passed with the fewest changed lines and prints the removal of the others
+mutate <id> [most]                 with `mutate` on: the operators of up to most changed source lines flipped one at a time in a detached worktree, and each mutant the gate still passes is printed as surviving; 8 by default
+rebranch <id> <number>             the branch renamed to the issue number unless it is on origin
+backfill                           the change records of tasks that hold none, from their branch, the merges and the commit subjects naming their number
 ready                              whether the work on the working branch may be pushed: every done task merged, with a Result section, a served: line, an issue, and an image where the facts ask for one
 land <id>                          once its branch is on origin/main: the worktree and the branch removed, the tree line emptied
 close [stop|remove|keep]           every clean worktree whose tasks are done removed, the dev command stopped, the repo's stop or remove commands run
@@ -35,12 +49,12 @@ get <id> <key>, put <id> <key> [value], path <id>   one field read or written, e
 section <id> <heading>             the section read from stdin stored on the task with its agent: Trace, Scope, Stopped, Docs, Result, Review
 show <id>                          the task whole: fields, words, questions, sections, notes, changes with the symbols they touch, graph, revisions; a symbol's definitions and references are slybar index find <name>
 audit                              what a tasks system of the repo's own left behind, every open task against its branch and what is merged, every worktree and task branch with what holds it, temporary files
-upgrade                            every task file and its reports taken into the store, fields, questions, answers and sections, the files left as they are; the kinds moved, and the open tasks that have no domain
+upgrade                            every task file and its reports taken into the store, fields, questions, answers and sections, the files left as they are; the kinds moved, the open tasks that have no domain, the focus file taken into the store, then backfill
 ```
 
 ## The task file
 
-The fields of a task, in lcp's order with `domain` after `type`: `id`, `parent`, `depends`, `relations`, `title`, `type`, `domain`, `size`, `status`, `tree`, `session`, `review`, `blocked_from`, `retries`, `github`, `assignee`, `description`, `tags`, `scope`, `repos`, `skills`, `base`, `commits`, `created_at`, `updated_at`, `images`; questions are rows of their own. The file `.claude/tasks/<id>-<slug>.md` holds the title and the user's words, written once by `take`, and nothing writes to it afterwards. `type` is the kind, `feature` or `bug`. `domain` is the layer the work lives in: `frontend`, `data`, `access`, `backend` or `documentation`. The two are the labels of a task: Slyed shows them on its card, and a task that touches two layers is two tasks joined by `depends`. `status` is `draft` when taken or stopped, `doing` in a tree, `review` when committed and not merged, `testing` while merged and unproven, `done` once proven, `blocked` with `blocked_from` while a question is open. `tree` is the branch; the worktree is found from it. `session` is the name of the agent that holds the task. The builder writes the sections `Trace`, `Scope`, `Stopped`, `Docs` and `Result` with `section`; `Docs` is written by the `docs` agent, one line per documentation file of the task with its path and whether it was written, partly written or rejected; every answered question keeps its answer, and the `Review` section holds every rejection that came back from a review in Slyed.
+The fields of a task, in lcp's order with `domain` after `type`: `id`, `parent`, `depends`, `relations`, `title`, `type`, `domain`, `size` (`s`, `m`, `l` or `xl`, which sets the turn budget, and the model and effort when `sizes` names them), `status`, `tree`, `session`, `review`, `blocked_from`, `retries` (the failed gate runs of cause code, reset when a question is raised), `github`, `assignee`, `description`, `tags`, `scope`, `repos`, `skills`, `base`, `commits`, `created_at`, `updated_at`, `images`; questions are rows of their own. The file `.claude/tasks/<id>-<slug>.md` holds the title and the user's words, written once by `take`, and nothing writes to it afterwards. `type` is the kind, `feature` or `bug`. `domain` is the layer the work lives in: `frontend`, `data`, `access`, `backend` or `documentation`. The two are the labels of a task: Slyed shows them on its card, and a task that touches two layers is two tasks joined by `depends`. `status` is `draft` when taken or stopped, `doing` in a tree, `review` when committed and not merged, `testing` while merged and unproven, `done` once proven, `blocked` with `blocked_from` while a question is open. `tree` is the branch; the worktree is found from it. `session` is the name of the agent that holds the task. The builder writes the sections `Trace`, `Scope`, `Stopped`, `Docs` and `Result` with `section`; `Docs` is written by the `docs` agent, one line per documentation file of the task with its path and whether it was written, partly written or rejected; every answered question keeps its answer, and the `Review` section holds every rejection that came back from a review in Slyed.
 
 ## Who does what
 
@@ -48,30 +62,8 @@ The fields of a task, in lcp's order with `domain` after `type`: `id`, `parent`,
 |---|---|---|
 | Taking in, labelling, queue, focus, `next`, `board`, `ready`, `land`, `close`, `audit`, `upgrade` | `slybar tasks` | code only |
 | Cutting a tree, serving a branch, the removal lines | `slybar tasks tree`, `serve` | code only |
-| The gate, a route or table lookup, a scope of tests, any repo script | the repo's justfile and `.claude/skills/*/scripts` | code only |
-| The same edit in many files | `bash <this skill>/scripts/bulk.sh` | code only, the expression is the only judgment |
-| Grouping, trace, scope, split, reading a diff, the report | `task` agent | AI |
-| One surface's code (its folder, language or contract) | the specialist `slyed-init` wrote for it | AI |
-| A test that proves what was added | `tester` | AI |
-| Every `.md` and markup file, `.nimpress` page, instruction file, with its review in Slyed | `docs` agent | AI |
-| What is built and what the user reads | the user, in Slyed | the user |
-
-An agent's own definition states how it works (reads before acting, no `.md` writes outside `docs`, no trailer, no deploy words, one task per brief, bulk edits by script, turn budget); a hook that refuses it is a defect in the definition.
-
-## Briefs
-
-1. One brief per surface and per task. Two tasks are never in one brief, and a brief never spans two repositories or two unrelated areas; the second task is launched when the first has returned and been committed.
-2. The same change across many files is a `bulk.sh` run (dry run, then `-w`), never one Edit per file; the brief names the expression, not the files one by one.
-3. A doc change of any task is a brief to `docs`, with the paths and the facts; it records each file under `## Docs` in the task file.
-4. A brief names the files it changes, the rule files that own them, the pattern to copy with file and line, and the contract it must not break, and nothing from another task.
-
-## Who does what
-
-| Surface or step | Owner | Code or AI |
-|---|---|---|
-| Taking in, labelling, queue, focus, `next`, `board`, `ready`, `land`, `close`, `audit`, `upgrade` | `slybar tasks` | code only |
-| Cutting a tree, serving a branch, the removal lines | `slybar tasks tree`, `serve` | code only |
-| The gate, a route or table lookup, a scope of tests, any repo script | the repo's justfile and `.claude/skills/*/scripts` | code only |
+| The gate and its retries, the proof of a bug, the brief of an agent, the cost of a task | `slybar tasks gate`, `brief`, `cost` | code only |
+| A route or table lookup, a scope of tests, any repo script | the repo's justfile and `.claude/skills/*/scripts` | code only |
 | The same edit in many files | `bash <this skill>/scripts/bulk.sh` | code only, the expression is the only judgment |
 | Grouping, trace, scope, split, reading a diff, the report | `task` agent | AI |
 | One surface's code (its folder, language or contract) | the specialist `slyed-init` wrote for it | AI |
@@ -86,15 +78,15 @@ An agent's own definition states how it works (reads before acting, no `.md` wri
 1. One brief per surface and per task. Two tasks are never in one brief, and a brief never spans two repositories or two unrelated areas; the second task is launched when the first has returned and been committed.
 2. The same change across many files is a `bulk.sh` run (dry run, then `-w`), never one Edit per file; the brief names the expression, not the files one by one.
 3. A doc change of any task is a brief to `docs`, with the paths and the facts; it records each file in the `Docs` section of the task.
-4. A brief names the files it changes, the rule files that own them, the pattern to copy with file and line, and the contract it must not break, and nothing from another task.
+4. The input of an agent is `slybar tasks brief <id> --for <agent>`, never a brief written by hand: it carries the task's words, answers, scope, steps, rule files, indexed code, earlier changes and memory, and the budget of its size. The orchestrator adds to it only the pattern to copy with file and line and the contract it must not break, and nothing from another task.
 
 ## The queue
 
 1. The order is the domain in focus, then `frontend`, `data`, `access`, `backend`; inside a domain bugs before features, then the lower id. What the user sees comes first so it can be looked at while the layers behind it are built.
 2. The user names the focus and `slybar tasks focus` records it. It moves that domain to the front and changes nothing else.
 3. `documentation` is taken in, labelled and kept up to date like every other task, is worked by the `docs` agent, and is picked up only when no task of another domain is open, a blocked one included.
-4. A task taken in while another runs is weighed at once: `slybar tasks take` ends in `slybar tasks next`, and each `stop:` line names a running task whose domain sits behind the one that now waits. That agent is stopped, `slybar tasks stop <id>` is run, and the task in front is picked up. Which session holds which task, and whether it is working, blocked or idle, is `slybar agents list` (the `slycbar` skill). A stopped task keeps its tree and returns to its place in the queue.
-5. A blocked task holds only itself. The queue moves past it.
+4. A task taken in while another runs is weighed at once: `slybar tasks take` ends in `slybar tasks next`, and each `stop:` line names a running task whose domain sits behind the one that now waits. That agent is stopped, `slybar tasks stop <id>` is run, and the task in front is picked up. Which session holds which task, and whether it is working, blocked or idle, is `slybar agents list` (the `slycbar` skill). A stopped task keeps its tree and returns to its place in the queue. A `resume:` line names a doing task whose session is no longer alive: it is taken up again with `slybar tasks tree <id>`.
+5. A blocked task holds only itself. The queue moves past it. A task that waits on an unfinished `depends` or overlaps the scope of a doing task is not named next; `next` says which with a `waits:` or an `overlaps:` line.
 
 ## Taking a task in
 
@@ -103,7 +95,7 @@ An agent's own definition states how it works (reads before acting, no `.md` wri
 
 ## Picking a task up
 
-8. The task `slybar tasks next` names is the one picked up, and only then is its code read to the end of the call chain and its `Trace` section written.
+8. The task `slybar tasks next` names is the one picked up, and only then is its code read to the end of the call chain, its `Trace` section written, its paths set with `slybar tasks scope` and its planned changes with `slybar tasks steps`; `slybar tasks align` names the tasks that share a file or a symbol with it, and `slybar tasks label` gives it a size.
 9. Questions arise here and are held to what the domain cannot settle from the code. Each is recorded with `slybar tasks ask`, the queue moves on, and `slybar tasks answer` writes the ruling back so it is never asked twice.
    - `frontend`: a name the user will read, and a component that no page and no library has. Layout, spacing and behaviour follow the nearest page that does the same job, without a question. Data, a claim or an endpoint the page lacks is not a question: it is a task taken in for that domain, and the page is built against what exists.
    - `data`: a name of a table, a column or a value, and a change that drops or rewrites stored rows.
@@ -111,11 +103,13 @@ An agent's own definition states how it works (reads before acting, no `.md` wri
    - `backend`: a change to a deployed contract. Everything behind the contract follows the nearest handler that does the same job.
    - `documentation`: nothing. It is written from what was built.
    - A `bug` asks only when the behaviour that was meant cannot be read from the code, the task or an earlier ruling; the trace is the answer otherwise.
-10. `slybar tasks tree` cuts the worktree. Tasks on the same files share one tree; a task that shares nothing with an open tree gets its own.
+10. `slybar tasks tree` cuts the worktree and refuses a task that has no scope or no `Trace` section. Tasks on the same files share one tree; a task that shares nothing with an open tree gets its own. The gate is run once at the base of a new tree, so a later failure that also fails there is told apart as `env`.
 
 ## When a task is done
 
-11. A tree is served as soon as every task in it is committed and its gate, the `gate` of `.claude/slyed.json`, has passed there: `slybar tasks serve` with every id of that tree. A branch that does not merge leaves the working branch where it was.
+11. A tree is served as soon as every task in it is committed and `slybar tasks gate <id>`, which runs the `gate` of `.claude/slyed.json`, has passed at its HEAD: `slybar tasks serve` with every id of that tree. `serve` refuses a tree whose gate has not passed at its HEAD, with uncommitted changes, or with a file outside the scope of its tasks. A branch that does not merge leaves the working branch where it was.
+11.1. A `bug` proves itself: when the gate passes, the tests the diff added or changed are copied onto the base in a detached worktree and the gate must fail there, else the result is `unproved` and the task is not served. A bug with no base or no test in its diff is `unproved` too.
+11.2. A failed gate of cause `code` counts a retry, at most `retries` of the facts, 3 by default. A task whose last two failures printed the same output, or that spent its retries, is blocked on a question `slybar tasks` asks itself; its answer returns it to draft. A failure that also fails at the baseline is told as `env` and counts no retry.
 12. What the finished task changed for the layers behind it is written into their tasks before the next is picked up: a task that exists is updated in place, a need no task holds is taken in with its domain. A `backend` task that needs something from a layer in front of it takes that in the same way, and `slybar tasks next` then puts it first.
 13. A finished task that changed what a reader is told has a `documentation` task, taken in or updated, and left in the queue.
 14. `slybar tasks serve` and `slybar tasks board` print the removal command of each worktree no longer needed. That line is handed to the user as it is and never run.

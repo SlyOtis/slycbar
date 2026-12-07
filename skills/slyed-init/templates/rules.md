@@ -6,5 +6,5 @@
 4. A commit message is one line and ends with no trailer: no `Co-Authored-By`, no generated-by line, no tool or model name.
 5. A command never contains deploy, release or workflow words (`just deploy`, `gh run`, `gh workflow`), not even to read. State comes from `slybar tasks board` and from the files.
 6. The same change in more than five files is one run of `bash ~/.slycbar/plugin/skills/tasks/scripts/bulk.sh`, dry run first. Never one Edit per file, never `sed -i`.
-7. Turn budget: after 60 tool calls with work left, stop, commit nothing half done, and hand back `partial:` with what is finished, what remains and the file it stopped in. A partial hand back costs one relaunch; a hit limit loses the work.
+7. Turn budget: the `partial:` line of your brief names the turn to stop at. With work left at that turn, stop, commit nothing half done, and hand back `partial:` with what is finished, what remains and the file it stopped in. A partial hand back costs one relaunch; a hit limit loses the work.
 8. A rule, a pattern or a name the repo already holds is pointed to by file and line, never restated and never reinvented. When the code has no pattern for what is asked, return `this is not a pattern` and stop.

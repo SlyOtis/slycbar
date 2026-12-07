@@ -1,4 +1,6 @@
 import Foundation
+import CryptoKit
+import Store
 import Space
 
 enum Guard {
@@ -74,9 +76,8 @@ enum Guard {
 		let primary = (common as NSString).deletingLastPathComponent
 		let branch = said[2]
 		guard common.hasSuffix("/.git"), primary != top, branch != "HEAD" else { return nil }
-		let database = Index.database(primary)
-		guard fm.fileExists(atPath: database), let store = Store(database) else { return nil }
-		let scope = store.rows("SELECT s.value FROM task_fields t JOIN task_fields s ON s.task_id = t.task_id AND s.key = 'scope' WHERE t.key = 'tree' AND t.value = ?", [branch])
+		guard let store = Index.open(), let project = Index.project(store, primary) else { return nil }
+		let scope = store.rows("SELECT s.value FROM task_fields t JOIN task_fields s ON s.project_id = t.project_id AND s.task_id = t.task_id AND s.key = 'scope' WHERE t.project_id = ? AND t.key = 'tree' AND t.value = ?", [project, branch])
 			.flatMap { $0.text(0).filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init) }
 		guard !scope.isEmpty else { return nil }
 		let full = real(dir) + "/" + (path as NSString).lastPathComponent
@@ -111,11 +112,10 @@ enum Guard {
 		guard let name = plain(fields["pattern"] as? String ?? "") else { return nil }
 		let given = fields["path"] as? String ?? ""
 		guard let root = Memory.root(given.hasPrefix("/") && FileManager.default.fileExists(atPath: given) ? (given as NSString).deletingLastPathComponent : cwd) else { return nil }
-		let database = Index.database(root)
-		guard FileManager.default.fileExists(atPath: database), let store = Store(database) else { return nil }
-		let defs = store.rows("SELECT f.path, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name = ? ORDER BY f.path, s.line LIMIT 6", [name])
+		guard let store = Index.open(), let project = Index.project(store, root) else { return nil }
+		let defs = store.rows("SELECT f.path, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? ORDER BY f.path, s.line LIMIT 6", [project, name])
 		guard !defs.isEmpty else { return nil }
-		let refs = store.rows("SELECT count(*) FROM refs WHERE name = ?", [name]).first?.int(0) ?? 0
+		let refs = store.rows("SELECT count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ? AND r.name = ?", [project, name]).first?.int(0) ?? 0
 		return "slybar index already knows \(name): defined at " + defs.map { "\($0.text(0)):\($0.int(1))" }.joined(separator: ", ") + "; \(refs) references. slybar index find \(name) lists every definition and reference with what encloses it; slybar index uses \(name) what reaches it."
 	}
 
@@ -134,7 +134,7 @@ enum Guard {
 	static func working(_ input: Json) -> Bool {
 		if !(Base.env["SLYCBAR_AGENT"] ?? "").isEmpty { return true }
 		let agent = input["agent_id"] as? String ?? ""
-		return !agent.isEmpty && !(Tasks.store()?.rows("SELECT 1 FROM task_fields WHERE key = 'session' AND value = ?", [agent]).isEmpty ?? true)
+		return !agent.isEmpty && !(Tasks.store()?.rows("SELECT 1 FROM task_fields WHERE project_id = ? AND key = 'session' AND value = ?", [Tasks.project, agent]).isEmpty ?? true)
 	}
 
 	static func last(_ log: String) -> String {
@@ -151,6 +151,102 @@ enum Guard {
 		return ""
 	}
 
+	static let heredoc = Compress.re(#"<<-?[ \t]*['"]?[A-Za-z_][A-Za-z0-9_]*"#)
+	static let heredocLead = Compress.re(#"^<<-?[ \t]*['"]?"#)
+	static let editing = Compress.re(#"(^|[ \t])(g?sed)([ \t].*)?[ \t](-[a-zA-Z]*i|--in-place)|(^|[ \t])perl([ \t].*)?[ \t]-[a-zA-Z0-9]*i|^[ \t]*tee([ \t]|$)"#, [.dotMatchesLineSeparators])
+	static let redirect = Compress.re(#">>?[ \t]*[^ \t<>()]+"#)
+
+	static func bare(_ text: String) -> String {
+		var scalars = text.unicodeScalars
+		while scalars.last == "\n" { scalars.removeLast() }
+		return String(scalars)
+	}
+
+	static func sha(_ text: String) -> String {
+		SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+	}
+
+	static func shelled(_ command: String, _ cwd: String) -> String? {
+		var skip = ""
+		var kept: [String] = []
+		for line in command.components(separatedBy: "\n") {
+			if !skip.isEmpty {
+				if String(line.drop(while: { $0 == "\t" })) == skip { skip = "" }
+				continue
+			}
+			kept.append(line)
+			if let found = heredoc.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), let at = Range(found.range, in: line) {
+				skip = Compress.swap(heredocLead, String(line[at]), "")
+			}
+		}
+		var found: [String] = []
+		for line in kept.joined(separator: "\n").replacingOccurrences(of: ">|", with: ">").components(separatedBy: CharacterSet(charactersIn: ";&|\n")) {
+			if Compress.hit(editing, line) {
+				found += line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+			}
+			for one in redirect.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+				guard var target = Range(one.range, in: line).map({ String(line[$0]) }) else { continue }
+				target.removeFirst()
+				if target.hasPrefix(">") { target.removeFirst() }
+				found.append(String(target.drop(while: { $0 == " " || $0 == "\t" })))
+			}
+		}
+		for word in found {
+			let target = word.filter { !"\"'`".contains($0) }
+			guard target.hasSuffix(".md") || target.contains("/.nimpress/") || target.hasPrefix(".nimpress/") else { continue }
+			let full = target.hasPrefix("/") || target.hasPrefix("~") || cwd.isEmpty ? target : cwd + "/" + target
+			if full.contains("/.claude/tasks/") || full.hasPrefix(".claude/tasks/") { continue }
+			return full
+		}
+		return nil
+	}
+
+	static func docs(_ tool: String, _ fields: Json, _ path: String, _ cwd: String, _ log: String) -> (ask: Bool, reason: String)? {
+		if tool == "Bash" {
+			guard let command = fields["command"] as? String, let target = shelled(command, cwd) else { return nil }
+			return (false, "slybar guard: this command writes \(target), a markdown or documentation file, from the shell. A .md file is written only with the Write or Edit tool and exactly the contents accepted in a Slyed review: put the full proposed contents up with review_open or `slybar review -`, wait with review_wait, and write once the change is accepted. The md-review agent does this for a batch of files.")
+		}
+		if path.isEmpty || ["/.claude/tasks/", "/.claude/state/", "/.claude/projects/"].contains(where: { path.contains($0) }) || path.hasSuffix("/.claude/md_open") { return nil }
+		let settings = path.range(of: "/.claude/settings").map { path.hasSuffix(".json") && path.distance(from: $0.upperBound, to: path.endIndex) >= 5 } ?? false
+		if !settings, path.contains("/.claude/") || path.hasSuffix("/CLAUDE.md") || path == "CLAUDE.md" {
+			var folder: ObjCBool = false
+			if FileManager.default.fileExists(atPath: log, isDirectory: &folder), !folder.boolValue {
+				let loaded = (try? Data(contentsOf: URL(fileURLWithPath: log), options: .mappedIfSafe)).map { $0.range(of: Data(#""name":"Skill","input":{"skill":"agent-markdown""#.utf8)) != nil } ?? false
+				if !loaded { return (false, "slybar guard: \(path) is an instruction file. Load the agent-markdown skill with the Skill tool first, then write the change the way it says.") }
+			}
+		}
+		guard path.hasSuffix(".md") || path.contains("/.nimpress/") else {
+			return path.contains("/.claude/") ? (true, "slybar guard: \(path) is an instruction file. Allow this edit?") : nil
+		}
+		func swap(_ text: String, _ edit: Json) -> String {
+			let old = edit["old_string"] as? String ?? ""
+			let new = edit["new_string"] as? String ?? ""
+			if old.isEmpty { return new }
+			if edit["replace_all"] as? Bool == true { return text.replacingOccurrences(of: old, with: new, options: .literal) }
+			guard let at = text.range(of: old, options: .literal) else { return text }
+			return text.replacingCharacters(in: at, with: new)
+		}
+		let current = bare(Base.read(path))
+		let intended: String
+		switch tool {
+		case "Write": intended = fields["content"] as? String ?? ""
+		case "Edit": intended = swap(current, fields)
+		case "MultiEdit": intended = (fields["edits"] as? [Json] ?? []).reduce(current) { swap($0, $1) }
+		default: intended = ""
+		}
+		let want = sha(bare(intended))
+		let plans = Base.cache + "/plans"
+		for name in ((try? FileManager.default.contentsOfDirectory(atPath: plans)) ?? []).sorted() {
+			let plan = Base.json(plans + "/" + name + "/plan.json")
+			let approved = plan["state"] as? String == "approved"
+			for change in plan["changes"] as? [Json] ?? [] where change["path"] as? String == path && (change["status"] as? String == "accepted" || approved) {
+				guard let proposed = change["proposed"] as? String, FileManager.default.fileExists(atPath: proposed) else { continue }
+				if sha(bare(Base.read(proposed))) == want { return nil }
+			}
+		}
+		return (false, "slybar guard: \(path) is a markdown or documentation file and nothing accepted in Slyed matches what this call would write. Put the full proposed contents of every such file up for review first, with review_open or `slybar review -`, wait with review_wait, revise on what comes back, and write a file only once its change is accepted, with exactly the accepted contents. The md-review agent does this for a batch of files.")
+	}
+
 	static func run() -> Int32 {
 		let started = Base.now
 		let input = Base.parse(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)) ?? [:]
@@ -159,6 +255,9 @@ enum Guard {
 		let event = named == "BeforeTool" ? "PreToolUse" : named == "AfterTool" ? "PostToolUse" : named
 		func deny(_ reason: String) -> String {
 			Base.text((gemini ? ["decision": "deny", "reason": reason] : ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason]]) as Json)
+		}
+		func ask(_ reason: String) -> String {
+			Base.text(["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason]] as Json)
 		}
 		func left() -> Double { patience - (Base.now - started) }
 		let tool = input["tool_name"] as? String ?? ""
@@ -185,7 +284,14 @@ enum Guard {
 				Base.say(ask)
 				return 0
 			}
-			let recalled = Consent.allows(here, "memory") ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
+			let remembers = Consent.allows(here, "memory")
+			if !remembers, event == "UserPromptSubmit" {
+				Tasks.told(input["prompt"] as? String ?? "", sid)
+			}
+			if !remembers, event == "Stop", input["stop_hook_active"] as? Bool != true, let log = input["transcript_path"] as? String, let turn = Memory.turn(log) {
+				Tasks.heard(turn.reply, sid)
+			}
+			let recalled = remembers ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
 			if let said = extras ? Context.hook(event, tool, input, recalled) : recalled {
 				Base.say(said)
 			}
@@ -196,6 +302,10 @@ enum Guard {
 			return 0
 		}
 		if event == "PreToolUse" {
+			if tool == "Bash" || writes.contains(tool), let found = docs(tool, fields, path, cwd, input["transcript_path"] as? String ?? "") {
+				Base.say(found.ask ? ask(found.reason) : deny(found.reason))
+				return 0
+			}
 			var notes: [String] = []
 			let again = repeated(sid, input["agent_id"] as? String ?? "", tool, fields)
 			if let reason = again.deny {

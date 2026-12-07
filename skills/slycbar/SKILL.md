@@ -131,7 +131,7 @@ Keys: ⌘K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E 
 4. Editing keys: ⌘D duplicate line, ⌘Y delete line, ⇧⌥↑ and ⇧⌥↓ move lines, ⌘/ comment, ⌥↑ and ⌥↓ grow and shrink the selection, ⌃G add the next occurrence, ⌃⌘G every occurrence, ⌘-click another caret, ⌃− and ⌃= fold and unfold, ⌥⌘L format.
 5. The zoom control at the bottom right sets the text size per file type and stores it in `~/.slycbar/settings.json`.
 
-The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
+The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. The project's ⋮ menu holds Code Graph, which shows the project's code graph below the editor, and a file's ⋮ menu holds Index Now, which runs `slybar index` for its project, and Inspect Function Graph, which shows the function graph of the file. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
 
 ## Language servers
 
@@ -147,7 +147,78 @@ For a file type the catalogue does not know, `server` is `null` and `brew` lists
 slybar index [--full]       build or refresh by file hash
 slybar index find <symbol>  every definition and every reference as file:line; Type.member narrows it
 slybar index deps <file>    what the file imports and which files import it
+slybar index deps --outside the dependencies the manifests declare with the files that import them, and the modules imported that no manifest declares
+slybar index uses [<symbol>|<file>|<folder>] [--limit n]   how a symbol, a file, a folder, a dependency or a shared value is used: callers, files, folders, tasks that changed it, the rulings in memory linked to it; with no argument the most used symbols, files and folders, unused exports, files changed together and shared values
 slybar index stat           counts per language and kind, the last run
 ```
 
-Run `slybar index` before `find` or `deps` when files changed since the last run. A reference is every identifier with the symbol's name, so a name defined in many places lists every use of all of them; `->n` ties a reference to the numbered definition when one is certain and `->?` when it is not.
+`slybar index` also links the memory records to the files, symbols, routes, tasks and commits they name.
+
+```
+slybar memory link [--all]                  link the records not yet linked, or every one
+slybar memory search [<terms>] --file <path> --symbol <name>   the records linked to that file or symbol, or those of the terms that are
+```
+
+Run `slybar index` before `find`, `deps` or `uses` when files changed since the last run. A reference is every identifier with the symbol's name, so a name defined in many places lists every use of all of them; `->n` ties a reference to the numbered definition when one is certain and `->?` when it is not.
+
+## Retrieve what a part needs and draw it
+
+`slybar graph` ties the store's data, memory records, files, symbols, dependencies, tasks and plans, into one graph, and retrieves from it or draws it at any point. The graph is one layered hierarchy: every node of every scope has its place in it, project, package (a directory holding a manifest that declares dependencies), folder, file, symbol. A dependency sits under the package that declares it, and a plan's nodes sit under the plan.
+
+```
+slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]   the memory records, files, symbols, tasks and plans matching, and what they tie to one step out
+slybar graph box <file|dir|symbol>   one box with its neighbours
+slybar graph repo                    the packages, folders, files, symbols and the dependencies used
+slybar graph external                the integrations only
+slybar graph all                     every project in the store
+slybar graph plan new <title> [--task id]   prints the plan id
+slybar graph plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]
+slybar graph plan edge <plan> <from name> <to name> [--rel label]
+slybar graph plan drop <plan>
+slybar graph plan list
+slybar graph plan <id>               draws the plan; planned nodes are dashed
+```
+
+Every graph command takes `--json`, `--d2` or `--mermaid`, `--out <path>`, `--limit n` and `--depth n`, the number of layers kept below the scope's root; `--limit` and `--depth` keep the ancestors of what they keep. `--render` with `--d2 --out <path.d2>` runs `d2` and writes the svg beside it, and needs `brew install d2`.
+
+The json has `title`, `root`, `nodes` and `edges`. A node has `id`, `kind`, `label`, `parent`, `layer`, `form` (a symbol's kind: function, method, type, const), `note`, `path`, `line` and `state`. D2 and Mermaid nest by `parent`.
+
+Planning writes the node graph: the parts of a plan are recorded with `plan node` and `plan edge` as the plan is made.
+
+## Control the worktrees
+
+```
+slybar project worktrees [--all] [--json]   every linked worktree of the repo, or of every project with --all
+slybar project worktrees drop <path>...     removes each worktree, or prunes the record of a prunable one
+```
+
+Each worktree lists its branch, head, date, subject, ahead and behind the primary checkout, merged, dirty count, prunable, its task and status, and stale: prunable, or clean and merged with no task that is not done. `drop` runs `git worktree remove` for each path and `git worktree prune` for a prunable record, never forced; git's refusal on a dirty or locked worktree is printed and the branch is kept. Slyed shows them on the Worktrees page, View menu, ⌘3.
+
+## Find what repeats in the sessions
+
+```
+slybar improve [--since <days>] [--plan]   the repo's session transcripts and task store of the last days, 7 by default: repeated command sequences and lookups, refused commands, questions asked again, slow commands, polling, redone and reopened tasks, failed gates, each with a proposed script, skill or memory record; --plan puts the proposals up for review in Slyed
+slybar improve history                     every run: findings, those still repeating, those accepted
+```
+
+`"improve": true` in `.claude/slyed.json` makes `slybar tasks next` start a run in the background once a day.
+
+## Evaluate the session
+
+```
+slybar evaluate                                      the five questions, numbered, each with the command that records its answer
+slybar evaluate answer <n> <text...> [--session id]  stores one answer for the repo of the current directory
+slybar evaluate list [--all] [--json]                the answers
+slybar evaluate search [--top n] [--json]            ranks the scouted items on the words of this repo's answers of the last 30 days
+```
+
+The words of the answers are also part of what `slybar improve` searches Scout with. The scout skill carries the process.
+
+## Keep long output out of the context
+
+```
+slybar compress wrap -- <command>   runs the command and prints a long output of a known family, such as go, hurl, smig, lint, tests, grep and git, shortened with an id
+slybar compress get <id>            the whole output kept under that id
+slybar compress stats               the outputs kept and the tokens saved per kind
+slybar compress discover [--since days] [dir]   the transcripts of the last days, 30 by default: the outputs over budget and the tokens compressing them would have saved
+```

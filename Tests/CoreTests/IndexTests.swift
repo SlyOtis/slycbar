@@ -1,4 +1,5 @@
 import Foundation
+import Store
 import Testing
 @testable import Core
 
@@ -234,8 +235,12 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	put("scripts/other.sh", "usage() {\n\techo other\n}\n")
 	put("scripts/run.sh", "here=\"$(dirname \"$0\")\"\nsource \"$here/lib.sh\"\nout=\"$(do_thing)\"\nbash \"$here/lib.sh\" usage\n")
 
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	defer {
+		try? fm.removeItem(atPath: root + "-db")
+	}
 	_ = try #require(Index.refresh(root, full: true))
-	let store = try #require(Index.open(root))
+	let store = try #require(Index.open())
 	func target(_ path: String, _ name: String) -> [String] {
 		store.rows("SELECT coalesce(t.path, '-') FROM refs r JOIN files f ON f.id = r.file_id LEFT JOIN symbols s ON s.id = r.symbol_id LEFT JOIN files t ON t.id = s.file_id WHERE f.path = ? AND r.name = ? ORDER BY r.line", [path, name]).map { $0.text(0) }
 	}
@@ -254,7 +259,8 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	let path = dir + "/x.db"
 	let first = try #require(Store(path))
 	#expect(first.version == Store.migrations.count)
-	#expect(first.exec("INSERT INTO files (path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)", ["a.go", "go", "h", 1, 2.5, 3, "t"]))
+	#expect(first.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
+	#expect(first.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [first.last, "a.go", "go", "h", 1, 2.5, 3, "t"]))
 	#expect(first.rows("SELECT path, mtime FROM files").first?.text(0) == "a.go")
 	let more = Store.migrations + ["CREATE TABLE extra (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"]
 	let second = try #require(Store(path, migrations: more))
@@ -278,9 +284,13 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	put("web/b.ts", "export const x = 1\n")
 	put("node_modules/skip/index.js", "export const skipped = 1\n")
 
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	defer {
+		try? fm.removeItem(atPath: root + "-db")
+	}
 	let first = try #require(Index.refresh(root))
-	#expect(first.files == 5 && first.added == 5)
-	let store = try #require(Index.open(root))
+	#expect(first.files == 5 && first.added == 5 && first.created)
+	let store = try #require(Index.open())
 	let defs = store.rows("SELECT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name = 'GetThing'")
 	#expect(defs.map { $0.text(0) } == ["internal/db/db.go"])
 	let refs = store.rows("SELECT f.path, r.line, r.symbol_id IS NOT NULL FROM refs r JOIN files f ON f.id = r.file_id WHERE r.name = 'GetThing'")
@@ -296,7 +306,7 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	}
 	#expect(counts("SELECT u.refs, u.files, u.callers, u.outside FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id WHERE s.name = 'GetThing'") == [1, 1, 1, 1])
 	#expect(counts("SELECT u.importers, u.used_by, u.refs_in FROM file_uses u JOIN files f ON f.id = u.file_id WHERE f.path = 'internal/db/db.go'") == [1, 1, 1])
-	#expect(counts("SELECT used_by, refs_in, importers, files FROM dir_uses WHERE dir = 'internal'") == [1, 1, 1, 1])
+	#expect(counts("SELECT used_by, refs_in, importers, files FROM dir_uses WHERE dir = 'internal' AND project_id = \(Index.project(store, root) ?? 0)") == [1, 1, 1, 1])
 	#expect(counts("SELECT count(*) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE a.path = 'web/a.ts' AND b.path = 'web/b.ts' AND l.imports = 1") == [1])
 
 	let again = try #require(Index.refresh(root))

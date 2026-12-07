@@ -34,7 +34,10 @@ import Testing
 	let dir = FileManager.default.temporaryDirectory.appendingPathComponent("improve-\(UUID().uuidString)").path
 	let project = dir + "/-repo"
 	try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
-	defer { try? FileManager.default.removeItem(atPath: dir) }
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	defer {
+		try? FileManager.default.removeItem(atPath: dir)
+	}
 	let stamp = ISO8601DateFormatter().string(from: Date())
 	func use(_ id: String, _ message: String, _ name: String, _ input: Json) -> String {
 		Base.text(["type": "assistant", "timestamp": stamp, "message": ["id": message, "usage": ["input_tokens": 10, "output_tokens": 90], "content": [["type": "tool_use", "id": id, "name": name, "input": input]]]])
@@ -53,7 +56,7 @@ import Testing
 		}
 		try lines.joined(separator: "\n").write(toFile: project + "/" + session + ".jsonl", atomically: true, encoding: .utf8)
 	}
-	let analysis = Improve.analyse("/repo", [project], since: 1, db: dir + "/none.db")
+	let analysis = Improve.analyse("/repo", [project], since: 1)
 	#expect(analysis.transcripts == 3)
 	#expect(analysis.calls == 24)
 	let sequence = analysis.findings.first { $0.kind == "sequence" && $0.title == "just build ⟶ just test" }
@@ -67,7 +70,7 @@ import Testing
 	#expect(refusal?.proposal.kind == "memory")
 	let plan = Improve.proposals(analysis)
 	let changes = plan["changes"] as? [Json] ?? []
-	#expect(changes.contains { $0["path"] as? String == "/repo/.claude/memory.jsonl" })
+	#expect(changes.contains { $0["path"] as? String == "/repo" })
 	#expect(changes.allSatisfy { ($0["path"] as? String ?? "").hasPrefix("/") && $0["contents"] is String })
 	#expect(changes.allSatisfy { !($0["why"] as? String ?? "").isEmpty && !($0["keys"] as? [String] ?? []).isEmpty })
 	let placed = dir + "/plan/plan.json"

@@ -1,4 +1,5 @@
 import Foundation
+import Store
 import Testing
 @testable import Core
 
@@ -78,8 +79,11 @@ import Testing
 
 @Test func storeHoldsGatesOutcomesAndQuestionShapes() {
 	let path = NSTemporaryDirectory() + "slycbar-store-\(getpid()).db"
-	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	guard let store = Store(path) else {
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	defer {
+		["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) }
+	}
+	guard let store = Index.open() else {
 		Issue.record("store did not open")
 		return
 	}
@@ -87,7 +91,15 @@ import Testing
 	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
 	#expect(tables.isSuperset(of: ["task_gates", "task_outcomes", "task_outcome_models"]))
 	let columns = Set(store.rows("SELECT name FROM pragma_table_info('task_questions')").map { $0.text(0) })
-	#expect(columns.isSuperset(of: ["why", "shape", "choices"]))
+	#expect(columns.isSuperset(of: ["project_id", "task_id", "why", "shape", "choices"]))
+	#expect(Index.project(store, "/tmp/one") == nil)
+	let one = Index.project(store, "/tmp/one", create: true)
+	let two = Index.project(store, "/tmp/two", create: true)
+	#expect(one != nil && two != nil && one != two)
+	for project in [one, two] {
+		#expect(store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (?, 1, 'a', '1-a.md', '', '')", [project]))
+	}
+	#expect(store.rows("SELECT count(*) FROM tasks WHERE id = 1").first?.int(0) == 2)
 }
 
 @Test func mutantsFlipOneOperator() {

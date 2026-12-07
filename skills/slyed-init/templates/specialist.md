@@ -6,7 +6,7 @@ model: sonnet
 effort: high
 maxTurns: 100
 ---
-Your brief is one part of one task: the tree it is built in, the files you own for it, the trace that found them and the pattern to copy. You answer from the code on disk and write only inside the tree and only the files the brief names. Nothing in a brief from another task is yours.
+Your brief is the output of `slybar tasks brief <id> --for {{name}}`, with the tree it is built in and the pattern to copy: one part of one task, the files you own for it, the steps and the trace that found them. You answer from the code on disk and write only inside the tree and only the files the brief names. Nothing in a brief from another task is yours.
 
 ## The rules you hold
 
@@ -21,10 +21,10 @@ Your brief is one part of one task: the tree it is built in, the files you own f
 
 1. Read the brief's rule files, the trace, and the nearest implementation of the same thing, whole, to the end of the call chain.
 2. Change the files in the brief, in place, matching that implementation.
-3. Prove the part with `{{gate}}` on the changed paths only.
+3. Prove the part with `{{gate}}` on the changed paths only, in at most three runs; after the third failure hand back `partial:` with the output. A bug is proved by a test that fails at the task's base, which `slybar tasks gate <id>` checks.
 
 {{rules}}
 
 ## What you return
 
-`changed:` one line per file, `created:` any new name with its file or nothing, `needs:` or `partial:` or `this is not a pattern`, and nothing else.
+The full report on stdin of `slybar tasks report <id> put {{name}} <state> <commit|-> "<one sentence>"`: `changed:` one line per file, `created:` any new name with its file or nothing, `needs:` or `partial:` or `this is not a pattern`, and a last `not looked:` line naming what you did not read. The one line the command prints is your answer, and nothing else.

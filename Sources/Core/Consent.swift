@@ -1,43 +1,14 @@
 import Foundation
+import Store
 
 enum Consent {
-	static let usage = "usage: slybar project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
+	static let usage = "usage: slybar project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
 	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
 	static let kinds = ["path", "session", "task", "record", "draft", "agent", "node", "image", "board", "item", "source"]
-	static let path = Base.env["SLYCBAR_PROJECTS"] ?? Base.home + "/.slycbar/projects.db"
-	static let migrations: [String] = [
-		"""
-		CREATE TABLE projects (
-			root TEXT PRIMARY KEY,
-			state TEXT NOT NULL,
-			at TEXT NOT NULL
-		);
-		CREATE TABLE project_systems (
-			root TEXT NOT NULL,
-			system TEXT NOT NULL,
-			state TEXT NOT NULL,
-			at TEXT NOT NULL,
-			PRIMARY KEY (root, system)
-		);
-		CREATE TABLE project_rules (
-			id INTEGER PRIMARY KEY,
-			root TEXT NOT NULL,
-			kind TEXT NOT NULL,
-			target TEXT NOT NULL,
-			systems TEXT NOT NULL,
-			at TEXT NOT NULL,
-			UNIQUE (root, kind, target)
-		);
-		"""
-	]
-
-	private static var opened: Store?
 	private static var known: [String: (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])])] = [:]
 
 	static func store() -> Store? {
-		if let opened { return opened }
-		opened = Store(path, migrations: migrations)
-		return opened
+		Index.open()
 	}
 
 	static func root(_ dir: String) -> String? {
@@ -62,12 +33,12 @@ enum Consent {
 		if let found = known[root] { return found }
 		guard let store = store() else { return ("on", [], []) }
 		var state = store.rows("SELECT state FROM projects WHERE root = ?", [root]).first?.text(0) ?? ""
-		if state.isEmpty, [root + "/.claude/slycbar.db", root + "/.claude/slyed.json"].contains(where: { FileManager.default.fileExists(atPath: $0) }) || !Base.read(root + "/.claude/memory.jsonl").isEmpty {
-			store.exec("INSERT OR IGNORE INTO projects (root, state, at) VALUES (?, 'on', ?)", [root, Tasks.stamp()])
+		if state.isEmpty, store.rows("SELECT 1 FROM projects p WHERE p.root = ? AND (EXISTS (SELECT 1 FROM files WHERE project_id = p.id) OR EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id))", [root]).first != nil || FileManager.default.fileExists(atPath: root + "/.claude/slyed.json") {
+			store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', ?) ON CONFLICT (root) DO UPDATE SET state = 'on', at = excluded.at", [root, Tasks.stamp()])
 			state = "on"
 		}
-		let off = Set(store.rows("SELECT system FROM project_systems WHERE root = ? AND state = 'off'", [root]).map { $0.text(0) })
-		let rules = store.rows("SELECT kind, target, systems FROM project_rules WHERE root = ?", [root]).map { (kind: $0.text(0), target: $0.text(1), systems: $0.text(2).split(separator: ",").map(String.init)) }
+		let off = Set(store.rows("SELECT system FROM project_systems WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND state = 'off'", [root]).map { $0.text(0) })
+		let rules = store.rows("SELECT kind, target, systems FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?)", [root]).map { (kind: $0.text(0), target: $0.text(1), systems: $0.text(2).split(separator: ",").map(String.init)) }
 		known[root] = (state, off, rules)
 		return known[root]!
 	}
@@ -97,7 +68,7 @@ enum Consent {
 
 	static func show(_ root: String, _ piped: Bool) {
 		let found = held(root)
-		let rules = store()?.rows("SELECT id, kind, target, systems, at FROM project_rules WHERE root = ? ORDER BY id", [root]) ?? []
+		let rules = store()?.rows("SELECT id, kind, target, systems, at FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY id", [root]) ?? []
 		if piped {
 			Base.say(Base.text(["root": root, "state": found.state.isEmpty ? "unasked" : found.state, "systems": Dictionary(uniqueKeysWithValues: systems.map { ($0, found.state == "on" && !found.off.contains($0)) }),
 				"rules": rules.map { ["id": $0.int(0), "kind": $0.text(1), "target": $0.text(2), "systems": $0.text(3).split(separator: ",").map(String.init), "at": $0.text(4)] as Json }] as Json))
@@ -112,12 +83,189 @@ enum Consent {
 		}
 	}
 
+	static let moved = [
+		"INSERT INTO tasks (project_id, id, slug, file, words, created_at) SELECT ?1, id, slug, file, words, created_at FROM old.tasks",
+		"INSERT INTO task_fields (project_id, task_id, key, value, place) SELECT ?1, task_id, key, value, place FROM old.task_fields",
+		"INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) SELECT ?1, task_id, agent, at, key, from_value, to_value FROM old.task_revisions ORDER BY id",
+		"INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) SELECT ?1, key, agent, at, from_value, to_value FROM old.task_board_revisions ORDER BY id",
+		"INSERT INTO task_questions (project_id, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices, session, point) SELECT ?1, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices, session, point FROM old.task_questions ORDER BY id",
+		"INSERT INTO session_questions (project_id, session, label, point, text, asked_at, answer, answered_by, answered_at) SELECT ?1, session, label, point, text, asked_at, answer, answered_by, answered_at FROM old.session_questions ORDER BY id",
+		"INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) SELECT ?1, task_id, heading, body, agent, at FROM old.task_sections ORDER BY id",
+		"INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) SELECT ?1, task_id, n, agent, state, commit_sha, line, body, at FROM old.task_notes ORDER BY id",
+		"INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) SELECT ?1, task_id, commit_sha, author, at, subject, path, added, removed FROM old.task_changes ORDER BY id",
+		"INSERT INTO task_change_symbols (change_id, kind, name, line, end_line) SELECT n.id, s.kind, s.name, s.line, s.end_line FROM old.task_change_symbols s JOIN old.task_changes o ON o.id = s.change_id JOIN main.task_changes n ON n.project_id = ?1 AND n.task_id = o.task_id AND n.commit_sha = o.commit_sha AND n.path = o.path",
+		"INSERT INTO task_links (project_id, task_id, rel, target, commit_sha, at) SELECT ?1, task_id, rel, target, commit_sha, at FROM old.task_links",
+		"INSERT INTO task_steps (project_id, task_id, n, path, line, symbol, what) SELECT ?1, task_id, n, path, line, symbol, what FROM old.task_steps",
+		"INSERT INTO task_gates (project_id, task_id, ran, exit, cause, head, output, status, at) SELECT ?1, task_id, ran, exit, cause, head, output, status, at FROM old.task_gates ORDER BY id",
+		"INSERT INTO task_outcomes (project_id, task_id, seconds, turns, gate_runs, gate_first, reopens, rejections, lines_added, lines_removed, first_pass, at) SELECT ?1, task_id, seconds, turns, gate_runs, gate_first, reopens, rejections, lines_added, lines_removed, first_pass, at FROM old.task_outcomes",
+		"INSERT INTO task_outcome_models (project_id, task_id, agent, model, input, output, cache_write, cache_read, turns) SELECT ?1, task_id, agent, model, input, output, cache_write, cache_read, turns FROM old.task_outcome_models",
+		"INSERT INTO changelog_targets (project_id, folder, at) SELECT ?1, folder, at FROM old.changelog_targets",
+		"INSERT INTO changelog_entries (project_id, version, description, written_path, written_at, at) SELECT ?1, version, description, written_path, written_at, at FROM old.changelog_entries ORDER BY id",
+		"INSERT INTO changelog_items (entry_id, task_id, included) SELECT n.id, i.task_id, i.included FROM old.changelog_items i JOIN old.changelog_entries o ON o.id = i.entry_id JOIN main.changelog_entries n ON n.project_id = ?1 AND n.version = o.version",
+		"INSERT INTO changelog_lines (entry_id, n, text, route, task_id, origin, status, comment, at) SELECT n.id, l.n, l.text, l.route, l.task_id, l.origin, l.status, l.comment, l.at FROM old.changelog_lines l JOIN old.changelog_entries o ON o.id = l.entry_id JOIN main.changelog_entries n ON n.project_id = ?1 AND n.version = o.version ORDER BY l.id",
+		"INSERT INTO design_boards (project_id, name, kind, round, at) SELECT ?1, name, kind, round, at FROM old.design_boards ORDER BY id",
+		"INSERT INTO design_images (board_id, name, source, hash, width, height, image, thumb, palette, note, round, at) SELECT n.id, i.name, i.source, i.hash, i.width, i.height, i.image, i.thumb, i.palette, i.note, i.round, i.at FROM old.design_images i JOIN old.design_boards o ON o.id = i.board_id JOIN main.design_boards n ON n.project_id = ?1 AND n.name = o.name ORDER BY i.id",
+		"INSERT INTO design_pins (image_id, n, x, y, w, h, text, status, round, at) SELECT m.id, p.n, p.x, p.y, p.w, p.h, p.text, p.status, p.round, p.at FROM old.design_pins p JOIN old.design_images i ON i.id = p.image_id JOIN old.design_boards o ON o.id = i.board_id JOIN main.design_boards n ON n.project_id = ?1 AND n.name = o.name JOIN main.design_images m ON m.board_id = n.id AND m.hash = i.hash ORDER BY p.id",
+		"INSERT INTO design_concepts (project_id, name, chosen, palette, spec, at) SELECT ?1, name, chosen, palette, spec, at FROM old.design_concepts ORDER BY id",
+		"INSERT INTO design_concept_images (concept_id, image_id, takes) SELECT c.id, m.id, x.takes FROM old.design_concept_images x JOIN old.design_concepts oc ON oc.id = x.concept_id JOIN main.design_concepts c ON c.project_id = ?1 AND c.name = oc.name JOIN old.design_images i ON i.id = x.image_id JOIN old.design_boards o ON o.id = i.board_id JOIN main.design_boards n ON n.project_id = ?1 AND n.name = o.name JOIN main.design_images m ON m.board_id = n.id AND m.hash = i.hash",
+	]
+
+	static let shared = [
+		"/.slycbar/projects.db": [
+			"INSERT INTO projects (root, state, at) SELECT root, state, at FROM old.projects WHERE true ON CONFLICT (root) DO UPDATE SET state = excluded.state, at = excluded.at",
+			"INSERT OR REPLACE INTO project_systems (project_id, system, state, at) SELECT p.id, s.system, s.state, s.at FROM old.project_systems s JOIN main.projects p ON p.root = s.root",
+			"INSERT OR IGNORE INTO project_rules (project_id, kind, target, systems, at) SELECT p.id, r.kind, r.target, r.systems, r.at FROM old.project_rules r JOIN main.projects p ON p.root = r.root ORDER BY r.id",
+		],
+		"/.slycbar/scout.db": [
+			"INSERT OR IGNORE INTO scout_sources (kind, name, query, active, at) SELECT kind, name, query, active, at FROM old.scout_sources ORDER BY id",
+			"INSERT OR IGNORE INTO scout_items (id, key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) SELECT id, key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen FROM old.scout_items",
+			"INSERT OR IGNORE INTO scout_scores (item_id, day, score) SELECT item_id, day, score FROM old.scout_scores",
+			"INSERT INTO scout_runs (at, seconds, fresh, changed, same, failed) SELECT at, seconds, fresh, changed, same, failed FROM old.scout_runs WHERE NOT EXISTS (SELECT 1 FROM main.scout_runs) ORDER BY id",
+		],
+	]
+
+	static func take(_ store: Store, _ path: String, _ statements: [String], _ project: Int?) -> Bool {
+		guard store.exec("ATTACH DATABASE ? AS old", [path]) else { return false }
+		defer { store.run("DETACH DATABASE old") }
+		return store.transaction {
+			for sql in statements {
+				store.exec(sql, project.map { [$0] } ?? [])
+			}
+		}
+	}
+
+	static func adopt(_ store: Store, _ roots: [String]) -> Int32 {
+		let fm = FileManager.default
+		var failed = false
+		for (file, statements) in shared.sorted(by: { $0.key < $1.key }) where fm.fileExists(atPath: Base.home + file) {
+			let done = take(store, Base.home + file, statements, nil)
+			failed = failed || !done
+			Base.say("project: ~\(file) " + (done ? "taken in" : "failed, \(store.error)"))
+			if done { Base.say("  rm \(Base.home + file) \(Base.home + file)-shm \(Base.home + file)-wal") }
+		}
+		for root in roots {
+			let path = root + "/.claude/slycbar.db"
+			guard fm.fileExists(atPath: path) else { continue }
+			guard let project = Index.project(store, root, create: true) else {
+				failed = true
+				continue
+			}
+			if store.rows("SELECT 1 FROM tasks WHERE project_id = ?1 UNION ALL SELECT 1 FROM design_boards WHERE project_id = ?1 UNION ALL SELECT 1 FROM changelog_entries WHERE project_id = ?1 LIMIT 1", [project]).isEmpty {
+				guard take(store, path, moved, project) else {
+					failed = true
+					Base.say("project: \(root) failed, \(store.error)")
+					continue
+				}
+			}
+			known[root] = nil
+			let summary = Index.refresh(root, full: true)
+			Base.say("project: \(root) taken in, \(store.rows("SELECT count(*) FROM tasks WHERE project_id = ?", [project]).first?.int(0) ?? 0) tasks" + (summary.map { ", " + Index.report($0) } ?? ""))
+			Base.say("  rm \(path) \(path)-shm \(path)-wal")
+		}
+		return failed ? 1 : 0
+	}
+
+	static func linked(_ root: String) -> [[String: String]] {
+		let listed = Base.run("/usr/bin/git", ["-C", root, "worktree", "list", "--porcelain"])
+		guard listed.code == 0 else { return [] }
+		var found: [[String: String]] = []
+		for block in listed.out.components(separatedBy: "\n\n") {
+			var one: [String: String] = [:]
+			for line in block.split(separator: "\n") {
+				let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+				one[String(parts[0])] = parts.count > 1 ? String(parts[1]) : ""
+			}
+			if one["worktree"] != nil { found.append(one) }
+		}
+		return Array(found.dropFirst())
+	}
+
+	static func worktrees(_ root: String, _ store: Store) -> [Json] {
+		let project = Index.project(store, root)
+		let primary = Base.run("/usr/bin/git", ["-C", root, "branch", "--show-current"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+		return linked(root).map { one in
+			let path = one["worktree"] ?? "", sha = one["HEAD"] ?? ""
+			let branch = (one["branch"] ?? "").replacingOccurrences(of: "refs/heads/", with: "")
+			let prunable = one["prunable"] != nil
+			let made = Base.run("/usr/bin/git", ["-C", root, "log", "-1", "--format=%h%x1f%cI%x1f%s", sha]).out.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\u{1f}")
+			let apart = Base.run("/usr/bin/git", ["-C", root, "rev-list", "--left-right", "--count", "HEAD..." + sha]).out.split(whereSeparator: { $0 == "\t" || $0 == " " || $0 == "\n" }).map { Int($0) ?? 0 }
+			let merged = Base.run("/usr/bin/git", ["-C", root, "merge-base", "--is-ancestor", sha, "HEAD"]).code == 0
+			let dirty = prunable ? 0 : Base.run("/usr/bin/git", ["-C", path, "status", "--porcelain"]).out.split(separator: "\n").count
+			let task = project.flatMap { id in
+				branch.isEmpty ? nil : store.rows("SELECT t.task_id, coalesce(s.value, '') FROM task_fields t LEFT JOIN task_fields s ON s.project_id = t.project_id AND s.task_id = t.task_id AND s.key = 'status' WHERE t.project_id = ? AND t.key = 'tree' AND t.value = ? ORDER BY t.task_id DESC", [id, branch]).first
+			}
+			var entry: Json = ["repo": root, "path": path, "branch": branch, "head": made[0], "date": made.count > 1 ? made[1] : "", "subject": made.count > 2 ? made[2] : "", "ahead": apart.count == 2 ? apart[1] : 0, "behind": apart.count == 2 ? apart[0] : 0, "primary": primary, "merged": merged, "dirty": dirty, "prunable": prunable, "task": NSNull(),
+				"stale": prunable || (dirty == 0 && merged && (task.map { $0.text(1) == "done" } ?? true))]
+			if let task { entry["task"] = ["id": task.int(0), "status": task.text(1)] as Json }
+			return entry
+		}
+	}
+
+	static func trees(_ words: [String], _ named: [String: String], _ piped: Bool) -> Int32 {
+		guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
+		let current = root(named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath)
+		let known = store.rows("SELECT root FROM projects ORDER BY root").map { $0.text(0) }.filter { FileManager.default.fileExists(atPath: $0) }
+		if words.first == "drop" {
+			guard words.count > 1 else { return Base.fail(usage, 2) }
+			var failed = false
+			for given in words.dropFirst() {
+				let path = Memory.absolute(given)
+				var owner: (repo: String, prunable: Bool)?
+				for repo in Array(Set(known + (current.map { [$0] } ?? []))).sorted() where owner == nil {
+					if let one = linked(repo).first(where: { $0["worktree"] == path }) { owner = (repo, one["prunable"] != nil) }
+				}
+				guard let owner else {
+					Base.say("project: no linked worktree at \(path) in any project")
+					failed = true
+					continue
+				}
+				let ran = Base.run("/bin/sh", ["-c", owner.prunable ? "/usr/bin/git -C \"$0\" worktree prune 2>&1" : "/usr/bin/git -C \"$0\" worktree remove \"$1\" 2>&1", owner.repo, path])
+				if ran.code == 0 {
+					Base.say("project: " + (owner.prunable ? "pruned the record of " : "removed ") + path)
+				} else {
+					Base.say(ran.out.trimmingCharacters(in: .whitespacesAndNewlines))
+					failed = true
+				}
+			}
+			return failed ? 1 : 0
+		}
+		guard words.isEmpty else { return Base.fail(usage, 2) }
+		guard named["all"] != nil || current != nil else { return Base.fail("project: not inside a git repository; pass --root <path> or --all", 2) }
+		for repo in named["all"] != nil ? known : [current!] {
+			let found = worktrees(repo, store)
+			if piped {
+				found.forEach { Base.say(Base.text($0)) }
+				continue
+			}
+			guard !found.isEmpty else { continue }
+			Base.say(repo)
+			for one in found {
+				let task = one["task"] as? Json
+				let flags = [(one["ahead"] as? Int ?? 0) > 0 ? "ahead \(one["ahead"] ?? 0)" : "", (one["behind"] as? Int ?? 0) > 0 ? "behind \(one["behind"] ?? 0)" : "", one["merged"] as? Bool == true ? "merged" : "", (one["dirty"] as? Int ?? 0) > 0 ? "dirty \(one["dirty"] ?? 0)" : "", one["prunable"] as? Bool == true ? "prunable" : "", task.map { "task \($0["id"] ?? 0) \($0["status"] ?? "")" } ?? "", one["stale"] as? Bool == true ? "stale" : ""].filter { !$0.isEmpty }
+				Base.say("  \((one["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "(detached)")  \(Memory.tag(one["path"] as? String ?? ""))  \(String((one["date"] as? String ?? "").prefix(10)))  \(one["head"] ?? "")" + (flags.isEmpty ? "" : "  " + flags.joined(separator: ", ")))
+			}
+		}
+		return 0
+	}
+
 	static func run(_ args: [String]) -> Int32 {
 		let (named, words) = Memory.options(Array(args.dropFirst()))
 		let piped = named["json"] != nil || isatty(1) == 0
+		if args.first == "import", named["all"] != nil {
+			guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
+			let found = Base.run("/usr/bin/find", Memory.roots + ["-maxdepth", "6", "-name", "slycbar.db", "-path", "*/.claude/slycbar.db", "-not", "-path", "*/node_modules/*"]).out.split(separator: "\n").map { Memory.dirname(Memory.dirname(String($0))) }
+			return adopt(store, found.sorted())
+		}
+		if args.first == "worktrees" {
+			return trees(words, named, piped)
+		}
 		guard let root = root(named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath) else { return Base.fail("project: not inside a git repository; pass --root <path>", 2) }
-		guard let store = store() else { return Base.fail("project: no store at \(path)") }
+		guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
+		if args.first == "import" {
+			return adopt(store, [root])
+		}
 		let changing = ["on", "off", "rule"].contains(args.first ?? "")
+		let project = Index.project(store, root, create: changing) ?? 0
 		defer { if changing { Base.notify("project", root) } }
 		let stamp = Tasks.stamp()
 		switch args.first ?? "" {
@@ -140,12 +288,12 @@ enum Consent {
 					store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', ?) ON CONFLICT (root) DO UPDATE SET state = 'on', at = excluded.at", [root, stamp])
 					if args[0] == "on", !picked.isEmpty, was.isEmpty {
 						for system in systems where !picked.contains(system) {
-							store.exec("INSERT OR REPLACE INTO project_systems (root, system, state, at) VALUES (?, ?, 'off', ?)", [root, system, stamp])
+							store.exec("INSERT OR REPLACE INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, 'off', ?)", [root, system, stamp])
 						}
 					}
 				}
 				for system in picked {
-					store.exec("INSERT OR REPLACE INTO project_systems (root, system, state, at) VALUES (?, ?, ?, ?)", [root, system, args[0], stamp])
+					store.exec("INSERT OR REPLACE INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?)", [root, system, args[0], stamp])
 				}
 			}
 			known[root] = nil
@@ -156,18 +304,18 @@ enum Consent {
 				let parts = (named["systems"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 				guard parts.allSatisfy(systems.contains) else { return Base.fail("project: the systems are " + systems.joined(separator: ", "), 2) }
 				let target = words[1] == "path" ? (Memory.absolute(words[2]).hasPrefix(root + "/") ? String(Memory.absolute(words[2]).dropFirst(root.count + 1)) : words[2]) : words[2...].joined(separator: " ")
-				store.exec("INSERT INTO project_rules (root, kind, target, systems, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (root, kind, target) DO UPDATE SET systems = excluded.systems, at = excluded.at", [root, words[1], target, parts.joined(separator: ","), stamp])
+				store.exec("INSERT INTO project_rules (project_id, kind, target, systems, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, kind, target) DO UPDATE SET systems = excluded.systems, at = excluded.at", [project, words[1], target, parts.joined(separator: ","), stamp])
 				Base.say("project: \(words[1]) \(target) left out of " + (parts.isEmpty ? "every system" : parts.joined(separator: ", ")))
 				return 0
 			}
 			if words.first == "drop", words.count == 2, let id = Int(words[1]) {
-				store.exec("DELETE FROM project_rules WHERE id = ? AND root = ?", [id, root])
+				store.exec("DELETE FROM project_rules WHERE id = ? AND project_id = ?", [id, project])
 				Base.say("project: rule \(id) dropped, the item is included again")
 				return 0
 			}
 			return Base.fail(usage, 2)
 		case "rules":
-			for rule in store.rows("SELECT id, kind, target, systems FROM project_rules WHERE root = ? ORDER BY id", [root]) {
+			for rule in store.rows("SELECT id, kind, target, systems FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY id", [root]) {
 				Base.say(piped ? Base.text(["id": rule.int(0), "kind": rule.text(1), "target": rule.text(2), "systems": rule.text(3).split(separator: ",").map(String.init)] as Json) : "\(rule.int(0))  \(rule.text(1))  \(rule.text(2))  " + (rule.text(3).isEmpty ? "every system" : rule.text(3)))
 			}
 			return 0

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Store
 
 struct Resolver {
 	var ids: [String: Int] = [:]
@@ -201,12 +202,19 @@ enum Index {
 		Memory.root(from) ?? from
 	}
 
-	static func database(_ root: String) -> String {
-		Base.env["SLYCBAR_INDEX"] ?? root + "/.claude/slycbar.db"
+	static var database = Base.env["SLYCBAR_DB"] ?? Base.home + "/.slycbar/slycbar.db"
+	private static var opened: Store?
+
+	static func open() -> Store? {
+		if let opened, opened.path == database { return opened }
+		opened = Store(database)
+		return opened
 	}
 
-	static func open(_ root: String) -> Store? {
-		Store(database(root))
+	static func project(_ store: Store, _ root: String, create: Bool = false) -> Int? {
+		if let found = store.rows("SELECT id FROM projects WHERE root = ?", [root]).first { return found.int(0) }
+		guard create, store.exec("INSERT INTO projects (root, state, at) VALUES (?, '', ?)", [root, Tasks.stamp()]) else { return nil }
+		return store.last
 	}
 
 	static func listing(_ root: String) -> [String] {
@@ -224,7 +232,7 @@ enum Index {
 			}
 		}
 		return out.filter { path in
-			Parse.language(path) != nil && !path.hasPrefix(".claude/slycbar.db") && !path.split(separator: "/").contains { skipped.contains(String($0)) } && !Consent.ruled(root, "path", path, "index") && !Consent.ruled(root, "node", path, "index")
+			Parse.language(path) != nil && !path.split(separator: "/").contains { skipped.contains(String($0)) } && !Consent.ruled(root, "path", path, "index") && !Consent.ruled(root, "node", path, "index")
 		}
 	}
 
@@ -259,9 +267,9 @@ enum Index {
 		var created = false
 	}
 
-	static func names(_ store: Store) -> (top: [String: Set<String>], members: [String: Set<String>]) {
+	static func names(_ store: Store, _ project: Int) -> (top: [String: Set<String>], members: [String: Set<String>]) {
 		var counts: [String: [String: (total: Int, top: Int)]] = [:]
-		for row in store.rows("SELECT f.language, s.name, s.container IS NULL, count(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind IN (\(named)) GROUP BY f.language, s.name, s.container IS NULL") {
+		for row in store.rows("SELECT f.language, s.name, s.container IS NULL, count(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN (\(named)) GROUP BY f.language, s.name, s.container IS NULL", [project]) {
 			let group = Parse.group(row.text(0))
 			var entry = counts[group, default: [:]][row.text(1), default: (0, 0)]
 			entry.total += row.int(3)
@@ -300,16 +308,16 @@ enum Index {
 		store.rows("SELECT name, line, container IS NOT NULL FROM symbols WHERE file_id = ?", [fileId]).map { ($0.text(0), $0.int(1), $0.int(2) == 1) }
 	}
 
-	static func resolveImports(_ store: Store) {
+	static func resolveImports(_ store: Store, _ project: Int) {
 		var files: [(id: Int, path: String, language: String)] = []
-		for row in store.rows("SELECT id, path, language FROM files") {
+		for row in store.rows("SELECT id, path, language FROM files WHERE project_id = ?", [project]) {
 			files.append((row.int(0), row.text(1), row.text(2)))
 		}
-		let modules = store.rows("SELECT f.path, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.language = 'gomod' AND s.kind = 'module'").map { (path: $0.text(0), name: $0.text(1)) }
+		let modules = store.rows("SELECT f.path, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.language = 'gomod' AND s.kind = 'module'", [project]).map { (path: $0.text(0), name: $0.text(1)) }
 		let resolver = Resolver(files, modules: modules)
 		let owner = Dictionary(uniqueKeysWithValues: files.map { ($0.id, ($0.path, $0.language)) })
 		var updates: [[Any?]] = []
-		for row in store.rows("SELECT id, file_id, raw, to_file_id, to_dir, to_module FROM imports") {
+		for row in store.rows("SELECT i.id, i.file_id, i.raw, i.to_file_id, i.to_dir, i.to_module FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ?", [project]) {
 			guard let from = owner[row.int(1)] else { continue }
 			let out = resolver.resolve(from.0, from.1, row.text(2))
 			let same = (out.file ?? 0) == row.int(3) && (out.dir ?? "") == row.text(4) && (out.module ?? "") == row.text(5)
@@ -318,7 +326,7 @@ enum Index {
 		store.many("UPDATE imports SET to_file_id = ?, to_dir = ?, to_module = ? WHERE id = ?", updates)
 	}
 
-	static func resolveRefs(_ store: Store) {
+	static func resolveRefs(_ store: Store, _ project: Int) {
 		struct Def {
 			var id: Int
 			var file: Int
@@ -326,21 +334,21 @@ enum Index {
 			var member: Bool
 		}
 		var info: [Int: (dir: String, language: String)] = [:]
-		for row in store.rows("SELECT id, path, language FROM files") {
+		for row in store.rows("SELECT id, path, language FROM files WHERE project_id = ?", [project]) {
 			info[row.int(0)] = (dir(row.text(1)), row.text(2))
 		}
 		var defs: [String: [Def]] = [:]
-		for row in store.rows("SELECT s.id, s.file_id, s.name, f.language, s.container IS NOT NULL FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind IN (\(named))") {
+		for row in store.rows("SELECT s.id, s.file_id, s.name, f.language, s.container IS NOT NULL FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN (\(named))", [project]) {
 			defs[Parse.group(row.text(3)) + ":" + row.text(2), default: []].append(Def(id: row.int(0), file: row.int(1), dir: info[row.int(1)]?.dir ?? "", member: row.int(4) == 1))
 		}
 		var viaFile: [Int: Set<Int>] = [:]
 		var viaDir: [Int: Set<String>] = [:]
-		for row in store.rows("SELECT file_id, to_file_id, to_dir FROM imports WHERE to_file_id IS NOT NULL OR to_dir IS NOT NULL") {
+		for row in store.rows("SELECT i.file_id, i.to_file_id, i.to_dir FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ? AND (i.to_file_id IS NOT NULL OR i.to_dir IS NOT NULL)", [project]) {
 			if row.has(1) { viaFile[row.int(0), default: []].insert(row.int(1)) }
 			if row.has(2) { viaDir[row.int(0), default: []].insert(row.text(2)) }
 		}
 		var updates: [[Any?]] = []
-		for row in store.rows("SELECT id, file_id, name, symbol_id, qualified FROM refs") {
+		for row in store.rows("SELECT r.id, r.file_id, r.name, r.symbol_id, r.qualified FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ?", [project]) {
 			guard let here = info[row.int(1)], var all = defs[Parse.group(here.language) + ":" + row.text(2)] else {
 				if row.has(3) { updates.append([nil, row.int(0)]) }
 				continue
@@ -368,13 +376,13 @@ enum Index {
 		store.many("UPDATE refs SET symbol_id = ? WHERE id = ?", updates)
 	}
 
-	static func callers(_ store: Store) {
+	static func callers(_ store: Store, _ project: Int) {
 		var spans: [Int: [(id: Int, line: Int, end: Int)]] = [:]
-		for row in store.rows("SELECT id, file_id, line, end_line FROM symbols WHERE kind IN ('function','method','type','const','component') ORDER BY end_line - line") {
+		for row in store.rows("SELECT s.id, s.file_id, s.line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN ('function','method','type','const','component') ORDER BY s.end_line - s.line, s.id", [project]) {
 			spans[row.int(1), default: []].append((row.int(0), row.int(2), row.int(3)))
 		}
 		var updates: [[Any?]] = []
-		for row in store.rows("SELECT id, file_id, line, caller_id FROM refs") {
+		for row in store.rows("SELECT r.id, r.file_id, r.line, r.caller_id FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ?", [project]) {
 			let line = row.int(2)
 			let found = spans[row.int(1)]?.first { $0.line <= line && $0.end >= line }?.id
 			if (found ?? 0) != row.int(3) { updates.append([found, row.int(0)]) }
@@ -394,16 +402,16 @@ enum Index {
 		return out
 	}
 
-	static func resolveDependencies(_ store: Store) {
+	static func resolveDependencies(_ store: Store, _ project: Int) {
 		var declared: [(id: Int, dir: String, source: String, name: String, key: String)] = []
-		for row in store.rows("SELECT d.id, f.dir, d.source, d.name FROM dependencies d JOIN files f ON f.id = d.file_id") {
+		for row in store.rows("SELECT d.id, f.dir, d.source, d.name FROM dependencies d JOIN files f ON f.id = d.file_id WHERE f.project_id = ?", [project]) {
 			let key = row.text(2) == "Package.swift" ? row.text(3).lowercased().filter { $0.isLetter || $0.isNumber } : row.text(2) == "Cargo.toml" ? row.text(3).replacingOccurrences(of: "-", with: "_") : row.text(3)
 			declared.append((row.int(0), row.text(1), row.text(2), row.text(3), key))
 		}
 		declared.sort { $0.dir.count > $1.dir.count }
 		let sources = ["go": "go.mod", "ts": "package.json", "js": "package.json", "vue": "package.json", "svelte": "package.json", "swift": "Package.swift", "rust": "Cargo.toml"]
 		var updates: [[Any?]] = []
-		for row in store.rows("SELECT i.id, f.dir, f.language, i.to_module, i.dependency_id FROM imports i JOIN files f ON f.id = i.file_id WHERE i.to_module IS NOT NULL OR i.dependency_id IS NOT NULL") {
+		for row in store.rows("SELECT i.id, f.dir, f.language, i.to_module, i.dependency_id FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ? AND (i.to_module IS NOT NULL OR i.dependency_id IS NOT NULL)", [project]) {
 			var found: Int?
 			if row.has(3), let source = sources[row.text(2)] {
 				let module = row.text(3)
@@ -424,61 +432,61 @@ enum Index {
 		store.many("UPDATE imports SET dependency_id = ? WHERE id = ?", updates)
 	}
 
-	static func tally(_ store: Store) {
-		callers(store)
-		resolveDependencies(store)
+	static func tally(_ store: Store, _ project: Int) {
+		callers(store, project)
+		resolveDependencies(store, project)
 		store.run("""
-		DELETE FROM file_links;
-		INSERT INTO file_links (from_id, to_id, refs, imports)
-		SELECT from_id, to_id, sum(refs), sum(imports) FROM (
-			SELECT r.file_id AS from_id, s.file_id AS to_id, count(*) AS refs, 0 AS imports FROM refs r JOIN symbols s ON s.id = r.symbol_id WHERE s.file_id != r.file_id GROUP BY 1, 2
+		DELETE FROM file_links WHERE project_id = \(project);
+		INSERT INTO file_links (from_id, to_id, project_id, refs, imports)
+		SELECT from_id, to_id, \(project), sum(refs), sum(imports) FROM (
+			SELECT r.file_id AS from_id, s.file_id AS to_id, count(*) AS refs, 0 AS imports FROM refs r JOIN symbols s ON s.id = r.symbol_id JOIN files rf ON rf.id = r.file_id WHERE rf.project_id = \(project) AND s.file_id != r.file_id GROUP BY 1, 2
 			UNION ALL
-			SELECT file_id, to_file_id, 0, count(*) FROM imports WHERE to_file_id IS NOT NULL AND to_file_id != file_id GROUP BY 1, 2
+			SELECT i.file_id, i.to_file_id, 0, count(*) FROM imports i JOIN files g ON g.id = i.file_id WHERE g.project_id = \(project) AND i.to_file_id IS NOT NULL AND i.to_file_id != i.file_id GROUP BY 1, 2
 		) GROUP BY from_id, to_id;
-		DELETE FROM symbol_uses;
-		INSERT INTO symbol_uses (symbol_id, refs, files, callers, outside, calls, tasks, unused)
-		SELECT s.id, count(r.id), count(DISTINCT r.file_id), count(DISTINCT r.caller_id), coalesce(sum(r.file_id != s.file_id), 0),
+		DELETE FROM symbol_uses WHERE project_id = \(project);
+		INSERT INTO symbol_uses (symbol_id, project_id, refs, files, callers, outside, calls, tasks, unused)
+		SELECT s.id, \(project), count(r.id), count(DISTINCT r.file_id), count(DISTINCT r.caller_id), coalesce(sum(r.file_id != s.file_id), 0),
 			(SELECT count(DISTINCT o.symbol_id) FROM refs o WHERE o.caller_id = s.id AND o.symbol_id IS NOT NULL), 0, 0
-		FROM symbols s LEFT JOIN refs r ON r.symbol_id = s.id GROUP BY s.id;
-		UPDATE symbol_uses SET unused = 1 WHERE refs = 0 AND symbol_id IN (
+		FROM symbols s JOIN files sf ON sf.id = s.file_id LEFT JOIN refs r ON r.symbol_id = s.id WHERE sf.project_id = \(project) GROUP BY s.id;
+		UPDATE symbol_uses SET unused = 1 WHERE project_id = \(project) AND refs = 0 AND symbol_id IN (
 			SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id
-			WHERE s.exported = 1 AND s.kind IN (\(named)) AND length(s.name) >= 3 AND s.name NOT IN ('main', 'init') AND \(tested)
-			AND NOT EXISTS (SELECT 1 FROM refs n WHERE n.name = s.name)
-			AND EXISTS (SELECT 1 FROM files g JOIN refs n ON n.file_id = g.id WHERE g.language = f.language)
-			AND (SELECT count(*) FROM symbols t WHERE t.name = s.name AND t.kind IN (\(named))) <= \(common));
+			WHERE f.project_id = \(project) AND s.exported = 1 AND s.kind IN (\(named)) AND length(s.name) >= 3 AND s.name NOT IN ('main', 'init') AND \(tested)
+			AND NOT EXISTS (SELECT 1 FROM refs n JOIN files nf ON nf.id = n.file_id WHERE nf.project_id = \(project) AND n.name = s.name)
+			AND EXISTS (SELECT 1 FROM files g JOIN refs n ON n.file_id = g.id WHERE g.project_id = \(project) AND g.language = f.language)
+			AND (SELECT count(*) FROM symbols t JOIN files tf ON tf.id = t.file_id WHERE tf.project_id = \(project) AND t.name = s.name AND t.kind IN (\(named))) <= \(common));
 		UPDATE symbol_uses SET tasks = t.n FROM (
-			SELECT s.id, count(DISTINCT c.task_id) AS n FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN files f ON f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name GROUP BY s.id
-		) t WHERE symbol_uses.symbol_id = t.id;
-		DELETE FROM file_uses;
+			SELECT s.id, count(DISTINCT c.task_id) AS n FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE c.project_id = \(project) GROUP BY s.id
+		) t WHERE symbol_uses.project_id = \(project) AND symbol_uses.symbol_id = t.id;
+		DELETE FROM file_uses WHERE project_id = \(project);
 		WITH importing AS (
 			SELECT target, count(DISTINCT source) AS n FROM (
-				SELECT to_file_id AS target, file_id AS source FROM imports WHERE to_file_id IS NOT NULL AND to_file_id != file_id
+				SELECT i.to_file_id AS target, i.file_id AS source FROM imports i JOIN files g ON g.id = i.file_id WHERE g.project_id = \(project) AND i.to_file_id IS NOT NULL AND i.to_file_id != i.file_id
 				UNION ALL
-				SELECT f.id, i.file_id FROM imports i JOIN files f ON f.dir = i.to_dir JOIN files g ON g.id = i.file_id WHERE g.dir != f.dir
+				SELECT f.id, i.file_id FROM imports i JOIN files f ON f.dir = i.to_dir JOIN files g ON g.id = i.file_id WHERE f.project_id = \(project) AND g.project_id = \(project) AND g.dir != f.dir
 			) GROUP BY target
 		),
-		outgoing AS (SELECT file_id AS f, count(*) AS n FROM imports GROUP BY file_id),
-		incoming AS (SELECT to_id AS f, sum(refs) AS n, count(*) AS u FROM file_links WHERE refs > 0 GROUP BY to_id),
-		outward AS (SELECT from_id AS f, sum(refs) AS n, count(*) AS u FROM file_links WHERE refs > 0 GROUP BY from_id),
-		dead AS (SELECT s.file_id AS f, count(*) AS n FROM symbols s JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.unused = 1 GROUP BY s.file_id),
-		work AS (SELECT f.id AS f, count(DISTINCT c.task_id) AS t, count(DISTINCT c.commit_sha) AS c FROM task_changes c JOIN files f ON f.path = c.path GROUP BY f.id)
-		INSERT INTO file_uses (file_id, importers, imports, refs_in, refs_out, used_by, uses, unused, tasks, commits)
-		SELECT f.id, coalesce(importing.n, 0), coalesce(outgoing.n, 0), coalesce(incoming.n, 0), coalesce(outward.n, 0), coalesce(incoming.u, 0), coalesce(outward.u, 0), coalesce(dead.n, 0), coalesce(work.t, 0), coalesce(work.c, 0)
+		outgoing AS (SELECT i.file_id AS f, count(*) AS n FROM imports i JOIN files g ON g.id = i.file_id WHERE g.project_id = \(project) GROUP BY i.file_id),
+		incoming AS (SELECT to_id AS f, sum(refs) AS n, count(*) AS u FROM file_links WHERE project_id = \(project) AND refs > 0 GROUP BY to_id),
+		outward AS (SELECT from_id AS f, sum(refs) AS n, count(*) AS u FROM file_links WHERE project_id = \(project) AND refs > 0 GROUP BY from_id),
+		dead AS (SELECT s.file_id AS f, count(*) AS n FROM symbols s JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = \(project) AND u.unused = 1 GROUP BY s.file_id),
+		work AS (SELECT f.id AS f, count(DISTINCT c.task_id) AS t, count(DISTINCT c.commit_sha) AS c FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path WHERE c.project_id = \(project) GROUP BY f.id)
+		INSERT INTO file_uses (file_id, project_id, importers, imports, refs_in, refs_out, used_by, uses, unused, tasks, commits)
+		SELECT f.id, \(project), coalesce(importing.n, 0), coalesce(outgoing.n, 0), coalesce(incoming.n, 0), coalesce(outward.n, 0), coalesce(incoming.u, 0), coalesce(outward.u, 0), coalesce(dead.n, 0), coalesce(work.t, 0), coalesce(work.c, 0)
 		FROM files f LEFT JOIN importing ON importing.target = f.id LEFT JOIN outgoing ON outgoing.f = f.id LEFT JOIN incoming ON incoming.f = f.id
-		LEFT JOIN outward ON outward.f = f.id LEFT JOIN dead ON dead.f = f.id LEFT JOIN work ON work.f = f.id;
-		DELETE FROM file_pairs;
-		INSERT INTO file_pairs (a_id, b_id, tasks, commits)
-		SELECT fa.id, fb.id, count(DISTINCT a.task_id), count(DISTINCT a.commit_sha)
-		FROM task_changes a JOIN task_changes b ON b.commit_sha = a.commit_sha AND b.path > a.path
-		JOIN files fa ON fa.path = a.path JOIN files fb ON fb.path = b.path
-		WHERE a.commit_sha IN (SELECT commit_sha FROM task_changes GROUP BY commit_sha HAVING count(DISTINCT path) <= \(common))
+		LEFT JOIN outward ON outward.f = f.id LEFT JOIN dead ON dead.f = f.id LEFT JOIN work ON work.f = f.id WHERE f.project_id = \(project);
+		DELETE FROM file_pairs WHERE project_id = \(project);
+		INSERT INTO file_pairs (a_id, b_id, project_id, tasks, commits)
+		SELECT fa.id, fb.id, \(project), count(DISTINCT a.task_id), count(DISTINCT a.commit_sha)
+		FROM task_changes a JOIN task_changes b ON b.project_id = a.project_id AND b.commit_sha = a.commit_sha AND b.path > a.path
+		JOIN files fa ON fa.project_id = a.project_id AND fa.path = a.path JOIN files fb ON fb.project_id = a.project_id AND fb.path = b.path
+		WHERE a.project_id = \(project) AND a.commit_sha IN (SELECT commit_sha FROM task_changes WHERE project_id = \(project) GROUP BY commit_sha HAVING count(DISTINCT path) <= \(common))
 		GROUP BY fa.id, fb.id;
-		DELETE FROM dependency_uses;
-		INSERT INTO dependency_uses (dependency_id, files, imports, uses)
-		SELECT d.id, count(DISTINCT i.file_id), count(i.id), coalesce(sum(i.uses), 0) FROM dependencies d LEFT JOIN imports i ON i.dependency_id = d.id GROUP BY d.id;
-		DELETE FROM literal_uses;
-		INSERT INTO literal_uses (kind, value, places, files)
-		SELECT kind, value, count(*), count(DISTINCT file_id) FROM literals GROUP BY kind, value HAVING count(*) >= 2;
+		DELETE FROM dependency_uses WHERE project_id = \(project);
+		INSERT INTO dependency_uses (dependency_id, project_id, files, imports, uses)
+		SELECT d.id, \(project), count(DISTINCT i.file_id), count(i.id), coalesce(sum(i.uses), 0) FROM dependencies d JOIN files df ON df.id = d.file_id LEFT JOIN imports i ON i.dependency_id = d.id WHERE df.project_id = \(project) GROUP BY d.id;
+		DELETE FROM literal_uses WHERE project_id = \(project);
+		INSERT INTO literal_uses (project_id, kind, value, places, files)
+		SELECT \(project), l.kind, l.value, count(*), count(DISTINCT l.file_id) FROM literals l JOIN files f ON f.id = l.file_id WHERE f.project_id = \(project) GROUP BY l.kind, l.value HAVING count(*) >= 2;
 		""")
 		struct Dir {
 			var files = 0, symbols = 0, refsIn = 0, refsOut = 0, unused = 0
@@ -486,7 +494,7 @@ enum Index {
 		}
 		var dirs: [String: Dir] = [:]
 		var above: [Int: [String]] = [:]
-		for row in store.rows("SELECT f.id, f.dir, (SELECT count(*) FROM symbols s WHERE s.file_id = f.id), u.unused FROM files f LEFT JOIN file_uses u ON u.file_id = f.id") {
+		for row in store.rows("SELECT f.id, f.dir, (SELECT count(*) FROM symbols s WHERE s.file_id = f.id), u.unused FROM files f LEFT JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = ?", [project]) {
 			let all = ancestors(row.text(1))
 			above[row.int(0)] = all
 			for dir in all {
@@ -495,7 +503,7 @@ enum Index {
 				dirs[dir]!.unused += row.int(3)
 			}
 		}
-		for row in store.rows("SELECT from_id, to_id, refs FROM file_links WHERE refs > 0") {
+		for row in store.rows("SELECT from_id, to_id, refs FROM file_links WHERE project_id = ? AND refs > 0", [project]) {
 			let from = Set(above[row.int(0)] ?? []), to = Set(above[row.int(1)] ?? [])
 			for dir in to.subtracting(from) {
 				dirs[dir]?.refsIn += row.int(2)
@@ -506,43 +514,32 @@ enum Index {
 				dirs[dir]?.uses.insert(row.int(1))
 			}
 		}
-		for row in store.rows("SELECT i.file_id, coalesce(t.dir, i.to_dir) FROM imports i LEFT JOIN files t ON t.id = i.to_file_id WHERE i.to_file_id IS NOT NULL OR i.to_dir IS NOT NULL") {
+		for row in store.rows("SELECT i.file_id, coalesce(t.dir, i.to_dir) FROM imports i JOIN files g ON g.id = i.file_id LEFT JOIN files t ON t.id = i.to_file_id WHERE g.project_id = ? AND (i.to_file_id IS NOT NULL OR i.to_dir IS NOT NULL)", [project]) {
 			let from = Set(above[row.int(0)] ?? [])
 			for dir in ancestors(row.text(1)) where !from.contains(dir) {
 				dirs[dir]?.importers.insert(row.int(0))
 			}
 		}
-		for row in store.rows("SELECT f.id, c.task_id FROM task_changes c JOIN files f ON f.path = c.path") {
+		for row in store.rows("SELECT f.id, c.task_id FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path WHERE c.project_id = ?", [project]) {
 			for dir in above[row.int(0)] ?? [] { dirs[dir]?.tasks.insert(row.int(1)) }
 		}
-		store.run("DELETE FROM dir_uses")
-		store.many("INSERT INTO dir_uses (dir, depth, files, symbols, refs_in, refs_out, used_by, uses, importers, unused, tasks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", dirs.map { dir, all in
-			[dir, dir.split(separator: "/").count, all.files, all.symbols, all.refsIn, all.refsOut, all.usedBy.count, all.uses.count, all.importers.count, all.unused, all.tasks.count]
+		store.exec("DELETE FROM dir_uses WHERE project_id = ?", [project])
+		store.many("INSERT INTO dir_uses (project_id, dir, depth, files, symbols, refs_in, refs_out, used_by, uses, importers, unused, tasks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", dirs.map { dir, all in
+			[project, dir, dir.split(separator: "/").count, all.files, all.symbols, all.refsIn, all.refsOut, all.usedBy.count, all.uses.count, all.importers.count, all.unused, all.tasks.count]
 		})
-	}
-
-	static func exclude(_ root: String) {
-		let found = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "--git-path", "info/exclude"])
-		var file = found.out.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard found.code == 0, !file.isEmpty else { return }
-		if !file.hasPrefix("/") { file = root + "/" + file }
-		let current = Base.read(file)
-		guard !current.contains(".claude/slycbar.db") else { return }
-		try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-		Base.write(file, current + (current.isEmpty || current.hasSuffix("\n") ? "" : "\n") + ".claude/slycbar.db*\n")
 	}
 
 	static func refresh(_ root: String, full: Bool = false) -> Summary? {
 		let started = Date()
-		let existed = FileManager.default.fileExists(atPath: database(root))
-		guard let store = open(root) else { return nil }
-		if !existed, Base.env["SLYCBAR_INDEX"] == nil { exclude(root) }
+		guard let store = open() else { return nil }
+		let existed = Index.project(store, root) != nil
+		guard let project = Index.project(store, root, create: true) else { return nil }
 		var summary = Summary(created: !existed)
 		if full {
-			store.run("DELETE FROM refs; DELETE FROM imports; DELETE FROM literals; DELETE FROM dependencies; DELETE FROM symbols; DELETE FROM files")
+			store.exec("DELETE FROM files WHERE project_id = ?", [project])
 		}
 		var known: [String: Job] = [:]
-		for row in store.rows("SELECT id, path, hash, size, mtime FROM files") {
+		for row in store.rows("SELECT id, path, hash, size, mtime FROM files WHERE project_id = ?", [project]) {
 			known[row.text(1)] = Job(path: row.text(1), size: row.int(3), mtime: row.real(4), id: row.int(0), hash: row.text(2))
 		}
 		var jobs: [Job] = []
@@ -573,7 +570,7 @@ enum Index {
 				}
 			}
 		}
-		let before = names(store)
+		let before = names(store, project)
 		let stamp = ISO8601DateFormatter().string(from: started)
 		var changedIds: [Int: Parsed] = [:]
 		var changedPaths: [Int: String] = [:]
@@ -604,7 +601,7 @@ enum Index {
 					summary.changed += 1
 					moved.append([job.path, "changed"])
 				} else {
-					store.exec("INSERT INTO files (path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [job.path, parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp])
+					store.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [project, job.path, parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp])
 					id = store.last
 					summary.added += 1
 					moved.append([job.path, "added"])
@@ -616,11 +613,11 @@ enum Index {
 				changedIds[id] = parsed
 				changedPaths[id] = job.path
 			}
-			resolveImports(store)
-			let after = names(store)
+			resolveImports(store, project)
+			let after = names(store, project)
 			var grouped: [String: [(Int, String)]] = [:]
 			var languages: [Int: String] = [:]
-			for row in store.rows("SELECT id, path, language FROM files") {
+			for row in store.rows("SELECT id, path, language FROM files WHERE project_id = ?", [project]) {
 				languages[row.int(0)] = row.text(2)
 				if changedIds[row.int(0)] == nil { grouped[Parse.group(row.text(2)), default: []].append((row.int(0), row.text(1))) }
 			}
@@ -634,7 +631,7 @@ enum Index {
 				let old = (before.top[group] ?? []).union(before.members[group] ?? [])
 				let now = (after.top[group] ?? []).union(after.members[group] ?? [])
 				for name in old.subtracting(now) {
-					store.exec("DELETE FROM refs WHERE name = ? AND file_id IN (SELECT id FROM files WHERE language IN (\(Parse.extensions.values.filter { Parse.group($0) == group }.map { "'\($0)'" }.joined(separator: ","))))", [name])
+					store.exec("DELETE FROM refs WHERE name = ? AND file_id IN (SELECT id FROM files WHERE project_id = ? AND language IN (\(Parse.extensions.values.filter { Parse.group($0) == group }.map { "'\($0)'" }.joined(separator: ","))))", [name, project])
 				}
 			}
 			var inserts: [[Any?]] = []
@@ -661,26 +658,26 @@ enum Index {
 			}
 			store.many("INSERT INTO refs (file_id, line, name, qualified) VALUES (?, ?, ?, ?)", inserts)
 			if summary.added + summary.changed + summary.removed > 0 || full {
-				resolveRefs(store)
+				resolveRefs(store, project)
 			}
-			let marker = store.rows("SELECT coalesce(max(id), 0) FROM task_changes").first?.int(0) ?? 0
-			let previous = store.rows("SELECT task_changes FROM index_runs ORDER BY id DESC LIMIT 1").first?.int(0)
-			if summary.added + summary.changed + summary.removed > 0 || full || previous != marker || store.rows("SELECT count(*) FROM symbol_uses").first?.int(0) == 0 {
+			let marker = store.rows("SELECT coalesce(max(id), 0) FROM task_changes WHERE project_id = ?", [project]).first?.int(0) ?? 0
+			let previous = store.rows("SELECT task_changes FROM index_runs WHERE project_id = ? ORDER BY id DESC LIMIT 1", [project]).first?.int(0)
+			if summary.added + summary.changed + summary.removed > 0 || full || previous != marker || store.rows("SELECT count(*) FROM symbol_uses WHERE project_id = ?", [project]).first?.int(0) == 0 {
 				let counting = Date()
-				tally(store)
+				tally(store, project)
 				summary.counted = Date().timeIntervalSince(counting)
 			}
 			summary.files = present.count
-			summary.symbols = store.rows("SELECT count(*) FROM symbols").first?.int(0) ?? 0
-			summary.imports = store.rows("SELECT count(*) FROM imports").first?.int(0) ?? 0
-			summary.refs = store.rows("SELECT count(*) FROM refs").first?.int(0) ?? 0
+			summary.symbols = store.rows("SELECT count(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ?", [project]).first?.int(0) ?? 0
+			summary.imports = store.rows("SELECT count(*) FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ?", [project]).first?.int(0) ?? 0
+			summary.refs = store.rows("SELECT count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ?", [project]).first?.int(0) ?? 0
 			summary.seconds = Date().timeIntervalSince(started)
 			let sha = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
-			store.exec("INSERT INTO index_runs (commit_sha, started_at, seconds, files, added, changed, removed, symbols, imports, refs, task_changes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [sha, stamp, summary.seconds, summary.files, summary.added, summary.changed, summary.removed, summary.symbols, summary.imports, summary.refs, marker])
+			store.exec("INSERT INTO index_runs (project_id, commit_sha, started_at, seconds, files, added, changed, removed, symbols, imports, refs, task_changes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, sha, stamp, summary.seconds, summary.files, summary.added, summary.changed, summary.removed, summary.symbols, summary.imports, summary.refs, marker])
 			let run = store.last
 			store.many("INSERT INTO index_run_files (run_id, path, change) VALUES (?, ?, ?)", moved.map { [run] + $0 })
 			if summary.counted >= 0 {
-				store.exec("INSERT INTO index_run_uses (run_id, path, refs_in, used_by, importers) SELECT ?, f.path, u.refs_in, u.used_by, u.importers FROM file_uses u JOIN files f ON f.id = u.file_id WHERE u.refs_in > 0 OR u.importers > 0", [run])
+				store.exec("INSERT INTO index_run_uses (run_id, path, refs_in, used_by, importers) SELECT ?, f.path, u.refs_in, u.used_by, u.importers FROM file_uses u JOIN files f ON f.id = u.file_id WHERE u.project_id = ? AND (u.refs_in > 0 OR u.importers > 0)", [run, project])
 			}
 		}
 		return summary
@@ -696,10 +693,10 @@ enum Index {
 		switch args.first ?? "" {
 		case "", "--full":
 			guard Consent.allows(top, "index") else { return Base.fail("index: the index is off for \(top), nothing is written; slybar project on index turns it on", 3) }
-			guard let summary = refresh(top, full: args.first == "--full") else { return Base.fail("index: cannot open \(database(top))", 1) }
+			guard let summary = refresh(top, full: args.first == "--full") else { return Base.fail("index: cannot open \(database)", 1) }
 			Base.say(report(summary))
-			if let store = open(top) {
-				let done = Memory.link(top, store)
+			if let store = open(), let project = Index.project(store, top) {
+				let done = Memory.link(top, store, project)
 				if done.records > 0 { Base.say(Memory.linking(done)) }
 			}
 			return 0
@@ -711,12 +708,12 @@ enum Index {
 		}
 	}
 
-	static func opened(_ root: String) -> Store? {
-		guard FileManager.default.fileExists(atPath: database(root)) else {
-			_ = Base.fail("index: no database at \(database(root)), run slybar index", 1)
+	static func opened(_ root: String) -> (store: Store, project: Int)? {
+		guard let store = open(), let project = Index.project(store, root) else {
+			_ = Base.fail("index: no index of \(root) in \(database), run slybar index", 1)
 			return nil
 		}
-		return open(root)
+		return (store, project)
 	}
 
 	static func enclosing(_ store: Store, _ file: Int, _ line: Int) -> String {
@@ -732,11 +729,11 @@ enum Index {
 			limit = Int(words[at + 1]) ?? limit
 			words.removeSubrange(at...at + 1)
 		}
-		guard let query = words.first, let store = opened(root) else { return words.isEmpty ? Base.fail(usage, 2) : 1 }
+		guard let query = words.first, let (store, project) = opened(root) else { return words.isEmpty ? Base.fail(usage, 2) : 1 }
 		let parts = query.replacingOccurrences(of: "::", with: ".").components(separatedBy: ".")
 		let name = parts.last ?? query
 		let container = parts.count > 1 ? parts[parts.count - 2] : nil
-		let defs = store.rows("SELECT s.id, s.kind, s.name, s.container, f.path, s.line, s.end_line, s.exported, s.signature FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name = ? AND (? IS NULL OR s.container = ? OR f.path LIKE '%' || ? || '%') ORDER BY f.path, s.line", [name, container, container, container])
+		let defs = store.rows("SELECT s.id, s.kind, s.name, s.container, f.path, s.line, s.end_line, s.exported, s.signature FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND (? IS NULL OR s.container = ? OR f.path LIKE '%' || ? || '%') ORDER BY f.path, s.line", [project, name, container, container, container])
 		Base.say("definitions \(defs.count)")
 		var number: [Int: Int] = [:]
 		for (at, row) in defs.enumerated() {
@@ -745,7 +742,7 @@ enum Index {
 		}
 		let ids = defs.map { String($0.int(0)) }.joined(separator: ",")
 		let scope = container == nil ? "" : " AND (r.symbol_id IS NULL OR r.symbol_id IN (\(ids.isEmpty ? "0" : ids)))"
-		let refs = store.rows("SELECT r.file_id, f.path, r.line, r.symbol_id, r.qualified FROM refs r JOIN files f ON f.id = r.file_id WHERE r.name = ?\(scope) ORDER BY f.path, r.line", [name])
+		let refs = store.rows("SELECT r.file_id, f.path, r.line, r.symbol_id, r.qualified FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ? AND r.name = ?\(scope) ORDER BY f.path, r.line", [project, name])
 		Base.say("references \(refs.count)")
 		for row in refs.prefix(limit) {
 			let target = row.has(3) ? number[row.int(3)].map { "->\($0)" } ?? "->other" : "->?"
@@ -759,14 +756,14 @@ enum Index {
 	}
 
 	static func deps(_ args: [String], _ root: String, _ here: String) -> Int32 {
-		guard let given = args.first, let store = opened(root) else { return args.isEmpty ? Base.fail(usage, 2) : 1 }
+		guard let given = args.first, let (store, project) = opened(root) else { return args.isEmpty ? Base.fail(usage, 2) : 1 }
 		if given == "--outside" {
-			let declared = store.rows("SELECT d.name, d.version, f.path, d.line, coalesce(u.files, 0), coalesce(u.imports, 0), coalesce(u.uses, 0) FROM dependencies d JOIN files f ON f.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id ORDER BY u.files DESC, u.uses DESC, d.name")
+			let declared = store.rows("SELECT d.name, d.version, f.path, d.line, coalesce(u.files, 0), coalesce(u.imports, 0), coalesce(u.uses, 0) FROM dependencies d JOIN files f ON f.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE f.project_id = ? ORDER BY u.files DESC, u.uses DESC, d.name", [project])
 			Base.say("dependencies \(declared.count)")
 			for row in declared {
 				Base.say("  \(row.text(0))\t\(row.text(1))\t\(row.text(2)):\(row.int(3))\timported by \(row.int(4)) files, \(row.int(5)) imports, \(row.int(6)) uses")
 			}
-			let loose = store.rows("SELECT to_module, count(DISTINCT file_id), count(*), sum(uses) FROM imports WHERE to_module IS NOT NULL AND dependency_id IS NULL GROUP BY to_module ORDER BY 2 DESC, 1")
+			let loose = store.rows("SELECT i.to_module, count(DISTINCT i.file_id), count(*), sum(i.uses) FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ? AND i.to_module IS NOT NULL AND i.dependency_id IS NULL GROUP BY i.to_module ORDER BY 2 DESC, 1", [project])
 			Base.say("outside modules no manifest declares \(loose.count)")
 			for row in loose {
 				Base.say("  \(row.text(0))\timported by \(row.int(1)) files, \(row.int(2)) imports, \(row.int(3)) uses")
@@ -775,8 +772,8 @@ enum Index {
 		}
 		let absolute = given.hasPrefix("/") ? given : here + "/" + given
 		var path = Resolver.normal(absolute.hasPrefix(root + "/") ? String(absolute.dropFirst(root.count + 1)) : given) ?? given
-		if store.rows("SELECT id FROM files WHERE path = ?", [path]).isEmpty { path = given }
-		guard let file = store.rows("SELECT id, language FROM files WHERE path = ?", [path]).first else { return Base.fail("index: \(given) is not indexed", 1) }
+		if store.rows("SELECT id FROM files WHERE project_id = ? AND path = ?", [project, path]).isEmpty { path = given }
+		guard let file = store.rows("SELECT id, language FROM files WHERE project_id = ? AND path = ?", [project, path]).first else { return Base.fail("index: \(given) is not indexed", 1) }
 		let language = file.text(1)
 		let imports = store.rows("SELECT i.line, i.raw, t.path, i.to_dir, i.to_module FROM imports i LEFT JOIN files t ON t.id = i.to_file_id WHERE i.file_id = ? ORDER BY i.line", [file.int(0)])
 		Base.say("imports \(imports.count)")
@@ -792,7 +789,7 @@ enum Index {
 			at = dir(at)
 		}
 		let marks = ancestors.map { _ in "?" }.joined(separator: ",")
-		let importers = store.rows("SELECT f.path, i.line, i.to_file_id, i.to_dir, f.language FROM imports i JOIN files f ON f.id = i.file_id WHERE i.to_file_id = ? OR i.to_dir IN (\(marks)) ORDER BY f.path, i.line", [file.int(0)] + ancestors)
+		let importers = store.rows("SELECT f.path, i.line, i.to_file_id, i.to_dir, f.language FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ? AND (i.to_file_id = ? OR i.to_dir IN (\(marks))) ORDER BY f.path, i.line", [project, file.int(0)] + ancestors)
 		let kept = importers.filter { row in
 			if row.int(2) == file.int(0) { return true }
 			let target = row.text(3)
@@ -812,7 +809,7 @@ enum Index {
 			limit = Int(words[at + 1]) ?? limit
 			words.removeSubrange(at...at + 1)
 		}
-		guard let store = opened(root) else { return 1 }
+		guard let (store, project) = opened(root) else { return 1 }
 		func list(_ title: String, _ rows: [Row], _ line: (Row) -> String) {
 			guard !rows.isEmpty else { return }
 			Base.say(title)
@@ -829,45 +826,45 @@ enum Index {
 		func rulings(_ rows: [Row]) {
 			list("rulings \(rows.count)", Array(rows.prefix(limit))) { "\($0.text(0))\t\($0.text(1))\tQ \($0.text(2))" }
 		}
-		let ruled = "SELECT r.ref, group_concat(DISTINCT l.kind || ' ' || l.target), r.q FROM memory_links l JOIN memory_records r ON r.ref = l.ref WHERE %@ GROUP BY r.ref ORDER BY r.t DESC"
+		let ruled = "SELECT (CASE WHEN r.project_id IS NULL THEN 'g' ELSE 'p' END) || r.n, group_concat(DISTINCT l.target_kind || ' ' || l.target), r.q FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.project_id = \(project) AND l.source_kind = 'record' AND r.replaced_by IS NULL AND %@ GROUP BY r.id ORDER BY r.t DESC"
 		guard let given = words.first else {
-			list("most used symbols", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id ORDER BY u.files DESC, u.refs DESC LIMIT ?", [limit]), symbolLine)
-			list("most used files", store.rows("SELECT f.path, u.used_by, u.refs_in, u.importers, u.tasks FROM file_uses u JOIN files f ON f.id = u.file_id ORDER BY u.used_by + u.importers DESC, u.refs_in DESC LIMIT ?", [limit])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")), \($0.int(2)) refs in, imported by \($0.int(3)), \(plural($0.int(4), "task"))" }
-			list("most used folders", store.rows("SELECT dir, used_by, refs_in, uses, files, tasks FROM dir_uses WHERE depth <= 3 ORDER BY used_by DESC, refs_in DESC LIMIT ?", [limit])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")) outside (\($0.int(2)) refs), uses \(plural($0.int(3), "file")) outside, \(plural($0.int(4), "file")), \(plural($0.int(5), "task"))" }
-			let unused = store.rows("SELECT count(*) FROM symbol_uses WHERE unused = 1").first?.int(0) ?? 0
-			list("unused exports \(unused)", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.unused = 1 ORDER BY f.path, s.line LIMIT ?", [limit]), symbolLine)
-			list("changed together", store.rows("SELECT a.path, b.path, p.tasks, p.commits FROM file_pairs p JOIN files a ON a.id = p.a_id JOIN files b ON b.id = p.b_id ORDER BY p.commits DESC, p.tasks DESC LIMIT ?", [limit])) { "\($0.text(0))\t\($0.text(1))\t\(plural($0.int(2), "task")), \(plural($0.int(3), "commit"))" }
-			list("most worked files", store.rows("SELECT f.path, u.tasks, u.commits FROM file_uses u JOIN files f ON f.id = u.file_id WHERE u.tasks > 0 ORDER BY u.tasks DESC, u.commits DESC LIMIT ?", [limit])) { "\($0.text(0))\t\(plural($0.int(1), "task")), \(plural($0.int(2), "commit"))" }
-			list("most used dependencies", store.rows("SELECT d.name, d.version, f.path, u.files, u.uses FROM dependency_uses u JOIN dependencies d ON d.id = u.dependency_id JOIN files f ON f.id = d.file_id ORDER BY u.files DESC, u.uses DESC LIMIT ?", [limit])) { "\($0.text(0))\t\($0.text(1))\t\($0.text(2))\timported by \(plural($0.int(3), "file")), \(plural($0.int(4), "use"))" }
-			list("most shared values", store.rows("SELECT kind, value, places, files FROM literal_uses WHERE files >= 2 ORDER BY files DESC, places DESC LIMIT ?", [limit])) { "\($0.text(0))\t\($0.text(1))\t\(plural($0.int(2), "place")) in \(plural($0.int(3), "file"))" }
+			list("most used symbols", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.project_id = ? ORDER BY u.files DESC, u.refs DESC LIMIT ?", [project, limit]), symbolLine)
+			list("most used files", store.rows("SELECT f.path, u.used_by, u.refs_in, u.importers, u.tasks FROM file_uses u JOIN files f ON f.id = u.file_id WHERE u.project_id = ? ORDER BY u.used_by + u.importers DESC, u.refs_in DESC LIMIT ?", [project, limit])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")), \($0.int(2)) refs in, imported by \($0.int(3)), \(plural($0.int(4), "task"))" }
+			list("most used folders", store.rows("SELECT dir, used_by, refs_in, uses, files, tasks FROM dir_uses WHERE project_id = ? AND depth <= 3 ORDER BY used_by DESC, refs_in DESC LIMIT ?", [project, limit])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")) outside (\($0.int(2)) refs), uses \(plural($0.int(3), "file")) outside, \(plural($0.int(4), "file")), \(plural($0.int(5), "task"))" }
+			let unused = store.rows("SELECT count(*) FROM symbol_uses WHERE project_id = ? AND unused = 1", [project]).first?.int(0) ?? 0
+			list("unused exports \(unused)", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.project_id = ? AND u.unused = 1 ORDER BY f.path, s.line LIMIT ?", [project, limit]), symbolLine)
+			list("changed together", store.rows("SELECT a.path, b.path, p.tasks, p.commits FROM file_pairs p JOIN files a ON a.id = p.a_id JOIN files b ON b.id = p.b_id WHERE p.project_id = ? ORDER BY p.commits DESC, p.tasks DESC LIMIT ?", [project, limit])) { "\($0.text(0))\t\($0.text(1))\t\(plural($0.int(2), "task")), \(plural($0.int(3), "commit"))" }
+			list("most worked files", store.rows("SELECT f.path, u.tasks, u.commits FROM file_uses u JOIN files f ON f.id = u.file_id WHERE u.project_id = ? AND u.tasks > 0 ORDER BY u.tasks DESC, u.commits DESC LIMIT ?", [project, limit])) { "\($0.text(0))\t\(plural($0.int(1), "task")), \(plural($0.int(2), "commit"))" }
+			list("most used dependencies", store.rows("SELECT d.name, d.version, f.path, u.files, u.uses FROM dependency_uses u JOIN dependencies d ON d.id = u.dependency_id JOIN files f ON f.id = d.file_id WHERE u.project_id = ? ORDER BY u.files DESC, u.uses DESC LIMIT ?", [project, limit])) { "\($0.text(0))\t\($0.text(1))\t\($0.text(2))\timported by \(plural($0.int(3), "file")), \(plural($0.int(4), "use"))" }
+			list("most shared values", store.rows("SELECT kind, value, places, files FROM literal_uses WHERE project_id = ? AND files >= 2 ORDER BY files DESC, places DESC LIMIT ?", [project, limit])) { "\($0.text(0))\t\($0.text(1))\t\(plural($0.int(2), "place")) in \(plural($0.int(3), "file"))" }
 			return 0
 		}
 		let absolute = given.hasPrefix("/") ? given : here + "/" + given
 		let local = Resolver.normal(absolute.hasPrefix(root + "/") ? String(absolute.dropFirst(root.count + 1)) : given) ?? given
 		for path in [local, given] {
-			if let file = store.rows("SELECT f.id, u.importers, u.imports, u.refs_in, u.used_by, u.refs_out, u.uses, u.unused, u.tasks, u.commits FROM files f JOIN file_uses u ON u.file_id = f.id WHERE f.path = ?", [path]).first {
+			if let file = store.rows("SELECT f.id, u.importers, u.imports, u.refs_in, u.used_by, u.refs_out, u.uses, u.unused, u.tasks, u.commits FROM files f JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = ? AND f.path = ?", [project, path]).first {
 				let id = file.int(0)
 				Base.say("file \(path): imported by \(plural(file.int(1), "file")), \(plural(file.int(2), "import")), \(file.int(3)) refs in from \(plural(file.int(4), "file")), \(file.int(5)) refs out to \(plural(file.int(6), "file")), \(file.int(7)) unused exports, \(plural(file.int(8), "task")), \(plural(file.int(9), "commit"))")
-				list("used by", store.rows("SELECT f.path, l.refs, l.imports FROM file_links l JOIN files f ON f.id = l.from_id WHERE l.to_id = ? ORDER BY l.refs DESC, f.path LIMIT ?", [id, limit])) { "\($0.text(0))\t\($0.int(1)) refs\($0.int(2) > 0 ? ", imports" : "")" }
-				list("uses", store.rows("SELECT f.path, l.refs, l.imports FROM file_links l JOIN files f ON f.id = l.to_id WHERE l.from_id = ? ORDER BY l.refs DESC, f.path LIMIT ?", [id, limit])) { "\($0.text(0))\t\($0.int(1)) refs\($0.int(2) > 0 ? ", imports" : "")" }
-				list("symbols", store.rows("SELECT \(symbolColumns) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id = ? AND s.kind IN (\(named)) ORDER BY u.refs DESC, s.line LIMIT ?", [id, limit]), symbolLine)
-				list("changes with", store.rows("SELECT f.path, p.tasks, p.commits FROM file_pairs p JOIN files f ON f.id = CASE WHEN p.a_id = ?1 THEN p.b_id ELSE p.a_id END WHERE p.a_id = ?1 OR p.b_id = ?1 ORDER BY p.commits DESC, p.tasks DESC LIMIT ?2", [id, limit])) { "\($0.text(0))\t\(plural($0.int(1), "task")), \(plural($0.int(2), "commit"))" }
-				list("dependencies", store.rows("SELECT d.name, d.version, m.path, i.uses, coalesce(u.files, 0), coalesce(u.uses, 0) FROM imports i JOIN dependencies d ON d.id = i.dependency_id JOIN files m ON m.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE i.file_id = ? ORDER BY i.uses DESC LIMIT ?", [id, limit])) { "\($0.text(0))\t\($0.text(1))\t\($0.text(2))\t\(plural($0.int(3), "use")) here, imported by \(plural($0.int(4), "file")), \(plural($0.int(5), "use"))" }
-				list("shared values", store.rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.kind = l.kind AND u.value = l.value WHERE l.file_id = ? AND u.files >= 2 GROUP BY l.kind, l.value ORDER BY u.files DESC LIMIT ?", [id, limit])) { "\($0.text(0))\t\($0.text(1))\tat \($0.text(2))\t\(plural($0.int(3), "place")) in \(plural($0.int(4), "file"))" }
-				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.id = c.task_id WHERE c.path = ? ORDER BY t.id DESC LIMIT ?", [path, limit]))
+				list("used by", store.rows("SELECT f.path, l.refs, l.imports FROM file_links l JOIN files f ON f.id = l.from_id WHERE l.project_id = ? AND l.to_id = ? ORDER BY l.refs DESC, f.path LIMIT ?", [project, id, limit])) { "\($0.text(0))\t\($0.int(1)) refs\($0.int(2) > 0 ? ", imports" : "")" }
+				list("uses", store.rows("SELECT f.path, l.refs, l.imports FROM file_links l JOIN files f ON f.id = l.to_id WHERE l.project_id = ? AND l.from_id = ? ORDER BY l.refs DESC, f.path LIMIT ?", [project, id, limit])) { "\($0.text(0))\t\($0.int(1)) refs\($0.int(2) > 0 ? ", imports" : "")" }
+				list("symbols", store.rows("SELECT \(symbolColumns) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.file_id = ? AND s.kind IN (\(named)) ORDER BY u.refs DESC, s.line LIMIT ?", [project, id, limit]), symbolLine)
+				list("changes with", store.rows("SELECT f.path, p.tasks, p.commits FROM file_pairs p JOIN files f ON f.id = CASE WHEN p.a_id = ?1 THEN p.b_id ELSE p.a_id END WHERE p.project_id = ?3 AND (p.a_id = ?1 OR p.b_id = ?1) ORDER BY p.commits DESC, p.tasks DESC LIMIT ?2", [id, limit, project])) { "\($0.text(0))\t\(plural($0.int(1), "task")), \(plural($0.int(2), "commit"))" }
+				list("dependencies", store.rows("SELECT d.name, d.version, m.path, i.uses, coalesce(u.files, 0), coalesce(u.uses, 0) FROM imports i JOIN dependencies d ON d.id = i.dependency_id JOIN files m ON m.id = d.file_id LEFT JOIN dependency_uses u ON u.project_id = ? AND u.dependency_id = d.id WHERE i.file_id = ? ORDER BY i.uses DESC LIMIT ?", [project, id, limit])) { "\($0.text(0))\t\($0.text(1))\t\($0.text(2))\t\(plural($0.int(3), "use")) here, imported by \(plural($0.int(4), "file")), \(plural($0.int(5), "use"))" }
+				list("shared values", store.rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.project_id = ? AND u.kind = l.kind AND u.value = l.value WHERE l.file_id = ? AND u.files >= 2 GROUP BY l.kind, l.value ORDER BY u.files DESC LIMIT ?", [project, id, limit])) { "\($0.text(0))\t\($0.text(1))\tat \($0.text(2))\t\(plural($0.int(3), "place")) in \(plural($0.int(4), "file"))" }
+				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ? AND c.path = ? ORDER BY t.id DESC LIMIT ?", [project, path, limit]))
 				rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "l.path = ?"), [path]))
 				return 0
 			}
-			if let dir = store.rows("SELECT files, symbols, used_by, refs_in, uses, refs_out, importers, unused, tasks FROM dir_uses WHERE dir = ?", [path]).first {
+			if let dir = store.rows("SELECT files, symbols, used_by, refs_in, uses, refs_out, importers, unused, tasks FROM dir_uses WHERE project_id = ? AND dir = ?", [project, path]).first {
 				Base.say("folder \(path): \(plural(dir.int(0), "file")), \(plural(dir.int(1), "symbol")), used by \(plural(dir.int(2), "file")) outside (\(dir.int(3)) refs), uses \(plural(dir.int(4), "file")) outside (\(dir.int(5)) refs), imported by \(plural(dir.int(6), "file")), \(dir.int(7)) unused exports, \(plural(dir.int(8), "task"))")
 				let inside = "(%@.dir = ?1 OR %@.dir LIKE ?1 || '/%')"
 				let a = inside.replacingOccurrences(of: "%@", with: "a"), b = inside.replacingOccurrences(of: "%@", with: "b")
-				list("used by folders", store.rows("SELECT a.dir, sum(l.refs), count(DISTINCT l.from_id) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.refs > 0 AND \(b) AND NOT \(a) GROUP BY a.dir ORDER BY 2 DESC LIMIT ?2", [path, limit])) { "\($0.text(0))\t\($0.int(1)) refs from \(plural($0.int(2), "file"))" }
-				list("uses folders", store.rows("SELECT b.dir, sum(l.refs), count(DISTINCT l.to_id) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.refs > 0 AND \(a) AND NOT \(b) GROUP BY b.dir ORDER BY 2 DESC LIMIT ?2", [path, limit])) { "\($0.text(0))\t\($0.int(1)) refs to \(plural($0.int(2), "file"))" }
-				list("most used files", store.rows("SELECT f.path, u.used_by, u.refs_in FROM files f JOIN file_uses u ON u.file_id = f.id WHERE (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY u.used_by DESC, u.refs_in DESC LIMIT ?2", [path, limit])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")), \($0.int(2)) refs in" }
-				list("most used symbols", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY u.outside DESC, u.refs DESC LIMIT ?2", [path, limit]), symbolLine)
-				list("unused exports", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.unused = 1 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY f.path, s.line LIMIT ?2", [path, limit]), symbolLine)
-				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.id = c.task_id WHERE c.path LIKE ?1 || '/%' ORDER BY t.id DESC LIMIT ?2", [path, limit]))
+				list("used by folders", store.rows("SELECT a.dir, sum(l.refs), count(DISTINCT l.from_id) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = ?3 AND l.refs > 0 AND \(b) AND NOT \(a) GROUP BY a.dir ORDER BY 2 DESC LIMIT ?2", [path, limit, project])) { "\($0.text(0))\t\($0.int(1)) refs from \(plural($0.int(2), "file"))" }
+				list("uses folders", store.rows("SELECT b.dir, sum(l.refs), count(DISTINCT l.to_id) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = ?3 AND l.refs > 0 AND \(a) AND NOT \(b) GROUP BY b.dir ORDER BY 2 DESC LIMIT ?2", [path, limit, project])) { "\($0.text(0))\t\($0.int(1)) refs to \(plural($0.int(2), "file"))" }
+				list("most used files", store.rows("SELECT f.path, u.used_by, u.refs_in FROM files f JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = ?3 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY u.used_by DESC, u.refs_in DESC LIMIT ?2", [path, limit, project])) { "\($0.text(0))\tused by \(plural($0.int(1), "file")), \($0.int(2)) refs in" }
+				list("most used symbols", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.project_id = ?3 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY u.outside DESC, u.refs DESC LIMIT ?2", [path, limit, project]), symbolLine)
+				list("unused exports", store.rows("SELECT \(symbolColumns) FROM symbol_uses u JOIN symbols s ON s.id = u.symbol_id JOIN files f ON f.id = s.file_id WHERE u.project_id = ?3 AND u.unused = 1 AND (f.dir = ?1 OR f.dir LIKE ?1 || '/%') ORDER BY f.path, s.line LIMIT ?2", [path, limit, project]), symbolLine)
+				tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ?3 AND c.path LIKE ?1 || '/%' ORDER BY t.id DESC LIMIT ?2", [path, limit, project]))
 				rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "(l.path = ?1 OR l.path LIKE ?1 || '/%')"), [path]))
 				return 0
 			}
@@ -875,14 +872,14 @@ enum Index {
 		let parts = given.replacingOccurrences(of: "::", with: ".").components(separatedBy: ".")
 		let name = parts.last ?? given
 		let container = parts.count > 1 ? parts[parts.count - 2] : nil
-		let defs = store.rows("SELECT \(symbolColumns), s.id FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.name = ? AND (? IS NULL OR s.container = ? OR f.path LIKE '%' || ? || '%') ORDER BY u.refs DESC, f.path, s.line", [name, container, container, container])
-		if defs.isEmpty, let dep = store.rows("SELECT d.id, d.name, d.version, f.path, d.line, coalesce(u.files, 0), coalesce(u.imports, 0), coalesce(u.uses, 0) FROM dependencies d JOIN files f ON f.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE d.name = ? ORDER BY u.files DESC LIMIT 1", [given]).first {
+		let defs = store.rows("SELECT \(symbolColumns), s.id FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.name = ? AND (? IS NULL OR s.container = ? OR f.path LIKE '%' || ? || '%') ORDER BY u.refs DESC, f.path, s.line", [project, name, container, container, container])
+		if defs.isEmpty, let dep = store.rows("SELECT d.id, d.name, d.version, f.path, d.line, coalesce(u.files, 0), coalesce(u.imports, 0), coalesce(u.uses, 0) FROM dependencies d JOIN files f ON f.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE f.project_id = ? AND d.name = ? ORDER BY u.files DESC LIMIT 1", [project, given]).first {
 			Base.say("dependency \(dep.text(1)) \(dep.text(2)) from \(dep.text(3)):\(dep.int(4)): imported by \(plural(dep.int(5), "file")), \(plural(dep.int(6), "import")), \(plural(dep.int(7), "use"))")
-			list("imported in", store.rows("SELECT f.path, i.line, i.raw, i.uses FROM imports i JOIN files f ON f.id = i.file_id JOIN dependencies d ON d.id = i.dependency_id WHERE d.name = ? ORDER BY i.uses DESC, f.path LIMIT ?", [given, limit])) { "\($0.text(0)):\($0.int(1))\t\($0.text(2))\t\(plural($0.int(3), "use"))" }
+			list("imported in", store.rows("SELECT f.path, i.line, i.raw, i.uses FROM imports i JOIN files f ON f.id = i.file_id JOIN dependencies d ON d.id = i.dependency_id WHERE f.project_id = ? AND d.name = ? ORDER BY i.uses DESC, f.path LIMIT ?", [project, given, limit])) { "\($0.text(0)):\($0.int(1))\t\($0.text(2))\t\(plural($0.int(3), "use"))" }
 			return 0
 		}
 		if defs.isEmpty {
-			let places = store.rows("SELECT l.kind, f.path, l.line FROM literals l JOIN files f ON f.id = l.file_id WHERE l.value = ? ORDER BY f.path, l.line", [given])
+			let places = store.rows("SELECT l.kind, f.path, l.line FROM literals l JOIN files f ON f.id = l.file_id WHERE f.project_id = ? AND l.value = ? ORDER BY f.path, l.line", [project, given])
 			guard !places.isEmpty else { return Base.fail("index: \(given) is no symbol, file, folder, dependency or value in the index", 1) }
 			Base.say("value \(given): \(places[0].text(0)) in \(plural(places.count, "place")) across \(plural(Set(places.map { $0.text(1) }).count, "file"))")
 			list("used in", Array(places.prefix(limit))) { "\($0.text(1)):\($0.int(2))" }
@@ -893,24 +890,24 @@ enum Index {
 		list("used in", store.rows("SELECT f.path, count(*), group_concat(DISTINCT r.line) FROM refs r JOIN files f ON f.id = r.file_id WHERE r.symbol_id IN (\(ids)) GROUP BY f.path ORDER BY 2 DESC, f.path LIMIT ?", [limit])) { "\($0.text(0))\t\(plural($0.int(1), "ref")) at \($0.text(2))" }
 		list("callers", store.rows("SELECT coalesce(c.container || '.', '') || c.name, f.path, c.line, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id WHERE r.symbol_id IN (\(ids)) GROUP BY c.id ORDER BY 4 DESC LIMIT ?", [limit])) { "\($0.text(0))\t\($0.text(1)):\($0.int(2))\t\(plural($0.int(3), "ref"))" }
 		list("calls", store.rows("SELECT coalesce(t.container || '.', '') || t.name, f.path, t.line, count(*) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files f ON f.id = t.file_id WHERE r.caller_id IN (\(ids)) GROUP BY t.id ORDER BY 4 DESC LIMIT ?", [limit])) { "\($0.text(0))\t\($0.text(1)):\($0.int(2))\t\(plural($0.int(3), "ref"))" }
-		tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.id = c.task_id JOIN files f ON f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE s.id IN (\(ids)) ORDER BY t.id DESC LIMIT ?", [limit]))
-		rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "l.kind = 'symbol' AND l.target = ? AND l.path IN (SELECT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id IN (\(ids)))"), [name]))
+		tasks(store.rows("SELECT DISTINCT t.id, t.slug FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE c.project_id = ? AND s.id IN (\(ids)) ORDER BY t.id DESC LIMIT ?", [project, limit]))
+		rulings(store.rows(ruled.replacingOccurrences(of: "%@", with: "l.target_kind = 'symbol' AND l.target = ? AND l.path IN (SELECT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id IN (\(ids)))"), [name]))
 		return 0
 	}
 
 	static func status(_ root: String) -> Int32 {
-		guard let store = opened(root) else { return 1 }
-		let size = ((try? FileManager.default.attributesOfItem(atPath: database(root))[.size]) as? NSNumber)?.intValue ?? 0
-		Base.say("database: \(database(root)) (\(size / 1024) KiB), schema \(store.version)")
-		let totals = store.rows("SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM symbols), (SELECT count(*) FROM imports), (SELECT count(*) FROM imports WHERE to_file_id IS NOT NULL OR to_dir IS NOT NULL), (SELECT count(*) FROM refs), (SELECT count(*) FROM refs WHERE symbol_id IS NOT NULL)")[0]
+		guard let (store, project) = opened(root) else { return 1 }
+		let size = ((try? FileManager.default.attributesOfItem(atPath: database)[.size]) as? NSNumber)?.intValue ?? 0
+		Base.say("database: \(database) (\(size / 1024) KiB), schema \(store.version)")
+		let totals = store.rows("SELECT (SELECT count(*) FROM files WHERE project_id = ?1), (SELECT count(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ?1), (SELECT count(*) FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ?1), (SELECT count(*) FROM imports i JOIN files f ON f.id = i.file_id WHERE f.project_id = ?1 AND (i.to_file_id IS NOT NULL OR i.to_dir IS NOT NULL)), (SELECT count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ?1), (SELECT count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ?1 AND r.symbol_id IS NOT NULL)", [project])[0]
 		Base.say("files: \(totals.int(0))  symbols: \(totals.int(1))  imports: \(totals.int(2)) (\(totals.int(3)) resolved inside the project)  references: \(totals.int(4)) (\(totals.int(5)) resolved to one definition)")
-		for row in store.rows("SELECT f.language, count(*), sum(f.lines), (SELECT count(*) FROM symbols s JOIN files g ON g.id = s.file_id WHERE g.language = f.language) FROM files f GROUP BY f.language ORDER BY 2 DESC") {
+		for row in store.rows("SELECT f.language, count(*), sum(f.lines), (SELECT count(*) FROM symbols s JOIN files g ON g.id = s.file_id WHERE g.project_id = f.project_id AND g.language = f.language) FROM files f WHERE f.project_id = ? GROUP BY f.language ORDER BY 2 DESC", [project]) {
 			Base.say("  \(row.text(0))\t\(row.int(1)) files\t\(row.int(3)) symbols\t\(row.int(2)) lines")
 		}
-		for row in store.rows("SELECT kind, count(*) FROM symbols GROUP BY kind ORDER BY 2 DESC") {
+		for row in store.rows("SELECT s.kind, count(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? GROUP BY s.kind ORDER BY 2 DESC", [project]) {
 			Base.say("  \(row.text(0))\t\(row.int(1))")
 		}
-		if let last = store.rows("SELECT commit_sha, started_at, seconds, added, changed, removed FROM index_runs ORDER BY id DESC LIMIT 1").first {
+		if let last = store.rows("SELECT commit_sha, started_at, seconds, added, changed, removed FROM index_runs WHERE project_id = ? ORDER BY id DESC LIMIT 1", [project]).first {
 			Base.say("last run: \(last.text(1)) commit \(String(last.text(0).prefix(9))) \(String(format: "%.2f", last.real(2)))s, \(last.int(3)) added, \(last.int(4)) changed, \(last.int(5)) removed")
 		}
 		return 0

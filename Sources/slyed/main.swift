@@ -20,6 +20,7 @@ import TreeSitterTSX
 import TreeSitterTypeScript
 import UniformTypeIdentifiers
 import AVKit
+import CoreAudio
 import PDFKit
 import SceneKit
 import WebKit
@@ -28,6 +29,7 @@ import tray
 
 let cache = (ProcessInfo.processInfo.environment["SLYCBAR_CACHE"] ?? NSHomeDirectory() + "/.cache/slycbar") + "/editor"
 let pages = (Bundle.main.resourcePath ?? "") + "/editor"
+let database = ProcessInfo.processInfo.environment["SLYCBAR_DB"] ?? NSHomeDirectory() + "/.slycbar/slycbar.db"
 
 let probing = #"""
 (function () { if (window.top !== window) return; var arm = (function (root, send, own) {
@@ -107,40 +109,41 @@ func each(_ db: OpaquePointer?, _ sql: String, _ args: [String] = [], _ body: ([
 }
 
 func taskRows(_ main: String) -> [[String: String]] {
-	let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? main + "/.claude/slycbar.db"
 	var db: OpaquePointer?
-	guard FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+	guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
 		sqlite3_close(db)
 		return []
 	}
 	defer { sqlite3_close(db) }
 	sqlite3_busy_timeout(db, 2000)
+	var known = false
+	each(db, "SELECT id FROM projects WHERE root = ?", [main]) { _ in known = true }
+	guard known else { return [] }
 	var order: [String] = []
 	var found: [String: [String: String]] = [:]
-	each(db, "SELECT t.id, t.file, f.key, f.value FROM tasks t LEFT JOIN task_fields f ON f.task_id = t.id ORDER BY t.id") { row in
+	each(db, "SELECT t.id, t.file, f.key, f.value FROM tasks t LEFT JOIN task_fields f ON f.project_id = t.project_id AND f.task_id = t.id WHERE t.project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY t.id", [main]) { row in
 		if found[row[0]] == nil {
 			order.append(row[0])
 			found[row[0]] = ["id": row[0], "path": main + "/.claude/tasks/" + row[1], "asked": "0"]
 		}
 		if !row[2].isEmpty { found[row[0]]?[row[2]] = row[3] }
 	}
-	each(db, "SELECT task_id, count(*) FROM task_questions WHERE answer IS NULL GROUP BY task_id") { row in
+	each(db, "SELECT task_id, count(*) FROM task_questions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND answer IS NULL GROUP BY task_id", [main]) { row in
 		found[row[0]]?["asked"] = row[1]
 	}
 	return order.compactMap { found[$0] }
 }
 
 func taskFocus(_ main: String) -> String {
-	let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? main + "/.claude/slycbar.db"
 	var db: OpaquePointer?
-	guard FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+	guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
 		sqlite3_close(db)
 		return ""
 	}
 	defer { sqlite3_close(db) }
 	sqlite3_busy_timeout(db, 2000)
 	var focus = ""
-	each(db, "SELECT coalesce(to_value, '') FROM task_board_revisions WHERE key = 'focus' ORDER BY id DESC LIMIT 1") { focus = $0[0] }
+	each(db, "SELECT coalesce(to_value, '') FROM task_board_revisions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND key = 'focus' ORDER BY id DESC LIMIT 1", [main]) { focus = $0[0] }
 	return focus
 }
 
@@ -753,6 +756,51 @@ struct Feed: Identifiable, Equatable {
 	let tools: [String: Int]
 }
 
+enum Pling {
+	static let engine = AVAudioEngine()
+	static let player = AVAudioPlayerNode()
+	static let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+	static let notes: [String: [Double]] = ["draft": [392], "open": [440], "doing": [523.25], "staged": [587.33], "review": [659.25, 783.99], "testing": [698.46], "blocked": [440, 349.23], "done": [523.25, 659.25, 783.99], "question": [659.25, 880], "waiting": [587.33, 739.99]]
+
+	static var meeting: Bool {
+		var device = AudioDeviceID(0)
+		var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+		var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+		guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else { return false }
+		var running = UInt32(0)
+		size = UInt32(MemoryLayout<UInt32>.size)
+		address.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
+		return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) == noErr && running != 0
+	}
+
+	static func play(_ name: String) {
+		guard !meeting, let notes = notes[name] else { return }
+		let rate = format.sampleRate
+		let step = Int(rate * 0.11)
+		let tail = Int(rate * 0.5)
+		let count = step * (notes.count - 1) + tail
+		guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)), let samples = buffer.floatChannelData?[0] else { return }
+		buffer.frameLength = AVAudioFrameCount(count)
+		for at in 0..<count { samples[at] = 0 }
+		for (n, pitch) in notes.enumerated() {
+			for at in 0..<tail {
+				let time = Double(at) / rate
+				let wave = sin(2 * .pi * pitch * time) + 0.25 * sin(4 * .pi * pitch * time)
+				samples[n * step + at] += Float(0.09 * min(1, time / 0.012) * exp(-time * 9) * wave)
+			}
+		}
+		if player.engine == nil {
+			engine.attach(player)
+			engine.connect(player, to: engine.mainMixerNode, format: format)
+		}
+		if !engine.isRunning {
+			try? engine.start()
+		}
+		player.scheduleBuffer(buffer)
+		player.play()
+	}
+}
+
 struct Move: Identifiable, Equatable {
 	let id: String
 	let card: String
@@ -884,6 +932,7 @@ final class Model: ObservableObject {
 	@Published var needle = ""
 	@Published var scope = ""
 	@Published var graph = false
+	@Published var drawing = false
 	@Published var whole = false
 	@Published var atlas = ""
 	@Published var inspected = ""
@@ -1123,10 +1172,15 @@ final class Model: ObservableObject {
 	var judgeDesign: (String) -> Void = { _ in }
 	var urlDesign: () -> Void = {}
 	@Published var standing = Standing()
+	@Published var worktrees: [Worktree] = []
+	var untree: ([String]) -> Void = { _ in }
 	var gate: (String, String, String, Bool) -> Void = { _, _, _, _ in }
 	var allow: (String, Bool) -> Void = { _, _ in }
 	var unrule: (Int) -> Void = { _ in }
 	var openProject: () -> Void = {}
+	var openWorktrees: () -> Void = {}
+	let grove = Grove()
+	@Published var layers = false
 	let lookout = Lookout()
 	@Published var screen = ""
 	@Published var unseen: [String: Int] = [:]
@@ -1148,6 +1202,8 @@ final class Model: ObservableObject {
 		if boardOpen {
 			kitOpen = false
 			memoryOpen = false
+			screen = ""
+			inspected = ""
 			stream()
 		}
 	}
@@ -1177,13 +1233,15 @@ final class Model: ObservableObject {
 		stream()
 	}
 
-	func lower(_ on: Bool) {
+	func lower(_ on: Bool, _ drawn: Bool = false) {
 		if hidden.contains("chat") {
 			hidden.remove("chat")
 			store("chat", "true")
 		}
 		graph = on
+		drawing = drawn
 		store("graph", on ? "true" : "false")
+		store("drawing", drawn ? "true" : "false")
 		stream()
 	}
 
@@ -1218,6 +1276,7 @@ final class Model: ObservableObject {
 		boardOpen = false
 		kitOpen = false
 		memoryOpen = false
+		screen = ""
 		inspected = inspected == path ? "" : path
 	}
 
@@ -1254,6 +1313,15 @@ final class Model: ObservableObject {
 	@Published var hunks: [Hunk] = []
 	@Published var hunk = -1
 	@Published var questions: [Question] = []
+
+	var unanswered: [Question] {
+		questions.filter { $0.status != "answered" || set["hide.answered"] as? Bool == false }
+	}
+
+	func origin(_ asked: Question) -> String {
+		guard asked.kind == "session" else { return "#" + asked.task }
+		return agents.first { $0.sid == asked.task }?.name ?? "session " + asked.task.prefix(8)
+	}
 	@Published var question = -1
 	var openQuestions: () -> Void = {}
 	var respond: (Int, String) -> Void = { _, _ in }
@@ -1556,6 +1624,29 @@ struct Ruling: Identifiable, Equatable {
 	let systems: [String]
 }
 
+struct Worktree: Identifiable, Equatable {
+	var id: String { path }
+	let repo: String
+	let path: String
+	let branch: String
+	let subject: String
+	let primary: String
+	let age: String
+	let at: Date
+	let ahead: Int
+	let behind: Int
+	let merged: Bool
+	let dirty: Int
+	let prunable: Bool
+	let stale: Bool
+	let task: Int
+	let status: String
+
+	var state: String {
+		prunable ? "prunable" : stale ? "stale" : dirty > 0 ? "dirty" : merged ? "merged" : "work"
+	}
+}
+
 struct Standing: Equatable {
 	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
 	static let reach: [String: [String]] = ["path": ["index", "memory"], "node": ["index", "memory"], "session": ["memory"], "agent": ["memory"], "task": ["memory", "changelog"], "record": ["memory"], "draft": ["memory"], "image": ["design"], "board": ["design"], "item": ["scout"], "source": ["scout"]]
@@ -1641,6 +1732,7 @@ struct Ops: View {
 			Button(model.screen == "design" ? "Close Designer" : "Designer") { model.openDesign() }
 			Button(model.screen == "scout" ? "Close Inspiration" : "Inspiration") { model.openScout() }
 			Button(model.screen == "project" ? "Close Project Settings" : "Project Settings") { model.openProject() }
+			Button(model.screen == "worktrees" ? "Close Worktrees" : "Worktrees") { model.openWorktrees() }
 			Switches(model: model)
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
@@ -4501,37 +4593,6 @@ struct Board: View {
 		return seconds < 60 ? "now" : seconds < 3600 ? "\(Int(seconds / 60))m" : seconds < 86400 ? "\(Int(seconds / 3600))h" : "\(Int(seconds / 86400))d"
 	}
 
-	var moves: some View {
-		ScrollView(.horizontal) {
-			HStack(spacing: 6) {
-				Text("MOVES").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
-				ForEach(live.moves.filter { move in live.cards.first { $0.id == move.card }.map(model.passes) ?? false }) { move in
-					HStack(spacing: 4) {
-						Text("#" + move.number).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent)
-						if !move.from.isEmpty {
-							Text(move.from).foregroundStyle(Board.tone(move.from))
-							Image(systemName: "arrow.right").font(.system(size: 7, weight: .bold)).foregroundStyle(Ink.dim)
-						}
-						Text(move.to).foregroundStyle(Board.tone(move.to))
-						Text(Board.age(move.at)).monospacedDigit().foregroundStyle(Ink.dim)
-					}
-					.font(.system(size: 10, weight: .medium))
-					.padding(.horizontal, 6).padding(.vertical, 1)
-					.background(Capsule().fill(Board.tone(move.to).opacity(Date().timeIntervalSince(move.at) < 90 ? 0.22 : 0.08)))
-					.contentShape(Capsule())
-					.onTapGesture {
-						guard let card = live.cards.first(where: { $0.id == move.card }) else { return }
-						let agent = model.agents.first { $0.name == card.session }
-						model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
-					}
-					.tip("#" + move.number + " " + move.title + (move.from.isEmpty ? ", now " : ", " + move.from + " to ") + move.to)
-				}
-			}
-		}
-		.scrollIndicators(.never)
-		.animation(.spring(response: 0.4, dampingFraction: 0.8), value: live.moves.map(\.id))
-	}
-
 	func queued(_ cards: [Card]) -> [Card] {
 		cards.sorted { a, b in
 			let left = (Board.place(a, live.focus[a.repo] ?? ""), a.kind == "bug" ? 0 : 1, Int(a.number) ?? 0)
@@ -4717,9 +4778,6 @@ struct Board: View {
 		let sum = CGFloat(max(shares.reduce(0, +), 0.01))
 		let room = max(across - 6 * CGFloat(max(shown.count - 1, 0)), 1)
 		VStack(spacing: 0) {
-			if !live.moves.isEmpty, !whole {
-				moves.padding(.horizontal, 4).padding(.bottom, 6)
-			}
 			if !whole {
 				HStack(alignment: .top, spacing: 0) {
 					ForEach(Array(shown.enumerated()), id: \.element) { at, status in
@@ -4746,7 +4804,9 @@ struct Board: View {
 			if chat, !whole {
 				Splitter(model: model, key: "split.board", total: tall, down: true)
 			}
-			if chat, model.graph {
+			if chat, model.drawing {
+				Drawing(model: model, scope: "repo").transition(.opacity)
+			} else if chat, model.graph {
 				Orbit(model: model, live: live, cards: picked).transition(.opacity)
 			} else if chat {
 				ScrollView(.horizontal) {
@@ -5314,6 +5374,538 @@ struct Graph: NSViewRepresentable {
 	}
 }
 
+struct Drawing: View {
+	struct Node {
+		let id: String
+		let kind: String
+		let label: String
+		let parent: String
+		let layer: Int
+		let form: String
+		let note: String
+		let path: String
+		let line: Int?
+		let state: String
+	}
+
+	struct Tier {
+		var slots: [String: CGFloat] = [:]
+		var rows: [String: Int] = [:]
+		var bands: [String] = []
+		var width: CGFloat = 0
+	}
+
+	struct Tie {
+		let from: String
+		let to: String
+		let rel: String
+		let weight: Int
+	}
+
+	static let cli = NSHomeDirectory() + "/.local/bin/slybar"
+	static let kinds: [(String, String, Int)] = [("project", "projects", 0xd5b778), ("plan", "plans", 0xf2a66b), ("package", "packages", 0xe8bf6a), ("dir", "dirs", 0xe06c75), ("file", "files", 0x6aab73), ("symbol", "symbols", 0xe5c07b), ("dependency", "dependencies", 0xb48ead), ("external", "externals", 0x2aacb8), ("task", "tasks", 0x56a8f5), ("record", "records", 0xff7eb6)]
+	static let others = [0x57c1c8, 0xc9a26d, 0x7aa2f7, 0xf7768e, 0x9ece6a, 0xbb9af7]
+	static let lift: [String: CGFloat] = ["task": 1.4, "record": -1.4, "plan": 0.8]
+	@ObservedObject var model: Model
+	let scope: String
+	@State private var chosen = ""
+	@State private var term = ""
+	@State private var nodes: [Node] = []
+	@State private var ties: [Tie] = []
+	@State private var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
+	@State private var title = ""
+	@State private var base = ""
+	@State private var zoom: CGFloat = 1
+	@State private var pinch: CGFloat = 1
+	@State private var problem = ""
+	@State private var loading = false
+	@State private var plans: [(Int, String)] = []
+	@State private var over = ""
+	@State private var kept = ""
+	@State private var home: (String, SCNVector3, CGFloat)?
+
+	var shown: String {
+		chosen.isEmpty ? scope : chosen
+	}
+
+	static func tint(_ kind: String) -> NSColor {
+		Sheet.tone(kinds.first { $0.0 == kind }?.2 ?? others[kind.utf8.reduce(0) { $0 + Int($1) } % others.count])
+	}
+
+	static func args(_ scope: String) -> [String] {
+		let words = scope.split(separator: " ", maxSplits: 1).map(String.init)
+		guard words.count > 1 else { return ["graph"] + words }
+		return ["graph", words[0]] + (words[0] == "find" ? words[1].split(separator: " ").map(String.init) : [words[1]])
+	}
+
+	static func aim(_ node: Node) -> String? {
+		switch node.kind {
+		case "dir", "package", "file": return node.path.isEmpty ? nil : "box " + node.path
+		case "symbol": return "box " + node.label
+		default: return nil
+		}
+	}
+
+	static func lay(_ nodes: [Node], _ ties: [Tie]) -> ([Galaxy.Spot], [(String, String)]) {
+		var degree: [String: Int] = [:]
+		for tie in ties {
+			degree[tie.from, default: 0] += 1
+			degree[tie.to, default: 0] += 1
+		}
+		func reach(_ count: Int) -> CGFloat {
+			0.7 + 0.3 * sqrt(CGFloat(count))
+		}
+		let gold: CGFloat = 2.39996
+		let known = Dictionary(nodes.map { ($0.id, $0) }) { first, _ in first }
+		func home(_ node: Node) -> String {
+			var up = known[node.parent]
+			while let held = up, !["dir", "package", "plan"].contains(held.kind) {
+				up = known[held.parent]
+			}
+			return up?.id ?? ""
+		}
+		let outer = nodes.filter { $0.kind == "dependency" || $0.kind == "external" }
+		let homes = Dictionary(grouping: nodes.filter { !["project", "dir", "package", "plan", "dependency", "external"].contains($0.kind) && !home($0).isEmpty }, by: home)
+		let groups = homes.sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }
+		let anchors = Dictionary(uniqueKeysWithValues: groups.compactMap { group in known[group.key].map { (group.key, $0) } })
+		let taken = Set(anchors.values.map(\.id) + outer.map(\.id) + groups.flatMap { $0.value.map(\.id) })
+		let middle = nodes.filter { !taken.contains($0.id) }
+		let wide = groups.map { reach($0.value.count) }.max() ?? 0
+		let heart = middle.isEmpty ? 0 : reach(middle.count)
+		let girth = groups.reduce(CGFloat(0)) { $0 + 2 * reach($1.value.count) + 0.6 }
+		var ring = groups.count > 1 ? max(girth / (2 * .pi), wide * 1.2) : 0
+		if heart > 0, !groups.isEmpty {
+			ring = max(ring, heart + wide + 0.8)
+		}
+		let rim = max(max(ring + wide, heart) + 3, CGFloat(outer.count) * 0.55 / (2 * .pi))
+		var at: [String: SCNVector3] = [:]
+		for (n, group) in groups.enumerated() {
+			let around = CGFloat(n) / CGFloat(groups.count) * .pi * 2
+			let center = SCNVector3(ring * cos(around), 0, ring * sin(around))
+			if let anchor = anchors[group.key] {
+				at[anchor.id] = center
+			}
+			for (m, node) in group.value.enumerated() {
+				let turn = CGFloat(m) * gold
+				let out = 0.5 + 0.3 * sqrt(CGFloat(m + 1))
+				at[node.id] = SCNVector3(center.x + out * cos(turn), CGFloat(m % 5 - 2) * 0.2, center.z + out * sin(turn))
+			}
+		}
+		for (m, node) in middle.enumerated() {
+			let turn = CGFloat(m) * gold
+			let out = heart * sqrt(CGFloat(m) / CGFloat(middle.count))
+			at[node.id] = SCNVector3(out * cos(turn), (lift[node.kind] ?? 0) + CGFloat(m % 3 - 1) * 0.15, out * sin(turn))
+		}
+		for (n, node) in outer.enumerated() {
+			let around = CGFloat(n) / CGFloat(outer.count) * .pi * 2
+			at[node.id] = SCNVector3(rim * cos(around), CGFloat(n % 3 - 1) * 0.7, rim * sin(around))
+		}
+		let named = Set(nodes.sorted { (degree[$0.id] ?? 0, $1.id) > (degree[$1.id] ?? 0, $0.id) }.prefix(40).map(\.id))
+		let spots = nodes.compactMap { node -> Galaxy.Spot? in
+			guard let place = at[node.id] else { return nil }
+			let base = tint(node.kind)
+			let tone = node.state == "planned" ? base.blended(withFraction: 0.55, of: NSColor(white: 0.3, alpha: 1)) ?? base : base
+			let site = node.path.isEmpty ? "" : node.path + (node.line.map { ":\($0)" } ?? "")
+			return Galaxy.Spot(id: node.id, kind: node.kind, title: node.label, detail: [site, node.note].filter { !$0.isEmpty }.joined(separator: "\n"), color: tone, size: min(0.45, 0.08 + 0.06 * log2(1 + CGFloat(degree[node.id] ?? 0))),
+				at: place, live: false, label: named.contains(node.id) ? String(node.label.prefix(28)) : "", target: node.path)
+		}
+		var once: Set<String> = []
+		let links = ties.filter { at[$0.from] != nil && at[$0.to] != nil && once.insert($0.from + ">" + $0.to).inserted }.map { ($0.from, $0.to) }
+		return (spots, links)
+	}
+
+	static func band(_ node: Node) -> String {
+		node.kind == "dir" ? "folder" : node.kind == "symbol" ? (node.form.isEmpty ? "symbol" : node.form) : node.kind
+	}
+
+	static func tier(_ nodes: [Node]) -> Tier {
+		let known = Set(nodes.map(\.id))
+		var kids: [String: [Node]] = [:]
+		var tops: [Node] = []
+		for node in nodes.sorted(by: { ($0.kind, $0.label) < ($1.kind, $1.label) }) {
+			if known.contains(node.parent) {
+				kids[node.parent, default: []].append(node)
+			} else {
+				tops.append(node)
+			}
+		}
+		var out = Tier()
+		func walk(_ node: Node) {
+			let held = kids[node.id] ?? []
+			guard let first = held.first, let last = held.last else {
+				out.slots[node.id] = out.width + 0.5
+				out.width += 1
+				return
+			}
+			held.forEach(walk)
+			out.slots[node.id] = ((out.slots[first.id] ?? 0) + (out.slots[last.id] ?? 0)) / 2
+		}
+		tops.forEach(walk)
+		let layers = Array(Set(nodes.map(\.layer))).sorted()
+		for node in nodes {
+			out.rows[node.id] = layers.firstIndex(of: node.layer) ?? 0
+		}
+		out.bands = layers.map { layer in
+			var seen: [String] = []
+			for node in nodes where node.layer == layer && !seen.contains(band(node)) {
+				seen.append(band(node))
+			}
+			return seen.joined(separator: " · ")
+		}
+		return out
+	}
+
+	func layerPick(_ node: Node) {
+		if ["dir", "package", "file"].contains(node.kind), let aim = Drawing.aim(node) {
+			chosen = aim
+		} else {
+			pick(node.id)
+		}
+	}
+
+	func climb(_ node: Node) {
+		if node.kind == "project" {
+			chosen = "repo"
+		} else if let aim = Drawing.aim(node) {
+			chosen = aim
+		}
+	}
+
+	var trail: some View {
+		let known = Dictionary(nodes.map { ($0.id, $0) }) { first, _ in first }
+		var chain: [Node] = []
+		var up = known[base]
+		while let node = up {
+			chain.insert(node, at: 0)
+			up = known[node.parent]
+		}
+		return HStack(spacing: 4) {
+			ForEach(Array(chain.enumerated()), id: \.element.id) { at, node in
+				if at > 0 {
+					Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+				}
+				Hover { over in
+					Text(node.kind == "dir" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: node.id == base ? .semibold : .regular)).foregroundStyle(node.id == base ? Ink.fg : over ? Color.white : Ink.dim).lineLimit(1)
+						.padding(.horizontal, 6).padding(.vertical, 2)
+						.background(RoundedRectangle(cornerRadius: 5).fill(over ? Ink.hover : Color.clear))
+						.contentShape(Rectangle())
+						.onTapGesture { climb(node) }
+				}
+				.tip(node.path.isEmpty ? node.label : node.path)
+			}
+			Spacer(minLength: 0)
+		}
+		.padding(.horizontal, 10).padding(.vertical, 3).background(Ink.pane)
+	}
+
+	func box(_ node: Node, _ width: CGFloat, _ height: CGFloat) -> some View {
+		let tint = Color(nsColor: Drawing.tint(node.kind))
+		let root = node.id == base
+		return VStack(spacing: 1) {
+			Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 10.5, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
+			Text(Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
+		}
+		.padding(.horizontal, 4)
+		.frame(width: width, height: height)
+		.background(RoundedRectangle(cornerRadius: 7).fill(tint.opacity(node.state == "planned" ? 0.08 : over == node.id ? 0.3 : 0.16)))
+		.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(root ? Ink.accent : tint.opacity(over == node.id ? 1 : 0.55), lineWidth: root ? 2 : 1))
+		.contentShape(Rectangle())
+		.onHover { inside in
+			over = inside ? node.id : ""
+			if inside { kept = node.id }
+		}
+		.onTapGesture { layerPick(node) }
+	}
+
+	var layered: some View {
+		let tier = Drawing.tier(nodes)
+		let level = min(3, max(0.3, zoom * pinch))
+		return GeometryReader { area in
+			let across = min(max(area.size.width / 6, 120), 190)
+			let down = min(max(area.size.height / 5, 56), 84)
+			let gutter = across * 0.7
+			let wide = gutter + tier.width * across
+			let high = CGFloat(max(tier.bands.count, 1)) * down
+			let spot = { (id: String) -> CGPoint in CGPoint(x: gutter + (tier.slots[id] ?? 0) * across, y: (CGFloat(tier.rows[id] ?? 0) + 0.5) * down) }
+			ScrollView([.horizontal, .vertical]) {
+				ZStack(alignment: .topLeading) {
+					ForEach(Array(tier.bands.enumerated()), id: \.offset) { at, name in
+						Rectangle().fill(at % 2 == 0 ? Color.white.opacity(0.025) : Color.clear).frame(width: wide, height: down).position(x: wide / 2, y: (CGFloat(at) + 0.5) * down)
+						Text(name.uppercased()).font(.system(size: 9, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).lineLimit(2)
+							.frame(width: gutter - 10, alignment: .leading).position(x: 5 + (gutter - 10) / 2, y: (CGFloat(at) + 0.5) * down)
+					}
+					Canvas { context, _ in
+						let half = down * 0.32
+						for node in nodes where tier.slots[node.parent] != nil {
+							let from = spot(node.parent), to = spot(node.id)
+							let mid = (from.y + to.y) / 2
+							var line = Path()
+							line.move(to: CGPoint(x: from.x, y: from.y + half))
+							line.addLine(to: CGPoint(x: from.x, y: mid))
+							line.addLine(to: CGPoint(x: to.x, y: mid))
+							line.addLine(to: CGPoint(x: to.x, y: to.y - half))
+							context.stroke(line, with: .color(Color.white.opacity(0.22)), lineWidth: 1)
+						}
+						for tie in ties where tie.rel == "imports" || tie.rel == "calls" {
+							guard tier.slots[tie.from] != nil, tier.slots[tie.to] != nil else { continue }
+							var line = Path()
+							line.move(to: spot(tie.from))
+							line.addLine(to: spot(tie.to))
+							context.stroke(line, with: .color(Color(nsColor: Drawing.tint(tie.rel == "imports" ? "dependency" : "symbol")).opacity(0.45)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+						}
+					}
+					.frame(width: wide, height: high)
+					ForEach(nodes, id: \.id) { node in
+						box(node, across * 0.88, down * 0.64).position(spot(node.id))
+					}
+				}
+				.frame(width: wide, height: high)
+				.scaleEffect(level, anchor: .topLeading)
+				.frame(width: wide * level, height: high * level, alignment: .topLeading)
+			}
+			.scrollIndicators(.visible)
+			.gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { done in
+				zoom = min(3, max(0.3, zoom * done.magnification))
+				pinch = 1
+			})
+		}
+	}
+
+	func load() {
+		let scope = shown
+		let dir = model.repo
+		loading = true
+		DispatchQueue.global().async {
+			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "400"], dir: dir.isEmpty ? nil : dir)
+			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
+			let got = (found?["nodes"] as? [[String: Any]] ?? []).map { one in
+				Node(id: one["id"] as? String ?? "", kind: one["kind"] as? String ?? "", label: one["label"] as? String ?? "", parent: one["parent"] as? String ?? "", layer: one["layer"] as? Int ?? 0, form: one["form"] as? String ?? "", note: one["note"] as? String ?? "", path: one["path"] as? String ?? "", line: one["line"] as? Int, state: one["state"] as? String ?? "")
+			}
+			let tied = (found?["edges"] as? [[String: Any]] ?? []).map { one in
+				Tie(from: one["from"] as? String ?? "", to: one["to"] as? String ?? "", rel: one["rel"] as? String ?? "", weight: one["weight"] as? Int ?? 1)
+			}
+			let spread = Drawing.lay(got, tied)
+			let far = spread.0.map { hypot($0.at.x, $0.at.z) }.max() ?? 0
+			DispatchQueue.main.async {
+				guard scope == shown else { return }
+				nodes = got
+				ties = tied
+				laid = spread
+				title = found?["title"] as? String ?? ""
+				base = found?["root"] as? String ?? ""
+				problem = dir.isEmpty ? "no repo is open" : found == nil ? "slybar graph " + scope + " answered nothing in " + (dir as NSString).lastPathComponent : got.isEmpty ? "nothing to draw for " + scope : ""
+				kept = ""
+				home = (scope + "\t\(Date().timeIntervalSince1970)", SCNVector3(0, 0, 0), min(90, max(8, far * 2.4 + 4)))
+				loading = false
+			}
+		}
+	}
+
+	func listPlans() {
+		let dir = model.repo
+		DispatchQueue.global().async {
+			let ran = call(Drawing.cli, ["graph", "plan", "list", "--json"], dir: dir.isEmpty ? nil : dir)
+			let found = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").compactMap { line in
+				(try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+			}.compactMap { one in
+				(one["id"] as? Int).map { ($0, one["title"] as? String ?? "") }
+			}
+			DispatchQueue.main.async { plans = found }
+		}
+	}
+
+	func source(_ flag: String, _ name: String) {
+		let scope = shown
+		let dir = model.repo
+		DispatchQueue.global().async {
+			let ran = call(Drawing.cli, Drawing.args(scope) + [flag, "--limit", "400"], dir: dir.isEmpty ? nil : dir)
+			let text = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			DispatchQueue.main.async {
+				guard ran.code == 0, !text.isEmpty else {
+					model.status = "slybar graph " + scope + " gave no " + name + " source"
+					return
+				}
+				copy(text)
+				model.status = name + " source of " + scope + " copied"
+			}
+		}
+	}
+
+	func pick(_ id: String) {
+		guard let node = nodes.first(where: { $0.id == id }) else { return }
+		let places = node.path.hasPrefix("/") ? [node.path] : [model.repo + "/" + node.path, model.repo + "/.claude/tasks/" + node.path]
+		let file = node.path.isEmpty ? nil : places.first { place in
+			var folder: ObjCBool = false
+			return FileManager.default.fileExists(atPath: place, isDirectory: &folder) && !folder.boolValue
+		}
+		if let file {
+			model.boardOpen = false
+			model.memoryOpen = false
+			model.inspected = ""
+			model.jump(file, node.line)
+		} else if let aim = Drawing.aim(node) {
+			chosen = aim
+		}
+	}
+
+	func choice(_ name: String, _ value: String, _ tip: String) -> some View {
+		Hover { over in
+			Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(shown == value ? Ink.fg : over ? Color.white : Ink.dim)
+				.padding(.horizontal, 7).padding(.vertical, 3)
+				.background(RoundedRectangle(cornerRadius: 6).fill(shown == value ? Ink.accent.opacity(0.22) : Color.clear))
+				.contentShape(Rectangle())
+				.onTapGesture { chosen = value }
+		}
+		.tip(tip)
+	}
+
+	func find() {
+		let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
+		if !text.isEmpty {
+			chosen = "find " + text
+		}
+	}
+
+	var strip: some View {
+		HStack(spacing: 8) {
+			Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.accent)
+			Toggles {
+				choice("Repo", "repo", "Every folder of this repo and what each imports")
+				choice("External", "external", "What this repo imports from outside it")
+				choice("All", "all", "Every indexed project")
+				if !model.file.isEmpty {
+					choice("This file", "box " + model.file, "The open file with its symbols, callers, dependencies, tasks and records")
+				}
+			}
+			Menu {
+				if plans.isEmpty {
+					Button("No plans in this repo") {}.disabled(true)
+				}
+				ForEach(plans, id: \.0) { plan in
+					Button("#\(plan.0) " + plan.1) { chosen = "plan \(plan.0)" }
+				}
+			} label: {
+				Image(systemName: "square.stack.3d.up").font(.system(size: 12)).foregroundStyle(shown.hasPrefix("plan ") ? Ink.accent : Ink.dim)
+				if shown.hasPrefix("plan ") {
+					Text(shown).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent)
+				}
+			}
+			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The plans drawn in this repo")
+			TextField("Find words or /regexp/", text: $term)
+				.textFieldStyle(.plain).font(.system(size: 11.5)).padding(.horizontal, 8).padding(.vertical, 3)
+				.background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 220)
+				.onSubmit { find() }
+			Toggles {
+				Icon(name: "circle.hexagongrid", on: !model.layers, tip: "Web: the graph in 3D, clustered by the folder that holds each node") { model.layers = false }
+				Icon(name: "list.bullet.indent", on: model.layers, tip: "Layers: the graph top down, one band per layer, parents joined to what they contain") { model.layers = true }
+			}
+			Text(loading ? "reading the index" : problem.isEmpty ? title + " · \(nodes.count) nodes · \(ties.count) edges" : problem)
+				.font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+			Spacer(minLength: 8)
+			if model.layers {
+				Icon(name: "minus.magnifyingglass", tip: "Zoom out, or pinch") { zoom = max(0.3, zoom / 1.25) }
+				Icon(name: "plus.magnifyingglass", tip: "Zoom in, or pinch") { zoom = min(3, zoom * 1.25) }
+			}
+			Icon(name: "doc.on.doc", tip: "Copy the D2 source of this graph") { source("--d2", "D2") }
+			Icon(name: "square.on.square", tip: "Copy the Mermaid source of this graph") { source("--mermaid", "Mermaid") }
+		}
+		.padding(.horizontal, 10).padding(.vertical, 5).background(Ink.pane)
+	}
+
+	func header(_ node: Node) -> some View {
+		let tied = ties.filter { $0.from == node.id || $0.to == node.id }
+		let rels = Dictionary(grouping: tied, by: \.rel).map { $0.key + " " + String($0.value.reduce(0) { $0 + $1.weight }) }.sorted().joined(separator: " · ")
+		let color = Color(nsColor: Drawing.tint(node.kind))
+		return VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 7) {
+				Circle().fill(color).frame(width: 8, height: 8).shadow(color: color, radius: 4)
+				Text(node.kind.uppercased()).font(.system(size: 9.5, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+				Text(node.label).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+				if !node.state.isEmpty {
+					Text(node.state).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Ink.dim).padding(.horizontal, 5).background(Capsule().fill(Ink.hover))
+				}
+				if let aim = Drawing.aim(node) {
+					Icon(name: "scope", on: shown == aim, size: 10, tip: "Draw " + aim) { chosen = aim }
+				}
+			}
+			if !node.note.isEmpty {
+				Text(node.note).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(3).padding(.leading, 15)
+			}
+			if !node.path.isEmpty {
+				Text(node.path + (node.line.map { ":\($0)" } ?? "")).font(.system(size: 10.5)).foregroundStyle(Ink.accent).lineLimit(1).truncationMode(.head).padding(.leading, 15)
+			}
+			Text(tied.isEmpty ? "no links" : "\(tied.count) links · " + rels).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
+		}
+		.padding(8)
+		.frame(maxWidth: 460, alignment: .leading)
+		.background(RoundedRectangle(cornerRadius: 8).fill(Ink.pane))
+	}
+
+	var body: some View {
+		let counted = Dictionary(grouping: nodes, by: \.kind).mapValues(\.count)
+		let known = Drawing.kinds.map(\.0)
+		let present = known.filter { counted[$0] != nil } + counted.keys.filter { !known.contains($0) }.sorted()
+		let node = nodes.first { $0.id == (over.isEmpty ? kept : over) }
+		VStack(spacing: 0) {
+			strip
+			Rectangle().fill(Ink.line).frame(height: 1)
+			if model.layers {
+				trail
+			}
+			ZStack(alignment: .topLeading) {
+				if model.layers {
+					layered
+				} else {
+					Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { id in
+						over = id
+						if !id.isEmpty { kept = id }
+					}, pick: pick, read: { $0.detail }, home: home)
+				}
+				if nodes.isEmpty {
+					Text(loading ? "reading the index" : problem).font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+						.allowsHitTesting(false)
+				}
+				if let node {
+					header(node).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+				}
+				VStack(alignment: .leading, spacing: 0) {
+					Spacer(minLength: 0)
+					HStack(spacing: 12) {
+						ForEach(present, id: \.self) { kind in
+							HStack(spacing: 5) {
+								Circle().fill(Color(nsColor: Drawing.tint(kind))).frame(width: 6, height: 6).shadow(color: Color(nsColor: Drawing.tint(kind)), radius: 3)
+								Text("\(counted[kind] ?? 0) " + (Drawing.kinds.first { $0.0 == kind }?.1 ?? kind)).monospacedDigit()
+							}
+						}
+						Spacer(minLength: 8)
+						Text(model.layers ? "scroll pans, pinch zooms, click a folder or file re-roots the tree on it, a symbol opens the code, dashed lines are imports and calls" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
+					}
+					.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+				}
+				.padding(10)
+				.allowsHitTesting(false)
+			}
+		}
+		.clipShape(RoundedRectangle(cornerRadius: 10))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.onAppear {
+			load()
+			listPlans()
+		}
+		.onChange(of: scope) { chosen = "" }
+		.onChange(of: shown) { load() }
+		.onChange(of: model.repo) {
+			load()
+			listPlans()
+		}
+		.onChange(of: model.indexed) {
+			load()
+			listPlans()
+		}
+	}
+}
+
 struct Orbit: View {
 	@ObservedObject var model: Model
 	@ObservedObject var live: Live
@@ -5428,9 +6020,10 @@ struct Orbit: View {
 			slot += 1
 			let base = Sheet.tone(Board.domains.first { $0.0 == card.domain }?.1 ?? 0x9aa0a8)
 			let id = "t:" + card.id
-			put(Galaxy.Spot(id: id, kind: "task", title: "#" + card.number + " " + card.title, detail: [card.status, card.kind, card.domain, card.tree, card.session].filter { !$0.isEmpty }.joined(separator: " · "),
+			let move = moves.first { $0.card == card.id }
+			put(Galaxy.Spot(id: id, kind: "task", title: "#" + card.number + " " + card.title, detail: [move.map { ($0.from.isEmpty ? "" : $0.from + " to ") + $0.to + " " + Board.age($0.at) } ?? card.status, card.kind, card.domain, card.tree, card.session].filter { !$0.isEmpty }.joined(separator: " · "),
 				color: card.status == "done" ? base.blended(withFraction: 0.55, of: NSColor(white: 0.3, alpha: 1)) ?? base : base, size: card.status == "doing" ? 0.3 : card.status == "done" ? 0.15 : 0.22,
-				at: SCNVector3(9.2 * cos(around), 1.2 + (lift[card.status] ?? 0), 9.2 * sin(around)), live: card.status == "doing", label: "#" + card.number, target: card.id))
+				at: SCNVector3(9.2 * cos(around), 1.2 + (lift[card.status] ?? 0), 9.2 * sin(around)), live: card.status == "doing", label: "#" + card.number + (move.map { " " + $0.to + " " + Board.age($0.at) } ?? ""), target: card.id))
 			if let agent = agents.first(where: { $0.name == card.session }) {
 				links.append(("s:" + agent.sid, id))
 			}
@@ -5638,8 +6231,8 @@ struct Orbit: View {
 						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
 					}
 					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
-					let tie = spot.id.hasPrefix("f:") ? "l.path = ?1" : "l.kind = 'symbol' AND EXISTS (SELECT 1 FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?1 AND s.name = l.target AND f.path = l.path)"
-					let ruled = spot.id.hasPrefix("f:") || spot.id.hasPrefix("y:") ? code.texts("SELECT count(DISTINCT r.ref), (SELECT r.ref || '  ' || r.q FROM memory_links l JOIN memory_records r ON r.ref = l.ref WHERE \(tie) ORDER BY r.t DESC LIMIT 1) FROM memory_links l JOIN memory_records r ON r.ref = l.ref WHERE \(tie)", [String(spot.id.dropFirst(2))]).first ?? [] : []
+					let tie = "l.project_id = (SELECT id FROM projects WHERE root = ?1) AND " + (spot.id.hasPrefix("f:") ? "l.path = ?2" : "l.target_kind = 'symbol' AND EXISTS (SELECT 1 FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?2 AND s.name = l.target AND f.path = l.path)")
+					let ruled = spot.id.hasPrefix("f:") || spot.id.hasPrefix("y:") ? code.texts("SELECT count(DISTINCT r.id), (SELECT CASE WHEN r.project_id IS NULL THEN 'g' ELSE 'p' END || r.n || '  ' || r.q FROM links l JOIN memory_records r ON r.id = l.source_id AND r.replaced_by IS NULL WHERE l.source_kind = 'record' AND \(tie) ORDER BY r.t DESC LIMIT 1) FROM links l JOIN memory_records r ON r.id = l.source_id AND r.replaced_by IS NULL WHERE l.source_kind = 'record' AND \(tie)", [String(spot.id.dropFirst(2))]).first ?? [] : []
 					if ruled.count == 2, let count = Int(ruled[0]), count > 0 {
 						Text("\(count) ruling\(count == 1 ? "" : "s") · " + ruled[1]).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(2).padding(.leading, 15).padding(.top, 2)
 					}
@@ -5720,13 +6313,13 @@ extension Orbit {
 
 		func rows(_ sql: String, _ args: [String] = []) -> [[Int]] {
 			var out: [[Int]] = []
-			each(db, sql, args) { out.append($0.map { Int($0) ?? 0 }) }
+			each(db, sql, [root] + args) { out.append($0.map { Int($0) ?? 0 }) }
 			return out
 		}
 
 		func texts(_ sql: String, _ args: [String] = []) -> [[String]] {
 			var out: [[String]] = []
-			each(db, sql, args) { out.append($0) }
+			each(db, sql, [root] + args) { out.append($0) }
 			return out
 		}
 
@@ -5790,14 +6383,17 @@ extension Orbit {
 			laid = ([], [])
 			guard !root.isEmpty else { return }
 			let started = Date()
-			let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? root + "/.claude/slycbar.db"
-			guard FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-				shown = "no index at " + path + ", run slybar index in " + root
+			guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+				shown = "no index at " + database + ", run slybar index in " + root
 				return
 			}
 			sqlite3_busy_timeout(db, 2000)
-			guard (rows("SELECT count(*) FROM symbol_uses").first?.first ?? 0) > 0 else {
-				shown = "no usage counts in " + path + ", run slybar index in " + root
+			guard !texts("SELECT id FROM projects WHERE root = ?1").isEmpty else {
+				shown = "no index at " + database + ", run slybar index in " + root
+				return
+			}
+			guard (rows("SELECT count(*) FROM symbol_uses WHERE project_id = (SELECT id FROM projects WHERE root = ?1)").first?.first ?? 0) > 0 else {
+				shown = "no usage counts in " + database + ", run slybar index in " + root
 				return
 			}
 			struct File {
@@ -5809,14 +6405,14 @@ extension Orbit {
 				var count: Int
 			}
 			var byDir: [String: [File]] = [:]
-			for row in texts("SELECT f.id, f.path, f.dir, coalesce(u.used_by, 0), coalesce(u.refs_in, 0), coalesce(u.importers, 0), coalesce(u.uses, 0), coalesce(u.unused, 0), coalesce(u.tasks, 0), (SELECT count(*) FROM symbols s WHERE s.file_id = f.id AND s.kind IN (\(Code.named))) FROM files f LEFT JOIN file_uses u ON u.file_id = f.id") {
+			for row in texts("SELECT f.id, f.path, f.dir, coalesce(u.used_by, 0), coalesce(u.refs_in, 0), coalesce(u.importers, 0), coalesce(u.uses, 0), coalesce(u.unused, 0), coalesce(u.tasks, 0), (SELECT count(*) FROM symbols s WHERE s.file_id = f.id AND s.kind IN (\(Code.named))) FROM files f LEFT JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1)") {
 				let n = row.map { Int($0) ?? 0 }
 				let line = "used by \(n[3]) files (\(n[4]) refs) · imported by \(n[5]) · uses \(n[6]) files · \(n[7]) unused · \(n[8]) tasks"
 				byDir[row[2], default: []].append(File(id: n[0], path: row[1], dir: row[2], used: n[3] + n[5], line: line, count: n[9]))
 			}
 			var stats: [String: String] = [:]
 			var used: [String: Int] = [:]
-			for row in texts("SELECT dir, files, symbols, used_by, refs_in, uses, importers, unused, tasks FROM dir_uses") {
+			for row in texts("SELECT dir, files, symbols, used_by, refs_in, uses, importers, unused, tasks FROM dir_uses WHERE project_id = (SELECT id FROM projects WHERE root = ?1)") {
 				let n = row.map { Int($0) ?? 0 }
 				stats[row[0]] = "\(n[1]) files · \(n[2]) symbols · used by \(n[3]) files outside (\(n[4]) refs) · uses \(n[5]) · imported by \(n[6]) · \(n[7]) unused · \(n[8]) tasks"
 				used[row[0]] = n[3] + n[6]
@@ -5858,10 +6454,10 @@ extension Orbit {
 					}
 				}
 			}
-			for row in texts("SELECT a.dir, b.dir, sum(l.refs + l.imports) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE a.dir != b.dir GROUP BY a.dir, b.dir ORDER BY 3 DESC") {
+			for row in texts("SELECT a.dir, b.dir, sum(l.refs + l.imports) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND a.dir != b.dir GROUP BY a.dir, b.dir ORDER BY 3 DESC") {
 				pairs.append((row[0], row[1], Int(row[2]) ?? 0))
 			}
-			for row in texts("SELECT DISTINCT f.dir, t.file FROM task_changes c JOIN files f ON f.path = c.path JOIN tasks t ON t.id = c.task_id") {
+			for row in texts("SELECT DISTINCT f.dir, t.file FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1)") {
 				work.append((row[0], root + "/.claude/tasks/" + row[1]))
 			}
 			shown = String(format: "opened in %.0f ms", Date().timeIntervalSince(started) * 1000)
@@ -5917,7 +6513,7 @@ extension Orbit {
 				for row in rows("SELECT from_id, to_id FROM file_links WHERE from_id IN (\(joined)) AND to_id IN (\(joined)) ORDER BY refs + imports DESC LIMIT 900") {
 					if let from = files[row[0]], let to = files[row[1]] { links.append((from.id, to.id)) }
 				}
-				for row in texts("SELECT f.path, t.file, c.commit_sha FROM task_changes c JOIN files f ON f.path = c.path JOIN tasks t ON t.id = c.task_id WHERE f.id IN (\(joined))") {
+				for row in texts("SELECT f.path, t.file, c.commit_sha FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND f.id IN (\(joined))") {
 					links.append(("t:" + root + "/.claude/tasks/" + row[1], "f:" + row[0]))
 					links.append(("c?" + row[2], "f:" + row[0]))
 				}
@@ -5943,7 +6539,7 @@ extension Orbit {
 				for row in rows("SELECT caller_id, symbol_id FROM refs WHERE caller_id IN (\(all)) AND symbol_id IN (\(all)) AND caller_id != symbol_id GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 900") {
 					links.append(("y:\(row[0])", "y:\(row[1])"))
 				}
-				for row in texts("SELECT DISTINCT s.id, t.file FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.id = c.task_id JOIN files f ON f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE s.id IN (\(all))") {
+				for row in texts("SELECT DISTINCT s.id, t.file FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND s.id IN (\(all))") {
 					links.append(("t:" + root + "/.claude/tasks/" + row[1], "y:" + row[0]))
 				}
 				labeled = 80
@@ -5972,11 +6568,11 @@ extension Orbit {
 			let key = String(id.dropFirst(2))
 			if id.hasPrefix("f:") {
 				out.append(("commits per week", Inspection.weeks(Inspection.commits(root, key))))
-				out.append(("task changes per week", Inspection.weeks(texts("SELECT at FROM task_changes WHERE path = ?", [key]).compactMap { Inspection.stamp($0[0]) })))
+				out.append(("task changes per week", Inspection.weeks(texts("SELECT at FROM task_changes WHERE project_id = (SELECT id FROM projects WHERE root = ?1) AND path = ?2", [key]).compactMap { Inspection.stamp($0[0]) })))
 				out.append(("refs in by index run", texts(Inspection.runs, [key]).map { Int($0[0]) ?? 0 }.reversed()))
 			} else if id.hasPrefix("y:") {
 				out.append(("task changes per week", Inspection.weeks(texts(Inspection.symbolChanges, [key]).compactMap { Inspection.stamp($0[0]) })))
-				out.append(("refs per file", texts("SELECT count(*) FROM refs WHERE symbol_id = ? GROUP BY file_id ORDER BY 1 DESC LIMIT 24", [key]).map { Int($0[0]) ?? 0 }))
+				out.append(("refs per file", texts("SELECT count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY r.file_id ORDER BY 1 DESC LIMIT 24", [key]).map { Int($0[0]) ?? 0 }))
 			}
 			sparks[id] = out
 			return out
@@ -5988,14 +6584,14 @@ extension Orbit {
 			switch place.kind {
 			case "symbol":
 				let symbol = String(id.dropFirst(2))
-				lines += texts("SELECT f.path, count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE r.symbol_id = ? GROUP BY f.path ORDER BY 2 DESC LIMIT 6", [symbol]).map { "· " + $0[0] + "  " + $0[1] }
-				lines += texts("SELECT coalesce(c.container || '.', '') || c.name, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id WHERE r.symbol_id = ? GROUP BY c.id ORDER BY 2 DESC LIMIT 4", [symbol]).map { "← " + $0[0] + "  " + $0[1] }
+				lines += texts("SELECT f.path, count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY f.path ORDER BY 2 DESC LIMIT 6", [symbol]).map { "· " + $0[0] + "  " + $0[1] }
+				lines += texts("SELECT coalesce(c.container || '.', '') || c.name, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY c.id ORDER BY 2 DESC LIMIT 4", [symbol]).map { "← " + $0[0] + "  " + $0[1] }
 			case "file":
 				let path = String(id.dropFirst(2))
-				lines += texts("SELECT a.path, l.refs FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE b.path = ? ORDER BY l.refs DESC LIMIT 6", [path]).map { "· " + $0[0] + "  " + $0[1] }
+				lines += texts("SELECT a.path, l.refs FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND b.path = ?2 ORDER BY l.refs DESC LIMIT 6", [path]).map { "· " + $0[0] + "  " + $0[1] }
 			default:
 				let dir = String(id.dropFirst(2))
-				lines += texts("SELECT a.dir, sum(l.refs) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.refs > 0 AND (b.dir = ?1 OR b.dir LIKE ?1 || '/%') AND NOT (a.dir = ?1 OR a.dir LIKE ?1 || '/%') GROUP BY a.dir ORDER BY 2 DESC LIMIT 6", [dir]).map { "· " + $0[0] + "  " + $0[1] }
+				lines += texts("SELECT a.dir, sum(l.refs) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND l.refs > 0 AND (b.dir = ?2 OR b.dir LIKE ?2 || '/%') AND NOT (a.dir = ?2 OR a.dir LIKE ?2 || '/%') GROUP BY a.dir ORDER BY 2 DESC LIMIT 6", [dir]).map { "· " + $0[0] + "  " + $0[1] }
 			}
 			return lines.filter { !$0.isEmpty }.joined(separator: "\n")
 		}
@@ -6071,8 +6667,8 @@ struct Inspection {
 		var uses: Int
 	}
 
-	static let runs = "SELECT coalesce(u.refs_in, 0) FROM index_runs r LEFT JOIN index_run_uses u ON u.run_id = r.id AND u.path = ? WHERE r.id IN (SELECT DISTINCT run_id FROM index_run_uses) ORDER BY r.id DESC LIMIT 30"
-	static let symbolChanges = "SELECT c.at FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN symbols s ON s.name = x.name JOIN files f ON f.id = s.file_id AND f.path = c.path WHERE s.id = ?"
+	static let runs = "SELECT coalesce(u.refs_in, 0) FROM index_runs r LEFT JOIN index_run_uses u ON u.run_id = r.id AND u.path = ?2 WHERE r.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.id IN (SELECT DISTINCT run_id FROM index_run_uses) ORDER BY r.id DESC LIMIT 30"
+	static let symbolChanges = "SELECT c.at FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN symbols s ON s.name = x.name JOIN files f ON f.id = s.file_id AND f.path = c.path WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND s.id = ?2"
 	static let named = "'function','method','type','component','table','view','sql_function'"
 
 	var root = ""
@@ -6114,21 +6710,25 @@ struct Inspection {
 		var out = Inspection()
 		out.root = projectRoot(path)
 		out.relative = path.hasPrefix(out.root + "/") ? String(path.dropFirst(out.root.count + 1)) : (path as NSString).lastPathComponent
-		let database = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? out.root + "/.claude/slycbar.db"
 		var db: OpaquePointer?
-		guard FileManager.default.fileExists(atPath: database), sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+		guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
 			sqlite3_close(db)
 			out.problem = "no index at " + database + ", Index Now builds it"
 			return out
 		}
 		defer { sqlite3_close(db) }
 		sqlite3_busy_timeout(db, 2000)
+		let root = out.root
 		func rows(_ sql: String, _ args: [String] = []) -> [[String]] {
 			var found: [[String]] = []
-			each(db, sql, args) { found.append($0) }
+			each(db, sql, [root] + args) { found.append($0) }
 			return found
 		}
-		guard let file = rows("SELECT id FROM files WHERE path = ?", [out.relative]).first?.first else {
+		guard !rows("SELECT id FROM projects WHERE root = ?1").isEmpty else {
+			out.problem = "no index at " + database + ", Index Now builds it"
+			return out
+		}
+		guard let file = rows("SELECT id FROM files WHERE project_id = (SELECT id FROM projects WHERE root = ?1) AND path = ?2", [out.relative]).first?.first else {
 			out.problem = out.relative + " is not in the index, Index Now adds it"
 			return out
 		}
@@ -6136,38 +6736,38 @@ struct Inspection {
 		var callers: [Int: [Link]] = [:]
 		var calls: [Int: [Link]] = [:]
 		var changed: [Int: [Double]] = [:]
-		for row in rows("SELECT r.symbol_id, c.id, coalesce(c.container || '.', '') || c.name, f.path, c.line, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id JOIN symbols s ON s.id = r.symbol_id WHERE s.file_id = ? GROUP BY r.symbol_id, c.id ORDER BY 6 DESC", [file]) {
+		for row in rows("SELECT r.symbol_id, c.id, coalesce(c.container || '.', '') || c.name, f.path, c.line, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id JOIN symbols s ON s.id = r.symbol_id WHERE s.file_id = ?2 GROUP BY r.symbol_id, c.id ORDER BY 6 DESC", [file]) {
 			callers[n(row[0]), default: []].append(Link(id: "c\(row[0]):\(row[1])", title: row[2], path: row[3], line: n(row[4]), count: n(row[5]), symbol: n(row[1])))
 		}
-		for row in rows("SELECT r.caller_id, t.id, coalesce(t.container || '.', '') || t.name, f.path, t.line, count(*) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files f ON f.id = t.file_id JOIN symbols s ON s.id = r.caller_id WHERE s.file_id = ? GROUP BY r.caller_id, t.id ORDER BY 6 DESC", [file]) {
+		for row in rows("SELECT r.caller_id, t.id, coalesce(t.container || '.', '') || t.name, f.path, t.line, count(*) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files f ON f.id = t.file_id JOIN symbols s ON s.id = r.caller_id WHERE s.file_id = ?2 GROUP BY r.caller_id, t.id ORDER BY 6 DESC", [file]) {
 			calls[n(row[0]), default: []].append(Link(id: "t\(row[0]):\(row[1])", title: row[2], path: row[3], line: n(row[4]), count: n(row[5]), symbol: n(row[1])))
 		}
-		for row in rows("SELECT s.id, f.path, min(r.line), count(*) FROM refs r JOIN files f ON f.id = r.file_id JOIN symbols s ON s.id = r.symbol_id WHERE s.file_id = ? AND s.kind = 'const' GROUP BY s.id, f.path ORDER BY 4 DESC", [file]) {
+		for row in rows("SELECT s.id, f.path, min(r.line), count(*) FROM refs r JOIN files f ON f.id = r.file_id JOIN symbols s ON s.id = r.symbol_id WHERE s.file_id = ?2 AND s.kind = 'const' GROUP BY s.id, f.path ORDER BY 4 DESC", [file]) {
 			calls[n(row[0]), default: []].append(Link(id: "u\(row[0]):\(row[1])", title: row[1], path: row[1], line: n(row[2]), count: n(row[3]), symbol: 0))
 		}
-		for row in rows("SELECT s.id, c.at FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN symbols s ON s.name = x.name AND s.file_id = ? WHERE c.path = ?", [file, out.relative]) {
+		for row in rows("SELECT s.id, c.at FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN symbols s ON s.name = x.name AND s.file_id = ?2 WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND c.path = ?3", [file, out.relative]) {
 			if let at = stamp(row[1]) { changed[n(row[0]), default: []].append(at) }
 		}
-		for row in rows("SELECT s.id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, coalesce(u.refs, 0), coalesce(u.files, 0), coalesce(u.unused, 0) FROM symbols s LEFT JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id = ? AND s.kind IN (\(named), 'const') ORDER BY s.line", [file]) {
+		for row in rows("SELECT s.id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, coalesce(u.refs, 0), coalesce(u.files, 0), coalesce(u.unused, 0) FROM symbols s LEFT JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id = ?2 AND s.kind IN (\(named), 'const') ORDER BY s.line", [file]) {
 			let id = n(row[0])
 			let symbol = Symbol(id: id, kind: row[1], name: row[2], line: n(row[3]), refs: n(row[4]), files: n(row[5]), unused: row[6] == "1", callers: callers[id] ?? [], calls: calls[id] ?? [], changes: weeks(changed[id] ?? []))
 			if row[1] == "const" { out.constants.append(symbol) } else { out.symbols.append(symbol) }
 		}
-		for row in rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.kind = l.kind AND u.value = l.value WHERE l.file_id = ? GROUP BY l.kind, l.value ORDER BY u.files DESC, u.places DESC LIMIT 60", [file]) {
-			let elsewhere = rows("SELECT f.path, l.line FROM literals l JOIN files f ON f.id = l.file_id WHERE l.kind = ? AND l.value = ? AND l.file_id != ? ORDER BY f.path LIMIT 6", [row[0], row[1], file]).map { Link(id: $0[0] + ":" + $0[1], title: $0[0], path: $0[0], line: n($0[1]), count: 1, symbol: 0) }
+		for row in rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.project_id = (SELECT id FROM projects WHERE root = ?1) AND u.kind = l.kind AND u.value = l.value WHERE l.file_id = ?2 GROUP BY l.kind, l.value ORDER BY u.files DESC, u.places DESC LIMIT 60", [file]) {
+			let elsewhere = rows("SELECT f.path, l.line FROM literals l JOIN files f ON f.id = l.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND l.kind = ?2 AND l.value = ?3 AND l.file_id != ?4 ORDER BY f.path LIMIT 6", [row[0], row[1], file]).map { Link(id: $0[0] + ":" + $0[1], title: $0[0], path: $0[0], line: n($0[1]), count: 1, symbol: 0) }
 			out.values.append(Value(id: row[0] + ":" + row[1], kind: row[0], value: row[1], lines: row[2], places: n(row[3]), files: n(row[4]), elsewhere: elsewhere))
 		}
-		for row in rows("SELECT d.name, d.version, m.path, d.line, i.uses, coalesce(u.files, 0), coalesce(u.uses, 0) FROM imports i JOIN dependencies d ON d.id = i.dependency_id JOIN files m ON m.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE i.file_id = ? ORDER BY u.files DESC", [file]) {
+		for row in rows("SELECT d.name, d.version, m.path, d.line, i.uses, coalesce(u.files, 0), coalesce(u.uses, 0) FROM imports i JOIN dependencies d ON d.id = i.dependency_id JOIN files m ON m.id = d.file_id LEFT JOIN dependency_uses u ON u.dependency_id = d.id WHERE i.file_id = ?2 ORDER BY u.files DESC", [file]) {
 			out.dependencies.append(Dependency(id: row[0] + row[2], name: row[0], version: row[1], manifest: row[2], line: n(row[3]), here: n(row[4]), files: n(row[5]), uses: n(row[6])))
 		}
-		for row in rows("SELECT i.to_module, i.uses, (SELECT count(DISTINCT o.file_id) FROM imports o WHERE o.to_module = i.to_module), (SELECT coalesce(sum(o.uses), 0) FROM imports o WHERE o.to_module = i.to_module) FROM imports i WHERE i.file_id = ? AND i.to_module IS NOT NULL AND i.dependency_id IS NULL", [file]) {
+		for row in rows("SELECT i.to_module, i.uses, (SELECT count(DISTINCT o.file_id) FROM imports o JOIN files p ON p.id = o.file_id WHERE p.project_id = (SELECT id FROM projects WHERE root = ?1) AND o.to_module = i.to_module), (SELECT coalesce(sum(o.uses), 0) FROM imports o JOIN files p ON p.id = o.file_id WHERE p.project_id = (SELECT id FROM projects WHERE root = ?1) AND o.to_module = i.to_module) FROM imports i WHERE i.file_id = ?2 AND i.to_module IS NOT NULL AND i.dependency_id IS NULL", [file]) {
 			out.dependencies.append(Dependency(id: "std:" + row[0], name: row[0], version: "", manifest: "", line: 0, here: n(row[1]), files: n(row[2]), uses: n(row[3])))
 		}
-		for row in rows("SELECT DISTINCT t.slug, t.file FROM task_changes c JOIN tasks t ON t.id = c.task_id WHERE c.path = ? ORDER BY t.id DESC", [out.relative]) {
+		for row in rows("SELECT DISTINCT t.slug, t.file FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND c.path = ?2 ORDER BY t.id DESC", [out.relative]) {
 			out.tasks.append(Link(id: row[1], title: row[0], path: ".claude/tasks/" + row[1], line: 1, count: 0, symbol: 0))
 		}
 		out.commits = weeks(commits(out.root, out.relative))
-		out.changes = weeks(rows("SELECT at FROM task_changes WHERE path = ?", [out.relative]).compactMap { stamp($0[0]) })
+		out.changes = weeks(rows("SELECT at FROM task_changes WHERE project_id = (SELECT id FROM projects WHERE root = ?1) AND path = ?2", [out.relative]).compactMap { stamp($0[0]) })
 		out.refs = rows(runs, [out.relative]).map { n($0[0]) }.reversed()
 		out.millis = Date().timeIntervalSince(started) * 1000
 		return out
@@ -6180,6 +6780,7 @@ struct FunctionGraph: View {
 	@State private var seen = Inspection()
 	@State private var open: Set<Int> = []
 	@State private var loading = true
+	@State private var drawn = false
 
 	func load() {
 		loading = true
@@ -6268,63 +6869,68 @@ struct FunctionGraph: View {
 				Spacer(minLength: 8)
 				Button("Index Now") { model.indexNow(path) }.controlSize(.small)
 				Button("Code Graph") { model.aim(seen.root, seen.relative, 0) }.controlSize(.small)
+				Button(drawn ? "Functions" : "Drawing") { drawn.toggle() }.controlSize(.small).tip(drawn ? "Back to the functions and types of this file" : "Draw this file with its symbols, callers, dependencies, tasks and records as a node graph")
 				Button { model.inspected = "" } label: { Image(systemName: "xmark").font(.system(size: 11)) }.buttonStyle(.plain).tip("Close the function graph")
 			}
-			HStack(spacing: 18) {
-				Spark(title: "commits per week", values: seen.commits)
-				Spark(title: "task changes per week", values: seen.changes, tint: Color(nsColor: Orbit.tint("task")))
-				Spark(title: "refs in by index run", values: seen.refs, tint: Color(nsColor: Orbit.tint("file")))
-			}
-			ScrollView {
-				LazyVStack(alignment: .leading, spacing: 4) {
-					head("functions and types \(seen.symbols.count)")
-					ForEach(seen.symbols) { row($0) }
-					head("constants and variables \(seen.constants.count)")
-					ForEach(seen.constants) { row($0) }
-					head("shared values \(seen.values.count)")
-					ForEach(seen.values) { value in
-						VStack(alignment: .leading, spacing: 2) {
-							HStack(spacing: 6) {
-								Text(value.kind).font(.system(size: 9.5)).foregroundStyle(Ink.dim).frame(width: 68, alignment: .leading)
-								Button { go(seen.relative, Int(value.lines.split(separator: ",").first ?? "") ?? 1) } label: {
-									Text(value.kind == "string" ? "\"" + value.value + "\"" : value.value).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.fg).lineLimit(1)
-								}
-								.buttonStyle(.plain)
-								Text("at " + value.lines).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
-								Spacer(minLength: 8)
-								Text("\(value.places) places in \(value.files) files").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
-							}
-							ForEach(value.elsewhere) { link("·", $0) }
-						}
-					}
-					head("dependencies \(seen.dependencies.count)")
-					if !seen.dependencies.isEmpty {
-						Chart(seen.dependencies) { dep in
-							BarMark(x: .value("files", dep.files), y: .value("dependency", dep.name)).foregroundStyle(Color(nsColor: Orbit.tint(dep.manifest.isEmpty ? "package" : "module")))
-						}
-						.chartXAxisLabel("files importing it, repo wide")
-						.frame(height: CGFloat(seen.dependencies.count) * 18 + 30)
-					}
-					ForEach(seen.dependencies) { dep in
-						HStack(spacing: 6) {
-							Text(dep.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-							Text(dep.version).font(.system(size: 10)).foregroundStyle(Ink.dim)
-							if dep.manifest.isEmpty {
-								Text("no manifest, standard library or undeclared").font(.system(size: 10)).foregroundStyle(Ink.dim)
-							} else {
-								Button { go(dep.manifest, dep.line) } label: {
-									Text(dep.manifest + ":\(dep.line)").font(.system(size: 10)).foregroundStyle(Ink.accent)
-								}
-								.buttonStyle(.plain)
-							}
-							Spacer(minLength: 8)
-							Text("\(dep.here) uses here · \(dep.files) files · \(dep.uses) uses repo wide").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
-						}
-					}
-					head("tasks \(seen.tasks.count)")
-					ForEach(seen.tasks) { link("#", $0) }
+			if drawn {
+				Drawing(model: model, scope: "box " + path)
+			} else {
+				HStack(spacing: 18) {
+					Spark(title: "commits per week", values: seen.commits)
+					Spark(title: "task changes per week", values: seen.changes, tint: Color(nsColor: Orbit.tint("task")))
+					Spark(title: "refs in by index run", values: seen.refs, tint: Color(nsColor: Orbit.tint("file")))
 				}
-				.padding(.bottom, 12)
+				ScrollView {
+					LazyVStack(alignment: .leading, spacing: 4) {
+						head("functions and types \(seen.symbols.count)")
+						ForEach(seen.symbols) { row($0) }
+						head("constants and variables \(seen.constants.count)")
+						ForEach(seen.constants) { row($0) }
+						head("shared values \(seen.values.count)")
+						ForEach(seen.values) { value in
+							VStack(alignment: .leading, spacing: 2) {
+								HStack(spacing: 6) {
+									Text(value.kind).font(.system(size: 9.5)).foregroundStyle(Ink.dim).frame(width: 68, alignment: .leading)
+									Button { go(seen.relative, Int(value.lines.split(separator: ",").first ?? "") ?? 1) } label: {
+										Text(value.kind == "string" ? "\"" + value.value + "\"" : value.value).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.fg).lineLimit(1)
+									}
+									.buttonStyle(.plain)
+									Text("at " + value.lines).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+									Spacer(minLength: 8)
+									Text("\(value.places) places in \(value.files) files").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+								}
+								ForEach(value.elsewhere) { link("·", $0) }
+							}
+						}
+						head("dependencies \(seen.dependencies.count)")
+						if !seen.dependencies.isEmpty {
+							Chart(seen.dependencies) { dep in
+								BarMark(x: .value("files", dep.files), y: .value("dependency", dep.name)).foregroundStyle(Color(nsColor: Orbit.tint(dep.manifest.isEmpty ? "package" : "module")))
+							}
+							.chartXAxisLabel("files importing it, repo wide")
+							.frame(height: CGFloat(seen.dependencies.count) * 18 + 30)
+						}
+						ForEach(seen.dependencies) { dep in
+							HStack(spacing: 6) {
+								Text(dep.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+								Text(dep.version).font(.system(size: 10)).foregroundStyle(Ink.dim)
+								if dep.manifest.isEmpty {
+									Text("no manifest, standard library or undeclared").font(.system(size: 10)).foregroundStyle(Ink.dim)
+								} else {
+									Button { go(dep.manifest, dep.line) } label: {
+										Text(dep.manifest + ":\(dep.line)").font(.system(size: 10)).foregroundStyle(Ink.accent)
+									}
+									.buttonStyle(.plain)
+								}
+								Spacer(minLength: 8)
+								Text("\(dep.here) uses here · \(dep.files) files · \(dep.uses) uses repo wide").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+							}
+						}
+						head("tasks \(seen.tasks.count)")
+						ForEach(seen.tasks) { link("#", $0) }
+					}
+					.padding(.bottom, 12)
+				}
 			}
 		}
 		.padding(12)
@@ -6590,6 +7196,8 @@ struct Tuning: View {
 				flag("meters")
 				flag("stats")
 				flag("warp")
+				flag("hide.answered")
+				flag("sounds")
 				dial("width", 140...900, 10)
 				dial("scale", 0.7...2, 0.05)
 				dial("split.preview", 0.2...0.8, 0.05)
@@ -6905,7 +7513,6 @@ struct KitPanel: View {
 									.frame(maxWidth: .infinity, alignment: .leading)
 									.background(RoundedRectangle(cornerRadius: 6).fill(over ? Ink.hover : Color.clear))
 									.contentShape(Rectangle())
-									.onTapGesture { open(kit.file, entry.line) }
 								}
 							}
 						}
@@ -6924,7 +7531,6 @@ struct KitPanel: View {
 struct Memo: Identifiable, Equatable {
 	let id: String
 	let store: String
-	let line: Int
 	let n: String
 	let t: String
 	let p: String
@@ -6933,6 +7539,7 @@ struct Memo: Identifiable, Equatable {
 	let q: String
 	let a: String
 	let s: String
+	let ties: [String]
 }
 
 struct MemoStore: Identifiable, Equatable {
@@ -7006,6 +7613,7 @@ final class Recall: ObservableObject {
 	@Published var k = ""
 	@Published var lessons: [Lesson] = []
 	@Published var drafts = false
+	@Published var graph = false
 	@Published var lesson = ""
 	@Published var why = ""
 	var load: () -> Void = {}
@@ -7081,6 +7689,8 @@ final class Recall: ObservableObject {
 struct MemoryPanel: View {
 	@ObservedObject var model: Model
 	@ObservedObject var recall: Recall
+	@State private var over = ""
+	@State private var drawn = false
 
 	func head(_ title: String) -> some View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
@@ -7199,12 +7809,128 @@ struct MemoryPanel: View {
 			}
 			.padding(8)
 			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.05)))
+			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.08)))
 			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
 			.onTapGesture { recall.pick(memo) }
-			.contextMenu { Gate(model: model, kind: "record", target: (memo.store == NSHomeDirectory() + "/.claude/memory.jsonl" ? "g" : "p") + memo.n, title: "this record") }
+			.contextMenu { Gate(model: model, kind: "record", target: (memo.store == "global" ? "g" : "p") + memo.n, title: "this record") }
 		}
+	}
+
+	func web(_ shown: [Memo]) -> ([Galaxy.Spot], [(String, String)]) {
+		let list = Array(shown.prefix(400))
+		var spots: [Galaxy.Spot] = []
+		var links: [(String, String)] = []
+		var at: [String: SCNVector3] = [:]
+		func put(_ id: String, _ kind: String, _ title: String, _ detail: String, _ tone: Int, _ size: CGFloat, _ place: SCNVector3, _ label: String) {
+			spots.append(Galaxy.Spot(id: id, kind: kind, title: title, detail: detail, color: Sheet.tone(tone), size: size, at: place, live: false, label: label, target: ""))
+			at[id] = place
+		}
+		let repos = Dictionary(grouping: list, by: \.p).sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }
+		for (n, repo) in repos.enumerated() {
+			let around = CGFloat(n) / CGFloat(repos.count) * .pi * 2
+			let far: CGFloat = repos.count > 1 ? 3 + CGFloat(repos.count) * 0.55 : 0
+			let home = SCNVector3(far * cos(around), 0, far * sin(around))
+			put("p:" + repo.key, "repo", recall.short(repo.key), "\(repo.value.count) records", 0xe06c75, 0.4, home, recall.short(repo.key))
+			let talks = Dictionary(grouping: repo.value.filter { !$0.s.isEmpty }, by: \.s).sorted { $0.key < $1.key }
+			for (m, talk) in talks.enumerated() {
+				let turn = CGFloat(m) / CGFloat(talks.count) * .pi * 2
+				let title = recall.sessions.first { $0.session == talk.key && !$0.title.isEmpty }?.title ?? String(talk.key.prefix(8))
+				put("s:" + repo.key + "\t" + talk.key, "session", title, "\(talk.value.count) records · " + recall.short(repo.key), 0xf2a66b, 0.18, SCNVector3(home.x + 1.1 * cos(turn), 1.1, home.z + 1.1 * sin(turn)), "")
+				links.append(("s:" + repo.key + "\t" + talk.key, "p:" + repo.key))
+			}
+			for (m, memo) in repo.value.enumerated() {
+				let turn = CGFloat(m) * 2.39996
+				let out = 0.5 + 1.9 * sqrt(CGFloat(m + 1) / CGFloat(repo.value.count))
+				put("r:" + memo.id, "record", memo.q, memo.a, 0xe5c07b, 0.09, SCNVector3(home.x + out * cos(turn), -0.6 - CGFloat(m % 5) * 0.22, home.z + out * sin(turn)), "")
+				links.append(("r:" + memo.id, memo.s.isEmpty ? "p:" + repo.key : "s:" + repo.key + "\t" + memo.s))
+			}
+		}
+		let domains = Dictionary(grouping: list.filter { !$0.c.isEmpty }, by: \.c).sorted { $0.key < $1.key }
+		for (n, domain) in domains.enumerated() {
+			let around = CGFloat(n) / CGFloat(domains.count) * .pi * 2
+			put("c:" + domain.key, "domain", domain.key, "\(domain.value.count) records", 0x56a8f5, 0.3, SCNVector3(2.4 * cos(around), 5, 2.4 * sin(around)), domain.key)
+			for memo in domain.value {
+				links.append(("r:" + memo.id, "c:" + domain.key))
+			}
+		}
+		var tagged: [String: [Memo]] = [:]
+		for memo in list {
+			for tag in memo.k {
+				tagged[tag, default: []].append(memo)
+			}
+		}
+		for (n, tag) in tagged.filter({ $0.value.count > 1 }).sorted(by: { ($0.value.count, $1.key) > ($1.value.count, $0.key) }).prefix(60).enumerated() {
+			let places = tag.value.compactMap { at["r:" + $0.id] }
+			let count = CGFloat(places.count)
+			let turn = CGFloat(n) * 2.39996
+			put("k:" + tag.key, "tag", tag.key, "\(tag.value.count) records", 0x6aab73, 0.12, SCNVector3(places.reduce(0) { $0 + $1.x } / count + 0.8 * cos(turn), -3, places.reduce(0) { $0 + $1.z } / count + 0.8 * sin(turn)), tag.key)
+			for memo in tag.value {
+				links.append(("r:" + memo.id, "k:" + tag.key))
+			}
+		}
+		var tied: [String: [Memo]] = [:]
+		for memo in list {
+			for tie in memo.ties {
+				tied[tie, default: []].append(memo)
+			}
+		}
+		for (n, tie) in tied.sorted(by: { ($0.value.count, $1.key) > ($1.value.count, $0.key) }).prefix(200).enumerated() {
+			let parts = tie.key.components(separatedBy: "\t")
+			let places = tie.value.compactMap { at["r:" + $0.id] }
+			let count = CGFloat(places.count)
+			let turn = CGFloat(n) * 2.39996
+			let name = parts.count > 2 && !parts[2].isEmpty && parts[0] != "file" ? parts[1] + " in " + parts[2] : parts.count > 1 ? parts[1] : tie.key
+			put("x:" + tie.key, parts[0], name, "\(tie.value.count) records", parts[0] == "file" ? 0x57c1c8 : parts[0] == "symbol" ? 0xb48ead : 0xff7eb6, 0.1, SCNVector3(places.reduce(0) { $0 + $1.x } / count + 0.9 * cos(turn), -5, places.reduce(0) { $0 + $1.z } / count + 0.9 * sin(turn)), tie.value.count > 1 ? (name as NSString).lastPathComponent : "")
+			for memo in tie.value {
+				links.append(("r:" + memo.id, "x:" + tie.key))
+			}
+		}
+		return (spots, links)
+	}
+
+	func chart(_ shown: [Memo]) -> some View {
+		let laid = web(shown)
+		let spot = laid.0.first { $0.id == over }
+		let counted = Dictionary(grouping: laid.0, by: \.kind).mapValues(\.count)
+		return ZStack(alignment: .topLeading) {
+			Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { over = $0 }, pick: { id in
+				let key = String(id.dropFirst(2))
+				if id.hasPrefix("r:"), let memo = recall.memos.first(where: { $0.id == key }) {
+					recall.pick(memo)
+				}
+				if id.hasPrefix("c:") {
+					recall.domain = key
+				}
+			}, read: { $0.kind == "record" ? $0.title + "\n" + $0.detail : $0.detail }, home: ("memory\t\(counted["repo"] ?? 0)", SCNVector3(0, 0, 0), min(90, 10 + CGFloat(counted["repo"] ?? 0) * 1.5)))
+			VStack(alignment: .leading, spacing: 0) {
+				if let spot {
+					HStack(spacing: 7) {
+						Circle().fill(Color(nsColor: spot.color)).frame(width: 8, height: 8).shadow(color: Color(nsColor: spot.color), radius: 4)
+						Text(spot.kind.uppercased()).font(.system(size: 9.5, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+					}
+					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(3).padding(.leading, 15)
+				}
+				Spacer(minLength: 0)
+				HStack(spacing: 12) {
+					ForEach([("repo", "repos", 0xe06c75), ("session", "sessions", 0xf2a66b), ("record", "records", 0xe5c07b), ("domain", "domains", 0x56a8f5), ("tag", "tags", 0x6aab73), ("file", "files", 0x57c1c8), ("symbol", "symbols", 0xb48ead)], id: \.0) { kind in
+						HStack(spacing: 5) {
+							Circle().fill(Color(nsColor: Sheet.tone(kind.2))).frame(width: 6, height: 6).shadow(color: Color(nsColor: Sheet.tone(kind.2)), radius: 3)
+							Text("\(counted[kind.0] ?? 0) " + kind.1).monospacedDigit()
+						}
+					}
+					Spacer(minLength: 8)
+					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, click a record opens it, click a domain filters").foregroundStyle(Ink.dim.opacity(0.7))
+				}
+				.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+			}
+			.padding(10)
+			.allowsHitTesting(false)
+		}
+		.clipShape(RoundedRectangle(cornerRadius: 10))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
 	}
 
 	func draft(_ one: Lesson) -> some View {
@@ -7233,7 +7959,7 @@ struct MemoryPanel: View {
 			}
 			.padding(8)
 			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.05)))
+			.background(RoundedRectangle(cornerRadius: 9).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.white.opacity(0.08)))
 			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
 			.onTapGesture { recall.choose(one) }
@@ -7326,8 +8052,15 @@ struct MemoryPanel: View {
 					}
 				}
 				Toggles {
-					Icon(name: "list.bullet", on: !recall.drafts, tip: "Records: what memory holds") { recall.drafts = false }
-					Icon(name: "tray.and.arrow.down", on: recall.drafts, tip: "Drafts: the lessons the judge proposed, waiting and auto approved, to accept, reject, edit or supersede") { recall.drafts = true }
+					Icon(name: "list.bullet", on: !recall.drafts && !recall.graph, tip: "Records: what memory holds") {
+							recall.drafts = false
+							recall.graph = false
+						}
+					Icon(name: "tray.and.arrow.down", on: recall.drafts && !recall.graph, tip: "Drafts: the lessons the judge proposed, waiting and auto approved, to accept, reject, edit or supersede") {
+							recall.drafts = true
+							recall.graph = false
+						}
+					Icon(name: "circle.hexagongrid", on: recall.graph, tip: "Graph: the records shown, tied to their repo, session, domain and tags") { recall.graph = true }
 				}
 				let waiting = recall.told.filter { $0.status == "waiting" }.count
 				if waiting > 0 {
@@ -7346,7 +8079,7 @@ struct MemoryPanel: View {
 				Icon(name: "wand.and.stars", tip: "Align and clean the repo picked on the left: the judge rewrites every row by its rules and drops what is uncertain, contradicted, restated or about another repo") { recall.align() }
 				Icon(name: "arrow.clockwise", tip: "Read every store again") { recall.load() }
 			}
-			.padding(.horizontal, 14).padding(.vertical, 10)
+			.padding(.horizontal, 14).padding(.vertical, 10).background(Ink.pane)
 			Rectangle().fill(Ink.line).frame(height: 1)
 			HStack(alignment: .top, spacing: 0) {
 				VStack(alignment: .leading, spacing: 3) {
@@ -7365,25 +8098,41 @@ struct MemoryPanel: View {
 					}
 					.scrollIndicators(.never).frame(maxHeight: .infinity)
 				}
-				.padding(10).frame(width: 250)
+				.padding(10).frame(width: 250).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
 				Rectangle().fill(Ink.line).frame(width: 1)
 				VStack(alignment: .leading, spacing: 3) {
-					head(recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)")
-					ScrollView {
-						LazyVStack(alignment: .leading, spacing: 8) {
-							if recall.drafts {
-								ForEach(recall.told) { one in
-									draft(one)
-								}
-							} else {
-								ForEach(shown) { one in
-									card(one)
-								}
+					HStack(spacing: 8) {
+						head(recall.graph ? "Graph · \(min(shown.count, 400)) of \(shown.count) records" : recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)")
+						if recall.graph, !recall.query.trimmingCharacters(in: .whitespaces).isEmpty {
+							Toggles {
+								Icon(name: "circle.hexagongrid", on: !drawn, tip: "Records graph: the records shown, tied to their repo, session, domain and tags") { drawn = false }
+								Icon(name: "point.3.connected.trianglepath.dotted", on: drawn, tip: "Drawing: what slybar graph find draws for the search text, with the files, symbols, plans and records it matches") { drawn = true }
 							}
 						}
-						.padding(.trailing, 6)
 					}
-					.scrollIndicators(.visible)
+					if recall.graph {
+						if drawn, !recall.query.trimmingCharacters(in: .whitespaces).isEmpty {
+							Drawing(model: model, scope: "find " + recall.query.trimmingCharacters(in: .whitespaces))
+						} else {
+							chart(shown)
+						}
+					} else {
+						ScrollView {
+							LazyVStack(alignment: .leading, spacing: 8) {
+								if recall.drafts {
+									ForEach(recall.told) { one in
+										draft(one)
+									}
+								} else {
+									ForEach(shown) { one in
+										card(one)
+									}
+								}
+							}
+							.padding(.trailing, 6)
+						}
+						.scrollIndicators(.visible)
+					}
 				}
 				.padding(10).frame(maxWidth: .infinity)
 				Rectangle().fill(Ink.line).frame(width: 1)
@@ -7395,7 +8144,7 @@ struct MemoryPanel: View {
 						Text("Pick a draft to accept, reject with a reason, edit before accepting, or let it supersede a record. Auto, the bolt above, approves at once and keeps the draft here to adjust.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 						Spacer()
 					} else if recall.adding || memo != nil {
-						head(recall.adding ? "New record in " + recall.short(recall.stores.first { $0.id == recall.store }?.label ?? "the repo picked on the left") : (memo.map { ($0.store == NSHomeDirectory() + "/.claude/memory.jsonl" ? "g" : "p") + $0.n } ?? ""))
+						head(recall.adding ? "New record in " + recall.short(recall.stores.first { $0.id == recall.store }?.label ?? "the repo picked on the left") : (memo.map { ($0.store == "global" ? "g" : "p") + $0.n } ?? ""))
 						field("Question", $recall.q, 54)
 						field("Answer", $recall.a, 160)
 						HStack(spacing: 8) {
@@ -7430,10 +8179,6 @@ struct MemoryPanel: View {
 							}
 							Spacer(minLength: 4)
 							if let memo, !recall.adding {
-								Act(name: "doc.text", tip: "Open the store at this row") {
-									model.memoryOpen = false
-									model.jump(memo.store, memo.line)
-								}
 								if let log = recall.sessions.first(where: { $0.store == memo.store && $0.session == memo.s && !$0.transcript.isEmpty })?.transcript {
 									Act(name: "text.bubble", tip: "Open the transcript of the session that wrote it") {
 										model.memoryOpen = false
@@ -7454,11 +8199,12 @@ struct MemoryPanel: View {
 						Spacer()
 					}
 				}
-				.padding(10).frame(width: 380)
+				.padding(10).frame(width: 380).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
 			}
 		}
 		.foregroundStyle(Ink.fg)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+		.background(Color.black.opacity(0.42))
 	}
 }
 
@@ -7613,13 +8359,13 @@ struct QuestionsPanel: View {
 			ScrollViewReader { proxy in
 				ScrollView {
 					VStack(alignment: .leading, spacing: 6) {
-						ForEach(model.questions) { asked in
+						ForEach(model.unanswered) { asked in
 							let current = asked.id == model.question
 							VStack(alignment: .leading, spacing: 4) {
 								HStack(spacing: 7) {
 									Image(systemName: asked.mark).font(.system(size: 12)).foregroundStyle(asked.tint)
 									Text(asked.label).font(.system(size: 12, weight: .bold)).monospacedDigit()
-									Text(asked.kind == "session" ? "session " + asked.task.prefix(8) : "#" + asked.task).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
+									Text(model.origin(asked)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
 									Text(asked.kind).font(.system(size: 11)).foregroundStyle(Ink.dim)
 									Text(asked.domain.isEmpty ? "no domain" : asked.domain).font(.system(size: 11)).foregroundStyle(Ink.dim)
 									Text(asked.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
@@ -7692,6 +8438,12 @@ struct Feedback: View {
 					Counts(added: step.added, removed: step.removed)
 					Text(model.phase + (model.round > 1 ? " · round \(model.round)" : "") + " · \(model.decided)/\(model.aimed)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
 						.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover))
+						.contentShape(Capsule())
+						.contextMenu {
+							Button("Decline All") { model.judgeAll(model.plan, "rejected") }
+							Button("Approve All") { model.judgeAll(model.plan, "accepted") }
+						}
+						.tip("Right click to decline or approve every open hunk; ⇧⌘↩ or ⇧⌃↩ approves all, ⇧⌥↩ declines all")
 				} else if let asked {
 					Image(systemName: asked.mark).font(.system(size: 12)).foregroundStyle(asked.tint)
 					Text(asked.label).font(.system(size: 13, weight: .bold)).monospacedDigit()
@@ -8984,6 +9736,517 @@ struct ScoutSection: View {
 	}
 }
 
+final class Grove: ObservableObject {
+	static let states = ["work", "dirty", "merged", "stale", "prunable"]
+	static let names = ["work": "In work", "dirty": "Dirty", "merged": "Merged and clean", "stale": "Stale", "prunable": "Prunable"]
+	static let tones: [String: Int] = ["work": 0x56a8f5, "dirty": 0xe8bf6a, "merged": 0x6aab73, "stale": 0xb46331, "prunable": 0xa05a5a]
+	static let views = [("cards", "square.grid.2x2", "Cards: one card per repo, every worktree a branch off its trunk"), ("list", "list.bullet", "List: one sortable table over every project, click a column to sort by it"),
+		("lanes", "rectangle.split.3x1", "Lanes: a column per state"), ("graph", "circle.hexagongrid", "Graph: the repos, their worktrees and tasks as a web, click a worktree to open its folder")]
+	static let columns: [(String, String, CGFloat)] = [("repo", "Repo", 1), ("branch", "Branch", 2), ("task", "Task", 1.2), ("state", "State", 1.1), ("drift", "Ahead / behind", 1), ("dirty", "Dirty", 0.7), ("age", "Age", 0.8)]
+	@Published var view = "cards"
+	@Published var filter = ""
+	@Published var query = ""
+	@Published var column = "repo"
+	@Published var rising = true
+	var load: () -> Void = {}
+
+	static func hue(_ state: String) -> NSColor {
+		state == "stale" ? NSColor(Ink.accent) : Sheet.tone(tones[state] ?? 0x9aa0a8)
+	}
+
+	static func tone(_ state: String) -> Color {
+		Color(nsColor: hue(state))
+	}
+
+	func shown(_ all: [Worktree]) -> [Worktree] {
+		let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+		return all.filter { tree in
+			(filter.isEmpty || (filter == "stale" && tree.stale) || (filter == "dirty" && tree.dirty > 0) || (filter == "merged" && tree.merged) || (filter == "task" && tree.task > 0 && tree.status != "done"))
+				&& (needle.isEmpty || [tree.branch, (tree.repo as NSString).lastPathComponent, tree.task > 0 ? "#\(tree.task) \(tree.status)" : ""].contains { $0.lowercased().contains(needle) })
+		}
+	}
+
+	func ordered(_ list: [Worktree]) -> [Worktree] {
+		let sorted = list.sorted { a, b in
+			switch column {
+			case "branch": return (a.branch, a.repo) < (b.branch, b.repo)
+			case "task": return (a.task, a.branch) < (b.task, b.branch)
+			case "state": return (Grove.states.firstIndex(of: a.state) ?? 0, a.branch) < (Grove.states.firstIndex(of: b.state) ?? 0, b.branch)
+			case "drift": return (a.ahead - a.behind, a.branch) < (b.ahead - b.behind, b.branch)
+			case "dirty": return (a.dirty, a.branch) < (b.dirty, b.branch)
+			case "age": return (b.at, a.branch) < (a.at, b.branch)
+			default: return (a.repo, a.branch) < (b.repo, b.branch)
+			}
+		}
+		return rising ? sorted : sorted.reversed()
+	}
+}
+
+struct Columns: Layout {
+	let weights: [CGFloat]
+
+	func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+		let total = weights.reduce(0, +)
+		let width = proposal.width ?? 0
+		return CGSize(width: width, height: zip(subviews, weights).map { $0.sizeThatFits(ProposedViewSize(width: width * $1 / total - 6, height: nil)).height }.max() ?? 0)
+	}
+
+	func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+		let total = weights.reduce(0, +)
+		var x = bounds.minX
+		for (view, weight) in zip(subviews, weights) {
+			let width = bounds.width * weight / total
+			view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width - 6, height: nil))
+			x += width
+		}
+	}
+}
+
+struct Lift: ViewModifier {
+	let over: Bool
+
+	func body(content: Content) -> some View {
+		content
+			.offset(y: over ? -1 : 0)
+			.shadow(color: Color.black.opacity(over ? 0.35 : 0), radius: 6, y: 2)
+			.animation(.easeOut(duration: 0.12), value: over)
+	}
+}
+
+struct WorktreeSection: View {
+	@ObservedObject var model: Model
+	@ObservedObject var grove: Grove
+	@Namespace private var places
+	@State private var spotted = ""
+
+	func enter(_ path: String) {
+		model.screen = ""
+		model.adopt(path)
+	}
+
+	func openTask(_ tree: Worktree) {
+		guard let row = taskRows(tree.repo).first(where: { $0["id"] == String(tree.task) }) else {
+			model.status = "task #\(tree.task) is not in the store of " + (tree.repo as NSString).lastPathComponent
+			return
+		}
+		let agent = model.agents.first { $0.name == (row["session"] ?? "") }
+		model.converse(agent, "#\(tree.task) " + (row["title"] ?? ""), agent?.logs.first ?? "", row["path"] ?? "")
+	}
+
+	func tag(_ text: String, _ tint: Color) -> some View {
+		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill(tint.opacity(0.16))).lineLimit(1).fixedSize()
+	}
+
+	func work(_ tree: Worktree) -> String {
+		"#\(tree.task)" + (tree.status.isEmpty ? "" : " " + tree.status)
+	}
+
+	func drift(_ tree: Worktree) -> some View {
+		(Text("+\(tree.ahead)").foregroundColor(Grove.tone("merged")) + Text(" ") + Text("−\(tree.behind)").foregroundColor(Color(red: 1, green: 0.49, blue: 0.43)))
+			.font(.system(size: 10, weight: .medium, design: .monospaced)).monospacedDigit().fixedSize()
+			.tip("\(tree.ahead) commits ahead of and \(tree.behind) behind the primary checkout" + (tree.primary.isEmpty ? "" : ", " + tree.primary))
+	}
+
+	func actions(_ tree: Worktree) -> some View {
+		HStack(spacing: 0) {
+			Act(name: "folder", tip: "Open the worktree folder in Slyed") { enter(tree.path) }.disabled(tree.prunable)
+			Act(name: "arrow.up.forward.app", tip: "Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }.disabled(tree.prunable)
+			Act(name: "doc.on.doc", tip: "Copy the path") {
+				copy(tree.path)
+				model.status = "path copied"
+			}
+			if tree.task > 0 {
+				Act(name: "checklist", tip: "Open task #\(tree.task)") { openTask(tree) }
+			}
+			Act(name: "trash", tip: tree.dirty > 0 ? "git refuses to remove a worktree with \(tree.dirty) changed files" : tree.prunable ? "Prune the record of the missing worktree" : "Remove the worktree", danger: true) { model.untree([tree.path]) }
+				.disabled(tree.dirty > 0).opacity(tree.dirty > 0 ? 0.35 : 1)
+		}
+		.padding(.horizontal, 2)
+		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+		.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Ink.line, lineWidth: 1))
+		.padding(2)
+	}
+
+	func head(_ all: [Worktree]) -> some View {
+		let stale = all.filter(\.stale).map(\.path)
+		let red = Color(red: 1, green: 0.49, blue: 0.43)
+		return HStack(spacing: 7) {
+			Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Ink.accent)
+			Text("Worktrees").font(.system(size: 13, weight: .semibold))
+			TextField("Search the branch, repo and task", text: $grove.query).textFieldStyle(.plain).font(.system(size: 12))
+				.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 300)
+			Spacer(minLength: 6)
+			Toggles {
+				ForEach(Grove.views, id: \.0) { one in
+					Icon(name: one.1, on: grove.view == one.0, tip: one.2) { grove.view = one.0 }
+				}
+			}
+			Button { model.untree(stale) } label: {
+				Label("Remove stale \(stale.count)", systemImage: "trash").font(.system(size: 11, weight: .medium)).foregroundStyle(stale.isEmpty ? Ink.dim : red)
+					.padding(.horizontal, 8).padding(.vertical, 2).overlay(Capsule().strokeBorder(stale.isEmpty ? Ink.line : red.opacity(0.6), lineWidth: 1))
+			}
+			.buttonStyle(.plain).focusable(false).disabled(stale.isEmpty)
+			.tip("Remove the \(stale.count) stale worktrees: merged, clean and their task done; git refuses a dirty or locked one")
+			Icon(name: "arrow.clockwise", tip: "Read the worktrees again") { grove.load() }
+			Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
+		}
+	}
+
+	func strip(_ all: [Worktree]) -> some View {
+		let chips: [(String, String, Int, Color)] = [("", "worktrees", all.count, Ink.fg), ("stale", "stale", all.filter(\.stale).count, Grove.tone("stale")), ("dirty", "dirty", all.filter { $0.dirty > 0 }.count, Grove.tone("dirty")),
+			("merged", "merged", all.filter(\.merged).count, Grove.tone("merged")), ("task", "with an open task", all.filter { $0.task > 0 && $0.status != "done" }.count, Grove.tone("work"))]
+		return HStack(spacing: 8) {
+			ForEach(chips, id: \.1) { chip in
+				let on = grove.filter == chip.0
+				Hover { over in
+					VStack(alignment: .leading, spacing: 0) {
+						Text("\(chip.2)").font(.system(size: 20, weight: .bold)).monospacedDigit().foregroundStyle(chip.3)
+						Text(chip.1).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+					}
+					.padding(.horizontal, 10).padding(.vertical, 6)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.background(RoundedRectangle(cornerRadius: 9).fill(on ? chip.3.opacity(0.16) : over ? Ink.hover : Color.white.opacity(0.04)))
+					.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? chip.3.opacity(0.7) : Ink.line, lineWidth: 1))
+					.contentShape(Rectangle())
+					.onTapGesture { grove.filter = on ? "" : chip.0 }
+				}
+			}
+		}
+	}
+
+	func chips(_ tree: Worktree) -> some View {
+		HStack(spacing: 4) {
+			if tree.task > 0 {
+				tag(work(tree), Board.tone(tree.status))
+			}
+			if tree.ahead > 0 || tree.behind > 0 {
+				drift(tree)
+			}
+			if tree.dirty > 0 {
+				tag("\(tree.dirty) dirty", Grove.tone("dirty"))
+			}
+			if ["stale", "prunable", "merged"].contains(tree.state) {
+				tag(tree.state, Grove.tone(tree.state))
+			}
+		}
+	}
+
+	func trunk(_ tint: Color, _ last: Bool) -> some View {
+		Canvas { context, size in
+			let x: CGFloat = 5.5, mid = size.height / 2
+			var line = Path()
+			line.move(to: CGPoint(x: x, y: 0))
+			line.addLine(to: CGPoint(x: x, y: last ? mid - 7 : size.height))
+			context.stroke(line, with: .color(Color.white.opacity(0.2)), lineWidth: 1.5)
+			var branch = Path()
+			branch.move(to: CGPoint(x: x, y: mid - 7))
+			branch.addQuadCurve(to: CGPoint(x: x + 10, y: mid), control: CGPoint(x: x, y: mid))
+			branch.addLine(to: CGPoint(x: x + 14, y: mid))
+			context.stroke(branch, with: .color(tint.opacity(0.8)), lineWidth: 1.5)
+			let node = CGRect(x: x + 14, y: mid - 4.5, width: 9, height: 9)
+			context.fill(Path(ellipseIn: node.insetBy(dx: -3, dy: -3)), with: .color(tint.opacity(0.2)))
+			context.fill(Path(ellipseIn: node), with: .color(tint))
+		}
+		.frame(width: 30)
+	}
+
+	func branch(_ tree: Worktree) -> some View {
+		Text(tree.branch.isEmpty ? "detached" : tree.branch).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+	}
+
+	func row(_ tree: Worktree, _ last: Bool) -> some View {
+		Hover { over in
+			HStack(spacing: 4) {
+				trunk(Grove.tone(tree.state), last)
+				VStack(alignment: .leading, spacing: 3) {
+					HStack(spacing: 6) {
+						branch(tree)
+						Spacer(minLength: 4)
+						Text(tree.age).font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+					}
+					if !tree.subject.isEmpty {
+						Text(tree.subject).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
+					}
+					chips(tree)
+				}
+				.padding(.vertical, 5).padding(.trailing, 6)
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.background(RoundedRectangle(cornerRadius: 7).fill(over ? Ink.hover : Color.clear))
+			.contentShape(Rectangle())
+			.overlay(alignment: .topTrailing) {
+				if over {
+					actions(tree)
+				}
+			}
+			.modifier(Lift(over: over))
+		}
+		.tip(tree.path)
+		.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
+	}
+
+	func card(_ repo: String, _ trees: [Worktree]) -> some View {
+		let primary = trees.first?.primary ?? ""
+		return VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 6) {
+				Circle().strokeBorder(Ink.dim, lineWidth: 1.5).frame(width: 9, height: 9).padding(.leading, 1)
+				Text((repo as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold)).lineLimit(1).tip(repo)
+				Text("\(trees.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim).padding(.horizontal, 5).background(Capsule().fill(Color.white.opacity(0.08)))
+				Spacer(minLength: 4)
+				Label(primary.isEmpty ? "detached" : primary, systemImage: "arrow.triangle.branch").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).tip("The branch of the primary checkout")
+			}
+			.padding(.bottom, 2)
+			ForEach(Array(trees.enumerated()), id: \.element.id) { at, tree in
+				row(tree, at == trees.count - 1)
+			}
+		}
+		.padding(10)
+		.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+	}
+
+	func cards(_ shown: [Worktree]) -> some View {
+		ScrollView {
+			LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 560), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
+				ForEach(Array(Set(shown.map(\.repo))).sorted(), id: \.self) { repo in
+					card(repo, shown.filter { $0.repo == repo })
+				}
+			}
+			.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map(\.id))
+		}
+		.scrollIndicators(.visible)
+		.frame(maxHeight: .infinity)
+	}
+
+	func line(_ tree: Worktree) -> some View {
+		Hover { over in
+			Columns(weights: Grove.columns.map(\.2)) {
+				Text((tree.repo as NSString).lastPathComponent).font(.system(size: 11.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				HStack(spacing: 6) {
+					Circle().fill(Grove.tone(tree.state)).frame(width: 7, height: 7)
+					branch(tree)
+				}
+				Group {
+					if tree.task > 0 { tag(work(tree), Board.tone(tree.status)) } else { Text("–").foregroundStyle(Ink.dim) }
+				}
+				tag(tree.state == "work" ? "in work" : tree.state, Grove.tone(tree.state))
+				Group {
+					if tree.ahead > 0 || tree.behind > 0 { drift(tree) } else { Text("–").foregroundStyle(Ink.dim) }
+				}
+				Text(tree.dirty > 0 ? "\(tree.dirty)" : "–").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(tree.dirty > 0 ? Grove.tone("dirty") : Ink.dim)
+				Text(tree.age).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+			}
+			.padding(.horizontal, 10).padding(.vertical, 6)
+			.background(RoundedRectangle(cornerRadius: 7).fill(over ? Ink.hover : Color.clear))
+			.contentShape(Rectangle())
+			.overlay(alignment: .trailing) {
+				if over {
+					actions(tree)
+				}
+			}
+			.modifier(Lift(over: over))
+		}
+		.tip(tree.subject.isEmpty ? tree.path : tree.subject)
+		.transition(.opacity)
+	}
+
+	func list(_ shown: [Worktree]) -> some View {
+		let sorted = grove.ordered(shown)
+		return VStack(spacing: 0) {
+			Columns(weights: Grove.columns.map(\.2)) {
+				ForEach(Grove.columns, id: \.0) { column in
+					Button {
+						if grove.column == column.0 {
+							grove.rising.toggle()
+						} else {
+							grove.column = column.0
+							grove.rising = true
+						}
+					} label: {
+						HStack(spacing: 3) {
+							Text(column.1.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).lineLimit(1)
+							if grove.column == column.0 {
+								Image(systemName: grove.rising ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .bold))
+							}
+						}
+						.foregroundStyle(grove.column == column.0 ? Ink.fg : Ink.dim)
+						.contentShape(Rectangle())
+					}
+					.buttonStyle(.plain).focusable(false).tip("Sort by " + column.1.lowercased())
+				}
+			}
+			.padding(.horizontal, 10).padding(.vertical, 6)
+			Rectangle().fill(Ink.line).frame(height: 1)
+			ScrollView {
+				LazyVStack(spacing: 1) {
+					ForEach(sorted) { line($0) }
+				}
+				.animation(.spring(response: 0.45, dampingFraction: 0.82), value: sorted.map(\.id))
+			}
+			.scrollIndicators(.visible)
+			.frame(maxHeight: .infinity)
+		}
+		.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+	}
+
+	func tile(_ tree: Worktree) -> some View {
+		let tint = Grove.tone(tree.state)
+		return Hover { over in
+			VStack(alignment: .leading, spacing: 3) {
+				HStack(spacing: 6) {
+					branch(tree)
+					Spacer(minLength: 4)
+					Text(tree.age).font(.system(size: 10)).foregroundStyle(Ink.dim)
+				}
+				if !tree.subject.isEmpty {
+					Text(tree.subject).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2)
+				}
+				HStack(spacing: 4) {
+					Label((tree.repo as NSString).lastPathComponent, systemImage: "folder").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+					Spacer(minLength: 2)
+					chips(tree)
+				}
+			}
+			.padding(8)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.background(RoundedRectangle(cornerRadius: 9).fill(over ? Ink.hover : Color.white.opacity(0.05)))
+			.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(tint.opacity(over ? 0.8 : 0.35), lineWidth: 1))
+			.contentShape(Rectangle())
+			.overlay(alignment: .topTrailing) {
+				if over {
+					actions(tree)
+				}
+			}
+			.modifier(Lift(over: over))
+		}
+		.matchedGeometryEffect(id: tree.id, in: places)
+		.tip(tree.path)
+		.transition(.opacity)
+	}
+
+	func lanes(_ shown: [Worktree]) -> some View {
+		HStack(alignment: .top, spacing: 8) {
+			ForEach(Grove.states, id: \.self) { state in
+				let held = shown.filter { $0.state == state }
+				VStack(alignment: .leading, spacing: 6) {
+					HStack(spacing: 6) {
+						Circle().fill(Grove.tone(state)).frame(width: 7, height: 7)
+						Text(Grove.names[state] ?? state).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+						Text("\(held.count)").font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim)
+						Spacer(minLength: 2)
+					}
+					ScrollView {
+						LazyVStack(spacing: 6) {
+							ForEach(held) { tile($0) }
+						}
+					}
+					.scrollIndicators(.never)
+				}
+				.padding(8)
+				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+				.background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+				.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+			}
+		}
+		.frame(maxHeight: .infinity)
+		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map { $0.id + $0.state })
+	}
+
+	func web(_ shown: [Worktree]) -> ([Galaxy.Spot], [(String, String)]) {
+		var spots: [Galaxy.Spot] = []
+		var links: [(String, String)] = []
+		let repos = Dictionary(grouping: shown, by: \.repo).sorted { $0.key < $1.key }
+		for (n, repo) in repos.enumerated() {
+			let around = CGFloat(n) / CGFloat(repos.count) * .pi * 2
+			let far: CGFloat = repos.count > 1 ? 3 + CGFloat(repos.count) * 0.55 : 0
+			let home = SCNVector3(far * cos(around), 0, far * sin(around))
+			let name = (repo.key as NSString).lastPathComponent
+			spots.append(Galaxy.Spot(id: "r:" + repo.key, kind: "repo", title: name, detail: "\(repo.value.count) worktrees · primary " + (repo.value.first?.primary ?? ""), color: Sheet.tone(0xe06c75), size: 0.4, at: home, live: false, label: name, target: ""))
+			for (m, tree) in repo.value.enumerated() {
+				let turn = CGFloat(m) / CGFloat(repo.value.count) * .pi * 2
+				let title = tree.branch.isEmpty ? "detached" : tree.branch
+				spots.append(Galaxy.Spot(id: "w:" + tree.path, kind: "worktree", title: title, detail: [tree.state == "work" ? "in work" : tree.state, tree.subject, "+\(tree.ahead) −\(tree.behind)", tree.dirty > 0 ? "\(tree.dirty) dirty" : "", tree.age].filter { !$0.isEmpty }.joined(separator: " · "),
+					color: Grove.hue(tree.state), size: 0.2, at: SCNVector3(home.x + 1.4 * cos(turn), 0.4, home.z + 1.4 * sin(turn)), live: false, label: title, target: tree.path))
+				links.append(("w:" + tree.path, "r:" + repo.key))
+				if tree.task > 0 {
+					let key = "t:" + repo.key + "\t\(tree.task)"
+					spots.append(Galaxy.Spot(id: key, kind: "task", title: work(tree), detail: "the task of " + title, color: Sheet.tone(Board.tones[tree.status] ?? 0x9aa0a8), size: 0.12, at: SCNVector3(home.x + 2.3 * cos(turn), -0.5, home.z + 2.3 * sin(turn)), live: false, label: "", target: ""))
+					links.append((key, "w:" + tree.path))
+				}
+			}
+		}
+		return (spots, links)
+	}
+
+	func chart(_ shown: [Worktree]) -> some View {
+		let laid = web(shown)
+		let spot = laid.0.first { $0.id == spotted }
+		let counted = Dictionary(grouping: shown, by: \.state).mapValues(\.count)
+		let repos = Set(shown.map(\.repo)).count
+		return ZStack(alignment: .topLeading) {
+			Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { spotted = $0 }, pick: { id in
+				if id.hasPrefix("w:") {
+					enter(String(id.dropFirst(2)))
+				}
+			}, read: { $0.detail }, home: ("worktrees\t\(repos)", SCNVector3(0, 0, 0), min(90, 8 + CGFloat(repos) * 1.5)))
+			VStack(alignment: .leading, spacing: 0) {
+				if let spot {
+					HStack(spacing: 7) {
+						Circle().fill(Color(nsColor: spot.color)).frame(width: 8, height: 8).shadow(color: Color(nsColor: spot.color), radius: 4)
+						Text(spot.kind.uppercased()).font(.system(size: 9.5, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+					}
+					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(3).padding(.leading, 15)
+				}
+				Spacer(minLength: 0)
+				HStack(spacing: 12) {
+					ForEach(Grove.states, id: \.self) { state in
+						HStack(spacing: 5) {
+							Circle().fill(Grove.tone(state)).frame(width: 6, height: 6).shadow(color: Grove.tone(state), radius: 3)
+							Text("\(counted[state] ?? 0) " + (Grove.names[state] ?? state).lowercased()).monospacedDigit()
+						}
+					}
+					Spacer(minLength: 8)
+					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, click a worktree opens its folder").foregroundStyle(Ink.dim.opacity(0.7))
+				}
+				.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+			}
+			.padding(10)
+			.allowsHitTesting(false)
+		}
+		.clipShape(RoundedRectangle(cornerRadius: 10))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+	}
+
+	var body: some View {
+		let all = model.worktrees
+		let shown = grove.shown(all)
+		VStack(alignment: .leading, spacing: 8) {
+			head(all)
+			strip(all)
+			if all.isEmpty {
+				VStack(spacing: 6) {
+					Image(systemName: "arrow.triangle.branch").font(.system(size: 26)).foregroundStyle(Ink.dim)
+					Text("No linked worktrees in any project.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+				}
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
+			} else if shown.isEmpty {
+				Text("Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+			} else {
+				switch grove.view {
+				case "list": list(shown)
+				case "lanes": lanes(shown)
+				case "graph": chart(shown)
+				default: cards(shown)
+				}
+			}
+		}
+		.modifier(Screen(model: model))
+	}
+}
+
 struct ProjectSection: View {
 	@ObservedObject var model: Model
 
@@ -9002,6 +10265,8 @@ struct ProjectSection: View {
 				Text("slycbar for " + (standing.root as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
 				Text(standing.state.isEmpty ? "waits on the choice, nothing runs until it is made" : standing.state == "on" ? "on" : "off, nothing runs here").font(.system(size: 11)).foregroundStyle(standing.state == "on" ? Ink.dim : Ink.accent)
 				Spacer(minLength: 6)
+				Pill(title: "Worktrees \(model.worktrees.count)", on: false) { model.openWorktrees() }
+					.tip("Every linked worktree of every project, with its branch, task and what is stale")
 				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 11))
 					.tip("Off stops every part for every session in this repo at once; on picks up where it was, nothing is deleted")
 				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
@@ -9423,7 +10688,7 @@ struct Hover<Content: View>: View {
 }
 
 struct Shell: View {
-	static let titles = ["changelog": "Changelog", "design": "Designer", "scout": "Inspiration", "project": "Project Settings"]
+	static let titles = ["changelog": "Changelog", "design": "Designer", "scout": "Inspiration", "project": "Project Settings", "worktrees": "Worktrees"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -9471,14 +10736,8 @@ struct Shell: View {
 
 	var review: some View {
 		let shown: [Waiting] = model.waiting.contains { $0.id == model.plan } || model.plan.isEmpty ? model.waiting : [Waiting(id: model.plan, title: model.heading, pending: model.aimed - model.decided, agent: "", repo: (model.folder as NSString).lastPathComponent)] + model.waiting
-		return VStack(alignment: .leading, spacing: 4) {
-			HStack(spacing: 4) {
-				Image(systemName: "checklist").font(.system(size: 10 * model.scale)).foregroundStyle(Ink.accent)
-				Text("REVIEWS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
-				Text("\(shown.count)").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
-				Spacer(minLength: 0)
-			}
-			.padding(.horizontal, 4)
+		return LazyVStack(alignment: .leading, spacing: 4, pinnedViews: [.sectionHeaders]) {
+			Section {
 			ForEach(shown) { set in
 				let current: Bool = set.id == model.plan
 				let open: Bool = current && !model.folded
@@ -9537,8 +10796,18 @@ struct Shell: View {
 				.background(RoundedRectangle(cornerRadius: 6).fill(current ? Ink.hover : Color.clear))
 				.overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(open ? Ink.line : Color.clear, lineWidth: 1))
 			}
+			} header: {
+				HStack(spacing: 4) {
+					Image(systemName: "checklist").font(.system(size: 10 * model.scale)).foregroundStyle(Ink.accent)
+					Text("REVIEWS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
+					Text("\(shown.count)").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
+					Spacer(minLength: 0)
+				}
+				.padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 2)
+				.background(.ultraThinMaterial)
+			}
 		}
-		.padding(6)
+		.padding(.horizontal, 6).padding(.bottom, 6)
 	}
 
 	var detail: some View {
@@ -9548,13 +10817,13 @@ struct Shell: View {
 					.font(.system(size: 11 * model.scale)).foregroundStyle(Ink.accent).padding(.horizontal, 4)
 					.tip(model.remarks.map { ($0.question ? "? " : "") + $0.text }.joined(separator: "\n"))
 			}
-			ForEach(model.questions) { asked in
+			ForEach(model.unanswered) { asked in
 				HStack(spacing: 5) {
 					Image(systemName: asked.mark).font(.system(size: 10 * model.scale)).foregroundStyle(asked.tint)
 					Text(asked.label).monospacedDigit().foregroundStyle(Ink.dim)
 					Text(asked.title).foregroundStyle(asked.id == model.question ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
 					Spacer(minLength: 2)
-					Text("#" + asked.task).font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
+					Text(model.origin(asked)).font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 				}
 				.font(.system(size: 12 * model.scale))
 				.padding(.horizontal, 4).padding(.vertical, 2)
@@ -9590,15 +10859,8 @@ struct Shell: View {
 	}
 
 	var agents: some View {
-		VStack(alignment: .leading, spacing: 4) {
-			HStack(spacing: 0) {
-				Text("AGENTS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim).padding(.horizontal, 4)
-				Spacer(minLength: 0)
-				Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
-					model.board()
-				}
-				.padding(.trailing, -5)
-			}
+		LazyVStack(alignment: .leading, spacing: 4, pinnedViews: [.sectionHeaders]) {
+			Section {
 				VStack(alignment: .leading, spacing: 1) {
 					ForEach(model.agents) { agent in
 						HStack(spacing: 6) {
@@ -9639,8 +10901,20 @@ struct Shell: View {
 						}
 					}
 				}
+			} header: {
+				HStack(spacing: 0) {
+					Text("AGENTS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim).padding(.horizontal, 4)
+					Spacer(minLength: 0)
+					Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
+						model.board()
+					}
+					.padding(.trailing, -5)
+				}
+				.padding(.top, 6).padding(.bottom, 2)
+				.background(.ultraThinMaterial)
+			}
 		}
-		.padding(6)
+		.padding(.horizontal, 6).padding(.bottom, 6)
 	}
 
 	func panes(_ coding: Bool, _ wide: CGFloat) -> some View {
@@ -9798,6 +11072,7 @@ struct Shell: View {
 					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
 				Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Color(red: 0.92, green: 0.74, blue: 0.33) : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
+				Icon(name: "arrow.triangle.branch", on: model.screen == "worktrees", tip: "Worktrees: every linked worktree of every project with its branch, task, drift from the primary checkout and what is stale, ⌘3") { model.openWorktrees() }
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -9901,6 +11176,7 @@ struct Shell: View {
 								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
 								case "design": DesignSection(model: model, studio: model.studio)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
+								case "worktrees": WorktreeSection(model: model, grove: model.grove)
 								default: ProjectSection(model: model)
 								}
 							}
@@ -9929,8 +11205,9 @@ struct Shell: View {
 						if model.boardOpen {
 							let chat = !model.hidden.contains("chat")
 							Toggles {
-								Icon(name: "rectangle.split.3x1", on: chat && !model.graph, size: 11, tip: "Agents: the live work of every session below the lanes") { model.lower(false) }
+								Icon(name: "rectangle.split.3x1", on: chat && !model.graph && !model.drawing, size: 11, tip: "Agents: the live work of every session below the lanes") { model.lower(false) }
 								Icon(name: "circle.hexagongrid", on: chat && model.graph, size: 11, tip: "Graph: sessions, agents, tasks, commits and the files they changed, in 3D and live") { model.lower(true) }
+								Icon(name: "point.3.connected.trianglepath.dotted", on: chat && model.drawing, size: 11, tip: "Drawing: the folders, files, symbols, dependencies, plans and records of the repo, drawn from slybar graph") { model.lower(false, true) }
 							}
 						}
 						if !model.status.isEmpty {
@@ -10303,6 +11580,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let held = model.question
 			if !again {
 				leave()
+			}
+			if !again || asked.count > model.questions.count, model.set["sounds"] as? Bool != false {
+				Pling.play("question")
 			}
 			body = read
 			stamped = stamp(path)
@@ -11248,16 +12528,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let dir = base + "/.claude"
 			var kit = Model.Kit()
 			kit.top = base
-			kit.file = dir + "/memory.jsonl"
 			for task in taskRows(base).reversed() {
 				kit.tasks.append((task["path"] ?? "", task["id"] ?? "", task["title"] ?? "", task["status"] ?? ""))
 			}
 			kit.agents = ((try? fm.contentsOfDirectory(atPath: dir + "/agents")) ?? []).filter { $0.hasSuffix(".md") }.sorted().map { dir + "/agents/" + $0 }
 			kit.skills = ((try? fm.contentsOfDirectory(atPath: dir + "/skills")) ?? []).sorted().map { dir + "/skills/" + $0 + "/SKILL.md" }.filter { fm.fileExists(atPath: $0) }
-			for (n, line) in String(decoding: fm.contents(atPath: kit.file) ?? Data(), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-				guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
-				kit.memory.append((n + 1, row["c"] as? String ?? "", row["q"] as? String ?? "", row["a"] as? String ?? ""))
+			var db: OpaquePointer?
+			if sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+				sqlite3_busy_timeout(db, 2000)
+				each(db, "SELECT r.id, r.c, r.q, r.a FROM memory_records r WHERE r.project_id = (SELECT id FROM projects WHERE root = ?) AND r.replaced_by IS NULL ORDER BY r.id", [base]) { row in
+					kit.memory.append((Int(row[0]) ?? 0, row[1], row[2], row[3]))
+				}
 			}
+			sqlite3_close(db)
 			DispatchQueue.main.async { self.model.kit = kit }
 		}
 	}
@@ -11267,6 +12550,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		if model.kitOpen {
 			model.boardOpen = false
 			model.memoryOpen = false
+			model.screen = ""
+			model.inspected = ""
 			loadKit()
 		}
 	}
@@ -11276,6 +12561,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		if model.memoryOpen {
 			model.boardOpen = false
 			model.kitOpen = false
+			model.screen = ""
+			model.inspected = ""
 			loadMemory()
 			surface()
 		}
@@ -11481,6 +12768,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		openScreen("project")
 	}
 
+	@objc func worktreePanel(_ sender: Any?) {
+		openScreen("worktrees")
+	}
+
 	func loadStanding() {
 		let dir = top.isEmpty ? model.root : top
 		guard !dir.isEmpty else { return }
@@ -11526,6 +12817,35 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		slybar(["project", "rule", "drop", String(id)], in: model.standing.root) { code, out in
 			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar project refused to drop the rule"
 			self.loadStanding()
+		}
+	}
+
+	func loadWorktrees() {
+		slybar(["project", "worktrees", "--all", "--json"]) { code, out in
+			guard code == 0 else { return }
+			let ago = RelativeDateTimeFormatter()
+			ago.unitsStyle = .abbreviated
+			let stamp = ISO8601DateFormatter()
+			let found = out.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.map { one in
+				let task = one["task"] as? [String: Any]
+				let made = (one["date"] as? String).flatMap { stamp.date(from: $0) }
+				return Worktree(repo: one["repo"] as? String ?? "", path: one["path"] as? String ?? "", branch: one["branch"] as? String ?? "", subject: one["subject"] as? String ?? "", primary: one["primary"] as? String ?? "",
+					age: made.map { ago.localizedString(for: $0, relativeTo: Date()) } ?? "", at: made ?? .distantPast,
+					ahead: one["ahead"] as? Int ?? 0, behind: one["behind"] as? Int ?? 0,
+					merged: one["merged"] as? Bool ?? false, dirty: one["dirty"] as? Int ?? 0, prunable: one["prunable"] as? Bool ?? false, stale: one["stale"] as? Bool ?? false,
+					task: task?["id"] as? Int ?? 0, status: task?["status"] as? String ?? "")
+			}
+			if self.model.worktrees != found {
+				self.model.worktrees = found
+			}
+		}
+	}
+
+	func dropWorktrees(_ paths: [String]) {
+		slybar(["project", "worktrees", "drop"] + paths) { code, out in
+			let said = out.split(separator: "\n").joined(separator: "; ")
+			self.model.status = said.isEmpty ? (code == 0 ? "no worktree removed" : "slybar project refused to drop the worktree") : said
+			self.loadWorktrees()
 		}
 	}
 
@@ -11655,6 +12975,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.boardOpen = false
 		model.kitOpen = false
 		model.memoryOpen = false
+		model.inspected = ""
 		model.screen = name
 		model.unseen[name] = nil
 		loadScreen(name)
@@ -11664,7 +12985,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func loadScreen(_ name: String) {
 		switch name {
 		case "changelog": loadChangelog()
-		case "project": loadStanding()
+		case "project":
+			loadStanding()
+			loadWorktrees()
+		case "worktrees": loadWorktrees()
 		case "scout": loadScout()
 		case "design": loadDesign()
 		default: break
@@ -12069,7 +13393,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				let link = String(decoding: fm.contents(atPath: stores[at].repo + "/.git") ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 				guard link.hasPrefix("gitdir: "), let cut = link.range(of: "/.git/worktrees/") else { continue }
 				let main = String(link[link.index(link.startIndex, offsetBy: 8)..<cut.lowerBound])
-				guard ids.contains(main + "/.claude/memory.jsonl") else { continue }
+				guard ids.contains(main) else { continue }
 				let head = String(decoding: fm.contents(atPath: String(link.dropFirst(8)) + "/HEAD") ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 				let branch = head.hasPrefix("ref: refs/heads/") ? String(head.dropFirst(16)) : (stores[at].repo as NSString).lastPathComponent
 				let number = String((branch as NSString).lastPathComponent.prefix { $0.isNumber })
@@ -12077,20 +13401,25 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					boards[main] = taskRows(main)
 				}
 				let title = boards[main]?.first { $0["id"] == number }?["title"] ?? ""
-				stores[at].parent = main + "/.claude/memory.jsonl"
+				stores[at].parent = main
 				stores[at].task = title.isEmpty ? branch : "#" + number + " " + title
 			}
 			var memos: [Memo] = []
-			for at in stores.indices {
-				let store = stores[at]
-				for (line, text) in String(decoding: fm.contents(atPath: store.id) ?? Data(), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-					guard let row = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], let n = row["n"] as? String else { continue }
-					let p = row["p"] as? String ?? store.label
+			var ties: [String: [String]] = [:]
+			var db: OpaquePointer?
+			if sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+				sqlite3_busy_timeout(db, 2000)
+				each(db, "SELECT source_id, target_kind, target, path FROM links WHERE source_kind = 'record' ORDER BY id") { row in
+					ties[row[0], default: []].append(row[1] + "\t" + row[2] + "\t" + row[3])
+				}
+				each(db, "SELECT coalesce(p.root, 'global'), r.id, r.n, r.t, r.p, r.c, r.k, r.q, r.a, r.s FROM memory_records r LEFT JOIN projects p ON p.id = r.project_id WHERE r.replaced_by IS NULL ORDER BY r.id") { row in
+					guard let at = stores.firstIndex(where: { $0.id == row[0] }) else { return }
+					let p = row[4].isEmpty ? stores[at].label : row[4]
 					stores[at].projects[p, default: 0] += 1
-					memos.append(Memo(id: store.id + "#" + n, store: store.id, line: line + 1, n: n, t: row["t"] as? String ?? "", p: p, c: row["c"] as? String ?? "",
-						k: row["k"] as? [String] ?? [], q: row["q"] as? String ?? "", a: row["a"] as? String ?? "", s: row["s"] as? String ?? ""))
+					memos.append(Memo(id: row[0] + "#" + row[2], store: row[0], n: row[2], t: row[3], p: p, c: row[5], k: row[6].split(separator: ",").map(String.init), q: row[7], a: row[8], s: row[9], ties: ties[row[1]] ?? []))
 				}
 			}
+			sqlite3_close(db)
 			let sessions = lines(["sessions", "--json", "--all"]).map { one in
 				MemoSession(id: (one["store"] as? String ?? "") + "#" + (one["session"] as? String ?? ""), store: one["store"] as? String ?? "", session: one["session"] as? String ?? "", title: one["title"] as? String ?? "",
 					rows: one["rows"] as? Int ?? 0, t: one["t"] as? String ?? "", transcript: one["transcript"] as? String ?? "")
@@ -12260,12 +13589,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let top = self.top
 		guard !top.isEmpty else { return }
 		DispatchQueue.global().async {
-			let path = ProcessInfo.processInfo.environment["SLYCBAR_INDEX"] ?? top + "/.claude/slycbar.db"
 			var db: OpaquePointer?
 			var waiting = 0
-			if FileManager.default.fileExists(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+			if sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
 				sqlite3_busy_timeout(db, 2000)
-				each(db, "SELECT count(*) FROM memory_candidates WHERE status = 'waiting'") { waiting = Int($0[0]) ?? 0 }
+				each(db, "SELECT count(*) FROM memory_candidates WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND status = 'waiting'", [top]) { waiting = Int($0[0]) ?? 0 }
 			}
 			sqlite3_close(db)
 			DispatchQueue.main.async {
@@ -12732,6 +14060,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		pad.gutter?.needsDisplay = true
 		model.hidden = Set(["agents", "meters", "stats", "warp", "chat"].filter { given[$0] as? Bool == false })
 		model.graph = given["graph"] as? Bool == true
+		model.drawing = given["drawing"] as? Bool == true
 		if let hex = given["accent"] as? String, hex.count == 7, let rgb = Int(hex.dropFirst(), radix: 16) {
 			Ink.accent = Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
 		} else {
@@ -13698,6 +15027,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 				for card in cards where before[card.id] != card.status && (before[card.id] != nil || (!before.isEmpty && watched.contains(card.repo))) {
 					moves.insert(Move(id: card.id + "\n" + card.status + "\n\(Date().timeIntervalSince1970)", card: card.id, number: card.number, title: card.title, domain: card.domain, from: before[card.id] ?? "", to: card.status, at: Date()), at: 0)
+					if before[card.id] != nil, self.model.set["sounds"] as? Bool != false {
+						Pling.play(card.status)
+					}
 				}
 				moves = Array(moves.sorted { $0.at > $1.at }.prefix(40))
 				if self.model.live.moves != moves {
@@ -13919,6 +15251,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					self.model.account = account
 				}
 				if self.model.waiting != waiting {
+					if self.model.set["sounds"] as? Bool != false, waiting.contains(where: { set in !self.model.waiting.contains { $0.id == set.id } }) {
+						Pling.play("waiting")
+					}
 					self.model.waiting = waiting
 				}
 				if !self.resumed {
@@ -14215,7 +15550,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Files", #selector(side(_:)), "1", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -14350,6 +15685,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				if self.model.reviewing, self.struck("ask", event) {
 					self.ask(self.model.pulse.draft)
 					self.model.pulse.draft = ""
+					return nil
+				}
+				if self.model.reviewing, event.keyCode == 36 || event.keyCode == 76, held == [.shift, .command] || held == [.shift, .control] || held == [.shift, .option] {
+					self.judgeAll(self.model.plan, held == [.shift, .option] ? "rejected" : "accepted")
 					return nil
 				}
 				if self.struck("accept", event) || self.struck("reject", event) {
@@ -14508,9 +15847,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.studio.remove = { [unowned self] in self.removeDesign() }
 		model.openScout = { [unowned self] in self.scoutPanel(nil) }
 		model.openProject = { [unowned self] in self.projectPanel(nil) }
+		model.openWorktrees = { [unowned self] in self.worktreePanel(nil) }
+		model.grove.load = { [unowned self] in self.loadWorktrees() }
 		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }
 		model.allow = { [unowned self] in self.allowSystem($0, $1) }
 		model.unrule = { [unowned self] in self.unrule($0) }
+		model.untree = { [unowned self] in self.dropWorktrees($0) }
 		model.stepScout = { [unowned self] in self.stepScout($0) }
 		model.judgeScout = { [unowned self] in self.judgeScout($0) }
 		model.lookout.load = { [unowned self] in self.loadScout() }

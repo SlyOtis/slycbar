@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 enum Agents {
 	static let usage = "usage: slybar agents list|get <agent>|read <agent> [lines]|prompt <agent> <text>|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
@@ -101,9 +102,8 @@ enum Agents {
 	static func held(_ one: One) -> String {
 		let top = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: one.dir).out.split(separator: "\n").first.map(String.init) ?? ""
 		guard top.hasPrefix("worktree ") else { return "" }
-		let path = Index.database(String(top.dropFirst(9)))
-		guard FileManager.default.fileExists(atPath: path), let store = Store(path) else { return "" }
-		return store.rows("SELECT task_id FROM task_fields WHERE key = 'session' AND value = ? ORDER BY task_id", [one.name]).map { String($0.int(0)) }.joined(separator: " ")
+		guard let store = Index.open(), let project = Index.project(store, String(top.dropFirst(9))) else { return "" }
+		return store.rows("SELECT task_id FROM task_fields WHERE project_id = ? AND key = 'session' AND value = ? ORDER BY task_id", [project, one.name]).map { String($0.int(0)) }.joined(separator: " ")
 	}
 
 	static func post(_ path: String, _ text: String) -> Bool {
