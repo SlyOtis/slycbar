@@ -1019,12 +1019,14 @@ public final class Store {
 	]
 
 	public let path: String
+	public let reading: Bool
 	private var db: OpaquePointer?
 	private var failed = false
 	private let lock = NSRecursiveLock()
 
 	public init?(_ path: String, migrations: [String] = Store.migrations) {
 		self.path = path
+		self.reading = false
 		try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, 10000)
@@ -1036,6 +1038,7 @@ public final class Store {
 
 	public init?(reading path: String) {
 		self.path = path
+		self.reading = true
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, 2000)
 	}

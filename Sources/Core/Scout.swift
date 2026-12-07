@@ -1,7 +1,7 @@
 import Foundation
 import Store
 
-enum Scout {
+public enum Scout {
 	static let usage = "usage: slybar scout [--json] [--limit n] [--sort week]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id>|mark <id>... seen|look|analysed|dropped|none|analyse <id>|add <url|owner/name>...|sources|source add <reddit|github|trending> <name> [--query q]|source drop <id>; trending takes daily, weekly or monthly as its name and a language as --query; json in a pipe"
 	static let evaluateUsage = "usage: slybar evaluate|evaluate answer <n> <text...> [--session id]|evaluate list [--all] [--json]|evaluate search [--top n] [--json]|evaluate method [--json]|evaluate bench <name> --ran <text> --verdict <word> [--num key=value,key=value]|evaluate runs [<name>] [--all] [--json]|evaluate skills [<path>...] [--json]|evaluate adversarial [--json]|evaluate audio <folder> [--json]|evaluate d2 <file.d2>... [--json]|evaluate verify [<ref|rule>...] [--sync] [--json]"
 	static let questions = ["What did not work for you?", "Where did you stop?", "What was in the way?", "What tools are you missing?", "What should be restructured or optimized?"]
@@ -216,6 +216,18 @@ enum Scout {
 
 	static let fields = "i.id, i.source, i.kind, i.title, i.url, i.link, i.image, i.score, i.description, i.language, i.topics, i.readme, i.mark, i.note, i.first_seen, i.last_seen"
 
+	static func recent(_ store: Store, _ limit: Int, _ weekly: Bool) -> [Row] {
+		let rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC" + (weekly ? "" : " LIMIT ?"), weekly ? [] : [limit]).filter(kept)
+		guard weekly else { return rows }
+		let gained = gains(store)
+		return Array(rows.sorted { (gained[$0.int(0)] ?? 0) > (gained[$1.int(0)] ?? 0) }.prefix(limit))
+	}
+
+	public static func found(_ store: Store, _ limit: Int) -> [[String: Any]] {
+		let gained = gains(store)
+		return recent(store, limit, false).map { json(store, $0, gained[$0.int(0)] ?? 0) }
+	}
+
 	static func gains(_ store: Store) -> [Int: Int] {
 		var before: [Int: Int] = [:]
 		for row in store.rows("SELECT s.item_id, s.score FROM scout_scores s WHERE s.day = (SELECT max(t.day) FROM scout_scores t WHERE t.item_id = s.item_id AND t.day <= ?)", [day(recent)]) {
@@ -399,12 +411,7 @@ enum Scout {
 		case "", "--json", "--limit", "--sort":
 			let limit = Int(Memory.options(args).named["limit"] ?? "") ?? 400
 			let weekly = Memory.options(args).named["sort"] == "week"
-			var rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC" + (weekly ? "" : " LIMIT ?"), weekly ? [] : [limit]).filter(kept)
-			if weekly {
-				let gained = gains(store)
-				rows = Array(rows.sorted { (gained[$0.int(0)] ?? 0) > (gained[$1.int(0)] ?? 0) }.prefix(limit))
-			}
-			say(store, rows.map { (row: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
+			say(store, recent(store, limit, weekly).map { (row: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
 			return 0
 		default: return Base.fail(usage, 2)
 		}

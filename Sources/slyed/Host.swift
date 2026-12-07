@@ -1,4 +1,5 @@
 import AppKit
+import Core
 import SwiftUI
 import Combine
 import SQLite3
@@ -1114,10 +1115,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let dir = top.isEmpty ? model.root : top
 		let version = chronicle.version
 		chronicle.busy = "reading the range"
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			let ran = call(cli, ["changelog", "--json"] + (version.isEmpty ? [] : ["--version", version]), dir: dir)
-			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
+			let found = library().flatMap { Changelog.read(dir, version, $0) }
 			let commit = { (one: [String: Any]) -> LogCommit in
 				LogCommit(id: one["sha"] as? String ?? "", subject: one["subject"] as? String ?? "", author: one["author"] as? String ?? "", at: one["at"] as? String ?? "",
 					files: (one["files"] as? [[String: Any]] ?? []).map { ($0["path"] as? String ?? "") + "  +\($0["added"] as? Int ?? 0) -\($0["removed"] as? Int ?? 0)" })
@@ -1374,23 +1373,26 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func loadWorktrees() {
 		model.grove.busy = true
-		slybar(["project", "worktrees", "--all", "--json"]) { code, out in
-			self.model.grove.busy = false
-			guard code == 0 else { return }
-			let ago = RelativeDateTimeFormatter()
-			ago.unitsStyle = .abbreviated
-			let stamp = ISO8601DateFormatter()
-			let found = out.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.map { one in
-				let task = one["task"] as? [String: Any]
-				let made = (one["date"] as? String).flatMap { stamp.date(from: $0) }
-				return Worktree(repo: one["repo"] as? String ?? "", path: one["path"] as? String ?? "", branch: one["branch"] as? String ?? "", subject: one["subject"] as? String ?? "", primary: one["primary"] as? String ?? "",
-					age: made.map { ago.localizedString(for: $0, relativeTo: Date()) } ?? "", at: made ?? .distantPast,
-					ahead: one["ahead"] as? Int ?? 0, behind: one["behind"] as? Int ?? 0,
-					merged: one["merged"] as? Bool ?? false, dirty: one["dirty"] as? Int ?? 0, prunable: one["prunable"] as? Bool ?? false, stale: one["stale"] as? Bool ?? false,
-					task: task?["id"] as? Int ?? 0, status: task?["status"] as? String ?? "")
-			}
-			if self.model.worktrees != found {
-				self.model.worktrees = found
+		DispatchQueue.global().async {
+			let listed = library().map { store in Consent.projects(store).flatMap { Consent.worktrees($0, store) } }
+			DispatchQueue.main.async {
+				self.model.grove.busy = false
+				guard let listed else { return }
+				let ago = RelativeDateTimeFormatter()
+				ago.unitsStyle = .abbreviated
+				let stamp = ISO8601DateFormatter()
+				let found = listed.map { one in
+					let task = one["task"] as? [String: Any]
+					let made = (one["date"] as? String).flatMap { stamp.date(from: $0) }
+					return Worktree(repo: one["repo"] as? String ?? "", path: one["path"] as? String ?? "", branch: one["branch"] as? String ?? "", subject: one["subject"] as? String ?? "", primary: one["primary"] as? String ?? "",
+						age: made.map { ago.localizedString(for: $0, relativeTo: Date()) } ?? "", at: made ?? .distantPast,
+						ahead: one["ahead"] as? Int ?? 0, behind: one["behind"] as? Int ?? 0,
+						merged: one["merged"] as? Bool ?? false, dirty: one["dirty"] as? Int ?? 0, prunable: one["prunable"] as? Bool ?? false, stale: one["stale"] as? Bool ?? false,
+						task: task?["id"] as? Int ?? 0, status: task?["status"] as? String ?? "")
+				}
+				if self.model.worktrees != found {
+					self.model.worktrees = found
+				}
 			}
 		}
 	}
@@ -1407,8 +1409,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		openScreen("scout")
 	}
 
-	func finds(_ out: Data) -> [Find] {
-		String(decoding: out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.map { one in
+	func finds(_ out: [[String: Any]]) -> [Find] {
+		out.map { one in
 			Find(id: one["id"] as? Int ?? 0, source: one["source"] as? String ?? "", kind: one["kind"] as? String ?? "", title: one["title"] as? String ?? "", url: one["url"] as? String ?? "", link: one["link"] as? String ?? "",
 				image: one["image"] as? String ?? "", score: one["score"] as? Int ?? 0, description: one["description"] as? String ?? "", language: one["language"] as? String ?? "", topics: one["topics"] as? [String] ?? [],
 				mark: one["mark"] as? String ?? "", note: one["note"] as? String ?? "", first: one["first_seen"] as? String ?? "", history: one["history"] as? [Int] ?? [], growth: (one["growth"] as? NSNumber)?.doubleValue ?? 0)
@@ -1418,9 +1420,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func loadScout() {
 		let lookout = model.lookout
 		lookout.busy = "reading the sources"
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			let items = self.finds(call(cli, ["scout", "--json", "--limit", "400"]).out)
+			let items = self.finds(library().map { Scout.found($0, 400) } ?? [])
 			DispatchQueue.main.async {
 				lookout.busy = ""
 				lookout.items = items
@@ -1592,10 +1593,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let dir = (lectern.path as NSString).deletingLastPathComponent
 		let path = lectern.path
 		lectern.busy = "reading"
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
 			let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
-			let spec = (try? JSONSerialization.jsonObject(with: call(cli, ["design", "get", "--json"], dir: dir).out)) as? [String: Any]
+			let spec = library().flatMap { Design.read(dir, $0) }
 			let colors = ((spec?["colors"] as? [String: String]) ?? [:]).sorted { $0.key < $1.key }.map(\.value)
 			DispatchQueue.main.async {
 				guard lectern.path == path else { return }
@@ -1929,14 +1929,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func loadMemory() {
 		let recall = model.recall
 		recall.busy = "reading every store"
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			func lines(_ args: [String]) -> [[String: Any]] {
-				String(decoding: call(cli, ["memory"] + args).out, as: UTF8.self).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+			func lines(_ out: [String]) -> [[String: Any]] {
+				out.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
 			}
 			let fm = FileManager.default
-			var stores = lines(["stores", "--json"]).map { MemoStore(id: $0["store"] as? String ?? "", repo: $0["repo"] as? String ?? "", label: $0["label"] as? String ?? "", rows: $0["rows"] as? Int ?? 0, auto: $0["auto"] as? Bool ?? false, waiting: $0["waiting"] as? Int ?? 0) }.filter { $0.rows > 0 || $0.waiting > 0 }
-			let lessons = lines(["candidates", "--json", "--all"]).map { one in
+			var stores = lines(library().map { Memory.stores($0) } ?? []).map { MemoStore(id: $0["store"] as? String ?? "", repo: $0["repo"] as? String ?? "", label: $0["label"] as? String ?? "", rows: $0["rows"] as? Int ?? 0, auto: $0["auto"] as? Bool ?? false, waiting: $0["waiting"] as? Int ?? 0) }.filter { $0.rows > 0 || $0.waiting > 0 }
+			let lessons = lines(library().map { Memory.candidates($0) } ?? []).map { one in
 				Lesson(id: (one["store"] as? String ?? "") + "#\(one["id"] as? Int ?? 0)", n: one["id"] as? Int ?? 0, store: one["store"] as? String ?? "", q: one["q"] as? String ?? "", a: one["a"] as? String ?? "", c: one["c"] as? String ?? "",
 					k: one["k"] as? [String] ?? [], session: one["session"] as? String ?? "", transcript: one["transcript"] as? String ?? "", turn: one["turn"] as? String ?? "",
 					near: (one["near"] as? String ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.map { ($0["ref"] as? String ?? "") + "  " + ($0["q"] as? String ?? "") },
@@ -1970,7 +1969,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				stores[at].projects[p, default: 0] += 1
 				memos.append(Memo(id: row[0] + "#" + row[2], store: row[0], n: row[2], t: row[3], p: p, c: row[5], k: row[6].split(separator: ",").map(String.init), q: row[7], a: row[8], s: row[9], ties: ties[row[1]] ?? []))
 			}
-			let sessions = lines(["sessions", "--json", "--all"]).map { one in
+			let sessions = lines(library().map { Memory.sessions($0) } ?? []).map { one in
 				MemoSession(id: (one["store"] as? String ?? "") + "#" + (one["session"] as? String ?? ""), store: one["store"] as? String ?? "", session: one["session"] as? String ?? "", title: one["title"] as? String ?? "",
 					rows: one["rows"] as? Int ?? 0, t: one["t"] as? String ?? "", transcript: one["transcript"] as? String ?? "")
 			}

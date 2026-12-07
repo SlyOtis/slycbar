@@ -1,7 +1,7 @@
 import Foundation
 import Store
 
-enum Changelog {
+public enum Changelog {
 	static let usage = "usage: slybar changelog [<range>] [--version v] [--json]|folder <path>|entry <version> [--description text] [--not-before YYYY-MM-DD[THH:MM]|none]|include <version> <task> on|off|add <version> --text <line> [--route /path] [--task id]|line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]|draft <commit|range|#task> [--version v] [--path dir]... [--json]|propose <version> with [{\"text\",\"route\",\"task\"}] on stdin, or --changes <folder> of files with bump: patch|minor|major and the line as body|write <version>; json in a pipe; .claude/changelog.json {parsers:[{message|body, group|skip}], order, kinds} replaces the built in groups"
 	static let statuses = ["pending", "accepted", "rejected"]
 	static let bumps = ["patch", "minor", "major"]
@@ -10,8 +10,8 @@ enum Changelog {
 		named["json"] != nil || isatty(1) == 0
 	}
 
-	static func tag(_ ref: String) -> String {
-		Tasks.git(["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", ref]).out
+	static func tag(_ ref: String, _ root: String) -> String {
+		Tasks.git(["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", ref], root).out
 	}
 
 	static func next(_ tag: String) -> String {
@@ -22,54 +22,54 @@ enum Changelog {
 		return parts.joined(separator: ".")
 	}
 
-	static func folder(_ store: Store) -> String {
-		store.rows("SELECT folder FROM changelog_targets WHERE project_id = ?", [Tasks.project]).first?.text(0) ?? ""
+	static func folder(_ store: Store, _ project: Int) -> String {
+		store.rows("SELECT folder FROM changelog_targets WHERE project_id = ?", [project]).first?.text(0) ?? ""
 	}
 
-	static func example(_ folder: String) -> (file: String, fields: [(key: String, value: String)], body: String)? {
+	static func example(_ folder: String, _ root: String) -> (file: String, fields: [(key: String, value: String)], body: String)? {
 		guard !folder.isEmpty else { return nil }
-		let dir = Tasks.main + "/" + folder
+		let dir = root + "/" + folder
 		let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".md") }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 		guard let newest = names.last else { return nil }
 		let parsed = Tasks.front(Base.read(dir + "/" + newest))
 		return (dir + "/" + newest, parsed.fields, parsed.body)
 	}
 
-	static func entry(_ store: Store, _ version: String, create: Bool) -> Int? {
-		if let id = store.rows("SELECT id FROM changelog_entries WHERE project_id = ? AND version = ?", [Tasks.project, version]).first?.int(0) { return id }
+	static func entry(_ store: Store, _ project: Int, _ version: String, create: Bool) -> Int? {
+		if let id = store.rows("SELECT id FROM changelog_entries WHERE project_id = ? AND version = ?", [project, version]).first?.int(0) { return id }
 		guard create else { return nil }
-		store.exec("INSERT INTO changelog_entries (project_id, version, description, at) VALUES (?, ?, '', ?)", [Tasks.project, version, Tasks.stamp()])
+		store.exec("INSERT INTO changelog_entries (project_id, version, description, at) VALUES (?, ?, '', ?)", [project, version, Tasks.stamp()])
 		return store.last
 	}
 
-	static func routes(_ store: Store) -> [String] {
-		store.rows("SELECT DISTINCT l.value FROM literals l JOIN files f ON f.id = l.file_id WHERE f.project_id = ? AND l.kind = 'string' AND l.value LIKE '/%' AND f.path LIKE '%router%' AND f.path NOT LIKE '%.spec.%' AND f.path NOT LIKE '%.test.%' AND l.value NOT LIKE '%:%' AND l.value NOT LIKE '%[%' AND (l.value = '/' OR l.value NOT LIKE '%/') ORDER BY l.value", [Tasks.project]).map { $0.text(0) }
+	static func routes(_ store: Store, _ project: Int) -> [String] {
+		store.rows("SELECT DISTINCT l.value FROM literals l JOIN files f ON f.id = l.file_id WHERE f.project_id = ? AND l.kind = 'string' AND l.value LIKE '/%' AND f.path LIKE '%router%' AND f.path NOT LIKE '%.spec.%' AND f.path NOT LIKE '%.test.%' AND l.value NOT LIKE '%:%' AND l.value NOT LIKE '%[%' AND (l.value = '/' OR l.value NOT LIKE '%/') ORDER BY l.value", [project]).map { $0.text(0) }
 	}
 
-	static func context(_ given: String, _ wanted: String, _ store: Store) -> Json {
-		let head = Tasks.dev
-		let newest = given.isEmpty ? tag(head) : ""
+	static func context(_ root: String, _ project: Int, _ given: String, _ wanted: String, _ store: Store) -> Json {
+		let head = Tasks.branch(Base.json(root + "/.claude/slyed.json"))
+		let newest = given.isEmpty ? tag(head, root) : ""
 		let range = given.isEmpty ? (newest.isEmpty ? head : newest + ".." + head) : given
 		let latest = given.isEmpty ? newest : (range.contains("..") ? range.components(separatedBy: "..")[0] : "")
 		let version = wanted.isEmpty ? next(latest) : wanted
 		var commits: [String: (subject: String, author: String, at: String)] = [:]
 		var order: [String] = []
-		for line in Tasks.git(["log", "--no-merges", "--format=%H%x09%an%x09%aI%x09%s", range]).out.split(separator: "\n") {
+		for line in Tasks.git(["log", "--no-merges", "--format=%H%x09%an%x09%aI%x09%s", range], root).out.split(separator: "\n") {
 			let parts = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
 			guard parts.count == 4 else { continue }
 			commits[parts[0]] = (parts[3], parts[1], parts[2])
 			order.append(parts[0])
 		}
 		let marks = Array(repeating: "?", count: max(order.count, 1)).joined(separator: ", ")
-		let changes = order.isEmpty ? [] : store.rows("SELECT c.task_id, c.commit_sha, c.path, c.added, c.removed FROM task_changes c JOIN tasks s ON s.project_id = c.project_id AND s.id = c.task_id AND s.status = 'done' WHERE c.project_id = ? AND c.commit_sha IN (\(marks)) ORDER BY c.task_id, c.at, c.path", [Tasks.project as Any?] + order.map { $0 as Any? })
-		let id = entry(store, version, create: false)
-		let left = Set((id.map { store.rows("SELECT CAST(target AS INTEGER) FROM links WHERE project_id = ? AND source_kind = 'changelog_entry' AND source_id = ? AND rel = 'excludes' AND target_kind = 'task'", [Tasks.project, $0]) } ?? []).map { $0.int(0) })
+		let changes = order.isEmpty ? [] : store.rows("SELECT c.task_id, c.commit_sha, c.path, c.added, c.removed FROM task_changes c JOIN tasks s ON s.project_id = c.project_id AND s.id = c.task_id AND s.status = 'done' WHERE c.project_id = ? AND c.commit_sha IN (\(marks)) ORDER BY c.task_id, c.at, c.path", [project as Any?] + order.map { $0 as Any? })
+		let id = entry(store, project, version, create: false)
+		let left = Set((id.map { store.rows("SELECT CAST(target AS INTEGER) FROM links WHERE project_id = ? AND source_kind = 'changelog_entry' AND source_id = ? AND rel = 'excludes' AND target_kind = 'task'", [project, $0]) } ?? []).map { $0.int(0) })
 		var held: Set<String> = []
 		var items: [Json] = []
-		for (task, rows) in Dictionary(grouping: changes, by: { $0.int(0) }).sorted(by: { $0.key < $1.key }) where !Consent.ruled(Tasks.main, "task", String(task), "changelog") {
-			let one = store.rows("SELECT title, type, domain FROM tasks WHERE project_id = ? AND id = ?", [Tasks.project, task]).first
+		for (task, rows) in Dictionary(grouping: changes, by: { $0.int(0) }).sorted(by: { $0.key < $1.key }) where !Consent.ruled(root, "task", String(task), "changelog") {
+			let one = store.rows("SELECT title, type, domain FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first
 			let fields = ["title": one?.text(0) ?? "", "type": one?.text(1) ?? "", "domain": one?.text(2) ?? ""]
-			let result = store.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading LIKE 'Result%' ORDER BY id DESC LIMIT 1", [Tasks.project, task]).first?.text(0) ?? ""
+			let result = store.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading LIKE 'Result%' ORDER BY id DESC LIMIT 1", [project, task]).first?.text(0) ?? ""
 			var shas: [String] = []
 			var files: [String: [Json]] = [:]
 			for row in rows {
@@ -81,13 +81,13 @@ enum Changelog {
 				"commits": shas.map { sha in ["sha": sha, "subject": commits[sha]?.subject ?? "", "author": commits[sha]?.author ?? "", "at": commits[sha]?.at ?? "", "files": files[sha] ?? []] as Json }])
 		}
 		let loose: [Json] = order.filter { !held.contains($0) }.map { ["sha": $0, "subject": commits[$0]?.subject ?? "", "author": commits[$0]?.author ?? "", "at": commits[$0]?.at ?? ""] }
-		let target = folder(store)
-		var out: Json = ["repo": Tasks.main, "branch": head, "tag": latest, "range": range, "version": version, "folder": target, "routes": routes(store), "items": items, "loose": loose]
-		if let found = example(target) {
+		let target = folder(store, project)
+		var out: Json = ["repo": root, "branch": head, "tag": latest, "range": range, "version": version, "folder": target, "routes": routes(store, project), "items": items, "loose": loose]
+		if let found = example(target, root) {
 			out["example"] = ["file": found.file, "stem": ((found.file as NSString).lastPathComponent as NSString).deletingPathExtension, "keys": found.fields.map(\.key), "values": found.fields.map(\.value), "linked": found.body.range(of: "(?m)^- \\[.*\\]\\(/", options: .regularExpression) != nil] as Json
 		}
 		var written: Json = ["version": version, "description": "", "not_before": "", "lines": [] as [Json]]
-		if let id, let row = store.rows("SELECT description, coalesce(written_path, ''), coalesce(written_at, ''), not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first {
+		if let id, let row = store.rows("SELECT description, coalesce(written_path, ''), coalesce(written_at, ''), not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [project, id]).first {
 			written["description"] = row.text(0)
 			written["written"] = row.text(1)
 			written["written_at"] = row.text(2)
@@ -98,9 +98,15 @@ enum Changelog {
 		return out
 	}
 
+	public static func read(_ dir: String, _ version: String, _ store: Store) -> [String: Any]? {
+		let root = Tasks.primary(dir)
+		guard !root.isEmpty, Consent.allows(root, "changelog") else { return nil }
+		return context(root, Index.project(store, root) ?? 0, "", version, store)
+	}
+
 	static func show(_ args: [String], _ store: Store) -> Int32 {
 		let (named, rest) = Memory.options(args)
-		let found = context(rest.first ?? "", named["version"] ?? "", store)
+		let found = context(Tasks.main, Tasks.project, rest.first ?? "", named["version"] ?? "", store)
 		if piped(named) {
 			Base.say(Base.text(found))
 			return 0
@@ -137,7 +143,7 @@ enum Changelog {
 	}
 
 	static func add(_ version: String, _ lines: [Json], origin: String, _ store: Store) -> [Int] {
-		guard let id = entry(store, version, create: true) else { return [] }
+		guard let id = entry(store, Tasks.project, version, create: true) else { return [] }
 		var n = store.rows("SELECT coalesce(max(n), 0) FROM changelog_lines WHERE entry_id = ?", [id]).first?.int(0) ?? 0
 		var made: [Int] = []
 		store.transaction {
@@ -184,7 +190,7 @@ enum Changelog {
 		let found = sets(dir)
 		guard found.error.isEmpty else { return Base.fail("changelog: " + found.error, 2) }
 		guard !found.lines.isEmpty else { return Base.fail("changelog: \(folder) holds no change file", 2) }
-		let known = Set((entry(store, version, create: false).map { store.rows("SELECT text FROM changelog_lines WHERE entry_id = ?", [$0]) } ?? []).map { $0.text(0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+		let known = Set((entry(store, Tasks.project, version, create: false).map { store.rows("SELECT text FROM changelog_lines WHERE entry_id = ?", [$0]) } ?? []).map { $0.text(0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
 		let made = add(version, found.lines.filter { !known.contains(($0["text"] as? String ?? "").lowercased()) }, origin: "draft", store)
 		Base.say("changelog: \(made.count) lines proposed for \(version) from \(folder), bump \(found.bump), waiting in Slyed")
 		found.files.forEach { Base.say("rm " + $0) }
@@ -402,7 +408,7 @@ enum Changelog {
 			for diff in one.diffs { patches[diff.path, default: ""] += (patches[diff.path] == nil ? "" : "\n") + diff.text }
 		}
 		let patch = cut(names.map { ($0, patches[$0] ?? "") }, diffLimit)
-		let base = context(target.contains("..") ? target : "", named["version"] ?? "", store)
+		let base = context(Tasks.main, Tasks.project, target.contains("..") ? target : "", named["version"] ?? "", store)
 		let version = base["version"] as? String ?? ""
 		let routes = base["routes"] as? [String] ?? []
 		let existing = ((base["entry"] as? Json)?["lines"] as? [Json] ?? []).map { $0["text"] as? String ?? "" }
@@ -504,13 +510,13 @@ enum Changelog {
 	}
 
 	static func write(_ version: String, _ store: Store) -> Int32 {
-		let target = folder(store)
+		let target = folder(store, Tasks.project)
 		guard !target.isEmpty else { return Base.fail("changelog: no folder picked, slybar changelog folder <path>", 2) }
-		guard let id = entry(store, version, create: false), let row = store.rows("SELECT description, not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first else { return Base.fail("changelog: nothing written for \(version) yet", 2) }
+		guard let id = entry(store, Tasks.project, version, create: false), let row = store.rows("SELECT description, not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first else { return Base.fail("changelog: nothing written for \(version) yet", 2) }
 		guard !early(row.text(1), Date()) else { return Base.fail("changelog: \(version) is not written before \(row.text(1)), slybar changelog entry \(version) --not-before none lifts it", 3) }
 		let lines = store.rows("SELECT text, route FROM changelog_lines WHERE entry_id = ? AND status = 'accepted' ORDER BY n, id", [id])
 		guard !lines.isEmpty else { return Base.fail("changelog: \(version) has no accepted line", 2) }
-		let found = example(target)
+		let found = example(target, Tasks.main)
 		let stem = found.map { (($0.file as NSString).lastPathComponent as NSString).deletingPathExtension } ?? ""
 		let format = ISO8601DateFormatter()
 		format.timeZone = .current
@@ -547,7 +553,7 @@ enum Changelog {
 			Base.say("changelog: folder \(local)")
 			return 0
 		case "entry":
-			guard let version = words.first, let id = entry(store, version, create: true) else { return Base.fail(usage, 2) }
+			guard let version = words.first, let id = entry(store, Tasks.project, version, create: true) else { return Base.fail(usage, 2) }
 			if let text = named["description"] { store.exec("UPDATE changelog_entries SET description = ? WHERE project_id = ? AND id = ?", [text, Tasks.project, id]) }
 			if let held = named["not-before"] {
 				guard held.isEmpty || held == "none" || until(held) != nil else { return Base.fail("changelog: --not-before is YYYY-MM-DD or YYYY-MM-DDTHH:MM in local time, or none", 2) }
@@ -556,7 +562,7 @@ enum Changelog {
 			Base.say("changelog: entry \(version)")
 			return 0
 		case "include":
-			guard words.count == 3, let task = Int(words[1]), ["on", "off"].contains(words[2]), let id = entry(store, words[0], create: true) else { return Base.fail(usage, 2) }
+			guard words.count == 3, let task = Int(words[1]), ["on", "off"].contains(words[2]), let id = entry(store, Tasks.project, words[0], create: true) else { return Base.fail(usage, 2) }
 			store.transaction {
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'changelog_entry' AND source_id = ? AND target_kind = 'task' AND target = ?", [Tasks.project, id, String(task)])
 				store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) VALUES (?, 'changelog_entry', ?, ?, 'task', ?, ?)", [Tasks.project, id, words[2] == "on" ? "includes" : "excludes", String(task), Tasks.stamp()])

@@ -5,7 +5,7 @@ import Store
 import ImageIO
 import UniformTypeIdentifiers
 
-enum Design {
+public enum Design {
 	static let usage = "usage: slybar design [--json]|add <file|url>... [--board name] [--note text] [--source where] [--licence l] [--author a]|shot <url|file.html>... [--board name] [--note text] [--width px] [--height px]|note <image> <text>|drop <image>...|pin <image> --x f --y f --w f --h f --text t|finding <pin>|--n <number> [--board name] [--status resolved|present|partial|unverified] [--text t]|finding import <report.json> [--image id]|fix [<number>...] [--board name]|round [--board name] [--findings n,n]|concept <name> [--add id,id] [--remove id,id] [--take <image>=palette,type,layout,motion,components] [--entry <json|file>] [--choose] [--drop]|spec <concept> --set <json|tokens file>|--build [--tokens file] [--rule id,id]|get [--concept name]|ledger [image|font|icon [<subject>] [--source s] [--licence l] [--author a]]|ledger drop <font|icon> <subject>|ledger check|rules|rules import <file.csv|file.json>|rules search <word>... [--limit n]|rules check; json in a pipe"
 	static let takes = ["palette", "type", "layout", "motion", "components"]
 	static let statuses = ["resolved", "present", "partial", "unverified"]
@@ -245,8 +245,8 @@ enum Design {
 		return scale(["concept": name, "colors": colors, "type": ["family": "system-ui", "base": "1rem", "ratio": 1.25] as Json, "radius": ["base": "0.5em", "ratio": 2.0] as Json, "spacing": ["base": "1rem", "ratio": 1.5] as Json, "takes": shown])
 	}
 
-	static func shown(_ store: Store, _ concept: Int) -> [Json] {
-		store.rows("SELECT i.name, c.path, i.note FROM links c JOIN design_images i ON i.id = CAST(c.target AS INTEGER) WHERE c.project_id = ? AND c.source_kind = 'concept' AND c.source_id = ? AND c.rel = 'takes' AND c.target_kind = 'image' ORDER BY i.id", [Tasks.project, concept]).map { ["image": $0.text(0), "takes": $0.text(1).split(separator: ",").map(String.init), "note": $0.text(2)] as Json }
+	static func shown(_ store: Store, _ project: Int, _ concept: Int) -> [Json] {
+		store.rows("SELECT i.name, c.path, i.note FROM links c JOIN design_images i ON i.id = CAST(c.target AS INTEGER) WHERE c.project_id = ? AND c.source_kind = 'concept' AND c.source_id = ? AND c.rel = 'takes' AND c.target_kind = 'image' ORDER BY i.id", [project, concept]).map { ["image": $0.text(0), "takes": $0.text(1).split(separator: ",").map(String.init), "note": $0.text(2)] as Json }
 	}
 
 	static func palette(_ store: Store, _ concept: Int) {
@@ -259,20 +259,26 @@ enum Design {
 		store.exec("UPDATE design_concepts SET palette = ?, at = ? WHERE project_id = ? AND id = ?", [merged.prefix(8).joined(separator: ","), Tasks.stamp(), Tasks.project, concept])
 	}
 
-	static func cited(_ store: Store, _ concept: Int) -> [Json] {
-		store.rows("SELECT r.id, r.category, r.pattern, r.style, r.colour, r.type, r.effects, r.anti, r.severity FROM links c JOIN design_rules r ON r.id = CAST(c.target AS INTEGER) WHERE c.project_id = ? AND c.source_kind = 'concept' AND c.source_id = ? AND c.rel = 'rules' AND c.target_kind = 'rule' ORDER BY r.id", [Tasks.project, concept]).map {
+	static func cited(_ store: Store, _ project: Int, _ concept: Int) -> [Json] {
+		store.rows("SELECT r.id, r.category, r.pattern, r.style, r.colour, r.type, r.effects, r.anti, r.severity FROM links c JOIN design_rules r ON r.id = CAST(c.target AS INTEGER) WHERE c.project_id = ? AND c.source_kind = 'concept' AND c.source_id = ? AND c.rel = 'rules' AND c.target_kind = 'rule' ORDER BY r.id", [project, concept]).map {
 			["id": $0.int(0), "category": $0.text(1), "pattern": $0.text(2), "style": $0.text(3), "colour": $0.text(4), "type": $0.text(5), "effects": $0.text(6), "anti": $0.text(7), "severity": $0.text(8)] as Json
 		}
 	}
 
-	static func spec(_ store: Store, _ name: String?) -> Json? {
-		let row = name.map { store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, $0]).first } ?? store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND chosen = 1", [Tasks.project]).first
+	static func spec(_ store: Store, _ project: Int, _ name: String?) -> Json? {
+		let row = name.map { store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND name = ?", [project, $0]).first } ?? store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND chosen = 1", [project]).first
 		guard let row else { return nil }
-		var out = Base.parse(row.text(3)).flatMap { $0.isEmpty ? nil : $0 } ?? build(row.text(1), row.text(2).split(separator: ",").map(String.init), shown(store, row.int(0)))
+		var out = Base.parse(row.text(3)).flatMap { $0.isEmpty ? nil : $0 } ?? build(row.text(1), row.text(2).split(separator: ",").map(String.init), shown(store, project, row.int(0)))
 		if let entry = Base.parse(row.text(4)), !entry.isEmpty { out["entry"] = entry }
-		let rules = cited(store, row.int(0))
+		let rules = cited(store, project, row.int(0))
 		if !rules.isEmpty { out["rules"] = rules }
 		return out
+	}
+
+	public static func read(_ dir: String, _ store: Store) -> [String: Any]? {
+		let root = Tasks.primary(dir)
+		guard !root.isEmpty, Consent.allows(root, "design") else { return nil }
+		return spec(store, Index.project(store, root) ?? 0, nil)
 	}
 
 	static func lines(_ spec: Json) -> [String] {
@@ -314,7 +320,7 @@ enum Design {
 			["id": row.int(0), "board": row.int(1), "name": row.text(2), "source": row.text(3), "width": row.int(4), "height": row.int(5), "palette": row.text(6).split(separator: ",").map(String.init), "note": row.text(7), "round": row.int(8), "at": row.text(9), "tab": row.text(10), "origin": row.text(11), "licence": row.text(12), "author": row.text(13), "pins": pins[row.int(0)] ?? []]
 		}
 		let concepts = store.rows("SELECT id, name, chosen, palette, spec FROM design_concepts WHERE project_id = ? ORDER BY id", [Tasks.project]).map { row -> Json in
-			["id": row.int(0), "name": row.text(1), "chosen": row.int(2) == 1, "palette": row.text(3).split(separator: ",").map(String.init), "spec": spec(store, row.text(1)) ?? [:],
+			["id": row.int(0), "name": row.text(1), "chosen": row.int(2) == 1, "palette": row.text(3).split(separator: ",").map(String.init), "spec": spec(store, Tasks.project, row.text(1)) ?? [:],
 				"images": store.rows("SELECT CAST(target AS INTEGER), path FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'takes' AND target_kind = 'image' ORDER BY CAST(target AS INTEGER)", [Tasks.project, row.int(0)]).map { ["image": $0.int(0), "takes": $0.text(1).split(separator: ",").map(String.init)] as Json }]
 		}
 		return ["store": Index.database, "boards": boards, "images": images, "concepts": concepts, "ledger": entries(store, nil).filter { $0["kind"] as? String != "image" }]
@@ -562,7 +568,7 @@ enum Design {
 				made = overlay(["concept": name], parsed)
 			}
 		} else if named["build"] != nil {
-			var built = build(name, row.text(1).split(separator: ",").map(String.init), shown(store, row.int(0)))
+			var built = build(name, row.text(1).split(separator: ",").map(String.init), shown(store, Tasks.project, row.int(0)))
 			if let path = named["tokens"] {
 				guard let file = object(path) else { return Base.fail("design: --tokens takes a tokens file as JSON", 2) }
 				var problems = tokens(file, false)
@@ -878,7 +884,7 @@ enum Design {
 		case "ledger": return ledger(store, words, named, piped)
 		case "rules": return rules(store, words, named, piped)
 		case "get":
-			guard let found = spec(store, named["concept"]) else { return Base.fail("design: no concept is chosen yet, choose one in the Slyed designer or slybar design concept <name> --choose") }
+			guard let found = spec(store, Tasks.project, named["concept"]) else { return Base.fail("design: no concept is chosen yet, choose one in the Slyed designer or slybar design concept <name> --choose") }
 			Base.say(piped ? Base.text(found) : lines(found).joined(separator: "\n"))
 			return 0
 		case "", "--json", "show":

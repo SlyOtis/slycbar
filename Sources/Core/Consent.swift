@@ -1,7 +1,7 @@
 import Foundation
 import Store
 
-enum Consent {
+public enum Consent {
 	static let usage = "usage: slybar project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
 	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
 	static let kinds = ["path", "session", "task", "record", "draft", "agent", "node", "image", "board", "item", "source"]
@@ -30,8 +30,8 @@ enum Consent {
 	}
 
 	static func held(_ root: String) -> (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])]) {
-		if let found = known[root] { return found }
 		guard let store = store() else { return ("on", [], []) }
+		if !store.reading, let found = known[root] { return found }
 		var state = store.rows("SELECT state FROM projects WHERE root = ?", [root]).first?.text(0) ?? ""
 		if state.isEmpty, store.rows("SELECT 1 FROM projects p WHERE p.root = ? AND (EXISTS (SELECT 1 FROM files WHERE project_id = p.id) OR EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id))", [root]).first != nil || FileManager.default.fileExists(atPath: root + "/.claude/slyed.json") {
 			store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', ?) ON CONFLICT (root) DO UPDATE SET state = 'on', at = excluded.at", [root, Tasks.stamp()])
@@ -39,8 +39,9 @@ enum Consent {
 		}
 		let off = Set(store.rows("SELECT system FROM project_systems WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND state = 'off'", [root]).map { $0.text(0) })
 		let rules = store.rows("SELECT kind, target, systems FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?)", [root]).map { (kind: $0.text(0), target: $0.text(1), systems: $0.text(2).split(separator: ",").map(String.init)) }
-		known[root] = (state, off, rules)
-		return known[root]!
+		let found = (state, off, rules)
+		if !store.reading { known[root] = found }
+		return found
 	}
 
 	static func allows(_ dir: String, _ system: String) -> Bool {
@@ -182,7 +183,7 @@ enum Consent {
 		return Array(found.dropFirst())
 	}
 
-	static func worktrees(_ root: String, _ store: Store) -> [Json] {
+	public static func worktrees(_ root: String, _ store: Store) -> [[String: Any]] {
 		let project = Index.project(store, root)
 		let primary = Base.run("/usr/bin/git", ["-C", root, "branch", "--show-current"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
 		return linked(root).map { one in
@@ -203,10 +204,14 @@ enum Consent {
 		}
 	}
 
+	public static func projects(_ store: Store) -> [String] {
+		store.rows("SELECT root FROM projects ORDER BY root").map { $0.text(0) }.filter { FileManager.default.fileExists(atPath: $0) }
+	}
+
 	static func trees(_ words: [String], _ named: [String: String], _ piped: Bool) -> Int32 {
 		guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
 		let current = root(named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath)
-		let known = store.rows("SELECT root FROM projects ORDER BY root").map { $0.text(0) }.filter { FileManager.default.fileExists(atPath: $0) }
+		let known = projects(store)
 		if words.first == "drop" {
 			guard words.count > 1 else { return Base.fail(usage, 2) }
 			var failed = false

@@ -2,6 +2,7 @@ import AppKit
 import UserNotifications
 import Charts
 import Combine
+import Core
 import Network
 import SQLite3
 import Store
@@ -104,6 +105,9 @@ func library() -> Store? {
 	defer { opening.unlock() }
 	if opened == nil {
 		opened = Store(reading: database)
+		if let opened {
+			Core.reading(opened)
+		}
 	}
 	return opened
 }

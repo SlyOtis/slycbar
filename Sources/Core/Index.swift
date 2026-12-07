@@ -203,7 +203,7 @@ enum Index {
 	}
 
 	static var database = Base.env["SLYCBAR_DB"] ?? Base.home + "/.slycbar/slycbar.db"
-	private static var opened: Store?
+	static var opened: Store?
 
 	static func open() -> Store? {
 		if let opened, opened.path == database { return opened }

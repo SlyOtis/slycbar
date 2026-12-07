@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import Store
 
-enum Memory {
+public enum Memory {
 	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product", "glossary"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
@@ -603,20 +603,25 @@ enum Memory {
 		return body
 	}
 
+	public static func stores(_ store: Store) -> [String] {
+		everywhere(store).map { bank in
+			let at = place(store, bank.project)
+			let waiting = bank.project.flatMap { store.rows("SELECT count(*) FROM memory_candidates WHERE project_id = ? AND status = 'waiting'", [$0]).first?.int(0) } ?? 0
+			let on = bank.project.map { automatic(store, $0) } ?? false
+			let fields = ["\"store\":" + enc(at), "\"repo\":" + enc(bank.project == nil ? "" : at), "\"label\":" + enc(repo(at)), "\"rows\":\(rows(store, bank).count)", "\"auto\":\(on)", "\"waiting\":\(waiting)"]
+			return "{" + fields.joined(separator: ",") + "}"
+		}
+	}
+
 	static func stores(_ args: [String], _ dir: String) -> Int32 {
 		let (named, _) = options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		if named["json"] != nil {
+			stores(store).forEach(Base.say)
+			return 0
+		}
 		for bank in everywhere(store) {
-			let at = place(store, bank.project)
-			let count = rows(store, bank).count
-			if named["json"] != nil {
-				let waiting = bank.project.flatMap { store.rows("SELECT count(*) FROM memory_candidates WHERE project_id = ? AND status = 'waiting'", [$0]).first?.int(0) } ?? 0
-				let on = bank.project.map { automatic(store, $0) } ?? false
-				let fields = ["\"store\":" + enc(at), "\"repo\":" + enc(bank.project == nil ? "" : at), "\"label\":" + enc(repo(at)), "\"rows\":\(count)", "\"auto\":\(on)", "\"waiting\":\(waiting)"]
-				Base.say("{" + fields.joined(separator: ",") + "}")
-			} else {
-				Base.say("\(tag(at))  \(count) rows")
-			}
+			Base.say("\(tag(place(store, bank.project)))  \(rows(store, bank).count) rows")
 		}
 		return 0
 	}
@@ -644,13 +649,12 @@ enum Memory {
 		return named
 	}
 
-	static func sessions(_ args: [String], _ dir: String) -> Int32 {
-		let (named, _) = options(args)
-		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
-		let banks = scope(store, named, dir)
-		guard !banks.isEmpty else { return Base.fail("memory: no store in this repo") }
+	typealias Sessioned = (at: String, session: String, count: Int, newest: String, title: String, log: String)
+
+	static func sessioned(_ store: Store, _ banks: [Bank]) -> [Sessioned] {
 		let logs = transcripts()
 		var titles: [String: String] = [:]
+		var found: [Sessioned] = []
 		for bank in banks {
 			let at = place(store, bank.project)
 			let groups = Dictionary(grouping: rows(store, bank)) { $0.s ?? "" }
@@ -659,13 +663,27 @@ enum Memory {
 				if titles[session] == nil {
 					titles[session] = log.isEmpty ? "" : title(log)
 				}
-				let newest = list.map(\.t).max() ?? ""
-				if named["json"] != nil {
-					Base.say("{\"store\":" + enc(at) + ",\"session\":" + enc(session) + ",\"rows\":\(list.count),\"t\":" + enc(newest) + ",\"title\":" + enc(titles[session]) + ",\"transcript\":" + enc(log) + "}")
-				} else {
-					Base.say("\(repo(at))  \(session.isEmpty ? "-" : session)  \(list.count) rows  \(newest.prefix(10))  \(titles[session] ?? "")")
-				}
+				found.append((at, session, list.count, list.map(\.t).max() ?? "", titles[session] ?? "", log))
 			}
+		}
+		return found
+	}
+
+	static func sessioning(_ one: Sessioned) -> String {
+		"{\"store\":" + enc(one.at) + ",\"session\":" + enc(one.session) + ",\"rows\":\(one.count),\"t\":" + enc(one.newest) + ",\"title\":" + enc(one.title) + ",\"transcript\":" + enc(one.log) + "}"
+	}
+
+	public static func sessions(_ store: Store) -> [String] {
+		sessioned(store, everywhere(store)).map(sessioning)
+	}
+
+	static func sessions(_ args: [String], _ dir: String) -> Int32 {
+		let (named, _) = options(args)
+		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		let banks = scope(store, named, dir)
+		guard !banks.isEmpty else { return Base.fail("memory: no store in this repo") }
+		for one in sessioned(store, banks) {
+			Base.say(named["json"] != nil ? sessioning(one) : "\(repo(one.at))  \(one.session.isEmpty ? "-" : one.session)  \(one.count) rows  \(one.newest.prefix(10))  \(one.title)")
 		}
 		return 0
 	}
@@ -934,23 +952,40 @@ enum Memory {
 		return (top, store, project)
 	}
 
+	static func drafted(_ store: Store, _ project: Int, _ wanted: String) -> [(top: String, row: [Any?])] {
+		let top = place(store, project)
+		return store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, coalesce(decided_at, ''), graph, decision FROM memory_candidates WHERE project_id = ? AND (? = '' OR status = ?) ORDER BY status != 'waiting', id DESC", [project, wanted, wanted]).filter { !Consent.ruled(top, "draft", "d\($0.int(0))", "memory") }.map { (top, $0) }
+	}
+
+	static func drafting(_ store: Store) -> [Int] {
+		store.rows("SELECT DISTINCT project_id FROM memory_candidates ORDER BY project_id").map { $0.int(0) }
+	}
+
+	static func draft(_ top: String, _ row: [Any?]) -> String {
+		"{\"id\":\(row.int(0)),\"store\":" + enc(top) + ",\"q\":" + enc(row.text(1)) + ",\"a\":" + enc(row.text(2)) + ",\"c\":" + enc(row.text(3)) + ",\"k\":[" + row.text(4).split(separator: ",").map { enc(String($0)) }.joined(separator: ",") + "],\"graph\":" + enc(row.text(14)) + ",\"decision\":" + enc(row.text(15)) + ",\"session\":" + enc(row.text(5)) + ",\"transcript\":" + enc(row.text(6)) + ",\"turn\":" + enc(row.text(7)) + ",\"near\":" + enc(row.text(8)) + ",\"status\":" + enc(row.text(9)) + ",\"ref\":" + enc(row.text(10)) + ",\"reason\":" + enc(row.text(11)) + ",\"at\":" + enc(row.text(12)) + ",\"decided_at\":" + enc(row.text(13)) + "}"
+	}
+
+	public static func candidates(_ store: Store) -> [String] {
+		drafting(store).flatMap { project in drafted(store, project, "").map { draft($0.top, $0.row) } }
+	}
+
 	static func candidates(_ args: [String], _ dir: String) -> Int32 {
 		let (named, _) = options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		var projects: [Int] = []
 		if named["all"] != nil {
-			projects = store.rows("SELECT DISTINCT project_id FROM memory_candidates ORDER BY project_id").map { $0.int(0) }
+			projects = drafting(store)
 		} else if let top = target(named, dir), top != "global", let project = Index.project(store, top) {
 			projects = [project]
 		}
 		let wanted = named["status"] ?? ""
 		for project in projects {
-			let top = place(store, project)
-			for row in store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, coalesce(decided_at, ''), graph, decision FROM memory_candidates WHERE project_id = ? AND (? = '' OR status = ?) ORDER BY status != 'waiting', id DESC", [project, wanted, wanted]) where !Consent.ruled(top, "draft", "d\(row.int(0))", "memory") {
+			for found in drafted(store, project, wanted) {
 				if named["json"] != nil || isatty(1) == 0 {
-					Base.say("{\"id\":\(row.int(0)),\"store\":" + enc(top) + ",\"q\":" + enc(row.text(1)) + ",\"a\":" + enc(row.text(2)) + ",\"c\":" + enc(row.text(3)) + ",\"k\":[" + row.text(4).split(separator: ",").map { enc(String($0)) }.joined(separator: ",") + "],\"graph\":" + enc(row.text(14)) + ",\"decision\":" + enc(row.text(15)) + ",\"session\":" + enc(row.text(5)) + ",\"transcript\":" + enc(row.text(6)) + ",\"turn\":" + enc(row.text(7)) + ",\"near\":" + enc(row.text(8)) + ",\"status\":" + enc(row.text(9)) + ",\"ref\":" + enc(row.text(10)) + ",\"reason\":" + enc(row.text(11)) + ",\"at\":" + enc(row.text(12)) + ",\"decided_at\":" + enc(row.text(13)) + "}")
+					Base.say(draft(found.top, found.row))
 				} else {
-					Base.say("d\(row.int(0))  \(row.text(9))\(row.text(10).isEmpty ? "" : " " + row.text(10))  \(repo(top))  \(row.text(3).isEmpty ? "-" : row.text(3))\n  Q  \(row.text(1))\n  A  \(row.text(2))" + (row.text(11).isEmpty ? "" : "\n  why  " + row.text(11)) + "\n")
+					let row = found.row
+					Base.say("d\(row.int(0))  \(row.text(9))\(row.text(10).isEmpty ? "" : " " + row.text(10))  \(repo(found.top))  \(row.text(3).isEmpty ? "-" : row.text(3))\n  Q  \(row.text(1))\n  A  \(row.text(2))" + (row.text(11).isEmpty ? "" : "\n  why  " + row.text(11)) + "\n")
 				}
 			}
 		}

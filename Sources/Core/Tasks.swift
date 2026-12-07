@@ -5,14 +5,16 @@ enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
 	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
-	static let main: String = {
-		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
+	static func primary(_ dir: String? = nil) -> String {
+		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: dir).out.split(separator: "\n").first.map(String.init) ?? ""
 		return first.hasPrefix("worktree ") ? String(first.dropFirst(9)) : ""
-	}()
+	}
+	static let main: String = primary()
 	static var board: String { main + "/.claude/tasks" }
 	static var name: String { (main as NSString).lastPathComponent }
 	static let facts: Json = Base.json(main + "/.claude/slyed.json")
-	static var dev: String { (facts["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "main" }
+	static func branch(_ facts: Json) -> String { (facts["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "main" }
+	static var dev: String { branch(facts) }
 	static var serving: String { (facts["dev"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "just dev" }
 
 	@discardableResult
@@ -1809,7 +1811,7 @@ enum Tasks {
 		}
 		say("instructions")
 		say("  " + (instructions.isEmpty ? "none" : instructions.joined(separator: " ")))
-		if get(file, "domain") == "frontend", let spec = Design.spec(store, nil) {
+		if get(file, "domain") == "frontend", let spec = Design.spec(store, project, nil) {
 			say("design, the chosen spec, slybar design get")
 			Design.lines(spec).forEach { say("  " + $0) }
 		}

@@ -63,7 +63,7 @@ private let entry: Json = ["family": "material-print-craft", "palette": "ink and
 	#expect(Design.concept(store, "paper", ["entry": Base.text(bad)]) == 1)
 	#expect(store.rows("SELECT count(*) FROM design_concepts").first?.int(0) == 0)
 	#expect(Design.concept(store, "paper", ["entry": Base.text(entry)]) == 0)
-	let held = Design.spec(store, "paper")
+	let held = Design.spec(store, Tasks.project, "paper")
 	#expect((held?["entry"] as? Json)?["family"] as? String == "material-print-craft")
 	#expect(Design.lines(held ?? [:]).contains("cue shape: square"))
 	#expect(Design.lines(held ?? [:]).contains("cue nonnegotiables: one ink; visible grain"))
@@ -205,18 +205,18 @@ private let entry: Json = ["family": "material-print-craft", "palette": "ink and
 	{"colors": {"background": "#101114", "surface": "#1a1b1f", "text": "#f2f2f2", "muted": "#8a8c93", "accent": "#f04e15", "accent2": "#c9cdd2"}, "fonts": {"text": {"family": "Inter"}, "mono": {"family": "JetBrains Mono"}}}
 	""".write(toFile: file, atomically: true, encoding: .utf8)
 	#expect(Design.keep(store, "dark", ["set": file]) == 0)
-	let held = try #require(Design.spec(store, "dark"))
+	let held = try #require(Design.spec(store, Tasks.project, "dark"))
 	#expect((held["colors"] as? Json)?["accent"] as? String == "#f04e15")
 	#expect(held["concept"] as? String == "dark")
 	#expect(Design.unrecorded(store, held) == ["Inter", "JetBrains Mono"])
 	#expect(Design.keep(store, "dark", ["set": "{\"colors\": {\"background\": \"#000000\"}}"]) == 0)
-	#expect(((Design.spec(store, "dark")?["fonts"] as? Json)?["mono"] as? Json)?["family"] as? String == "JetBrains Mono")
+	#expect(((Design.spec(store, Tasks.project, "dark")?["fonts"] as? Json)?["mono"] as? Json)?["family"] as? String == "JetBrains Mono")
 	let bad = dir + "/bad.json"
 	try "{\"colors\": {\"background\": \"#101114\", \"text\": \"#202226\"}}".write(toFile: bad, atomically: true, encoding: .utf8)
 	#expect(Design.keep(store, "dark", ["set": bad]) == 1)
 	#expect(Design.keep(store, "dark", ["build": "true", "tokens": file]) == 0)
 	#expect(Design.keep(store, "dark", ["build": "true", "tokens": bad]) == 1)
-	#expect((Design.spec(store, "dark")?["colors"] as? Json)?["background"] as? String == "#101114")
+	#expect((Design.spec(store, Tasks.project, "dark")?["colors"] as? Json)?["background"] as? String == "#101114")
 }
 
 @Test func csvReadsQuotesAndNewlines() {
@@ -278,11 +278,11 @@ private let header = "No,UI_Category,Recommended_Pattern,Style_Priority,Color_Mo
 	#expect(Design.keep(store, "dark", ["rule": "999"]) == 1)
 	#expect(Design.keep(store, "dark", ["rule": String(id)]) == 0)
 	#expect(Design.keep(store, "dark", [:]) == 2)
-	let held = try #require(Design.spec(store, "dark"))
+	let held = try #require(Design.spec(store, Tasks.project, "dark"))
 	#expect((held["rules"] as? [Json])?.first?["category"] as? String == "Dashboard")
 	#expect(Design.lines(held).contains("rule Dashboard: Data first, Minimal, Calm blue, Mono numerals, Subtle hover, avoid Heavy shadows"))
 	#expect(Design.keep(store, "dark", ["build": "true"]) == 0)
-	#expect((Design.spec(store, "dark")?["rules"] as? [Json])?.count == 1)
+	#expect((Design.spec(store, Tasks.project, "dark")?["rules"] as? [Json])?.count == 1)
 }
 
 @Test func shotTargetsBecomeAddresses() throws {
