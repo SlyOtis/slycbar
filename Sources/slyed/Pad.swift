@@ -639,6 +639,7 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		super.mouseMoved(with: event)
 		hovering?.cancel()
 		Tips.shared.hide()
+		guard window?.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: self) == true else { return }
 		let point = convert(event.locationInWindow, from: nil)
 		let work = DispatchWorkItem { [weak self] in
 			guard let self, let layout = self.layoutManager, let container = self.textContainer else { return }

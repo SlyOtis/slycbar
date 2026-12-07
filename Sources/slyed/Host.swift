@@ -1522,6 +1522,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func openScreen(_ name: String) {
+		Tips.shared.hide()
 		guard model.screen != name else {
 			model.screen = ""
 			return

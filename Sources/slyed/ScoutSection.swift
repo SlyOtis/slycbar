@@ -64,7 +64,7 @@ struct ScoutSection: View {
 				}
 			}
 			if !item.note.isEmpty {
-				Text(item.note).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(current ? 30 : 3).textSelection(.enabled)
+				Text((try? AttributedString(markdown: item.note, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(item.note)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(current ? 30 : 3).textSelection(.enabled)
 			}
 		}
 		.padding(6)
@@ -127,7 +127,7 @@ struct ScoutSection: View {
 					if shown.isEmpty {
 						Text(lookout.items.isEmpty ? "Nothing fetched yet. slybar scout fetch reads the sources once a day; slybar tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
 					}
-					LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 360), spacing: 8)], alignment: .leading, spacing: 8) {
+					LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 360), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
 						ForEach(Array(shown.enumerated()), id: \.element.id) { at, one in
 							card(at, one).id(at)
 						}

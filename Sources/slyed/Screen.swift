@@ -7,6 +7,7 @@ struct Screen: ViewModifier {
 	func body(content: Content) -> some View {
 		content
 			.foregroundStyle(Ink.fg)
+			.tint(Ink.accent)
 			.padding(10)
 			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 			.background(Ink.pane)
