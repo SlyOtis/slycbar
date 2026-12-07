@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Changelog {
-	static let usage = "usage: slybar changelog [<range>] [--version v] [--json]|folder <path>|entry <version> [--description text]|include <version> <task> on|off|add <version> --text <line> [--route /path] [--task id]|line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]|propose <version> with [{\"text\",\"route\",\"task\"}] on stdin|write <version>; json in a pipe"
+	static let usage = "usage: slybar changelog [<range>] [--version v] [--json]|folder <path>|entry <version> [--description text]|include <version> <task> on|off|add <version> --text <line> [--route /path] [--task id]|line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]|draft <commit|range|#task> [--version v] [--path dir]... [--json]|propose <version> with [{\"text\",\"route\",\"task\"}] on stdin|write <version>; json in a pipe"
 	static let statuses = ["pending", "accepted", "rejected"]
 
 	static func piped(_ named: [String: String]) -> Bool {
@@ -157,6 +157,277 @@ enum Changelog {
 		return 0
 	}
 
+	static let order = ["Features", "Bug Fixes", "Refactor", "Documentation", "Performance", "Styling", "Testing", "Miscellaneous Tasks", "Security", "Revert", "Other"]
+	static let kinds = ["feature": "Features", "bug": "Bug Fixes"]
+	static let parsers: [(field: String, pattern: String, group: String?)] = [
+		("message", "^Merge ", nil),
+		("message", "^feat", "Features"),
+		("message", "^fix", "Bug Fixes"),
+		("message", "^doc", "Documentation"),
+		("message", "^perf", "Performance"),
+		("message", "^refactor", "Refactor"),
+		("message", "^style", "Styling"),
+		("message", "^test", "Testing"),
+		("message", "^chore\\(release\\): prepare for", nil),
+		("message", "^chore\\(deps.*\\)", nil),
+		("message", "^chore\\(pr\\)", nil),
+		("message", "^chore\\(pull\\)", nil),
+		("message", "^(chore(\\(release\\))?: ?)?(bump|release|version)\\b.*\\bv?\\d+\\.\\d+\\.\\d+", nil),
+		("message", "^v?\\d+\\.\\d+\\.\\d+$", nil),
+		("message", "^chore|^ci", "Miscellaneous Tasks"),
+		("body", "security", "Security"),
+		("message", "^revert", "Revert"),
+	]
+	static let diffLimit = 60000
+	static let diffLeast = 2000
+	static let resultLimit = 3000
+
+	static func group(_ subject: String, _ body: String) -> String? {
+		for parser in parsers where (parser.field == "body" ? body : subject).range(of: parser.pattern, options: [.regularExpression, .caseInsensitive]) != nil {
+			return parser.group
+		}
+		return "Other"
+	}
+
+	static func grouped(_ commits: [Json], _ held: [String: String]) -> (groups: [(name: String, commits: [Json])], skipped: [Json]) {
+		var groups: [String: [Json]] = [:]
+		var skipped: [Json] = []
+		for commit in commits {
+			guard let found = group(commit["subject"] as? String ?? "", commit["body"] as? String ?? "") else {
+				skipped.append(commit)
+				continue
+			}
+			groups[kinds[held[commit["sha"] as? String ?? ""] ?? ""] ?? found, default: []].append(commit)
+		}
+		return (order.compactMap { name in groups[name].map { (name, $0) } }, skipped)
+	}
+
+	static func history(_ args: [String], _ paths: [String], _ dir: String) -> [Json]? {
+		let ran = Tasks.git(["log", "--no-merges", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e"] + args + (paths.isEmpty ? [] : ["--"] + paths), dir)
+		guard ran.code == 0 else { return nil }
+		return ran.out.components(separatedBy: "\u{1e}").compactMap { record in
+			let parts = record.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\u{1f}")
+			guard parts.count == 5, !parts[0].isEmpty else { return nil }
+			return ["sha": parts[0], "author": parts[1], "at": parts[2], "subject": parts[3], "body": parts[4].trimmingCharacters(in: .whitespacesAndNewlines)]
+		}
+	}
+
+	static func parts(_ diff: String) -> [(path: String, text: String)] {
+		var out: [(path: String, text: String)] = []
+		for chunk in ("\n" + diff).components(separatedBy: "\ndiff --git ").dropFirst() {
+			let head = chunk.prefix { $0 != "\n" }
+			guard let at = head.range(of: " b/", options: .backwards) else { continue }
+			out.append((String(head[at.upperBound...]), "diff --git " + chunk))
+		}
+		return out
+	}
+
+	static func changes(_ sha: String, _ paths: [String], _ dir: String) -> (files: [(path: String, added: Int, removed: Int)], diffs: [(path: String, text: String)]) {
+		let tail = paths.isEmpty ? [] : ["--"] + paths
+		let files = Tasks.git(["show", "--format=", "--numstat", "--no-renames", sha] + tail, dir).out.split(separator: "\n").compactMap { line -> (path: String, added: Int, removed: Int)? in
+			let cells = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+			return cells.count == 3 ? (cells[2], Int(cells[0]) ?? 0, Int(cells[1]) ?? 0) : nil
+		}
+		return (files, parts(Tasks.git(["show", "--format=", "--no-color", "--no-renames", "-U3", sha] + tail, dir).out))
+	}
+
+	static func cut(_ diffs: [(path: String, text: String)], _ budget: Int) -> (text: String, cut: [Json]) {
+		var texts = diffs.map(\.text)
+		var gone = Set<Int>()
+		var total = texts.reduce(0) { $0 + $1.count }
+		while total > budget {
+			let live = texts.indices.filter { !gone.contains($0) }
+			guard let big = live.max(by: { texts[$0].count < texts[$1].count }), let last = live.last else { break }
+			let size = texts[big].count
+			if size > diffLeast {
+				let head = String(texts[big].prefix(max(diffLeast, size - (total - budget))))
+				texts[big] = head.lastIndex(of: "\n").map { String(head[..<$0]) } ?? head
+				total -= size - texts[big].count
+			} else {
+				total -= texts[last].count
+				texts[last] = ""
+				gone.insert(last)
+			}
+		}
+		var named: [Json] = []
+		for (at, one) in diffs.enumerated() where texts[at].count < one.text.count {
+			named.append(["path": one.path, "kept": texts[at].count, "size": one.text.count])
+		}
+		let text = diffs.indices.filter { !texts[$0].isEmpty }.map { texts[$0] + (texts[$0].count < diffs[$0].text.count ? "\n[cut]" : "") }.joined(separator: "\n")
+		return (text, named)
+	}
+
+	static func parse(_ answer: String, _ routes: [String], _ existing: [String], _ tasks: Set<Int>) -> (lines: [Json], skipped: String) {
+		var seen = Set(existing.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+		var lines: [Json] = []
+		for line in Memory.array(answer) {
+			let text = (line["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+			guard !text.isEmpty, seen.insert(text.lowercased()).inserted else { continue }
+			let route = line["route"] as? String ?? ""
+			var made: Json = ["text": text, "route": routes.contains(route) ? route : "", "group": line["group"] as? String ?? ""]
+			if let task = (line["task"] as? Int) ?? Int((line["task"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "# "))), tasks.contains(task) {
+				made["task"] = task
+			}
+			lines.append(made)
+		}
+		var outside = answer
+		if let open = answer.firstIndex(of: "["), let close = answer.lastIndex(of: "]"), open < close {
+			outside = String(answer[..<open]) + "\n" + String(answer[answer.index(after: close)...])
+		}
+		let sentence = outside.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && !$0.hasPrefix("```") }.joined(separator: " ")
+		return (lines, lines.isEmpty ? sentence : "")
+	}
+
+	static func draft(_ args: [String], _ store: Store) -> Int32 {
+		var paths: [String] = []
+		var others: [String] = []
+		var at = 0
+		while at < args.count {
+			if args[at] == "--path", at + 1 < args.count {
+				let path = args[at + 1]
+				paths.append(path.hasPrefix(Tasks.main + "/") ? String(path.dropFirst(Tasks.main.count + 1)) : path)
+				at += 2
+			} else {
+				others.append(args[at])
+				at += 1
+			}
+		}
+		let (named, rest) = Memory.options(others)
+		guard let target = rest.first else { return Base.fail(usage, 2) }
+		var task = 0
+		var found: [Json]?
+		if target.hasPrefix("#") {
+			guard let number = Int(target.dropFirst()), store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND id = ?", [Tasks.project, number]).first != nil else { return Base.fail("changelog: no task \(target)", 2) }
+			guard !Consent.ruled(Tasks.main, "task", String(number), "changelog") else { return Base.fail("changelog: \(target) is left out of the changelog", 3) }
+			let shas = store.rows("SELECT commit_sha FROM task_changes WHERE project_id = ? AND task_id = ? GROUP BY commit_sha ORDER BY min(at)", [Tasks.project, number]).map { $0.text(0) }
+			guard !shas.isEmpty else { return Base.fail("changelog: \(target) holds no commit", 2) }
+			task = number
+			found = history(["--no-walk=unsorted"] + shas, paths, Tasks.main)
+		} else {
+			found = history(target.contains("..") ? ["--reverse", target] : ["--no-walk", target], paths, Tasks.main)
+		}
+		guard let commits = found else { return Base.fail("changelog: git cannot read \(target)", 2) }
+		let marks = Array(repeating: "?", count: max(commits.count, 1)).joined(separator: ", ")
+		var held: [String: Int] = [:]
+		var info: [Int: Json] = [:]
+		for row in commits.isEmpty ? [] : store.rows("SELECT c.commit_sha, c.task_id, t.title, t.type FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ? AND c.commit_sha IN (\(marks)) GROUP BY c.commit_sha, c.task_id ORDER BY c.task_id = ? DESC, c.task_id", [Tasks.project as Any?] + commits.map { $0["sha"] as Any? } + [task]) where held[row.text(0)] == nil && !Consent.ruled(Tasks.main, "task", String(row.int(1)), "changelog") {
+			held[row.text(0)] = row.int(1)
+			if info[row.int(1)] == nil {
+				let result = store.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading LIKE 'Result%' ORDER BY id DESC LIMIT 1", [Tasks.project, row.int(1)]).first?.text(0) ?? ""
+				info[row.int(1)] = ["task": row.int(1), "title": row.text(2), "kind": row.text(3), "result": String(result.trimmingCharacters(in: .whitespacesAndNewlines).prefix(resultLimit))]
+			}
+		}
+		let sorted = grouped(commits, held.mapValues { info[$0]?["kind"] as? String ?? "" })
+		let kept = sorted.groups.flatMap(\.commits)
+		var counts: [String: (added: Int, removed: Int)] = [:]
+		var names: [String] = []
+		var patches: [String: String] = [:]
+		for commit in kept {
+			let one = changes(commit["sha"] as? String ?? "", paths, Tasks.main)
+			for file in one.files {
+				if counts[file.path] == nil { names.append(file.path) }
+				counts[file.path] = ((counts[file.path]?.added ?? 0) + file.added, (counts[file.path]?.removed ?? 0) + file.removed)
+			}
+			for diff in one.diffs { patches[diff.path, default: ""] += (patches[diff.path] == nil ? "" : "\n") + diff.text }
+		}
+		let patch = cut(names.map { ($0, patches[$0] ?? "") }, diffLimit)
+		let base = context(target.contains("..") ? target : "", named["version"] ?? "", store)
+		let version = base["version"] as? String ?? ""
+		let routes = base["routes"] as? [String] ?? []
+		let existing = ((base["entry"] as? Json)?["lines"] as? [Json] ?? []).map { $0["text"] as? String ?? "" }
+		var answer: (lines: [Json], skipped: String) = ([], "Every commit in \(target) is a merge, a version bump or a dependency chore.")
+		if !kept.isEmpty {
+			var input = ["CHANGE: \(target)", "VERSION: \(version)", "", "COMMITS, grouped as git-cliff groups them"]
+			for group in sorted.groups {
+				input.append("## " + group.name)
+				for commit in group.commits {
+					let sha = commit["sha"] as? String ?? ""
+					input.append("- \(sha.prefix(9)) \(commit["subject"] as? String ?? "")" + (held[sha].map { "  [task #\($0)]" } ?? ""))
+					let body = (commit["body"] as? String ?? "").components(separatedBy: "\n").filter { !$0.isEmpty }.map { "    " + $0 }
+					input.append(contentsOf: body)
+				}
+			}
+			input.append("")
+			input.append("TASKS")
+			for item in info.values.sorted(by: { ($0["task"] as? Int ?? 0) < ($1["task"] as? Int ?? 0) }) {
+				input.append("#\(item["task"] as? Int ?? 0) \(item["kind"] as? String ?? ""): \(item["title"] as? String ?? "")")
+				if let result = item["result"] as? String, !result.isEmpty { input.append("Result: " + result) }
+			}
+			input.append("")
+			input.append("FILES")
+			input.append(contentsOf: names.map { "\($0) +\(counts[$0]?.added ?? 0) -\(counts[$0]?.removed ?? 0)" })
+			input.append("")
+			input.append("CUT" + (patch.cut.isEmpty ? " none" : ""))
+			input.append(contentsOf: patch.cut.map { "\($0["path"] as? String ?? "") kept \($0["kept"] as? Int ?? 0) of \($0["size"] as? Int ?? 0)" })
+			input.append("")
+			input.append("DIFF")
+			input.append(patch.text)
+			input.append("")
+			input.append("ROUTES")
+			input.append(contentsOf: routes)
+			input.append("")
+			input.append("THE ENTRY ALREADY HAS")
+			input.append(contentsOf: existing.map { "- " + $0 })
+			guard let reply = Memory.ask(input.joined(separator: "\n"), drafting)?.trimmingCharacters(in: .whitespacesAndNewlines), reply.contains("[") else { return Base.fail("changelog: claude -p did not answer with a JSON array") }
+			answer = parse(reply, routes, existing, Set(info.keys))
+		} else if commits.isEmpty {
+			answer.skipped = "No commit in \(target)" + (paths.isEmpty ? "." : " touches " + paths.joined(separator: ", ") + ".")
+		}
+		let made = answer.lines.isEmpty ? [] : add(version, answer.lines, origin: "draft", store)
+		let printed: [Json] = zip(made, answer.lines).map { ["id": $0, "text": $1["text"] as? String ?? "", "route": $1["route"] as? String ?? "", "task": $1["task"] as? Int ?? 0, "group": $1["group"] as? String ?? ""] }
+		if piped(named) {
+			Base.say(Base.text(["version": version, "lines": printed, "skipped": answer.skipped, "material": ["commits": kept.count, "files": names.count, "cut": patch.cut] as Json] as Json))
+			return 0
+		}
+		if printed.isEmpty {
+			Base.say("changelog: no line for \(target) in \(version)" + (answer.skipped.isEmpty ? "" : ", " + answer.skipped))
+			return 0
+		}
+		Base.say("changelog: \(printed.count) lines proposed for \(version), waiting in Slyed")
+		for line in printed {
+			Base.say("line \(line["id"] as? Int ?? 0)  \(line["text"] as? String ?? "")" + ((line["route"] as? String ?? "").isEmpty ? "" : "  " + (line["route"] as? String ?? "")))
+		}
+		return 0
+	}
+
+	static func compare(_ remote: String, _ tags: [String], _ version: String) -> String? {
+		guard let match = try? NSRegularExpression(pattern: "github\\.com[:/]([^/]+)/([^/]+?)(?:\\.git)?/?$").firstMatch(in: remote, range: NSRange(remote.startIndex..., in: remote)),
+			let owner = Range(match.range(at: 1), in: remote), let repo = Range(match.range(at: 2), in: remote),
+			let previous = tags.filter({ $0 != version && $0.compare(version, options: .numeric) == .orderedAscending }).max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else { return nil }
+		return "[Compare \(previous)...\(version)](https://github.com/\(remote[owner])/\(remote[repo])/compare/\(previous)...\(version))"
+	}
+
+	static let drafting = """
+	You write the lines of one changelog entry for an app, from one change. You never talk to the user. You print one JSON array and nothing around it, except when the array is empty: then one plain sentence follows it.
+
+	## Input
+
+	1. `CHANGE` and `VERSION`: what was asked for and the version the lines go under.
+	2. `COMMITS`: the commits of the change grouped by kind, each with its short sha, its subject, its body and the task that holds it. A group is how the commit was filed, never what a line says.
+	3. `TASKS`: the tasks that hold the commits, with their kind, title and Result.
+	4. `FILES` with lines added and removed, then `CUT`, the files whose diff was shortened or left out to fit, then `DIFF`.
+	5. `ROUTES`: the router paths of the app, one per line.
+	6. `THE ENTRY ALREADY HAS`: the lines already in the entry.
+
+	## What a line says
+
+	1. One line is one capability, in the present tense, naming what the app now does. `The news page places the posts of the last year and orders them by weight` is a line. `Refactor GetLayout` is not.
+	2. Only what a person using the app can see earns a line. A commit subject is written for a contributor and is not the line. A rename, a test, a dependency bump, a refactor, a rule or a reshaped table with no surface is invisible and earns none.
+	3. A line carries the router path of the page it is about, copied exactly from `ROUTES`, when `ROUTES` holds one, and an empty string when it does not. Never write a path `ROUTES` does not hold.
+	4. Order the lines by what a reader cares about most, not by commit order.
+	5. The house voice applies to every line: no hyphens as punctuation, no em dashes, no parentheses, no identifiers a person outside the code would not recognise, so no function, file, table, flag or package names.
+	6. Never a line `THE ENTRY ALREADY HAS` already says, in other words or not.
+	7. Never invent a benefit to fill the entry. One commit may earn several lines and a whole change may earn none.
+
+	## Answer
+
+	`[{"text": "...", "route": "/path or empty", "task": 12, "group": "Features"}]`
+
+	`task` is the number of the task in `TASKS` the line comes from, or an empty string. `group` is the group of the commit the line comes from.
+
+	When the change is invisible, print `[]` and on the next line one sentence, without brackets, saying what the change contains. Never invent a benefit in that sentence.
+	"""
+
 	static func quoted(_ value: String) -> String {
 		value.contains(":") && !value.hasPrefix("\"") ? "\"" + value.replacingOccurrences(of: "\"", with: "\\\"") + "\"" : value
 	}
@@ -178,7 +449,8 @@ enum Changelog {
 			let value = field.key == "description" ? row.text(0) : raw == stem ? version : raw.range(of: "^\\d{4}-\\d{2}-\\d{2}T", options: .regularExpression) != nil ? now : raw
 			return field.key + ": " + quoted(value)
 		}
-		let body = lines.map { $0.text(1).isEmpty ? "- " + $0.text(0) : "- [" + $0.text(0) + "](" + $0.text(1) + ")" }
+		let link = compare(Tasks.git(["remote", "get-url", "origin"]).out, Tasks.git(["tag", "-l", "v[0-9]*"]).out.split(separator: "\n").map(String.init), version)
+		let body = lines.map { $0.text(1).isEmpty ? "- " + $0.text(0) : "- [" + $0.text(0) + "](" + $0.text(1) + ")" } + (link.map { ["", $0] } ?? [])
 		let path = Tasks.main + "/" + target + "/" + version + ".md"
 		try? FileManager.default.createDirectory(atPath: Tasks.main + "/" + target, withIntermediateDirectories: true)
 		Base.write(path, (["---"] + head + ["---", ""] + body).joined(separator: "\n") + "\n")
@@ -191,7 +463,7 @@ enum Changelog {
 		guard !Tasks.main.isEmpty else { return Base.fail("changelog: not inside a git repository", 2) }
 		guard Consent.allows(Tasks.main, "changelog") else { return Base.fail("changelog: the changelog is off for \(Tasks.main); slybar project on changelog turns it on", 3) }
 		guard let store = Tasks.store(true) else { return Base.fail("changelog: no store at \(Index.database)") }
-		let changing = ["folder", "entry", "include", "add", "line", "propose", "write"].contains(args.first ?? "")
+		let changing = ["folder", "entry", "include", "add", "line", "draft", "propose", "write"].contains(args.first ?? "")
 		defer { if changing { Base.notify("changelog", Tasks.main) } }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)
@@ -221,6 +493,7 @@ enum Changelog {
 			Base.say("changelog: line \(made.first ?? 0)")
 			return made.isEmpty ? 1 : 0
 		case "line": return line(rest, store)
+		case "draft": return draft(rest, store)
 		case "propose":
 			guard let version = words.first else { return Base.fail(usage, 2) }
 			return propose(version, store)

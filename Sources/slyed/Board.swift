@@ -1,0 +1,297 @@
+import AppKit
+import SwiftUI
+import tray
+
+struct Board: View {
+	@ObservedObject var model: Model
+	@State private var tall: CGFloat = 600
+	@State private var across: CGFloat = 900
+	@ObservedObject var live: Live
+	@Namespace private var places
+	@State private var grown: Set<String> = []
+	static let order = ["draft", "open", "doing", "staged", "review", "blocked", "done"]
+	static let asked = Color(red: 0.92, green: 0.74, blue: 0.33)
+	static let domains: [(String, Int)] = [("frontend", 0x56a8f5), ("data", 0x6aab73), ("access", 0xe8bf6a), ("backend", 0xc77dbb), ("documentation", 0x9aa0a8)]
+
+	static func place(_ card: Card, _ focus: String) -> Int {
+		if !card.domain.isEmpty, card.domain == focus { return 0 }
+		if card.domain == "documentation" { return 7 }
+		return (domains.firstIndex { $0.0 == card.domain } ?? 5) + 1
+	}
+
+	func label(_ text: String, _ tint: Color) -> some View {
+		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill(tint.opacity(0.16)))
+	}
+
+	static let tones: [String: Int] = ["draft": 0x9aa0a8, "open": 0x9aa0a8, "doing": 0xf2a66b, "staged": 0x57c1c8, "review": 0x56a8f5, "testing": 0xc77dbb, "blocked": 0xe8bf6a, "done": 0x6aab73]
+
+	static func tone(_ status: String) -> Color {
+		Color(nsColor: Sheet.tone(tones[status] ?? 0x9aa0a8))
+	}
+
+	static func age(_ date: Date) -> String {
+		let seconds = max(0, Date().timeIntervalSince(date))
+		return seconds < 60 ? "now" : seconds < 3600 ? "\(Int(seconds / 60))m" : seconds < 86400 ? "\(Int(seconds / 3600))h" : "\(Int(seconds / 86400))d"
+	}
+
+	func queued(_ cards: [Card]) -> [Card] {
+		cards.sorted { a, b in
+			let left = (Board.place(a, live.focus[a.repo] ?? ""), a.kind == "bug" ? 0 : 1, Int(a.number) ?? 0)
+			let right = (Board.place(b, live.focus[b.repo] ?? ""), b.kind == "bug" ? 0 : 1, Int(b.number) ?? 0)
+			return left < right
+		}
+	}
+	static let tools: [String: (String, Int)] = ["Bash": ("terminal", 0x2aacb8), "Read": ("eye", 0x56a8f5), "Edit": ("pencil", 0xef8221), "MultiEdit": ("pencil", 0xef8221), "Write": ("square.and.pencil", 0x6aab73), "NotebookEdit": ("pencil", 0xef8221),
+		"Grep": ("magnifyingglass", 0xc77dbb), "Glob": ("magnifyingglass", 0xc77dbb), "Agent": ("person.2", 0xd5b778), "Task": ("person.2", 0xd5b778), "SendMessage": ("paperplane", 0xd5b778), "ListAgents": ("person.3", 0xd5b778),
+		"SubagentHandback": ("arrowshape.turn.up.left", 0xd5b778), "WebFetch": ("globe", 0x57c1c8), "WebSearch": ("globe", 0x57c1c8), "Skill": ("sparkles", 0xc9a26d), "ToolSearch": ("shippingbox", 0x9aa0a8),
+		"TodoWrite": ("checklist", 0x9aa0a8), "AskUserQuestion": ("questionmark.bubble", 0xe8bf6a), "ExitPlanMode": ("checkmark.seal", 0x6aab73), "EnterPlanMode": ("map", 0x9aa0a8), "Monitor": ("waveform.path.ecg", 0x2aacb8)]
+
+	func log(_ id: String, _ lines: [String], _ wide: Bool) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+				let key = id + "\n" + line
+				let open = wide || grown.contains(key)
+				let said = line.hasPrefix("›")
+				let tool = said ? "" : String(line.prefix { $0 != " " })
+				let rest = said ? String(line.dropFirst(2)) : String(line.dropFirst(tool.count).drop { $0 == " " })
+				let known = Board.tools[tool] ?? ("wrench.and.screwdriver", 0x9aa0a8)
+				let tint = said ? Ink.accent : Color(nsColor: Sheet.tone(known.1))
+				let lead = said ? "" : String(rest.prefix { $0 != " " })
+				let shown: AttributedString = said ? Markdown(text: rest).inline(rest) : { var head = AttributedString(lead); head.foregroundColor = tint; var tail = AttributedString(String(rest.dropFirst(lead.count))); tail.foregroundColor = Ink.dim; return head + tail }()
+				Hover { over in
+					HStack(alignment: .firstTextBaseline, spacing: 5) {
+						Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
+						Text(shown).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.fg)
+							.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
+						if over, !wide {
+							Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+						}
+					}
+					.padding(.horizontal, 4).padding(.vertical, 1)
+					.frame(maxWidth: .infinity, alignment: .leading)
+					.background(RoundedRectangle(cornerRadius: 4).fill(over ? Ink.hover : open && !wide ? Color.white.opacity(0.04) : Color.clear))
+					.contentShape(Rectangle())
+					.onTapGesture {
+						guard !wide else { return }
+						if open { grown.remove(key) } else { grown.insert(key) }
+					}
+				}
+			}
+		}
+		.frame(maxWidth: .infinity, alignment: .leading)
+	}
+
+	func head(_ title: String, _ count: Int) -> some View {
+		HStack(spacing: 6) {
+			Circle().fill(Board.tone(title)).frame(width: 6, height: 6)
+			Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+			Text("\(count)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+			Spacer(minLength: 0)
+		}
+	}
+
+	func card(_ card: Card, _ workers: [Feed], _ repos: Int) -> some View {
+		let asking = card.questions > 0 || workers.contains { !$0.questions.isEmpty }
+		let moved = live.moves.first { $0.card == card.id && !$0.from.isEmpty && Date().timeIntervalSince($0.at) < 90 }
+		let glow: Color = moved.map { Board.tone($0.to) } ?? .clear
+		let fill: Color = moved == nil ? Color.white.opacity(0.05) : glow.opacity(0.12)
+		let edge: Color = asking ? Board.asked.opacity(0.6) : moved == nil ? Ink.line : glow.opacity(0.7)
+		return VStack(alignment: .leading, spacing: 3) {
+			HStack(spacing: 5) {
+				Text("#" + card.number).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent)
+				if !card.kind.isEmpty {
+					label(card.kind, card.kind == "bug" ? Color(red: 1, green: 0.49, blue: 0.43) : Ink.dim)
+				}
+				if let tone = Board.domains.first(where: { $0.0 == card.domain }) {
+					label(card.domain, Color(nsColor: Sheet.tone(tone.1)))
+				}
+				if repos > 1 {
+					Text((card.repo as NSString).lastPathComponent).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+				}
+				Spacer(minLength: 2)
+				ForEach(workers) { feed in
+					Circle().fill(feed.busy ? Color(red: 0.95, green: 0.65, blue: 0.42) : Color.white.opacity(0.4)).frame(width: 6, height: 6).tip(feed.name + " · " + feed.detail)
+				}
+				if asking {
+					Image(systemName: "questionmark.bubble.fill").font(.system(size: 10)).foregroundStyle(Board.asked).tip("Open questions")
+				}
+				Text(Board.age(card.updated)).font(.system(size: 9.5)).monospacedDigit().foregroundStyle(Ink.dim).tip("Last changed " + card.updated.formatted(date: .abbreviated, time: .shortened))
+			}
+			Text(card.title).font(.system(size: 12)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+			if let moved {
+				HStack(spacing: 4) {
+					Text(moved.from).foregroundStyle(Board.tone(moved.from))
+					Image(systemName: "arrow.right").font(.system(size: 7, weight: .bold))
+					Text(moved.to).foregroundStyle(Board.tone(moved.to))
+				}
+				.font(.system(size: 9.5, weight: .medium)).foregroundStyle(Ink.dim)
+			}
+			if !card.tree.isEmpty {
+				Label(card.tree, systemImage: "arrow.triangle.branch").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+			}
+		}
+		.padding(8)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.background(RoundedRectangle(cornerRadius: 9).fill(fill))
+		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(edge, lineWidth: 1))
+		.shadow(color: glow.opacity(0.45), radius: 8)
+		.matchedGeometryEffect(id: card.id, in: places)
+		.contentShape(Rectangle())
+		.onTapGesture {
+			let agent = model.agents.first { $0.name == card.session } ?? workers.first.flatMap { feed in model.agents.first { $0.sid == feed.group } }
+			model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
+		}
+		.tip(card.id + (card.session.isEmpty ? "" : " · " + card.session))
+		.contextMenu {
+			Button("Copy Path") { copy(card.id) }
+			Button("Draft Changelog Item") { model.chronicle.draft("#" + card.number) }
+			Gate(model: model, kind: "task", target: card.number, title: "task #" + card.number)
+			Gate(model: model, kind: "session", target: model.agents.first { $0.name == card.session }?.sid ?? "", title: "its session")
+			if let tree = live.trees[card.tree] {
+				Button("Open Worktree") {
+					model.boardOpen = false
+					model.adopt(tree)
+				}
+			}
+		}
+	}
+
+	func cell(_ feed: Feed) -> some View {
+		let wide = grown.contains(feed.id)
+		return VStack(alignment: .leading, spacing: 4) {
+			HStack(spacing: 6) {
+				Circle().fill(feed.busy ? Color(red: 0.95, green: 0.65, blue: 0.42) : Color.white.opacity(0.4)).frame(width: 6, height: 6)
+				Text(feed.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).layoutPriority(1)
+				Text(feed.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
+				Spacer(minLength: 2)
+				if !feed.model.isEmpty {
+					Text(feed.model.replacingOccurrences(of: "claude-", with: "")).font(.system(size: 10)).foregroundStyle(Ink.accent).lineLimit(1).fixedSize()
+						.padding(.horizontal, 5).background(Capsule().fill(Ink.accent.opacity(0.16))).tip("Model " + feed.model)
+				}
+				if !feed.questions.isEmpty {
+					HStack(spacing: 2) {
+						Image(systemName: "questionmark.bubble")
+						Text("\(feed.questions.count)").monospacedDigit()
+					}
+					.font(.system(size: 10)).foregroundStyle(Board.asked).fixedSize()
+					.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(0.16)))
+					.tip(feed.questions.joined(separator: "\n"))
+				}
+				Act(name: wide ? "chevron.up" : "chevron.down", tip: wide ? "Collapse" : "Expand the work log") {
+					if wide { grown.remove(feed.id) } else { grown.insert(feed.id) }
+				}
+			}
+			ViewThatFits(in: .vertical) {
+				log(feed.id, feed.lines, wide)
+				ScrollView {
+					log(feed.id, feed.lines, wide)
+				}
+				.defaultScrollAnchor(.bottom)
+				.scrollIndicators(.never)
+			}
+			.frame(maxHeight: wide ? 520 : 150)
+			if wide {
+				ForEach(feed.questions, id: \.self) { asked in
+					Text(asked).font(.system(size: 11)).foregroundStyle(Board.asked).fixedSize(horizontal: false, vertical: true)
+				}
+			}
+		}
+		.padding(8)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.04)))
+		.overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(feed.questions.isEmpty ? Ink.line : Board.asked.opacity(0.6), lineWidth: 1))
+		.contentShape(Rectangle())
+		.onTapGesture { model.converse(model.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "") }
+	}
+
+	var body: some View {
+		let picked = live.cards.filter(model.passes)
+		let lanes = Dictionary(grouping: picked, by: \.status)
+		let present = Set(live.cards.map(\.status))
+		let repos = Set(live.cards.map(\.repo)).count
+		let cells = Dictionary(grouping: live.feeds, by: \.group)
+		let working = live.feeds.reduce(into: [String: [Feed]]()) { found, feed in feed.trees.forEach { found[$0, default: []].append(feed) } }
+		let shown = Board.order.filter { ["draft", "doing", "review", "blocked", "done"].contains($0) || present.contains($0) } + present.subtracting(Board.order).sorted()
+		let found = live.feeds.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+		let groups = found.filter { id in model.agents.first { $0.sid == id }?.state == "blocked" } + found.filter { id in model.agents.first { $0.sid == id }?.state != "blocked" }
+		let chat = !model.hidden.contains("chat")
+		let whole = chat && model.graph && model.whole
+		let usual = 1 / Double(max(shown.count, 1))
+		let shares = shown.map { model.splits["split.lane." + $0] ?? usual }
+		let sum = CGFloat(max(shares.reduce(0, +), 0.01))
+		let room = max(across - 6 * CGFloat(max(shown.count - 1, 0)), 1)
+		VStack(spacing: 0) {
+			if !whole {
+				HStack(alignment: .top, spacing: 0) {
+					ForEach(Array(shown.enumerated()), id: \.element) { at, status in
+						if at > 0 {
+							Splitter(model: model, key: "split.lane." + shown[at - 1], total: room / sum, next: "split.lane." + status, usual: usual)
+						}
+						let cards = status == "done" ? lanes[status] ?? [] : queued(lanes[status] ?? [])
+						VStack(alignment: .leading, spacing: 6) {
+							head(status, cards.count)
+							ScrollView {
+								LazyVStack(spacing: 6) { ForEach(cards) { card($0, working[$0.tree] ?? [], repos) } }
+							}
+							.scrollIndicators(.never)
+						}
+						.padding(8)
+						.frame(width: room * CGFloat(shares[at]) / sum)
+						.frame(maxHeight: .infinity, alignment: .top)
+						.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
+					}
+				}
+				.frame(height: chat ? max(80, (tall - 8) * (model.splits["split.board"] ?? 0.5)) : nil)
+				.frame(maxHeight: chat ? nil : .infinity)
+			}
+			if chat, !whole {
+				Splitter(model: model, key: "split.board", total: tall, down: true)
+			}
+			if chat, model.drawing {
+				Drawing(model: model, scope: "repo").transition(.opacity)
+			} else if chat, model.graph {
+				Orbit(model: model, live: live, cards: picked).transition(.opacity)
+			} else if chat {
+				ScrollView(.horizontal) {
+					HStack(alignment: .top, spacing: 8) {
+						ForEach(groups, id: \.self) { group in
+							let agent = model.agents.first { $0.sid == group }
+							VStack(alignment: .leading, spacing: 6) {
+								HStack(spacing: 6) {
+									Circle().fill(agent?.color ?? Ink.dim).frame(width: 7, height: 7)
+									Text(agent?.name ?? group).font(.system(size: 12, weight: .semibold)).lineLimit(1).layoutPriority(1)
+									if let agent {
+										label(agent.state, agent.color).tip(agent.why)
+									}
+									Text(model.short(agent?.dir ?? "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+									Spacer(minLength: 0)
+								}
+								.contentShape(Rectangle())
+								.onTapGesture {
+									if let agent {
+										model.converse(agent, agent.name, agent.logs.first ?? "", "")
+									}
+								}
+								ScrollView {
+									VStack(spacing: 8) {
+										ForEach(cells[group] ?? []) { cell($0) }
+									}
+									.background(Thin())
+								}
+								.scrollIndicators(.visible)
+							}
+							.padding(8)
+							.frame(maxHeight: .infinity, alignment: .top)
+							.background(RoundedRectangle(cornerRadius: 10).fill(Ink.pane))
+							.containerRelativeFrame(.horizontal, count: min(max(groups.count, 1), 4), spacing: 8)
+						}
+					}
+				}
+				.scrollIndicators(.never)
+				.frame(maxHeight: .infinity)
+			}
+		}
+		.foregroundStyle(Ink.fg)
+		.background(GeometryReader { area in Color.clear.onAppear { tall = area.size.height; across = area.size.width }.onChange(of: area.size) { _, next in tall = next.height; across = next.width } })
+		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: live.cards.map { $0.id + $0.status })
+	}
+}

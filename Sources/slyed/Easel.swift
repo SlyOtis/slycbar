@@ -1,0 +1,20 @@
+import AppKit
+import SwiftUI
+
+struct Easel: View {
+	@ObservedObject var lectern: Lectern
+
+	var body: some View {
+		Group {
+			if let web = lectern.web {
+				Web(view: web)
+			} else {
+				Color.clear
+			}
+		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.background(Ink.pane)
+		.clipShape(RoundedRectangle(cornerRadius: 10))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+	}
+}

@@ -1,0 +1,781 @@
+import AppKit
+import SwiftUI
+
+final class Model: ObservableObject {
+	@Published var root = "" {
+		didSet {
+			laid = nil
+			if !stepping, oldValue != root, !oldValue.isEmpty {
+				turned(oldValue)
+			}
+		}
+	}
+	var stepping = false
+	var turned: (String) -> Void = { _ in }
+	var back: () -> Void = {}
+	var forward: () -> Void = {}
+	@Published var hidden: Set<String> = []
+	@Published var earlier = false
+	@Published var later = false
+
+	func label(_ path: String) -> String {
+		path == NSHomeDirectory() ? "~" : path == "/" ? "/" : (path as NSString).lastPathComponent
+	}
+	@Published var roots: [String] = UserDefaults.standard.stringArray(forKey: "roots") ?? []
+
+	@Published var icons: [String: NSImage] = [:]
+	var sought: Set<String> = []
+
+	func icon(_ folder: String) -> NSImage? {
+		if let known = icons[folder] {
+			return known
+		}
+		guard !sought.contains(folder) else { return nil }
+		sought.insert(folder)
+		DispatchQueue.global().async {
+			let fm = FileManager.default
+			let skip: Set<String> = ["node_modules", "target", "Pods", "vendor", "DerivedData"]
+			var level = [folder]
+			var found: String?
+			var seen = 0
+			for _ in 0..<5 where found == nil && !level.isEmpty {
+				var next: [String] = []
+				for dir in level where found == nil {
+					for name in ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).sorted() {
+						seen += 1
+						let path = dir + "/" + name
+						if name == ".favicon" || name == "favicon.svg" {
+							found = path
+							break
+						}
+						var isDir: ObjCBool = false
+						if !name.hasPrefix("."), !skip.contains(name), fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+							next.append(path)
+						}
+					}
+					if seen > 20000 { break }
+				}
+				level = seen > 20000 ? [] : next
+			}
+			guard let found, let image = NSImage(contentsOfFile: found) else { return }
+			DispatchQueue.main.async { self.icons[folder] = image }
+		}
+		return nil
+	}
+
+	func adopt(_ path: String) {
+		if !roots.contains(path) {
+			roots.append(path)
+		}
+		root = path
+		UserDefaults.standard.set(roots, forKey: "roots")
+	}
+
+	func drop(_ path: String) {
+		roots.removeAll { $0 == path }
+		UserDefaults.standard.set(roots, forKey: "roots")
+	}
+	@Published var file = ""
+	@Published var open: Set<String> = [] {
+		didSet { laid = nil }
+	}
+	@Published var kids: [String: [(String, Bool)]] = [:] {
+		didSet { laid = nil }
+	}
+	var laid: [Node]?
+	@Published var dirty: Set<String> = []
+	@Published var ignored: [String] = []
+	@Published var marks: [String: String] = [:]
+	@Published var diff = false
+	@Published var sides = false
+	@Published var gitOpen = false
+	@Published var boardOpen = false
+	@Published var seen = false
+	@Published var filter: Set<String> = []
+	@Published var needle = ""
+	@Published var scope = ""
+	@Published var graph = false
+	@Published var drawing = false
+	@Published var whole = false
+	@Published var atlas = ""
+	@Published var inspected = ""
+	@Published var graphAim = ""
+	@Published var indexed = 0
+	@Published var setOpen = false
+	@Published var set: [String: Any] = [:]
+	var store: (String, String) -> Void = { _, _ in }
+	let live = Live()
+	var stream: () -> Void = {}
+	@Published var branch = ""
+	@Published var tracking = ""
+	@Published var state = ""
+	@Published var changes: [Change] = []
+	@Published var branches: [String] = []
+	@Published var commits: [Commit] = []
+	@Published var stashes: [String] = []
+	@Published var message = ""
+	@Published var said = ""
+	@Published var failed = false
+	@Published var armedGit = ""
+	@Published var base = "HEAD"
+	var act: ([String]) -> Void = { _ in }
+	var compare: (String) -> Void = { _ in }
+	var disarmGit: Timer?
+
+	func git(_ args: [String], _ sure: String) {
+		if !sure.isEmpty && armedGit != sure {
+			armedGit = sure
+			disarmGit?.invalidate()
+			disarmGit = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in self?.armedGit = "" }
+			return
+		}
+		armedGit = ""
+		act(args)
+	}
+
+	func commit(_ amend: Bool) {
+		if amend {
+			git(message.isEmpty ? ["commit", "--amend", "--no-edit"] : ["commit", "--amend", "-m", message], "amend the last commit")
+		} else if !message.isEmpty {
+			act(["commit", "-m", message])
+		}
+	}
+	var openGit: () -> Void = {}
+	var choose: () -> Void = {}
+	var changed: () -> Void = {}
+
+	func prompt(_ title: String, _ value: String) -> String? {
+		let alert = NSAlert()
+		alert.messageText = title
+		alert.addButton(withTitle: "OK")
+		alert.addButton(withTitle: "Cancel")
+		let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+		field.stringValue = value
+		alert.accessoryView = field
+		alert.window.initialFirstResponder = field
+		guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+		let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+		return name.isEmpty || name.contains("/") ? nil : name
+	}
+
+	func enter(_ path: String) {
+		roots.removeAll { $0 == root }
+		ask(path)
+	}
+
+	func make(_ folder: String, _ dir: Bool) {
+		guard let name = prompt(dir ? "New folder in " + (folder as NSString).lastPathComponent : "New file in " + (folder as NSString).lastPathComponent, "") else { return }
+		let path = folder + "/" + name
+		guard !FileManager.default.fileExists(atPath: path) else {
+			status = name + " already exists"
+			return
+		}
+		if dir {
+			try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+		} else {
+			FileManager.default.createFile(atPath: path, contents: nil)
+		}
+		open.insert(folder)
+		changed()
+		if !dir {
+			ask(path)
+		}
+	}
+
+	func rename(_ path: String) {
+		guard let name = prompt("Rename " + (path as NSString).lastPathComponent, (path as NSString).lastPathComponent) else { return }
+		let next = (path as NSString).deletingLastPathComponent + "/" + name
+		guard !FileManager.default.fileExists(atPath: next) else {
+			status = name + " already exists"
+			return
+		}
+		do {
+			try FileManager.default.moveItem(atPath: path, toPath: next)
+		} catch {
+			status = "not renamed: " + error.localizedDescription
+			return
+		}
+		changed()
+		if file == path {
+			ask(next)
+		}
+	}
+
+	func duplicate(_ path: String) {
+		let ext = (path as NSString).pathExtension
+		let stem = (path as NSString).deletingPathExtension
+		var next = stem + " copy" + (ext.isEmpty ? "" : "." + ext)
+		var n = 2
+		while FileManager.default.fileExists(atPath: next) {
+			next = stem + " copy \(n)" + (ext.isEmpty ? "" : "." + ext)
+			n += 1
+		}
+		try? FileManager.default.copyItem(atPath: path, toPath: next)
+		changed()
+	}
+
+	func trash(_ path: String) {
+		do {
+			try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+			status = (path as NSString).lastPathComponent + " moved to the Trash"
+		} catch {
+			status = "not moved: " + error.localizedDescription
+		}
+		changed()
+	}
+	var warp: () -> Void = {}
+	var impact: () -> Void = {}
+	@Published var tracked = false
+	@Published var status = "" {
+		didSet {
+			shown += 1
+			let mine = shown
+			guard !status.isEmpty else { return }
+			DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+				if mine == self.shown {
+					self.status = ""
+				}
+			}
+		}
+	}
+	var shown = 0
+	@Published var server = ""
+	@Published var preview = false
+	@Published var media = ""
+	@Published var sheeted = false
+	@Published var twinned = false
+	@Published var noting = false
+	@Published var mode = "both"
+	@Published var pane = ""
+	var ask: (String) -> Void = { _ in }
+	var up: () -> Void = {}
+	var flip: () -> Void = {}
+	var flipSides: () -> Void = {}
+	var show: (String) -> Void = { _ in }
+	@Published var side = true
+	@Published var width = UserDefaults.standard.double(forKey: "width") == 0 ? 214 : UserDefaults.standard.double(forKey: "width")
+	@Published var over = false
+	@Published var scale = UserDefaults.standard.double(forKey: "scale") == 0 ? 1.1 : UserDefaults.standard.double(forKey: "scale")
+	@Published var zoomed = UserDefaults.standard.double(forKey: "zoom") == 0 ? 1.2 : UserDefaults.standard.double(forKey: "zoom")
+	@Published var palette = ""
+	@Published var query = "" { didSet { search() } }
+	@Published var results: [String] = []
+	@Published var hits: [Hit] = []
+	@Published var busy = false
+	var actions: [Hit] = []
+	var count: Int { palette == "search" ? hits.count : results.count }
+	@Published var at = 0
+	@Published var agents: [Agent] = []
+	@Published var meters: [Meter] = []
+	@Published var account = ""
+	let pulse = Pulse()
+	let sight = Sight()
+	var format: () -> Void = {}
+	@Published var high = UserDefaults.standard.double(forKey: "high")
+	var grown = 160.0
+	@Published var fitted = 160.0
+	var resting = true
+
+	func fit(_ tall: Double) {
+		grown = tall
+		if resting {
+			fitted = tall
+		}
+	}
+	var dragged = 0.0
+	var comment: (String) -> Void = { _ in }
+	var audit: (Agent) -> Void = { _ in }
+	struct Talk {
+		let agent: Agent?
+		let title: String
+		let detail: String
+		let file: String
+		var lines: [String]
+	}
+
+	struct Kit {
+		var top = ""
+		var file = ""
+		var tasks: [(path: String, id: String, title: String, status: String)] = []
+		var agents: [String] = []
+		var skills: [String] = []
+		var memory: [(line: Int, kind: String, asked: String, answer: String)] = []
+	}
+
+	@Published var talk: Talk?
+	@Published var reply = ""
+	@Published var kitOpen = false
+	@Published var kit = Kit()
+	var converse: (Agent?, String, String, String) -> Void = { _, _, _, _ in }
+	@Published var requesting = false
+	@Published var request = ""
+	@Published var wanted = "feature"
+	@Published var layer = "frontend"
+	var take: (String, String, String, String) -> Void = { _, _, _, _ in }
+	var aim: (String, String) -> Void = { _, _ in }
+	@Published var waiting: [Waiting] = []
+	@Published var folded = false
+	var reopen: (String) -> Void = { _ in }
+	var rereview: (String) -> Void = { _ in }
+	var judgeAll: (String, String) -> Void = { _, _ in }
+	@Published var splits: [String: Double] = [:]
+	var openKit: () -> Void = {}
+	@Published var memoryOpen = false
+	let recall = Recall()
+	var openMemory: () -> Void = {}
+	@Published var drafted = 0
+	let chronicle = Chronicle()
+	var openChangelog: () -> Void = {}
+	var stepLine: (Bool) -> Void = { _ in }
+	var addLine: () -> Void = {}
+	var judgeLine: (String) -> Void = { _ in }
+	let studio = Studio()
+	var openDesign: () -> Void = {}
+	var stepDesign: (Bool) -> Void = { _ in }
+	var judgeDesign: (String) -> Void = { _ in }
+	var urlDesign: () -> Void = {}
+	@Published var standing = Standing()
+	@Published var worktrees: [Worktree] = []
+	var untree: ([String]) -> Void = { _ in }
+	var gate: (String, String, String, Bool) -> Void = { _, _, _, _ in }
+	var allow: (String, Bool) -> Void = { _, _ in }
+	var unrule: (Int) -> Void = { _ in }
+	var openProject: () -> Void = {}
+	var openWorktrees: () -> Void = {}
+	let grove = Grove()
+	@Published var layers = false
+	let lookout = Lookout()
+	@Published var screen = ""
+	@Published var unseen: [String: Int] = [:]
+	@Published var canvas = ""
+	let lectern = Lectern()
+	var openScout: () -> Void = {}
+	var stepScout: (Bool) -> Void = { _ in }
+	var judgeScout: (String) -> Void = { _ in }
+
+	func tell() {
+		let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard let agent = talk?.agent, !text.isEmpty else { return }
+		reply = ""
+		answer(agent, text)
+	}
+
+	func board() {
+		boardOpen.toggle()
+		if boardOpen {
+			kitOpen = false
+			memoryOpen = false
+			screen = ""
+			inspected = ""
+			stream()
+		}
+	}
+
+	func seek() {
+		scope = "board"
+		palette = "search"
+		query = needle
+	}
+
+	func passes(_ card: Card) -> Bool {
+		guard filter.isEmpty || filter.contains(card.domain) else { return false }
+		let words = needle.lowercased().split(separator: " ")
+		guard !words.isEmpty else { return true }
+		let hay = ["#" + card.number, card.title, card.kind, card.domain, card.status, card.tree, card.session, (card.repo as NSString).lastPathComponent].joined(separator: " ").lowercased()
+		return words.allSatisfy { hay.contains($0) }
+	}
+
+	var repo: String {
+		live.repos.first { root == $0 || root.hasPrefix($0 + "/") } ?? live.repos.first ?? ""
+	}
+
+	func chat() {
+		let on = hidden.contains("chat")
+		if on { hidden.remove("chat") } else { hidden.insert("chat") }
+		store("chat", on ? "true" : "false")
+		stream()
+	}
+
+	func lower(_ on: Bool, _ drawn: Bool = false) {
+		if hidden.contains("chat") {
+			hidden.remove("chat")
+			store("chat", "true")
+		}
+		graph = on
+		drawing = drawn
+		store("graph", on ? "true" : "false")
+		store("drawing", drawn ? "true" : "false")
+		stream()
+	}
+
+	func chart(_ path: String) {
+		guard atlas != path else {
+			atlas = ""
+			return
+		}
+		atlas = path
+		if !boardOpen {
+			board()
+		}
+		lower(true)
+		whole = true
+	}
+
+	func indexNow(_ path: String) {
+		let dir = (path as NSString).deletingLastPathComponent
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		status = "indexing " + (projectRoot(path) as NSString).lastPathComponent
+		DispatchQueue.global().async {
+			let ran = slyed.call(cli, ["index"], dir: dir)
+			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			DispatchQueue.main.async {
+				self.status = said.isEmpty ? "slybar index failed in " + dir : said
+				self.indexed += 1
+			}
+		}
+	}
+
+	func inspect(_ path: String) {
+		boardOpen = false
+		kitOpen = false
+		memoryOpen = false
+		screen = ""
+		inspected = inspected == path ? "" : path
+	}
+
+	func aim(_ root: String, _ relative: String, _ symbol: Int) {
+		inspected = ""
+		graphAim = root + "\t" + relative + "\t\(symbol)\t\(Date().timeIntervalSince1970)"
+		if atlas != root {
+			chart(root)
+		} else if !boardOpen {
+			board()
+			lower(true)
+			whole = true
+		}
+	}
+	@Published var asking: Agent?
+	var answer: (Agent, String) -> Void = { _, _ in }
+	@Published var counts: [String: (Int, Int)] = [:]
+	var review: (String, String) -> Void = { _, _ in }
+	var get: (String, String, Int) -> [String] = { _, _, _ in [] }
+	var getSymbols: (String, String, Int) -> [[String]] = { _, _, _ in [] }
+	var recent: [String] = []
+	var top = ""
+	var line: (Int) -> Void = { _ in }
+	var done: () -> Void = {}
+	var jump: (String, Int?) -> Void = { _, _ in }
+	@Published var proposal = ""
+	@Published var claude = false
+	var decide: (Bool) -> Void = { _ in }
+	var asked = 0
+	@Published var plan = ""
+	@Published var heading = ""
+	@Published var steps: [Step] = []
+	@Published var step = -1
+	@Published var hunks: [Hunk] = []
+	@Published var hunk = -1
+	@Published var questions: [Question] = []
+
+	var unanswered: [Question] {
+		questions.filter { $0.status != "answered" || set["hide.answered"] as? Bool == false }
+	}
+
+	func origin(_ asked: Question) -> String {
+		guard asked.kind == "session" else { return "#" + asked.task }
+		return agents.first { $0.sid == asked.task }?.name ?? "session " + asked.task.prefix(8)
+	}
+	@Published var question = -1
+	var openQuestions: () -> Void = {}
+	var respond: (Int, String) -> Void = { _, _ in }
+	@Published var region = ""
+	@Published var comparing = ""
+	@Published var remarks: [Note] = []
+	@Published var phase = ""
+	@Published var round = 1
+	@Published var folder = ""
+	@Published var deep = UserDefaults.standard.double(forKey: "deep")
+	var depth = 0.0
+	var visit: (Int) -> Void = { _ in }
+	var judge: (Int, String) -> Void = { _, _ in }
+	var walk: (Bool) -> Void = { _ in }
+	var resume: () -> Void = {}
+	var leave: () -> Void = {}
+
+	@Published var view = "sides"
+	var look: (String) -> Void = { _ in }
+	var magnify: (Double) -> Void = { _ in }
+	var enlarge: (Double) -> Void = { _ in }
+	var remark: () -> Void = {}
+	var inquire: (String) -> Void = { _ in }
+	var unmark: () -> Void = {}
+
+	var decided: Int { hunks.filter { $0.on && $0.status != "pending" }.count + questions.filter { $0.status != "pending" }.count }
+	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
+	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
+	var questioning: Bool { !plan.isEmpty && question >= 0 && question < questions.count }
+
+	func follow(_ url: URL) -> OpenURLAction.Result {
+		let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+		guard url.scheme == "slyed", let path = items.first(where: { $0.name == "path" })?.value else { return .systemAction }
+		jump(path, items.first(where: { $0.name == "line" })?.value.flatMap { Int($0) })
+		return .handled
+	}
+
+	func trail() -> [String] {
+		var list = [root]
+		let home = NSHomeDirectory()
+		var at = root
+		while at.count > 1, at != home {
+			at = (at as NSString).deletingLastPathComponent
+			list.insert(at, at: 0)
+		}
+		return list
+	}
+
+	func climb(_ path: String) {
+		roots.removeAll { $0 == root }
+		open.insert(root)
+		ask(path)
+	}
+
+	func above() -> [String] {
+		var list: [String] = []
+		var at = root
+		while at.count > 1 {
+			at = (at as NSString).deletingLastPathComponent
+			list.append(at)
+		}
+		return list
+	}
+
+	func hint(_ agent: Agent, _ path: String) -> String {
+		agent.name + " " + (agent.acts[path] ?? "") + " " + short(path)
+	}
+
+	func short(_ path: String) -> String {
+		(path as NSString).abbreviatingWithTildeInPath
+	}
+
+	func relative(_ path: String) -> String {
+		let base = top.isEmpty ? root : top
+		return path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
+	}
+
+	func search() {
+		let q = query.lowercased()
+		at = 0
+		if palette == "line" || palette == "comment" || palette == "answer" {
+			results = []
+			return
+		}
+		if palette == "search", scope == "board" {
+			needle = query
+			hits = []
+			busy = false
+			return
+		}
+		if palette == "search" {
+			asked += 1
+			let mine = asked
+			let base = top.isEmpty ? root : top
+			let text = query
+			let q = text.lowercased()
+			let commands = actions.filter { q.isEmpty || $0.title.lowercased().contains(q) }
+			hits = Array(commands.prefix(q.isEmpty ? 12 : 5))
+			guard text.count > 1 else {
+				busy = false
+				return
+			}
+			busy = true
+			let get = self.get
+			let getSymbols = self.getSymbols
+			let jump = self.jump
+			let short = self.short
+			DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+				guard mine == self.asked else { return }
+				var found: [Hit] = []
+				for path in get(base, q, 5) {
+					found.append(Hit(id: "file " + path, section: "Files", icon: "doc", title: (path as NSString).lastPathComponent, detail: short((path as NSString).deletingLastPathComponent), hint: "") { jump(path, nil) })
+				}
+				for row in getSymbols(base, q, 6) where row.count == 4 {
+					found.append(Hit(id: "symbol " + row[2] + ":" + row[3] + " " + row[0], section: "Symbols", icon: "curlybraces", title: row[0], detail: (row[2] as NSString).lastPathComponent + ":" + row[3], hint: row[1]) { jump(row[2], Int(row[3])) })
+				}
+				let out = call("/usr/bin/env", ["rg", "--line-number", "--no-heading", "--color", "never", "--smart-case", "--max-count", "3", "--max-columns", "160", "--max-filesize", "1M", "--fixed-strings", "--", text, base]).out
+				for line in String(decoding: out, as: UTF8.self).split(separator: "\n").prefix(8) {
+					let parts = line.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+					guard parts.count == 3, let number = Int(parts[1]) else { continue }
+					let path = String(parts[0])
+					found.append(Hit(id: "text " + line, section: "In files", icon: "text.magnifyingglass", title: parts[2].trimmingCharacters(in: .whitespaces), detail: (path as NSString).lastPathComponent + ":" + parts[1], hint: "") { jump(path, number) })
+				}
+				if text.count > 2 {
+					let mac = String(decoding: call("/usr/bin/mdfind", ["-name", text, "-onlyin", NSHomeDirectory()]).out, as: UTF8.self).split(separator: "\n")
+					for line in mac.filter({ !$0.contains("/Library/") && !$0.contains("/node_modules/") && !$0.contains("/.") }).prefix(6) {
+						let path = String(line)
+						guard !found.contains(where: { $0.id == "file " + path }) else { continue }
+						found.append(Hit(id: "mac " + path, section: "On this Mac", icon: "externaldrive", title: (path as NSString).lastPathComponent, detail: short((path as NSString).deletingLastPathComponent), hint: "") { jump(path, nil) })
+					}
+				}
+				DispatchQueue.main.async {
+					if mine == self.asked {
+						self.hits = Array(commands.prefix(5)) + found
+						self.busy = false
+					}
+				}
+			}
+			return
+		}
+		if palette == "files" && (query.hasPrefix("/") || query.hasPrefix("~")) {
+			let full = (query as NSString).expandingTildeInPath
+			let dir = query.hasSuffix("/") ? full : (full as NSString).deletingLastPathComponent
+			let start = query.hasSuffix("/") ? "" : (full as NSString).lastPathComponent.lowercased()
+			let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { start.isEmpty || $0.lowercased().hasPrefix(start) }.sorted().prefix(14)
+			results = names.map { name in
+				let path = (dir as NSString).appendingPathComponent(name)
+				var isDir: ObjCBool = false
+				FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
+				return isDir.boolValue ? path + "/" : path
+			}
+			return
+		}
+		if palette != "recent" {
+			asked += 1
+			let mine = asked
+			let get = self.get
+			let base = top.isEmpty ? root : top
+			DispatchQueue.global(qos: .userInitiated).async {
+				let found = get(base, q, 14)
+				DispatchQueue.main.async {
+					if mine == self.asked, self.palette == "files" {
+						self.results = found
+					}
+				}
+			}
+			return
+		}
+		let from = recent
+		if q.isEmpty {
+			results = Array(from.prefix(14))
+			return
+		}
+		var hits: [(Int, String)] = []
+		for path in from {
+			let name = (path as NSString).lastPathComponent.lowercased()
+			if let found = name.range(of: q) {
+				hits.append((name.distance(from: name.startIndex, to: found.lowerBound) * 10 + name.count, path))
+				continue
+			}
+			var rest = Substring(q)
+			for ch in path.lowercased() where ch == rest.first {
+				rest = rest.dropFirst()
+				if rest.isEmpty { break }
+			}
+			if rest.isEmpty {
+				hits.append((10000 + path.count, path))
+			}
+		}
+		hits.sort { $0.0 < $1.0 }
+		results = hits.prefix(14).map { $0.1 }
+	}
+
+	func close() {
+		palette = ""
+		scope = ""
+		query = ""
+		done()
+	}
+
+	func pick() {
+		if palette == "search" {
+			guard scope != "board" else {
+				close()
+				return
+			}
+			guard at < hits.count else { return }
+			let hit = hits[at]
+			close()
+			hit.run()
+			return
+		}
+		if palette == "answer" {
+			let text = query
+			let agent = asking
+			close()
+			if let agent, !text.trimmingCharacters(in: .whitespaces).isEmpty {
+				answer(agent, text)
+			}
+			return
+		}
+		if palette == "comment" {
+			let text = query
+			close()
+			if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+				comment(text)
+			}
+			return
+		}
+		if palette == "line" {
+			let number = Int(query.trimmingCharacters(in: .whitespaces))
+			close()
+			if let number {
+				line(number)
+			}
+			return
+		}
+		guard at < results.count else { return }
+		let parts = results[at].components(separatedBy: "\t")
+		if parts[0].hasSuffix("/") {
+			ask(String(parts[0].dropLast()))
+			query = (parts[0] as NSString).abbreviatingWithTildeInPath + "/"
+			return
+		}
+		close()
+		jump(parts[0], parts.count > 1 ? Int(parts[1]) : nil)
+	}
+
+	func list(_ dir: String) -> [(String, Bool)] {
+		if let known = kids[dir] {
+			return known
+		}
+		let urls = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+		var found: [(String, Bool)] = []
+		for url in urls where url.lastPathComponent != ".git" && url.lastPathComponent != ".DS_Store" {
+			let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
+			found.append((url.path, values?.isDirectory ?? false))
+		}
+		found.sort { (a: (String, Bool), b: (String, Bool)) -> Bool in
+			a.1 != b.1 ? a.1 : a.0.localizedStandardCompare(b.0) == .orderedAscending
+		}
+		DispatchQueue.main.async { self.kids[dir] = found }
+		return found
+	}
+
+	func nodes() -> [Node] {
+		if let laid {
+			return laid
+		}
+		let found = rows(root, 0)
+		laid = found
+		return found
+	}
+
+	func rows(_ dir: String, _ depth: Int) -> [Node] {
+		list(dir).flatMap { path, isDir in
+			[Node(path: path, depth: depth, dir: isDir)] + (isDir && open.contains(path) ? rows(path, depth + 1) : [])
+		}
+	}
+
+	func under(_ path: String, _ list: [String]) -> Bool {
+		list.contains { path == $0 || path.hasPrefix($0 + "/") }
+	}
+
+	func mark(_ path: String, _ dir: Bool) -> String {
+		if let own = marks[path] {
+			return own
+		}
+		if let above = marks.first(where: { path.hasPrefix($0.key + "/") && $0.value == "?" }) {
+			return above.value
+		}
+		return dir && marks.keys.contains(where: { $0.hasPrefix(path + "/") }) ? "·" : ""
+	}
+}

@@ -1,0 +1,535 @@
+import AppKit
+import SwiftUI
+import SceneKit
+
+struct Drawing: View {
+	struct Node {
+		let id: String
+		let kind: String
+		let label: String
+		let parent: String
+		let layer: Int
+		let form: String
+		let note: String
+		let path: String
+		let line: Int?
+		let state: String
+	}
+
+	struct Tier {
+		var slots: [String: CGFloat] = [:]
+		var rows: [String: Int] = [:]
+		var bands: [String] = []
+		var width: CGFloat = 0
+	}
+
+	struct Tie {
+		let from: String
+		let to: String
+		let rel: String
+		let weight: Int
+	}
+
+	static let cli = NSHomeDirectory() + "/.local/bin/slybar"
+	static let kinds: [(String, String, Int)] = [("project", "projects", 0xd5b778), ("plan", "plans", 0xf2a66b), ("package", "packages", 0xe8bf6a), ("dir", "dirs", 0xe06c75), ("file", "files", 0x6aab73), ("symbol", "symbols", 0xe5c07b), ("dependency", "dependencies", 0xb48ead), ("external", "externals", 0x2aacb8), ("task", "tasks", 0x56a8f5), ("record", "records", 0xff7eb6)]
+	static let others = [0x57c1c8, 0xc9a26d, 0x7aa2f7, 0xf7768e, 0x9ece6a, 0xbb9af7]
+	static let lift: [String: CGFloat] = ["task": 1.4, "record": -1.4, "plan": 0.8]
+	@ObservedObject var model: Model
+	let scope: String
+	@State private var chosen = ""
+	@State private var term = ""
+	@State private var nodes: [Node] = []
+	@State private var ties: [Tie] = []
+	@State private var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
+	@State private var title = ""
+	@State private var base = ""
+	@State private var zoom: CGFloat = 1
+	@State private var pinch: CGFloat = 1
+	@State private var problem = ""
+	@State private var loading = false
+	@State private var plans: [(Int, String)] = []
+	@State private var over = ""
+	@State private var kept = ""
+	@State private var home: (String, SCNVector3, CGFloat)?
+
+	var shown: String {
+		chosen.isEmpty ? scope : chosen
+	}
+
+	static func tint(_ kind: String) -> NSColor {
+		Sheet.tone(kinds.first { $0.0 == kind }?.2 ?? others[kind.utf8.reduce(0) { $0 + Int($1) } % others.count])
+	}
+
+	static func args(_ scope: String) -> [String] {
+		let words = scope.split(separator: " ", maxSplits: 1).map(String.init)
+		guard words.count > 1 else { return ["graph"] + words }
+		return ["graph", words[0]] + (words[0] == "find" ? words[1].split(separator: " ").map(String.init) : [words[1]])
+	}
+
+	static func aim(_ node: Node) -> String? {
+		switch node.kind {
+		case "dir", "package", "file": return node.path.isEmpty ? nil : "box " + node.path
+		case "symbol": return "box " + node.label
+		default: return nil
+		}
+	}
+
+	static func lay(_ nodes: [Node], _ ties: [Tie]) -> ([Galaxy.Spot], [(String, String)]) {
+		var degree: [String: Int] = [:]
+		for tie in ties {
+			degree[tie.from, default: 0] += 1
+			degree[tie.to, default: 0] += 1
+		}
+		func reach(_ count: Int) -> CGFloat {
+			0.7 + 0.3 * sqrt(CGFloat(count))
+		}
+		let gold: CGFloat = 2.39996
+		let known = Dictionary(nodes.map { ($0.id, $0) }) { first, _ in first }
+		func home(_ node: Node) -> String {
+			var up = known[node.parent]
+			while let held = up, !["dir", "package", "plan"].contains(held.kind) {
+				up = known[held.parent]
+			}
+			return up?.id ?? ""
+		}
+		let outer = nodes.filter { $0.kind == "dependency" || $0.kind == "external" }
+		let homes = Dictionary(grouping: nodes.filter { !["project", "dir", "package", "plan", "dependency", "external"].contains($0.kind) && !home($0).isEmpty }, by: home)
+		let groups = homes.sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }
+		let anchors = Dictionary(uniqueKeysWithValues: groups.compactMap { group in known[group.key].map { (group.key, $0) } })
+		let taken = Set(anchors.values.map(\.id) + outer.map(\.id) + groups.flatMap { $0.value.map(\.id) })
+		let middle = nodes.filter { !taken.contains($0.id) }
+		let wide = groups.map { reach($0.value.count) }.max() ?? 0
+		let heart = middle.isEmpty ? 0 : reach(middle.count)
+		let girth = groups.reduce(CGFloat(0)) { $0 + 2 * reach($1.value.count) + 0.6 }
+		var ring = groups.count > 1 ? max(girth / (2 * .pi), wide * 1.2) : 0
+		if heart > 0, !groups.isEmpty {
+			ring = max(ring, heart + wide + 0.8)
+		}
+		let rim = max(max(ring + wide, heart) + 3, CGFloat(outer.count) * 0.55 / (2 * .pi))
+		var at: [String: SCNVector3] = [:]
+		for (n, group) in groups.enumerated() {
+			let around = CGFloat(n) / CGFloat(groups.count) * .pi * 2
+			let center = SCNVector3(ring * cos(around), 0, ring * sin(around))
+			if let anchor = anchors[group.key] {
+				at[anchor.id] = center
+			}
+			for (m, node) in group.value.enumerated() {
+				let turn = CGFloat(m) * gold
+				let out = 0.5 + 0.3 * sqrt(CGFloat(m + 1))
+				at[node.id] = SCNVector3(center.x + out * cos(turn), CGFloat(m % 5 - 2) * 0.2, center.z + out * sin(turn))
+			}
+		}
+		for (m, node) in middle.enumerated() {
+			let turn = CGFloat(m) * gold
+			let out = heart * sqrt(CGFloat(m) / CGFloat(middle.count))
+			at[node.id] = SCNVector3(out * cos(turn), (lift[node.kind] ?? 0) + CGFloat(m % 3 - 1) * 0.15, out * sin(turn))
+		}
+		for (n, node) in outer.enumerated() {
+			let around = CGFloat(n) / CGFloat(outer.count) * .pi * 2
+			at[node.id] = SCNVector3(rim * cos(around), CGFloat(n % 3 - 1) * 0.7, rim * sin(around))
+		}
+		let named = Set(nodes.sorted { (degree[$0.id] ?? 0, $1.id) > (degree[$1.id] ?? 0, $0.id) }.prefix(40).map(\.id))
+		let spots = nodes.compactMap { node -> Galaxy.Spot? in
+			guard let place = at[node.id] else { return nil }
+			let base = tint(node.kind)
+			let tone = node.state == "planned" ? base.blended(withFraction: 0.55, of: NSColor(white: 0.3, alpha: 1)) ?? base : base
+			let site = node.path.isEmpty ? "" : node.path + (node.line.map { ":\($0)" } ?? "")
+			return Galaxy.Spot(id: node.id, kind: node.kind, title: node.label, detail: [site, node.note].filter { !$0.isEmpty }.joined(separator: "\n"), color: tone, size: min(0.45, 0.08 + 0.06 * log2(1 + CGFloat(degree[node.id] ?? 0))),
+				at: place, live: false, label: named.contains(node.id) ? String(node.label.prefix(28)) : "", target: node.path)
+		}
+		var once: Set<String> = []
+		let links = ties.filter { at[$0.from] != nil && at[$0.to] != nil && once.insert($0.from + ">" + $0.to).inserted }.map { ($0.from, $0.to) }
+		return (spots, links)
+	}
+
+	static func band(_ node: Node) -> String {
+		node.kind == "dir" ? "folder" : node.kind == "symbol" ? (node.form.isEmpty ? "symbol" : node.form) : node.kind
+	}
+
+	static func tier(_ nodes: [Node]) -> Tier {
+		let known = Set(nodes.map(\.id))
+		var kids: [String: [Node]] = [:]
+		var tops: [Node] = []
+		for node in nodes.sorted(by: { ($0.kind, $0.label) < ($1.kind, $1.label) }) {
+			if known.contains(node.parent) {
+				kids[node.parent, default: []].append(node)
+			} else {
+				tops.append(node)
+			}
+		}
+		var out = Tier()
+		func walk(_ node: Node) {
+			let held = kids[node.id] ?? []
+			guard let first = held.first, let last = held.last else {
+				out.slots[node.id] = out.width + 0.5
+				out.width += 1
+				return
+			}
+			held.forEach(walk)
+			out.slots[node.id] = ((out.slots[first.id] ?? 0) + (out.slots[last.id] ?? 0)) / 2
+		}
+		tops.forEach(walk)
+		let layers = Array(Set(nodes.map(\.layer))).sorted()
+		for node in nodes {
+			out.rows[node.id] = layers.firstIndex(of: node.layer) ?? 0
+		}
+		out.bands = layers.map { layer in
+			var seen: [String] = []
+			for node in nodes where node.layer == layer && !seen.contains(band(node)) {
+				seen.append(band(node))
+			}
+			return seen.joined(separator: " · ")
+		}
+		return out
+	}
+
+	func layerPick(_ node: Node) {
+		if ["dir", "package", "file"].contains(node.kind), let aim = Drawing.aim(node) {
+			chosen = aim
+		} else {
+			pick(node.id)
+		}
+	}
+
+	func climb(_ node: Node) {
+		if node.kind == "project" {
+			chosen = "repo"
+		} else if let aim = Drawing.aim(node) {
+			chosen = aim
+		}
+	}
+
+	var trail: some View {
+		let known = Dictionary(nodes.map { ($0.id, $0) }) { first, _ in first }
+		var chain: [Node] = []
+		var up = known[base]
+		while let node = up {
+			chain.insert(node, at: 0)
+			up = known[node.parent]
+		}
+		return HStack(spacing: 4) {
+			ForEach(Array(chain.enumerated()), id: \.element.id) { at, node in
+				if at > 0 {
+					Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+				}
+				Hover { over in
+					Text(node.kind == "dir" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: node.id == base ? .semibold : .regular)).foregroundStyle(node.id == base ? Ink.fg : over ? Color.white : Ink.dim).lineLimit(1)
+						.padding(.horizontal, 6).padding(.vertical, 2)
+						.background(RoundedRectangle(cornerRadius: 5).fill(over ? Ink.hover : Color.clear))
+						.contentShape(Rectangle())
+						.onTapGesture { climb(node) }
+				}
+				.tip(node.path.isEmpty ? node.label : node.path)
+			}
+			Spacer(minLength: 0)
+		}
+		.padding(.horizontal, 10).padding(.vertical, 3).background(Ink.pane)
+	}
+
+	func box(_ node: Node, _ width: CGFloat, _ height: CGFloat) -> some View {
+		let tint = Color(nsColor: Drawing.tint(node.kind))
+		let root = node.id == base
+		return VStack(spacing: 1) {
+			Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 10.5, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
+			Text(Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
+		}
+		.padding(.horizontal, 4)
+		.frame(width: width, height: height)
+		.background(RoundedRectangle(cornerRadius: 7).fill(tint.opacity(node.state == "planned" ? 0.08 : over == node.id ? 0.3 : 0.16)))
+		.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(root ? Ink.accent : tint.opacity(over == node.id ? 1 : 0.55), lineWidth: root ? 2 : 1))
+		.contentShape(Rectangle())
+		.onHover { inside in
+			over = inside ? node.id : ""
+			if inside { kept = node.id }
+		}
+		.onTapGesture { layerPick(node) }
+	}
+
+	var layered: some View {
+		let tier = Drawing.tier(nodes)
+		let level = min(3, max(0.3, zoom * pinch))
+		return GeometryReader { area in
+			let across = min(max(area.size.width / 6, 120), 190)
+			let down = min(max(area.size.height / 5, 56), 84)
+			let gutter = across * 0.7
+			let wide = gutter + tier.width * across
+			let high = CGFloat(max(tier.bands.count, 1)) * down
+			let spot = { (id: String) -> CGPoint in CGPoint(x: gutter + (tier.slots[id] ?? 0) * across, y: (CGFloat(tier.rows[id] ?? 0) + 0.5) * down) }
+			ScrollView([.horizontal, .vertical]) {
+				ZStack(alignment: .topLeading) {
+					ForEach(Array(tier.bands.enumerated()), id: \.offset) { at, name in
+						Rectangle().fill(at % 2 == 0 ? Color.white.opacity(0.025) : Color.clear).frame(width: wide, height: down).position(x: wide / 2, y: (CGFloat(at) + 0.5) * down)
+						Text(name.uppercased()).font(.system(size: 9, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).lineLimit(2)
+							.frame(width: gutter - 10, alignment: .leading).position(x: 5 + (gutter - 10) / 2, y: (CGFloat(at) + 0.5) * down)
+					}
+					Canvas { context, _ in
+						let half = down * 0.32
+						for node in nodes where tier.slots[node.parent] != nil {
+							let from = spot(node.parent), to = spot(node.id)
+							let mid = (from.y + to.y) / 2
+							var line = Path()
+							line.move(to: CGPoint(x: from.x, y: from.y + half))
+							line.addLine(to: CGPoint(x: from.x, y: mid))
+							line.addLine(to: CGPoint(x: to.x, y: mid))
+							line.addLine(to: CGPoint(x: to.x, y: to.y - half))
+							context.stroke(line, with: .color(Color.white.opacity(0.22)), lineWidth: 1)
+						}
+						for tie in ties where tie.rel == "imports" || tie.rel == "calls" {
+							guard tier.slots[tie.from] != nil, tier.slots[tie.to] != nil else { continue }
+							var line = Path()
+							line.move(to: spot(tie.from))
+							line.addLine(to: spot(tie.to))
+							context.stroke(line, with: .color(Color(nsColor: Drawing.tint(tie.rel == "imports" ? "dependency" : "symbol")).opacity(0.45)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+						}
+					}
+					.frame(width: wide, height: high)
+					ForEach(nodes, id: \.id) { node in
+						box(node, across * 0.88, down * 0.64).position(spot(node.id))
+					}
+				}
+				.frame(width: wide, height: high)
+				.scaleEffect(level, anchor: .topLeading)
+				.frame(width: wide * level, height: high * level, alignment: .topLeading)
+			}
+			.scrollIndicators(.visible)
+			.gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { done in
+				zoom = min(3, max(0.3, zoom * done.magnification))
+				pinch = 1
+			})
+		}
+	}
+
+	func load() {
+		let scope = shown
+		let dir = model.repo
+		loading = true
+		DispatchQueue.global().async {
+			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "400"], dir: dir.isEmpty ? nil : dir)
+			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
+			let got = (found?["nodes"] as? [[String: Any]] ?? []).map { one in
+				Node(id: one["id"] as? String ?? "", kind: one["kind"] as? String ?? "", label: one["label"] as? String ?? "", parent: one["parent"] as? String ?? "", layer: one["layer"] as? Int ?? 0, form: one["form"] as? String ?? "", note: one["note"] as? String ?? "", path: one["path"] as? String ?? "", line: one["line"] as? Int, state: one["state"] as? String ?? "")
+			}
+			let tied = (found?["edges"] as? [[String: Any]] ?? []).map { one in
+				Tie(from: one["from"] as? String ?? "", to: one["to"] as? String ?? "", rel: one["rel"] as? String ?? "", weight: one["weight"] as? Int ?? 1)
+			}
+			let spread = Drawing.lay(got, tied)
+			let far = spread.0.map { hypot($0.at.x, $0.at.z) }.max() ?? 0
+			DispatchQueue.main.async {
+				guard scope == shown else { return }
+				nodes = got
+				ties = tied
+				laid = spread
+				title = found?["title"] as? String ?? ""
+				base = found?["root"] as? String ?? ""
+				problem = dir.isEmpty ? "no repo is open" : found == nil ? "slybar graph " + scope + " answered nothing in " + (dir as NSString).lastPathComponent : got.isEmpty ? "nothing to draw for " + scope : ""
+				kept = ""
+				home = (scope + "\t\(Date().timeIntervalSince1970)", SCNVector3(0, 0, 0), min(90, max(8, far * 2.4 + 4)))
+				loading = false
+			}
+		}
+	}
+
+	func listPlans() {
+		let dir = model.repo
+		DispatchQueue.global().async {
+			let ran = call(Drawing.cli, ["graph", "plan", "list", "--json"], dir: dir.isEmpty ? nil : dir)
+			let found = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").compactMap { line in
+				(try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+			}.compactMap { one in
+				(one["id"] as? Int).map { ($0, one["title"] as? String ?? "") }
+			}
+			DispatchQueue.main.async { plans = found }
+		}
+	}
+
+	func source(_ flag: String, _ name: String) {
+		let scope = shown
+		let dir = model.repo
+		DispatchQueue.global().async {
+			let ran = call(Drawing.cli, Drawing.args(scope) + [flag, "--limit", "400"], dir: dir.isEmpty ? nil : dir)
+			let text = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			DispatchQueue.main.async {
+				guard ran.code == 0, !text.isEmpty else {
+					model.status = "slybar graph " + scope + " gave no " + name + " source"
+					return
+				}
+				copy(text)
+				model.status = name + " source of " + scope + " copied"
+			}
+		}
+	}
+
+	func pick(_ id: String) {
+		guard let node = nodes.first(where: { $0.id == id }) else { return }
+		let places = node.path.hasPrefix("/") ? [node.path] : [model.repo + "/" + node.path, model.repo + "/.claude/tasks/" + node.path]
+		let file = node.path.isEmpty ? nil : places.first { place in
+			var folder: ObjCBool = false
+			return FileManager.default.fileExists(atPath: place, isDirectory: &folder) && !folder.boolValue
+		}
+		if let file {
+			model.boardOpen = false
+			model.memoryOpen = false
+			model.inspected = ""
+			model.jump(file, node.line)
+		} else if let aim = Drawing.aim(node) {
+			chosen = aim
+		}
+	}
+
+	func choice(_ name: String, _ value: String, _ tip: String) -> some View {
+		Hover { over in
+			Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(shown == value ? Ink.fg : over ? Color.white : Ink.dim)
+				.padding(.horizontal, 7).padding(.vertical, 3)
+				.background(RoundedRectangle(cornerRadius: 6).fill(shown == value ? Ink.accent.opacity(0.22) : Color.clear))
+				.contentShape(Rectangle())
+				.onTapGesture { chosen = value }
+		}
+		.tip(tip)
+	}
+
+	func find() {
+		let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
+		if !text.isEmpty {
+			chosen = "find " + text
+		}
+	}
+
+	var strip: some View {
+		HStack(spacing: 8) {
+			Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.accent)
+			Toggles {
+				choice("Repo", "repo", "Every folder of this repo and what each imports")
+				choice("External", "external", "What this repo imports from outside it")
+				choice("All", "all", "Every indexed project")
+				if !model.file.isEmpty {
+					choice("This file", "box " + model.file, "The open file with its symbols, callers, dependencies, tasks and records")
+				}
+			}
+			Menu {
+				if plans.isEmpty {
+					Button("No plans in this repo") {}.disabled(true)
+				}
+				ForEach(plans, id: \.0) { plan in
+					Button("#\(plan.0) " + plan.1) { chosen = "plan \(plan.0)" }
+				}
+			} label: {
+				Image(systemName: "square.stack.3d.up").font(.system(size: 12)).foregroundStyle(shown.hasPrefix("plan ") ? Ink.accent : Ink.dim)
+				if shown.hasPrefix("plan ") {
+					Text(shown).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent)
+				}
+			}
+			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The plans drawn in this repo")
+			TextField("Find words or /regexp/", text: $term)
+				.textFieldStyle(.plain).font(.system(size: 11.5)).padding(.horizontal, 8).padding(.vertical, 3)
+				.background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))).frame(maxWidth: 220)
+				.onSubmit { find() }
+			Toggles {
+				Icon(name: "circle.hexagongrid", on: !model.layers, tip: "Web: the graph in 3D, clustered by the folder that holds each node") { model.layers = false }
+				Icon(name: "list.bullet.indent", on: model.layers, tip: "Layers: the graph top down, one band per layer, parents joined to what they contain") { model.layers = true }
+			}
+			Text(loading ? "reading the index" : problem.isEmpty ? title + " · \(nodes.count) nodes · \(ties.count) edges" : problem)
+				.font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+			Spacer(minLength: 8)
+			if model.layers {
+				Icon(name: "minus.magnifyingglass", tip: "Zoom out, or pinch") { zoom = max(0.3, zoom / 1.25) }
+				Icon(name: "plus.magnifyingglass", tip: "Zoom in, or pinch") { zoom = min(3, zoom * 1.25) }
+			}
+			Icon(name: "doc.on.doc", tip: "Copy the D2 source of this graph") { source("--d2", "D2") }
+			Icon(name: "square.on.square", tip: "Copy the Mermaid source of this graph") { source("--mermaid", "Mermaid") }
+		}
+		.padding(.horizontal, 10).padding(.vertical, 5).background(Ink.pane)
+	}
+
+	func header(_ node: Node) -> some View {
+		let tied = ties.filter { $0.from == node.id || $0.to == node.id }
+		let rels = Dictionary(grouping: tied, by: \.rel).map { $0.key + " " + String($0.value.reduce(0) { $0 + $1.weight }) }.sorted().joined(separator: " · ")
+		let color = Color(nsColor: Drawing.tint(node.kind))
+		return VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 7) {
+				Circle().fill(color).frame(width: 8, height: 8).shadow(color: color, radius: 4)
+				Text(node.kind.uppercased()).font(.system(size: 9.5, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+				Text(node.label).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+				if !node.state.isEmpty {
+					Text(node.state).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Ink.dim).padding(.horizontal, 5).background(Capsule().fill(Ink.hover))
+				}
+				if let aim = Drawing.aim(node) {
+					Icon(name: "scope", on: shown == aim, size: 10, tip: "Draw " + aim) { chosen = aim }
+				}
+			}
+			if !node.note.isEmpty {
+				Text(node.note).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(3).padding(.leading, 15)
+			}
+			if !node.path.isEmpty {
+				Text(node.path + (node.line.map { ":\($0)" } ?? "")).font(.system(size: 10.5)).foregroundStyle(Ink.accent).lineLimit(1).truncationMode(.head).padding(.leading, 15)
+			}
+			Text(tied.isEmpty ? "no links" : "\(tied.count) links · " + rels).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
+		}
+		.padding(8)
+		.frame(maxWidth: 460, alignment: .leading)
+		.background(RoundedRectangle(cornerRadius: 8).fill(Ink.pane))
+	}
+
+	var body: some View {
+		let counted = Dictionary(grouping: nodes, by: \.kind).mapValues(\.count)
+		let known = Drawing.kinds.map(\.0)
+		let present = known.filter { counted[$0] != nil } + counted.keys.filter { !known.contains($0) }.sorted()
+		let node = nodes.first { $0.id == (over.isEmpty ? kept : over) }
+		VStack(spacing: 0) {
+			strip
+			Rectangle().fill(Ink.line).frame(height: 1)
+			if model.layers {
+				trail
+			}
+			ZStack(alignment: .topLeading) {
+				if model.layers {
+					layered
+				} else {
+					Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { id in
+						over = id
+						if !id.isEmpty { kept = id }
+					}, pick: pick, read: { $0.detail }, home: home)
+				}
+				if nodes.isEmpty {
+					Text(loading ? "reading the index" : problem).font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+						.allowsHitTesting(false)
+				}
+				if let node {
+					header(node).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+				}
+				VStack(alignment: .leading, spacing: 0) {
+					Spacer(minLength: 0)
+					HStack(spacing: 12) {
+						ForEach(present, id: \.self) { kind in
+							HStack(spacing: 5) {
+								Circle().fill(Color(nsColor: Drawing.tint(kind))).frame(width: 6, height: 6).shadow(color: Color(nsColor: Drawing.tint(kind)), radius: 3)
+								Text("\(counted[kind] ?? 0) " + (Drawing.kinds.first { $0.0 == kind }?.1 ?? kind)).monospacedDigit()
+							}
+						}
+						Spacer(minLength: 8)
+						Text(model.layers ? "scroll pans, pinch zooms, click a folder or file re-roots the tree on it, a symbol opens the code, dashed lines are imports and calls" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
+					}
+					.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+				}
+				.padding(10)
+				.allowsHitTesting(false)
+			}
+		}
+		.clipShape(RoundedRectangle(cornerRadius: 10))
+		.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.onAppear {
+			load()
+			listPlans()
+		}
+		.onChange(of: scope) { chosen = "" }
+		.onChange(of: shown) { load() }
+		.onChange(of: model.repo) {
+			load()
+			listPlans()
+		}
+		.onChange(of: model.indexed) {
+			load()
+			listPlans()
+		}
+	}
+}
