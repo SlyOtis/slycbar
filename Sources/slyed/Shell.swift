@@ -612,5 +612,6 @@ struct Shell: View {
 		.overlay { Bubble() }
 		.ignoresSafeArea()
 		.preferredColorScheme(.dark)
+		.transaction { if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { $0.animation = nil } }
 	}
 }
