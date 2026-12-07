@@ -274,7 +274,7 @@ struct Drawing: View {
 							line.addLine(to: CGPoint(x: to.x, y: to.y - half))
 							context.stroke(line, with: .color(Color.white.opacity(0.22)), lineWidth: 1)
 						}
-						for tie in ties where tie.rel == "imports" || tie.rel == "calls" {
+						for tie in ties where ["imports", "calls", "uses"].contains(tie.rel) {
 							guard tier.slots[tie.from] != nil, tier.slots[tie.to] != nil else { continue }
 							var line = Path()
 							line.move(to: spot(tie.from))

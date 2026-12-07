@@ -4580,7 +4580,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.kit = Model.Kit()
 			}
 		}
-		easing = model.$screen.combineLatest(model.$mode, model.$file, model.$canvas).receive(on: DispatchQueue.main).sink { [unowned self] screen, mode, file, canvas in self.syncCanvas(screen, mode, file, canvas) }
+		easing = model.$screen.combineLatest(model.$mode, model.$file, model.$canvas).receive(on: DispatchQueue.main).sink { [unowned self] screen, mode, file, canvas in self.syncCanvas(Model.dialogs.contains(screen) ? "" : screen, mode, file, canvas) }
 		heeding = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("slycbar.changed"), object: nil, queue: .main) { [unowned self] note in
 			let parts = (note.object as? String ?? "").components(separatedBy: "\t")
 			if parts.count == 2 { self.changed(parts[0], parts[1]) }

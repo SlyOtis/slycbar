@@ -4,6 +4,7 @@ import SwiftUI
 struct ChangelogSection: View {
 	@ObservedObject var model: Model
 	@ObservedObject var chronicle: Chronicle
+	let window: CGSize
 
 	func chip(_ text: String, _ icon: String) -> some View {
 		Label(text.isEmpty ? "none" : text, systemImage: icon).font(.system(size: 9.5, weight: .medium)).foregroundStyle(text.isEmpty ? Ink.dim : Ink.accent)
@@ -151,37 +152,74 @@ struct ChangelogSection: View {
 		.scrollIndicators(.visible)
 	}
 
+	var header: some View {
+		HStack(spacing: 8) {
+			Image(systemName: "list.bullet.rectangle").font(.system(size: 12)).foregroundStyle(Ink.accent)
+			Text("Changelog").font(.system(size: 13, weight: .semibold))
+			if let line = chronicle.line {
+				Image(systemName: line.mark).font(.system(size: 12)).foregroundStyle(line.tint)
+				Text("\(chronicle.at + 1) of \(chronicle.lines.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
+			}
+			TextField("version", text: $chronicle.version).textFieldStyle(.plain).font(.system(size: 12, weight: .semibold)).monospacedDigit().frame(width: 84)
+				.onSubmit { chronicle.load() }.tip("The version this entry releases; return reads it again")
+			Text(chronicle.range).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).layoutPriority(-1)
+			Spacer(minLength: 8)
+			if !chronicle.busy.isEmpty {
+				ProgressView().controlSize(.small)
+				Text(chronicle.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).layoutPriority(-1)
+			}
+			Toggles {
+				Icon(name: "list.number", on: chronicle.part == "lines", tip: "The lines of the entry") { chronicle.part = "lines" }
+				Icon(name: "checklist", on: chronicle.part == "range", tip: "The done tasks of the range and the commits no task holds, each included or left out") { chronicle.part = "range" }
+				Icon(name: "eye", on: chronicle.part == "preview", tip: "The file as it is written: the accepted lines in the repo's own format") { chronicle.part = "preview" }
+			}
+			Icon(name: "folder", on: !chronicle.folder.isEmpty, tip: chronicle.folder.isEmpty ? "Pick the folder the changelog files live in, kept for this project" : "Written into " + chronicle.folder + "; click to pick another") { chronicle.target() }
+			Icon(name: "sparkles", tip: "Draft: hand the included tasks to the Claude Code session of this repo; its lines come back here to accept or reject") { chronicle.ask() }
+			Icon(name: "square.and.arrow.down", tip: chronicle.written.isEmpty ? "Write the accepted lines as " + chronicle.version + ".md" : "Written to " + chronicle.written + "; write it again with the accepted lines") { chronicle.write() }
+			Text("\(chronicle.decided)/\(chronicle.lines.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
+				.padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.hover)).fixedSize()
+			Icon(name: "xmark", tip: "Close, esc or ⌘W") { model.screen = "" }
+		}
+		.padding(.horizontal, 14).padding(.vertical, 10)
+	}
+
 	var body: some View {
 		let line = chronicle.line
-		VStack(alignment: .leading, spacing: 6) {
-			TextField("One sentence saying what the release is", text: $chronicle.summary).textFieldStyle(.plain).font(.system(size: 12))
-				.padding(.horizontal, 7).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
-				.onSubmit { chronicle.describe() }
-			Group {
-				switch chronicle.part {
-				case "range": range
-				case "preview": preview
-				default: lines
-				}
-			}
-			.frame(maxHeight: .infinity)
-			VStack(spacing: 4) {
-				Draft(pulse: model.pulse, hint: line == nil ? "Write a line, + adds it to the entry" : "Comment on line \(chronicle.at + 1), it goes with accept or reject; + adds the text as a new line", deep: 0)
-				HStack(spacing: 2) {
-					Icon(name: "chevron.up", tip: "Previous line, ⌥↑") { model.stepLine(false) }
-					Icon(name: "chevron.down", tip: "Next line, ⌥↓") { model.stepLine(true) }
-					Spacer(minLength: 6)
-					Icon(name: "plus", tip: "Add the text in the field as a line of this entry") { model.addLine() }
-						.padding(.trailing, 6)
-					if let line {
-						Verdict(accept: false, on: line.status == "rejected", tip: "Reject line \(chronicle.at + 1) with the comment, ⌥↩") { model.judgeLine("rejected") }
-							.padding(.trailing, 6)
-						Verdict(accept: true, on: line.status == "accepted", tip: "Accept line \(chronicle.at + 1) with or without the comment, ⌘↩") { model.judgeLine("accepted") }
+		VStack(spacing: 0) {
+			header
+			Rectangle().fill(Ink.line).frame(height: 1)
+			VStack(alignment: .leading, spacing: 6) {
+				TextField("One sentence saying what the release is", text: $chronicle.summary).textFieldStyle(.plain).font(.system(size: 12))
+					.padding(.horizontal, 7).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
+					.onSubmit { chronicle.describe() }
+				Group {
+					switch chronicle.part {
+					case "range": range
+					case "preview": preview
+					default: lines
 					}
 				}
+				.frame(maxHeight: window.height * 0.4)
+				.fixedSize(horizontal: false, vertical: true)
+				VStack(spacing: 4) {
+					Draft(pulse: model.pulse, hint: line == nil ? "Write a line, + adds it to the entry" : "Comment on line \(chronicle.at + 1), it goes with accept or reject; + adds the text as a new line", deep: 0)
+					HStack(spacing: 2) {
+						Icon(name: "chevron.up", tip: "Previous line, ⌥↑") { model.stepLine(false) }
+						Icon(name: "chevron.down", tip: "Next line, ⌥↓") { model.stepLine(true) }
+						Spacer(minLength: 6)
+						Icon(name: "plus", tip: "Add the text in the field as a line of this entry") { model.addLine() }
+							.padding(.trailing, 6)
+						if let line {
+							Verdict(accept: false, on: line.status == "rejected", tip: "Reject line \(chronicle.at + 1) with the comment, ⌥↩") { model.judgeLine("rejected") }
+								.padding(.trailing, 6)
+							Verdict(accept: true, on: line.status == "accepted", tip: "Accept line \(chronicle.at + 1) with or without the comment, ⌘↩") { model.judgeLine("accepted") }
+						}
+					}
+				}
+				.modifier(Dock())
 			}
-			.modifier(Dock())
+			.padding(10)
 		}
-		.modifier(Screen(model: model))
+		.modifier(Dialog(model: model, window: window, share: 0.55, least: 640, most: 780))
 	}
 }

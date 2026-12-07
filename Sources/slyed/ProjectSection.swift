@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ProjectSection: View {
 	@ObservedObject var model: Model
+	let window: CGSize
 
 	static let about = ["memory": "the judge, drafts and recall of rulings", "index": "the code store, code graph and Grep context", "tasks": "the task board and its worktrees", "improve": "the daily improve pass",
 		"scout": "the feed search the improve pass reads", "guard": "output compression and hints beyond the safety denies", "changelog": "the changelog section", "design": "the designer and the spec agents read"]
@@ -13,40 +14,56 @@ struct ProjectSection: View {
 
 	var body: some View {
 		let standing = model.standing
-		VStack(alignment: .leading, spacing: 6) {
+		VStack(spacing: 0) {
+			HStack(spacing: 8) {
+				Image(systemName: "switch.2").font(.system(size: 12)).foregroundStyle(standing.state.isEmpty && !standing.root.isEmpty ? Ink.warn : Ink.accent)
+				Text("Project Settings").font(.system(size: 13, weight: .semibold))
+				Text((standing.root as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).layoutPriority(-1)
+				Text(standing.state.isEmpty ? "waits on the choice, nothing runs until it is made" : standing.state == "on" ? "on" : "off, nothing runs here").font(.system(size: 11)).foregroundStyle(standing.state == "on" ? Ink.dim : Ink.accent).lineLimit(1).layoutPriority(-1)
+				Spacer(minLength: 8)
+				Pill(title: "Worktrees \(model.worktrees.count)", on: false) { model.openWorktrees() }
+					.tip("Every linked worktree of every project, with its branch, task and what is stale")
+				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 11))
+					.tip("Off stops every part for every session in this repo at once; on picks up where it was, nothing is deleted")
+				Icon(name: "xmark", tip: "Close, esc or ⌘W") { model.screen = "" }
+			}
+			.padding(.horizontal, 14).padding(.vertical, 10)
+			Rectangle().fill(Ink.line).frame(height: 1)
 			ScrollView {
-				VStack(alignment: .leading, spacing: 4) {
-					LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 8)], alignment: .leading, spacing: 6) {
-						ForEach(Standing.systems, id: \.self) { system in
-							HStack(spacing: 6) {
-								Toggle(system, isOn: toggle(system)).toggleStyle(.switch).controlSize(.mini).font(.system(size: 12, weight: .medium)).disabled(standing.state != "on")
-								Text(ProjectSection.about[system] ?? "").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
+				VStack(alignment: .leading, spacing: 0) {
+					Text("PARTS").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).padding(.top, 2)
+					ForEach(Standing.systems, id: \.self) { system in
+						HStack(spacing: 6) {
+							VStack(alignment: .leading, spacing: 1) {
+								Text(system).font(.system(size: 12, weight: .medium)).lineLimit(1)
+								Text(ProjectSection.about[system] ?? "").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
 							}
-							.padding(6).frame(maxWidth: .infinity, alignment: .leading)
-							.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
+							Spacer(minLength: 6)
+							Toggle("", isOn: toggle(system)).labelsHidden().toggleStyle(.switch).controlSize(.mini).disabled(standing.state != "on")
 						}
+						.padding(.horizontal, 4).padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading)
 					}
 					Text("LEFT OUT · \(standing.rules.count)").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).padding(.top, 6)
 					if standing.rules.isEmpty {
-						Text("Nothing is left out. Every item's right click menu leaves it out of the parts it reaches.").font(.system(size: 11)).foregroundStyle(Ink.dim)
+						Text("Nothing is left out. Every item's right click menu leaves it out of the parts it reaches.").font(.system(size: 11)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 3)
 					}
 					ForEach(standing.rules) { rule in
 						HStack(spacing: 6) {
 							Text(rule.kind).font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 52, alignment: .leading)
 							Text(rule.target).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
 							Spacer(minLength: 4)
-							Text(rule.systems.isEmpty ? "every part" : rule.systems.joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(Ink.dim)
+							Text(rule.systems.isEmpty ? "every part" : rule.systems.joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 							Act(name: "trash", tip: "Include it again", danger: true) { model.unrule(rule.id) }
 						}
-						.padding(.horizontal, 6).padding(.vertical, 3)
-						.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
+						.padding(.horizontal, 4).padding(.vertical, 3)
 					}
 				}
-				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(10).frame(maxWidth: .infinity, alignment: .leading)
 			}
 			.scrollIndicators(.visible)
-			.frame(maxHeight: .infinity)
+			.frame(maxHeight: window.height * 0.7)
+			.fixedSize(horizontal: false, vertical: true)
 		}
-		.modifier(Screen(model: model))
+		.modifier(Dialog(model: model, window: window, share: 0.45, least: 520, most: 640))
 	}
 }

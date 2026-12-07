@@ -4,7 +4,7 @@ import WebKit
 import tray
 
 struct Shell: View {
-	static let titles = ["changelog": "Changelog", "design": "Designer", "scout": "Inspiration", "project": "Project Settings", "worktrees": "Worktrees", "settings": "Settings"]
+	static let titles = ["design": "Designer", "scout": "Inspiration"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -274,30 +274,26 @@ struct Shell: View {
 
 	@ViewBuilder var bar: some View {
 		switch model.screen {
-		case "": EmptyView()
-		case "changelog": ChangelogBar(chronicle: model.chronicle)
-		case "settings": TuningBar()
 		case "design": DesignBar(model: model, studio: model.studio)
 		case "scout": ScoutBar(model: model, lookout: model.lookout)
-		case "worktrees": WorktreeBar(model: model, grove: model.grove)
-		default: ProjectBar(model: model)
+		default: EmptyView()
 		}
 	}
 
 	var body: some View {
 		let coding = !model.file.isEmpty && model.media.isEmpty
-		let easel = coding && model.screen.isEmpty && model.mode == "canvas" && !model.canvas.isEmpty && !model.boardOpen && !model.kitOpen && !model.memoryOpen
-		let framed = !model.screen.isEmpty || easel
+		let easel = coding && !model.paged && model.mode == "canvas" && !model.canvas.isEmpty && !model.boardOpen && !model.kitOpen && !model.memoryOpen
+		let framed = model.paged || easel
 		return 		VStack(spacing: 0) {
 			HStack(spacing: 6) {
 				Spacer().frame(width: 70)
 				Icon(name: "chevron.left", tip: "Back, ⌘[") { model.back() }.disabled(!model.earlier).opacity(model.earlier ? 1 : 0.3)
 				Icon(name: "chevron.right", tip: "Forward, ⌘]") { model.forward() }.disabled(!model.later).opacity(model.later ? 1 : 0.3)
-				Text(!model.screen.isEmpty ? Shell.titles[model.screen] ?? "" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
-				if model.screen.isEmpty, model.dirty.contains(model.file) {
+				Text(model.paged ? Shell.titles[model.screen] ?? "" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
+				if !model.paged, model.dirty.contains(model.file) {
 					Circle().fill(Ink.dim).frame(width: 6, height: 6)
 				}
-				if model.screen.isEmpty, !model.file.isEmpty {
+				if !model.paged, !model.file.isEmpty {
 					Text(model.short(model.file)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 						.textSelection(.enabled)
 						.tip("Click to copy the path")
@@ -323,7 +319,7 @@ struct Shell: View {
 						.tip("An agent touched this file recently")
 					}
 				}
-				if model.preview || !model.canvas.isEmpty, model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+				if model.preview || !model.canvas.isEmpty, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 					Toggles {
 						Icon(name: "chevron.left.forwardslash.chevron.right", on: model.mode == "code", tip: "Code") { model.show("code") }
 						Icon(name: "rectangle.split.2x1", on: model.mode == "both", tip: "Code and preview") { model.show("both") }
@@ -336,7 +332,7 @@ struct Shell: View {
 				if easel {
 					CanvasBar(lectern: model.lectern)
 				}
-				if !model.screen.isEmpty {
+				if model.paged {
 					Icon(name: "xmark", tip: "Close " + (Shell.titles[model.screen] ?? "") + ", esc or ⌘W") { model.screen = "" }
 				}
 				if !model.comparing.isEmpty {
@@ -493,10 +489,10 @@ struct Shell: View {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
 							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || model.questioning || framed ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !model.questioning && !framed)
-							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted, model.screen.isEmpty {
+							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted, !model.paged {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
-							if model.sheeted, model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+							if model.sheeted, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								Native(view: sheet).frame(maxWidth: .infinity, maxHeight: .infinity)
 									.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
@@ -504,14 +500,11 @@ struct Shell: View {
 							if model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								QuestionsPanel(model: model).transition(.opacity)
 							}
-							if !model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen, !model.questioning {
+							if model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen, !model.questioning {
 								switch model.screen {
-								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
-								case "settings": Tuning(model: model)
 								case "design": DesignSection(model: model, studio: model.studio)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
-								case "worktrees": WorktreeSection(model: model, grove: model.grove)
-								default: ProjectSection(model: model)
+								default: EmptyView()
 								}
 							}
 							if easel, !model.sheeted, !model.questioning {
@@ -604,6 +597,22 @@ struct Shell: View {
 				ZStack {
 					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.requesting = false }
 					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
+				}
+			}
+			if model.dialog {
+				GeometryReader { window in
+					ZStack(alignment: .top) {
+						Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { model.screen = "" }
+						Group {
+							switch model.screen {
+							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
+							case "settings": Tuning(model: model, window: window.size)
+							case "worktrees": WorktreeSection(model: model, grove: model.grove, window: window.size)
+							default: ProjectSection(model: model, window: window.size)
+							}
+						}
+						.movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
+					}
 				}
 			}
 			if model.gitOpen {

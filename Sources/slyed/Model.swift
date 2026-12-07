@@ -477,6 +477,9 @@ final class Model: ObservableObject {
 	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
 	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
 	var questioning: Bool { !plan.isEmpty && question >= 0 && question < questions.count }
+	static let dialogs = ["changelog", "project", "settings", "worktrees"]
+	var dialog: Bool { Model.dialogs.contains(screen) }
+	var paged: Bool { !screen.isEmpty && !dialog }
 
 	func follow(_ url: URL) -> OpenURLAction.Result {
 		let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

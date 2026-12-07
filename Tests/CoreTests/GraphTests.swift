@@ -11,10 +11,10 @@ let graphSources = [
 	"site/part.ts": "export const widget = 1\n"
 ]
 
-func graphIndexed() throws -> (root: String, store: Store, project: Int) {
+func graphIndexed(_ sources: [String: String] = graphSources) throws -> (root: String, store: Store, project: Int) {
 	let fm = FileManager.default
 	let root = NSTemporaryDirectory() + "slycbar-graph-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
-	for (path, text) in graphSources {
+	for (path, text) in sources {
 		try? fm.createDirectory(atPath: (root + "/" + path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
 		fm.createFile(atPath: root + "/" + path, contents: Data(text.utf8))
 	}
@@ -291,6 +291,94 @@ func graphTies(_ model: Graph.Model) -> [String] {
 
 	#expect(Graph.find(store, project, root, root, [], [:]) == nil)
 	#expect(Graph.find(store, project, root, root, ["FetchWidget"], ["task": "x"]) == nil)
+}
+
+let graphRelated = [
+	"go.mod": "module example.com/app\n\ngo 1.22\n",
+	"core/store/store.go": "package store\n\nconst Limit = 5\n\nconst Spare = 6\n\ntype Widget struct{}\n\nfunc FetchWidget() int { return 1 }\n\nfunc Twin() int { return 2 }\n",
+	"core/cache/cache.go": "package cache\n\nfunc Twin() int { return 3 }\n",
+	"launch/run.go": "package launch\n\nimport \"example.com/app/core/store\"\n\nfunc Launch() int {\n\tvar w store.Widget\n\t_ = w\n\treturn store.FetchWidget() + store.Limit\n}\n",
+	"launch/other.go": "package launch\n\nfunc Other() int { return Twin() }\n"
+]
+
+func graphSymbolTies(_ model: Graph.Model) -> Set<String> {
+	let labels = Dictionary(uniqueKeysWithValues: model.nodes.filter { $0.kind == "symbol" }.map { ($0.id, $0.label) })
+	return Set(model.edges.compactMap { edge in
+		guard let from = labels[edge.from], let to = labels[edge.to] else { return nil }
+		return "\(from)>\(to):\(edge.rel)x\(edge.weight)"
+	})
+}
+
+@Test func graphSymbolsAreTiedByWhatTheyReference() throws {
+	let (root, store, project) = try graphIndexed(graphRelated)
+	defer { try? FileManager.default.removeItem(atPath: root) }
+	let ties: Set<String> = ["Launch>FetchWidget:callsx1", "Launch>Widget:usesx1", "Launch>Limit:usesx1"]
+
+	let repo = Graph.repo(store, project, root, 200)
+	#expect(graphSymbolTies(repo) == ties)
+	#expect(graphSymbol(repo, "Spare") == nil)
+	let launch = try #require(graphSymbol(repo, "Launch"))
+	let fetch = try #require(graphSymbol(repo, "FetchWidget"))
+	#expect(launch.parent == "file:launch/run.go" && fetch.parent == "file:core/store/store.go")
+	#expect(graphWeight(repo, launch.id, fetch.id, "calls") == 1)
+	#expect(graphSymbol(repo, "Other") != nil && graphSymbol(repo, "Twin") != nil)
+
+	let file = try #require(Graph.box(store, project, root, root, "launch/run.go"))
+	#expect(graphSymbolTies(file) == ties)
+
+	let around = try #require(Graph.box(store, project, root, root, "FetchWidget"))
+	#expect(graphSymbolTies(around) == ["Launch>FetchWidget:callsx1"])
+
+	let found = try #require(Graph.find(store, project, root, root, ["Widget"], [:]))
+	#expect(graphSymbolTies(found).contains("Launch>Widget:usesx1"))
+
+	let twin = try #require(Graph.box(store, project, root, root, "Twin"))
+	#expect(graphSymbolTies(twin).isEmpty)
+	let other = try #require(Graph.find(store, project, root, root, [], ["file": "launch/other.go"]))
+	#expect(graphSymbolTies(other).isEmpty)
+
+	let d2 = Graph.d2(repo)
+	#expect(d2.contains("'calls'") && d2.contains("'uses'"))
+	let mermaid = Graph.mermaid(repo)
+	#expect(mermaid.contains("|\"calls\"|") && mermaid.contains("|\"uses\"|"))
+}
+
+@Test func graphLimitKeepsConnectedFunctionsOverConstants() {
+	func drawn() -> Graph.Model {
+		var model = Graph.Model("t")
+		model.node("p", "project", "p")
+		model.node("f", "file", "f", parent: "p")
+		model.node("symbol:1", "symbol", "caller", parent: "f", form: "function")
+		model.node("symbol:2", "symbol", "callee", parent: "f", form: "function")
+		model.node("symbol:3", "symbol", "shared", parent: "f", form: "const")
+		model.node("symbol:4", "symbol", "idle", parent: "f", form: "function")
+		model.node("symbol:5", "symbol", "spare", parent: "f", form: "const")
+		model.use("symbol:1", "symbol:2", 3)
+		model.use("symbol:1", "symbol:3", 1)
+		return model
+	}
+	var four = drawn()
+	four.limit(4)
+	#expect(four.nodes.map(\.id) == ["p", "f", "symbol:1", "symbol:2"])
+	#expect(graphWeight(four, "symbol:1", "symbol:2", "calls") == 3)
+
+	var five = drawn()
+	five.limit(5)
+	#expect(five.nodes.map(\.id) == ["p", "f", "symbol:1", "symbol:2", "symbol:3"])
+	#expect(graphWeight(five, "symbol:1", "symbol:3", "uses") == 1)
+	#expect(five.nodes.filter { $0.id == "symbol:4" || $0.id == "symbol:5" }.isEmpty)
+
+	var six = drawn()
+	six.limit(6)
+	#expect(six.nodes.map(\.id) == ["p", "f", "symbol:1", "symbol:2", "symbol:3", "symbol:4"])
+}
+
+@Test func graphRepoLimitKeepsConnectedFunctionsOverConstants() throws {
+	let (root, store, project) = try graphIndexed(graphRelated)
+	defer { try? FileManager.default.removeItem(atPath: root) }
+	let tight = Graph.repo(store, project, root, 3)
+	#expect(Set(tight.nodes.filter { $0.kind == "symbol" }.map(\.label)) == ["Launch", "Widget", "FetchWidget"])
+	#expect(graphSymbol(tight, "Spare") == nil && graphSymbol(tight, "Limit") == nil)
 }
 
 @Test func graphPlansGrowAndDrop() throws {

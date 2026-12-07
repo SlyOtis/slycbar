@@ -6,6 +6,7 @@ enum Graph {
 	static let clouds = ["dependency", "external"]
 	static let cylinders = ["store", "database", "table"]
 	static let order = ["project", "plan", "dir", "file", "symbol", "dependency", "external", "task", "record"]
+	static let calling = ["function", "method", "sql_function"]
 
 	struct Node {
 		var id: String
@@ -158,15 +159,37 @@ enum Graph {
 			joins = Dictionary(uniqueKeysWithValues: edges.enumerated().map { ($0.element.from + "\t" + $0.element.to + "\t" + $0.element.rel, $0.offset) })
 		}
 
+		mutating func use(_ from: String, _ to: String, _ weight: Int) {
+			let form = places[to].map { nodes[$0].form } ?? ""
+			edge(from, to, Graph.calling.contains(form) ? "calls" : "uses", weight)
+		}
+
 		mutating func limit(_ count: Int) {
 			guard nodes.count > count else { return }
 			var degree: [String: Int] = [:]
+			var tied: Set<String> = []
 			for edge in edges {
 				degree[edge.from, default: 0] += 1
 				degree[edge.to, default: 0] += 1
+				if edge.rel != "contains" {
+					tied.insert(edge.from)
+					tied.insert(edge.to)
+				}
 			}
 			let all = nodes
-			let ranked = all.indices.sorted { (degree[all[$0].id] ?? 0) != (degree[all[$1].id] ?? 0) ? (degree[all[$0].id] ?? 0) > (degree[all[$1].id] ?? 0) : $0 < $1 }
+			func tier(_ node: Node) -> Int {
+				switch node.kind {
+				case "symbol": return !tied.contains(node.id) ? 3 : node.form == "const" ? 2 : 1
+				case "file": return 1
+				default: return 0
+				}
+			}
+			let ranked = all.indices.sorted { a, b in
+				let (x, y) = (tier(all[a]), tier(all[b]))
+				if x != y { return x < y }
+				let (p, q) = (degree[all[a].id] ?? 0, degree[all[b].id] ?? 0)
+				return p != q ? p > q : a < b
+			}
 			retain(Set(ranked.prefix(count).map { all[$0].id }))
 		}
 
@@ -240,6 +263,24 @@ enum Graph {
 	static func tie(_ model: inout Model, _ from: String, _ to: String, _ refs: Int, _ imports: Int) {
 		model.edge(from, to, "imports", imports)
 		model.edge(from, to, "calls", refs)
+	}
+
+	static func reach(_ store: Store, _ project: Int, _ model: inout Model, _ id: Int, _ top: Int) {
+		for row in store.rows("SELECT \(columns("c", "cf")) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files cf ON cf.id = c.file_id WHERE cf.project_id = ? AND r.symbol_id = ? GROUP BY c.id ORDER BY count(*) DESC LIMIT ?", [project, id, top]) {
+			model.symbol(row)
+		}
+		for row in store.rows("SELECT \(columns("t", "tf")) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files tf ON tf.id = t.file_id WHERE tf.project_id = ? AND r.caller_id = ? GROUP BY t.id ORDER BY count(*) DESC LIMIT ?", [project, id, top]) {
+			model.symbol(row)
+		}
+	}
+
+	static func relate(_ store: Store, _ model: inout Model) {
+		let ids = model.nodes.filter { $0.kind == "symbol" }.compactMap { Int($0.id.dropFirst("symbol:".count)) }
+		guard !ids.isEmpty else { return }
+		let list = ids.map(String.init).joined(separator: ",")
+		for row in store.rows("SELECT caller_id, symbol_id, count(*) FROM refs WHERE caller_id IN (\(list)) AND symbol_id IN (\(list)) GROUP BY caller_id, symbol_id") {
+			model.use("symbol:\(row.int(0))", "symbol:\(row.int(1))", row.int(2))
+		}
 	}
 
 	static func locate(_ store: Store, _ project: Int, _ kind: String, _ target: String) -> (path: String, line: Int?) {
@@ -383,15 +424,8 @@ enum Graph {
 			}
 		}
 		for seed in symbols {
-			let id = model.symbol(seed)
-			for row in store.rows("SELECT \(columns("c", "cf")), count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files cf ON cf.id = c.file_id WHERE cf.project_id = ? AND r.symbol_id = ? GROUP BY c.id ORDER BY count(*) DESC LIMIT 6", [project, seed.int(0)]) {
-				let from = model.symbol(row)
-				model.edge(from, id, "calls", row.int(7))
-			}
-			for row in store.rows("SELECT \(columns("t", "tf")), count(*) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files tf ON tf.id = t.file_id WHERE tf.project_id = ? AND r.caller_id = ? GROUP BY t.id ORDER BY count(*) DESC LIMIT 6", [project, seed.int(0)]) {
-				let to = model.symbol(row)
-				model.edge(id, to, "calls", row.int(7))
-			}
+			model.symbol(seed)
+			reach(store, project, &model, seed.int(0), 6)
 		}
 		var tasks: [Int] = wanted.map { [$0] } ?? []
 		if !terms.isEmpty {
@@ -447,6 +481,7 @@ enum Graph {
 				}
 			}
 		}
+		relate(store, &model)
 		plans(store, project, &model, terms, paths, sorted, tasks)
 		return model
 	}
@@ -456,9 +491,11 @@ enum Graph {
 		var model = Model(path, store, project)
 		let center = model.file(path)
 		model.root = center
-		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.file_id = ? AND s.kind IN (\(Index.named)) ORDER BY u.refs DESC, s.line LIMIT 12", [project, file.int(0)]) {
+		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.file_id = ? AND s.kind IN (\(Index.named)) AND (s.kind != 'const' OR u.outside > 0) ORDER BY s.kind = 'const', u.refs + u.calls DESC, s.line LIMIT 12", [project, file.int(0)]) {
 			model.symbol(row)
+			reach(store, project, &model, row.int(0), 4)
 		}
+		relate(store, &model)
 		for row in store.rows("SELECT f.path, l.refs, l.imports FROM file_links l JOIN files f ON f.id = l.to_id WHERE l.project_id = ? AND l.from_id = ? ORDER BY l.refs + l.imports DESC, f.path LIMIT 20", [project, file.int(0)]) {
 			let other = model.file(row.text(0))
 			tie(&model, center, other, row.int(1), row.int(2))
@@ -546,17 +583,10 @@ enum Graph {
 				first = center
 				model.root = center
 			}
-			for row in store.rows("SELECT \(columns("c", "cf")), count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files cf ON cf.id = c.file_id WHERE cf.project_id = ? AND r.symbol_id = ? GROUP BY c.id ORDER BY count(*) DESC LIMIT 10", [project, def.int(0)]) {
-				let from = model.symbol(row)
-				model.edge(from, center, "calls", row.int(7))
-			}
+			reach(store, project, &model, def.int(0), 10)
 			for row in store.rows("SELECT f.path, count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ? AND r.symbol_id = ? AND r.caller_id IS NULL GROUP BY f.path ORDER BY count(*) DESC LIMIT 6", [project, def.int(0)]) {
 				let from = model.file(row.text(0))
 				model.edge(from, center, "calls", row.int(1))
-			}
-			for row in store.rows("SELECT \(columns("t", "tf")), count(*) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files tf ON tf.id = t.file_id WHERE tf.project_id = ? AND r.caller_id = ? GROUP BY t.id ORDER BY count(*) DESC LIMIT 10", [project, def.int(0)]) {
-				let to = model.symbol(row)
-				model.edge(center, to, "calls", row.int(7))
 			}
 			outside(store, project, &model, per: "all", center: center, within: " AND f.id = ?2", args: [def.int(7)], loose: true)
 			for row in store.rows("SELECT c.task_id, count(DISTINCT c.commit_sha) FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id WHERE c.project_id = ? AND c.path = ? AND x.name = ? GROUP BY c.task_id ORDER BY max(c.at) DESC LIMIT 10", [project, def.text(5), name]) {
@@ -564,6 +594,7 @@ enum Graph {
 				model.edge(from, center, "changed", row.int(1))
 			}
 		}
+		relate(store, &model)
 		records(&model, Memory.linked(store, project, banks, symbols: [name], top: 12), first)
 		return model
 	}
@@ -602,9 +633,10 @@ enum Graph {
 		for row in store.rows("SELECT f.path FROM files f JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = ? ORDER BY u.used_by + u.importers DESC, f.path LIMIT ?", [project, limit]) {
 			model.file(row.text(0))
 		}
-		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.kind IN (\(Index.named)) ORDER BY u.refs DESC, f.path, s.line LIMIT ?", [project, limit]) {
+		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.kind IN (\(Index.named)) AND (s.kind != 'const' OR u.outside > 0) ORDER BY s.kind = 'const', u.refs + u.calls DESC, f.path, s.line LIMIT ?", [project, limit]) {
 			model.symbol(row)
 		}
+		relate(store, &model)
 		outside(store, project, &model, per: "dir", loose: false)
 		return model
 	}
