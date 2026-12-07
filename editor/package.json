@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@nimling/marblocks": "https://github.com/nimling/marblocks/releases/download/v0.1.12/nimling-marblocks-0.1.12.tgz",
+    "@nimling/marblocks": "https://github.com/nimling/marblocks/releases/download/v0.1.13/nimling-marblocks-0.1.13.tgz",
     "@open-pencil/canvaskit": "0.17.0",
     "@open-pencil/core": "0.17.0",
     "@open-pencil/scene-graph": "0.17.0",
