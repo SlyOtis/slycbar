@@ -187,7 +187,7 @@ struct Resolver {
 }
 
 enum Index {
-	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|stat|history [n]|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]"
+	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n]|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]"
 	static let largest = 1_500_000
 	static let common = 40
 	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
@@ -728,6 +728,7 @@ enum Index {
 		case "find": return find(Array(args.dropFirst()), top)
 		case "deps": return deps(Array(args.dropFirst()), top, here)
 		case "uses": return uses(Array(args.dropFirst()), top, here)
+		case "tests": return tests(Array(args.dropFirst()), top, here)
 		case "stat": return status(top)
 		default: return Base.fail(usage, 2)
 		}
@@ -823,6 +824,60 @@ enum Index {
 		Base.say("importers \(kept.count)")
 		for row in kept {
 			Base.say("  \(row.text(0)):\(row.int(1))")
+		}
+		return 0
+	}
+
+	static let testing = try? NSRegularExpression(pattern: "(^|/)(tests?|__tests__|specs?|e2e)/|_test\\.[a-z]+$|\\.(test|spec)\\.[a-z]+$|(^|/)test_[^/]+$|Tests?\\.[a-z]+$", options: [.caseInsensitive])
+
+	static func tests(_ args: [String], _ root: String, _ here: String) -> Int32 {
+		let (named, rest) = Memory.options(args)
+		guard let (store, project) = opened(root) else { return 1 }
+		var changed = rest.map { given -> String in
+			let absolute = given.hasPrefix("/") ? given : here + "/" + given
+			return Resolver.normal(absolute.hasPrefix(root + "/") ? String(absolute.dropFirst(root.count + 1)) : given) ?? given
+		}
+		if changed.isEmpty {
+			let edited = Base.run("/usr/bin/git", ["-C", root, "diff", "--name-only", "HEAD"]).out
+			let added = Base.run("/usr/bin/git", ["-C", root, "ls-files", "--others", "--exclude-standard"]).out
+			changed = (edited + "\n" + added).split(separator: "\n").map(String.init)
+		}
+		var paths: [Int: String] = [:]
+		var ids: [String: Int] = [:]
+		for row in store.rows("SELECT id, path FROM files WHERE project_id = ?", [project]) {
+			paths[row.int(0)] = row.text(1)
+			ids[row.text(1)] = row.int(0)
+		}
+		var users: [Int: [Int]] = [:]
+		for row in store.rows("SELECT from_id, to_id FROM file_links WHERE project_id = ?", [project]) {
+			users[row.int(1), default: []].append(row.int(0))
+		}
+		var reached: [Int: (hops: Int, through: Int)] = [:]
+		var front = changed.compactMap { ids[$0] }
+		front.forEach { reached[$0] = (0, $0) }
+		var hops = 0
+		while !front.isEmpty {
+			hops += 1
+			var next: [Int] = []
+			for file in front {
+				for user in users[file] ?? [] where reached[user] == nil {
+					reached[user] = (hops, file)
+					next.append(user)
+				}
+			}
+			front = next
+		}
+		let found = reached.compactMap { id, way -> (path: String, hops: Int, through: String)? in
+			guard let path = paths[id], testing?.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil else { return nil }
+			return (path, way.hops, paths[way.through] ?? "")
+		}.sorted { ($0.hops, $0.path) < ($1.hops, $1.path) }
+		if named["json"] != nil {
+			Base.say(Base.text(["changed": changed, "tests": found.map { ["path": $0.path, "hops": $0.hops, "through": $0.through] as Json }] as Json))
+			return 0
+		}
+		Base.say("tests: \(found.count) test files reach \(changed.count) changed files")
+		for test in found {
+			Base.say(test.hops == 0 ? "\(test.path)\tchanged" : "\(test.path)\t\(test.hops) hops, through \(test.through)")
 		}
 		return 0
 	}
