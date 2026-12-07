@@ -480,10 +480,10 @@ struct Shell: View {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
 							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || model.questioning || framed ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !model.questioning && !framed)
-							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted {
+							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted, model.screen.isEmpty {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
-							if model.sheeted, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+							if model.sheeted, model.screen.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								Native(view: sheet).frame(maxWidth: .infinity, maxHeight: .infinity)
 									.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
