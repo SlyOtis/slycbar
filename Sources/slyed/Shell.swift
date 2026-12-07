@@ -278,7 +278,7 @@ struct Shell: View {
 		case "changelog": ChangelogBar(chronicle: model.chronicle)
 		case "settings": TuningBar()
 		case "design": DesignBar(model: model, studio: model.studio)
-		case "scout": ScoutBar(lookout: model.lookout)
+		case "scout": ScoutBar(model: model, lookout: model.lookout)
 		case "worktrees": WorktreeBar(model: model, grove: model.grove)
 		default: ProjectBar(model: model)
 		}

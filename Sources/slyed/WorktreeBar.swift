@@ -9,9 +9,7 @@ struct WorktreeBar: View {
 		let stale = model.worktrees.filter(\.stale).map(\.path)
 		let red = Ink.bad
 		HStack(spacing: 7) {
-			TextField("Search the branch, repo and task", text: $grove.query).textFieldStyle(.plain).font(.system(size: 12))
-				.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(minWidth: 90, maxWidth: .infinity)
-				.layoutPriority(-1)
+			Icon(name: "magnifyingglass", on: !grove.query.isEmpty, tip: "Search the branch, repo and task") { model.seek() }
 			Toggles {
 				ForEach(Grove.views, id: \.0) { one in
 					Icon(name: one.1, on: grove.view == one.0, tip: one.2) { grove.view = one.0 }

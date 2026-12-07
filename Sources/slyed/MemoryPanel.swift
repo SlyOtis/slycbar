@@ -347,10 +347,7 @@ struct MemoryPanel: View {
 			HStack(spacing: 8) {
 				Image(systemName: "brain").font(.system(size: 12)).foregroundStyle(Ink.accent)
 				Text("Memory").font(.system(size: 13, weight: .semibold))
-				TextField("Search every record, words or /regexp/", text: $recall.query)
-					.textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 4)
-					.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 340)
-					.onChange(of: recall.query) { _ in recall.seek() }
+				Icon(name: "magnifyingglass", on: !recall.query.isEmpty, tip: "Search every record, words or /regexp/") { model.seek() }
 				Menu {
 					Button("every domain") { recall.domain = "" }
 					ForEach(Recall.domains, id: \.self) { name in

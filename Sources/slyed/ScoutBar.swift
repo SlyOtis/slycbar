@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ScoutBar: View {
+	var model: Model
 	@ObservedObject var lookout: Lookout
 
 	var body: some View {
@@ -9,10 +10,7 @@ struct ScoutBar: View {
 			if lookout.at >= 0, lookout.at < lookout.shown.count {
 				Text("\(lookout.at + 1) of \(lookout.shown.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
 			}
-			TextField("Search the posts and repos, words or /regexp/", text: $lookout.query).textFieldStyle(.plain).font(.system(size: 12))
-				.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(minWidth: 90, maxWidth: .infinity)
-				.layoutPriority(-1)
-				.onChange(of: lookout.query) { _, _ in lookout.seek() }
+			Icon(name: "magnifyingglass", on: !lookout.query.isEmpty, tip: "Search the posts and repos, words or /regexp/") { model.seek() }
 			Menu {
 				Button("every source") { lookout.source = "" }
 				ForEach(lookout.sources, id: \.self) { name in

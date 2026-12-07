@@ -335,9 +335,9 @@ final class Model: ObservableObject {
 	}
 
 	func seek() {
-		scope = "board"
+		scope = boardOpen ? "board" : memoryOpen ? "memory" : screen
 		palette = "search"
-		query = needle
+		query = scope == "board" ? needle : scope == "memory" ? recall.query : scope == "scout" ? lookout.query : grove.query
 	}
 
 	func passes(_ card: Card) -> Bool {
@@ -534,6 +534,20 @@ final class Model: ObservableObject {
 		}
 		if palette == "search", scope == "board" {
 			needle = query
+			hits = []
+			busy = false
+			return
+		}
+		if palette == "search", ["memory", "scout", "worktrees"].contains(scope) {
+			if scope == "memory" {
+				recall.query = query
+				recall.seek()
+			} else if scope == "scout" {
+				lookout.query = query
+				lookout.seek()
+			} else {
+				grove.query = query
+			}
 			hits = []
 			busy = false
 			return
