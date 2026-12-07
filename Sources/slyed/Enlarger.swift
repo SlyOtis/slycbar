@@ -20,7 +20,7 @@ struct Enlarger: View {
 			key("\(Int((sight.zoom * 100).rounded()))%", "Zoom of this kind of preview, click to reset") { model.enlarge(0) }
 			key("+", "Zoom the preview in") { model.enlarge(0.05) }
 		}
-		.background(Capsule().fill(Color(red: 0.118, green: 0.122, blue: 0.133).opacity(0.9)))
+		.background(Capsule().fill(Ink.slab.opacity(0.9)))
 		.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
 		.opacity(over ? 1 : 0.4)
 		.onHover { over = $0 }

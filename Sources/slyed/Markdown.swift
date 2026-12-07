@@ -69,7 +69,7 @@ struct Markdown: View {
 		for found in plain.matches(of: #/\b[Qq]\d+\b/#) {
 			let lower = out.index(out.startIndex, offsetByCharacters: plain.distance(from: plain.startIndex, to: found.range.lowerBound))
 			let upper = out.index(lower, offsetByCharacters: found.output.count)
-			out[lower..<upper].foregroundColor = Color(red: 0.94, green: 0.51, blue: 0.13)
+			out[lower..<upper].foregroundColor = Ink.busy
 			out[lower..<upper].inlinePresentationIntent = .stronglyEmphasized
 		}
 		guard !base.isEmpty else { return out }

@@ -451,8 +451,8 @@ struct Shell: View {
 									.scrollIndicators(.visible)
 									.frame(minHeight: min(model.fitted, 60), maxHeight: model.high > 0 ? min(model.high, model.fitted) : model.fitted)
 									.layoutPriority(1)
-									.background(RoundedRectangle(cornerRadius: Ink.card).fill(Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.1)))
-									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Color(red: 0.45, green: 0.6, blue: 0.9).opacity(0.3), lineWidth: 1))
+									.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.info.opacity(0.1)))
+									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.info.opacity(0.3), lineWidth: 1))
 									.onHover {
 										model.resting = !$0
 										if !$0 {
@@ -579,7 +579,7 @@ struct Shell: View {
 				Ink.accent.opacity(0.14).frame(width: model.width + 9)
 			}
 		}
-		.background(Color(red: 0.031, green: 0.039, blue: 0.071).opacity(0.34))
+		.background(Ink.backdrop)
 		.overlay(alignment: .top) {
 			ZStack(alignment: .top) {
 			if model.talk != nil {

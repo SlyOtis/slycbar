@@ -12,7 +12,7 @@ struct Request: View {
 		VStack(alignment: .leading, spacing: 8) {
 			HStack(spacing: 8) {
 				Image(systemName: "plus.bubble").font(.system(size: 12)).foregroundStyle(Ink.accent)
-				Text("New request").font(.system(size: 14, weight: .semibold))
+				Text("New request").font(.system(size: 13, weight: .semibold))
 				Text(model.short(repo)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				Spacer(minLength: 8)
 				Icon(name: "xmark", tip: "Close, esc") { model.requesting = false }

@@ -22,7 +22,7 @@ struct Zoomer: View {
 						.frame(width: 22.2, height: 20.2).contentShape(Capsule())
 				}
 				.buttonStyle(.plain).focusable(false).tip("Comment on the selected lines and send it to the agent with the file and line range, ⇧⌘M")
-				.background(Capsule().fill(Color(red: 0.118, green: 0.122, blue: 0.133).opacity(0.9)))
+				.background(Capsule().fill(Ink.slab.opacity(0.9)))
 				.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
 				.opacity(over ? 1 : 0.4)
 			}
@@ -31,7 +31,7 @@ struct Zoomer: View {
 				key("\(Int((pulse.zoom * 100).rounded()))%", "Zoom of this file type, click to reset") { model.magnify(0) }
 				key("+", "Zoom in, ⌘+") { model.magnify(0.05) }
 			}
-			.background(Capsule().fill(Color(red: 0.118, green: 0.122, blue: 0.133).opacity(0.9)))
+			.background(Capsule().fill(Ink.slab.opacity(0.9)))
 			.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
 			.opacity(over ? 1 : 0.4)
 		}

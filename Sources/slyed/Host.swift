@@ -3751,7 +3751,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			var meters: [Meter] = []
 			var account = ""
-			func tone(_ pct: Double) -> Color { pct >= 90 ? Color(red: 0.788, green: 0.29, blue: 0.227) : pct >= 70 ? Color(red: 0.788, green: 0.541, blue: 0.106) : Color(red: 0.247, green: 0.604, blue: 0.353) }
+			func tone(_ pct: Double) -> Color { pct >= 90 ? Ink.bad : pct >= 70 ? Ink.warn : Ink.good }
 			if let data = fm.contents(atPath: (cache as NSString).deletingLastPathComponent + "/tray/state.json"), let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
 				let checks = (state["resources"] as? [String: Any])?["check"] as? [[String: Any]] ?? []
 				for name in ["cpu", "mem"] {

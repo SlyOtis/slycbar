@@ -118,7 +118,7 @@ struct Talking: View {
 			VStack(spacing: 0) {
 				HStack(spacing: 8) {
 					Circle().fill(talk.agent?.color ?? Ink.dim).frame(width: 9, height: 9)
-					Text(talk.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+					Text(talk.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
 					Text(talk.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 					Spacer(minLength: 8)
 					if !talk.file.isEmpty {

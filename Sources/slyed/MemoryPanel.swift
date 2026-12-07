@@ -345,8 +345,8 @@ struct MemoryPanel: View {
 		let repos = recall.stores.filter { $0.parent.isEmpty }
 		VStack(spacing: 0) {
 			HStack(spacing: 8) {
-				Image(systemName: "brain").font(.system(size: 13)).foregroundStyle(Ink.accent)
-				Text("Memory").font(.system(size: 14, weight: .semibold))
+				Image(systemName: "brain").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				Text("Memory").font(.system(size: 13, weight: .semibold))
 				TextField("Search every record, words or /regexp/", text: $recall.query)
 					.textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 4)
 					.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 340)

@@ -11,7 +11,7 @@ struct Palette: View {
 				VStack(alignment: .leading, spacing: 6) {
 					HStack(spacing: 8) {
 						Circle().fill(agent.color).frame(width: 9, height: 9).shadow(color: agent.color, radius: 5)
-						Text(agent.name).font(.system(size: 14, weight: .semibold))
+						Text(agent.name).font(.system(size: 13, weight: .semibold))
 						Text(agent.status).font(.system(size: 10, weight: .semibold)).foregroundStyle(agent.color).padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(agent.color.opacity(0.18)))
 						Spacer(minLength: 0)
 						Text(model.short(agent.dir)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)

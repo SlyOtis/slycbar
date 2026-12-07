@@ -40,13 +40,13 @@ struct GitPanel: View {
 		let work = depot.changes.filter { $0.work != " " || $0.conflict }
 		VStack(spacing: 0) {
 			HStack(spacing: 8) {
-				Image(systemName: "arrow.triangle.branch").font(.system(size: 13)).foregroundStyle(Ink.accent)
-				Text(depot.branch.isEmpty ? "no repository" : depot.branch).font(.system(size: 14, weight: .semibold))
+				Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Ink.accent)
+				Text(depot.branch.isEmpty ? "no repository" : depot.branch).font(.system(size: 13, weight: .semibold))
 				if !depot.tracking.isEmpty {
 					Text(depot.tracking).font(.system(size: 11)).foregroundStyle(Ink.dim)
 				}
 				if !depot.state.isEmpty {
-					Text(depot.state).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.white).padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Color(red: 0.79, green: 0.29, blue: 0.23)))
+					Text(depot.state).font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.fg).padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Color(red: 0.79, green: 0.29, blue: 0.23)))
 					Pill(title: "continue", on: false) { depot.git([depot.state == "merging" ? "merge" : depot.state == "rebasing" ? "rebase" : "cherry-pick", "--continue"], "") }
 					Pill(title: "abort", on: false) { depot.git([depot.state == "merging" ? "merge" : depot.state == "rebasing" ? "rebase" : "cherry-pick", "--abort"], "abort the " + depot.state) }
 				}

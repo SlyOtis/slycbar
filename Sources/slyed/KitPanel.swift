@@ -35,7 +35,7 @@ struct KitPanel: View {
 		VStack(spacing: 0) {
 			HStack(spacing: 8) {
 				Image(systemName: "shippingbox").font(.system(size: 13)).foregroundStyle(Ink.accent)
-				Text("Project").font(.system(size: 14, weight: .semibold))
+				Text("Project").font(.system(size: 13, weight: .semibold))
 				Text(model.short(kit.top) + "/.claude").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				Spacer(minLength: 8)
 			}

@@ -21,7 +21,7 @@ struct Stage: View {
 
 	var body: some View {
 		ZStack {
-			Color(red: 0.118, green: 0.122, blue: 0.133)
+			Ink.slab
 			Web(view: web).opacity(sight.kind == "html" || sight.kind == "markdown" ? 1 : 0).allowsHitTesting(sight.kind == "html" || sight.kind == "markdown")
 			if shown {
 				if sight.media == "image" {
