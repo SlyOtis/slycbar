@@ -1,0 +1,8 @@
+{
+  "groups": [
+    {"name": "Three", "shas": ["c3"]},
+    {"name": "Two", "shas": ["a1", "d4"]},
+    {"name": "One", "shas": ["b2"]}
+  ],
+  "skipped": []
+}

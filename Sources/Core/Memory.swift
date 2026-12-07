@@ -4,8 +4,8 @@ import Foundation
 import Store
 
 enum Memory {
-	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--session id]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
-	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product"]
+	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
+	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product", "glossary"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
 	static let decisions = ["product", "design", "code", "architecture"]
 	static let state = Base.env["MEMORY_STATE"] ?? Base.claude + "/state/memory"
@@ -14,6 +14,8 @@ enum Memory {
 	static let embedModel = Base.env["MEMORY_EMBED_MODEL"] ?? "nomic-embed-text"
 	static let embedURL = Base.env["MEMORY_EMBED_URL"] ?? "http://127.0.0.1:11434/api/embed"
 	static let affinity = 0.6
+	static let seeds = 5
+	static let keep = 8 + seeds
 	static let jobs = Int(Base.env["MEMORY_JOBS"] ?? "") ?? 6
 	static let batch = Int(Base.env["MEMORY_BATCH"] ?? "") ?? 12
 	static let roots = (Base.env["MEMORY_ROOTS"] ?? Base.home + "/Projects").split(separator: ":").map(String.init)
@@ -218,7 +220,7 @@ enum Memory {
 			let word = args[at]
 			if word.hasPrefix("--"), word.count > 2 {
 				let key = String(word.dropFirst(2))
-				if ["json", "all", "strong", "choose", "drop", "build"].contains(key) {
+				if ["json", "all", "strong", "choose", "drop", "build", "sync"].contains(key) {
 					named[key] = "true"
 					at += 1
 					continue
@@ -233,9 +235,14 @@ enum Memory {
 		return (named, rest)
 	}
 
-	static func tags(_ given: Any?) -> [String] {
+	static func tags(_ given: Any?, _ limit: Int = 8) -> [String] {
 		let list = (given as? [String]) ?? (given as? String)?.split(separator: ",").map(String.init) ?? []
-		return Array(Set(list.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })).sorted().prefix(8).map { $0 }
+		return Array(Set(list.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })).sorted().prefix(limit).map { $0 }
+	}
+
+	static func seeded(_ keys: [String], _ sem: Any?, _ question: String) -> [String] {
+		let asked = Set(question.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+		return Array((keys + tags(sem, keep).filter { !keys.contains($0) && !asked.contains($0) }.prefix(seeds)).prefix(keep))
 	}
 
 	static func reindex(_ store: Store, _ row: Row) {
@@ -303,11 +310,11 @@ enum Memory {
 				}
 				let n = hash(q, a)
 				guard store.rows("SELECT 1 FROM memory_records WHERE project_id IS ? AND n = ?", [bank.project, n]).isEmpty else { continue }
-				let t: String = record["t"] as? String ?? stamp
+				let t: String = (record["t"] as? String).flatMap { $0 <= stamp ? $0 : nil } ?? stamp
 				let own: String = record["p"] as? String ?? p ?? ""
 				let by: String = record["s"] as? String ?? session ?? ""
 				let c = (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? ""
-				let k = tags(record["k"]).joined(separator: ",")
+				let k = seeded(tags(record["k"], keep), record["sem"], q).joined(separator: ",")
 				let graph = (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge"
 				let decision = (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? ""
 				guard store.exec("INSERT INTO memory_records (project_id, n, t, p, c, k, q, a, s, graph, decision) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM memory_records WHERE project_id IS ?1 AND n = ?2)", [bank.project, n, t, own, c, k, q, a, by, graph, decision]) else { continue }
@@ -586,8 +593,9 @@ enum Memory {
 		  slybar memory search <terms|/regexp/> [--c domain]
 		A question memory already answers is never put to the user.
 		When the user says store, remember or keep something he ruled, stated or confirmed, or a fact learned in this session he asks to keep, write it at once as one record and name the ref it prints:
-		  slybar memory store --c <domain> --k <tag,tag> --q '<question a later session would ask>?' --a '<the answer, whole and plain>'
+		  slybar memory store --c <domain> --k <tag,tag> --sem <syn,syn,syn> --q '<question a later session would ask>?' --a '<the answer, whole and plain>'
 		The domain is one of \(domains.joined(separator: ", ")). Nothing else is stored on the session's own judgment; the Stop hook judges every other turn.
+		The project's own words and what they mean are listed by slybar memory glossary; things are named by them.
 		"""]).joined(separator: "\n")
 		if let project {
 			store.exec("INSERT OR REPLACE INTO packs (project_id, kind, commit_sha, body, at) VALUES (?, 'brief', ?, ?, ?)", [project, head, body, now()])
@@ -664,8 +672,9 @@ enum Memory {
 
 	static func store(_ args: [String], _ dir: String) -> Int32 {
 		let (named, _) = options(args)
-		guard let q = named["q"], !q.isEmpty, let a = named["a"], !a.isEmpty else { return Base.fail("usage: slybar memory store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--store repo|global] [--session id]", 2) }
-		let c = named["c"] ?? ""
+		let word = named["term"] ?? ""
+		guard let q = word.isEmpty ? named["q"] : "What does " + word + " mean in this project?", !q.isEmpty, let a = named["a"], !a.isEmpty else { return Base.fail("usage: slybar memory store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global] [--session id]|--term <word> --a <meaning>", 2) }
+		let c = named["c"] ?? (word.isEmpty ? "" : "glossary")
 		guard c.isEmpty || domains.contains(c) else { return Base.fail("memory: the domain is one of " + domains.joined(separator: ", ")) }
 		let graph = named["graph"] ?? "knowledge"
 		guard graphs.contains(graph) else { return Base.fail("memory: the graph is one of " + graphs.joined(separator: ", ")) }
@@ -675,7 +684,7 @@ enum Memory {
 		guard top == "global" || Consent.allows(top, "memory") else { return Base.fail("memory: memory is off for \(top), nothing written; slybar project on memory turns it on") }
 		guard let store = Index.open(), let at = bank(store, top, create: true) else { return Base.fail("memory: cannot open \(Index.database)") }
 		let session = named["session"] ?? Review.session()["sessionId"] as? String
-		var record: Json = ["q": q, "a": a, "k": tags(named["k"]), "graph": graph, "decision": decision]
+		var record: Json = ["q": q, "a": a, "k": tags(named["k"]), "sem": tags(named["sem"], seeds), "graph": graph, "decision": decision]
 		if !c.isEmpty {
 			record["c"] = c
 		}
@@ -690,7 +699,7 @@ enum Memory {
 
 	static func update(_ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard let ref = rest.first else { return Base.fail("usage: slybar memory update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--store repo|global]", 2) }
+		guard let ref = rest.first else { return Base.fail("usage: slybar memory update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global]", 2) }
 		if let c = named["c"], !c.isEmpty, !domains.contains(c) {
 			return Base.fail("memory: the domain is one of " + domains.joined(separator: ", "))
 		}
@@ -713,7 +722,10 @@ enum Memory {
 			row.c = c.isEmpty ? nil : c
 		}
 		if let k = named["k"] {
-			row.k = tags(k)
+			row.k = tags(k, keep)
+		}
+		if let sem = named["sem"] {
+			row.k = seeded(row.k, sem, row.q)
 		}
 		if let graph = named["graph"] {
 			row.graph = graph
@@ -904,7 +916,7 @@ enum Memory {
 				said += append(store, Bank(repoId), [record], tag(top), owned)
 			}
 			store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
-				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", tags(record["k"]).joined(separator: ","), (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge", (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? "", owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil])
+				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", seeded(tags(record["k"], keep), record["sem"], q).joined(separator: ","), (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge", (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? "", owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil])
 			if !on {
 				said.append("Proposed for memory, waiting for the user in Slyed as d\(store.last): " + q)
 			}
@@ -1287,7 +1299,8 @@ enum Memory {
 	}
 
 	static func link(_ root: String, _ store: Store, _ project: Int, all: Bool = false) -> (records: Int, linked: Int, kinds: [String: Int]) {
-		let current = store.rows("SELECT \(Row.columns), linked_at FROM memory_records WHERE (project_id = ? OR project_id IS NULL) AND replaced_by IS NULL", [project]).map { (row: Row($0), fresh: $0.text(13).isEmpty) }
+		let closed = isolated(store, project) || isolated(store, nil)
+		let current = store.rows("SELECT \(Row.columns), linked_at FROM memory_records WHERE (project_id = ? OR project_id IS NULL) AND replaced_by IS NULL", [project]).map { (row: Row($0), fresh: $0.text(13).isEmpty) }.filter { $0.row.project == project || !closed }
 		let todo = current.filter { all || $0.fresh || $0.row.project == nil }.map(\.row)
 		let read = current.filter { all || $0.fresh }.count
 		guard !todo.isEmpty else { return (0, 0, [:]) }
@@ -1418,6 +1431,112 @@ enum Memory {
 		return Array(hits.prefix(top))
 	}
 
+	static func isolated(_ store: Store, _ project: Int?) -> Bool {
+		!store.rows("SELECT 1 FROM memory_private WHERE store = ?", [place(store, project)]).isEmpty
+	}
+
+	static func seal(_ args: [String], _ dir: String) -> Int32 {
+		let (named, rest) = options(args)
+		guard let top = target(named, dir), let store = Index.open(), let at = bank(store, top, create: true) else { return Base.fail("memory: not in a git repo; pass --store <repo root|global>") }
+		if let wanted = rest.first {
+			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slybar memory private [on|off] [--store repo|global]", 2) }
+			if wanted == "on" {
+				store.exec("INSERT OR REPLACE INTO memory_private (store, at) VALUES (?, ?)", [place(store, at.project), now()])
+				store.exec("DELETE FROM links WHERE id IN (SELECT l.id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS ?1 OR l.project_id IS ?1))", [at.project])
+			} else {
+				store.exec("DELETE FROM memory_private WHERE store = ?", [place(store, at.project)])
+			}
+		}
+		Base.say("memory: " + repo(place(store, at.project)) + (isolated(store, at.project) ? " is private, its records link only into its own index and no other store's record links into it" : " is open"))
+		return 0
+	}
+
+	static func term(_ row: Row) -> String {
+		row.q.firstMatch(of: #/^What does (.+) mean/#).map { String($0.1) } ?? row.q
+	}
+
+	static func glossary(_ args: [String], _ dir: String) -> Int32 {
+		let (named, rest) = options(args)
+		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		let banks = scope(store, named, dir)
+		guard !banks.isEmpty else { return Base.fail("memory: no store in this repo") }
+		let words = rest.joined(separator: " ")
+		let found = words.isEmpty ? banks.flatMap { rows(store, $0).filter { $0.c == "glossary" } }.sorted { term($0).lowercased() < term($1).lowercased() } : rank(store, banks, words, c: "glossary", depth: 1).map(\.row)
+		for row in found {
+			Base.say(named["json"] != nil ? "{\"term\":" + enc(term(row)) + ",\"meaning\":" + enc(row.a) + ",\"ref\":" + enc(row.ref) + ",\"store\":" + enc(place(store, row.project)) + "}" : "\(term(row))  \(row.ref)\n  \(row.a)")
+		}
+		return 0
+	}
+
+	static func fingerprint(_ top: String, _ paths: [String]) -> [String] {
+		let held = paths.filter { exists(top + "/" + $0) }
+		let hashes = held.isEmpty ? [] : Base.run("/usr/bin/git", ["-C", top, "hash-object", "--"] + held).out.split(separator: "\n").map(String.init)
+		let found = Dictionary(zip(held, hashes), uniquingKeysWith: { first, _ in first })
+		return paths.map { $0 + " " + (found[$0] ?? "missing") }
+	}
+
+	static func drift(_ top: String, _ covers: String) -> [String] {
+		let was = covers.split(separator: "\n").map(String.init)
+		let now = fingerprint(top, was.map { String($0.split(separator: " ")[0]) })
+		return zip(was, now).filter { $0 != $1 }.map { String($0.0.split(separator: " ")[0]) }
+	}
+
+	static func stale(_ store: Store, _ id: Int, _ on: Bool) {
+		guard var row = fetch(store, [id])[id] else { return }
+		store.exec("UPDATE memory_proofs SET stale = ? WHERE record_id = ?", [on, id])
+		row.k = on ? Array(Set(row.k + ["stale"])).sorted() : row.k.filter { $0 != "stale" }
+		store.exec("UPDATE memory_records SET k = ? WHERE id = ?", [row.k.joined(separator: ","), id])
+		reindex(store, row)
+		touch(store, row.project)
+	}
+
+	static func verify(_ args: [String], _ dir: String) -> Int32 {
+		let (named, rest) = options(args)
+		guard let top = target(named, dir), top != "global", let store = Index.open(), let at = bank(store, top, create: true), let project = at.project else { return Base.fail("memory: a verification belongs to a repo store; pass --store <repo root>") }
+		guard let rule = rest.first else {
+			for row in store.rows("SELECT r.id, p.rule, p.what, p.model, p.command, p.covers, p.stale FROM memory_proofs p JOIN memory_records r ON r.id = p.record_id WHERE r.project_id = ? ORDER BY p.rule", [project]) {
+				let changed = drift(top, row.text(5))
+				let state = row.int(6) == 1 || !changed.isEmpty ? "stale" : "current"
+				let ref = fetch(store, [row.int(0)])[row.int(0)]?.ref ?? "-"
+				let covers = row.text(5).split(separator: "\n").map { String($0.split(separator: " ")[0]) }
+				if named["json"] != nil {
+					Base.say(Base.text(["ref": ref, "rule": row.text(1), "what": row.text(2), "model": row.text(3), "check": row.text(4), "covers": covers, "state": state, "changed": changed] as Json))
+					continue
+				}
+				var out = "\(ref)  \(row.text(1))  \(state)\n  \(row.text(2))\n  check  " + (row.text(3).isEmpty ? "" : row.text(3) + ": ") + row.text(4)
+				out += "\n  covers  " + covers.joined(separator: ", ")
+				if !changed.isEmpty { out += "\n  changed  " + changed.joined(separator: ", ") }
+				Base.say(out)
+			}
+			return 0
+		}
+		let listed = (named["covers"] ?? "").split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+		let paths = listed.map { path -> String in
+			let full = absolute(path)
+			return full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : path
+		}
+		guard let what = named["what"], !what.isEmpty, let check = named["check"], !check.isEmpty, !paths.isEmpty else { return Base.fail("usage: slybar memory verify <rule> --what <text> --check <command> --covers <path,path> [--model name] [--store repo]", 2) }
+		if let gone = paths.first(where: { !exists(top + "/" + $0) }) { return Base.fail("memory: the covered path \(gone) does not exist in \(top)") }
+		guard Consent.allows(top, "memory") else { return Base.fail("memory: memory is off for \(top), nothing written; slybar project on memory turns it on") }
+		let model = named["model"] ?? ""
+		let q = "What verifies " + rule + "?"
+		let a = what + " Verified by " + (model.isEmpty ? "" : model + ", ") + "running `" + check + "`. It covers " + paths.joined(separator: ", ") + "."
+		let held = store.rows("SELECT p.record_id FROM memory_proofs p JOIN memory_records r ON r.id = p.record_id WHERE r.project_id = ? AND p.rule = ?", [project, rule]).first?.int(0)
+		if let held, let old = fetch(store, [held])[held] {
+			guard update([old.ref, "--store", top, "--q", q, "--a", a, "--k", "verified"], dir) == 0 else { return 1 }
+		} else {
+			let said = append(store, at, [["q": q, "a": a, "c": "testing", "k": ["verified"] + tags(named["k"]), "graph": "architecture"] as Json], repo(top), Review.session()["sessionId"] as? String)
+			guard !said.isEmpty else { return Base.fail("memory: " + at.mark + hash(q, a) + " is already held without a verification") }
+			said.forEach(Base.say)
+		}
+		guard let id = held ?? store.rows("SELECT id FROM memory_records WHERE project_id = ? AND n = ?", [project, hash(q, a)]).first?.int(0) else { return Base.fail("memory: cannot read the record back") }
+		let head = Base.run("/usr/bin/git", ["-C", top, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+		store.exec("INSERT OR REPLACE INTO memory_proofs (record_id, rule, what, model, command, covers, commit_sha, stale, at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)", [id, rule, what, model, check, fingerprint(top, paths).joined(separator: "\n"), head, now()])
+		stale(store, id, false)
+		_ = link(top, store, project)
+		return 0
+	}
+
 	static func open(_ args: [String]) -> Int32 {
 		guard exists(Base.editApp) else { return Base.fail("Slyed is not installed, run slybar install") }
 		var allowed = CharacterSet.alphanumerics
@@ -1456,6 +1575,9 @@ enum Memory {
 		case "candidates": return candidates(rest, dir)
 		case "accept", "edit", "reject", "supersede": return decide(args[0], rest, dir)
 		case "auto": return auto(rest, dir)
+		case "glossary": return glossary(rest, dir)
+		case "private": return seal(rest, dir)
+		case "verify": return verify(rest, dir)
 		case "link":
 			guard let top = root(dir) else { return Base.fail("memory: not in a git repo") }
 			guard let store = Index.open(), let project = Index.project(store, top) else { return Base.fail("memory: no index at \(Index.database), run slybar index") }
@@ -1522,7 +1644,7 @@ enum Memory {
 			Base.write(since, now() + "\n")
 		}
 		if storing(prompt) {
-			parts.append("memory: if this prompt asks to store, remember or keep something, write each ruling, preference or fact it names as one record before anything else, rewritten as a self contained question and answer in clear technical English, and name the ref it prints:\n  slybar memory store --c <domain> --k <tag,tag> --q '<question>?' --a '<answer>'\nThe domain is one of \(domains.joined(separator: ", ")). A prompt that only mentions a store asks nothing of this.")
+			parts.append("memory: if this prompt asks to store, remember or keep something, write each ruling, preference or fact it names as one record before anything else, rewritten as a self contained question and answer in clear technical English, and name the ref it prints:\n  slybar memory store --c <domain> --k <tag,tag> --sem <syn,syn,syn> --q '<question>?' --a '<answer>'\nThe domain is one of \(domains.joined(separator: ", ")). A prompt that only mentions a store asks nothing of this.")
 		}
 		if let store, !prompt.hasPrefix("/"), prompt.count >= 12 {
 			let seenFile = state + "/" + sid + ".seen"
@@ -1626,13 +1748,14 @@ enum Memory {
 	0. Rewrite, never quote. The user types fast, with typos and half sentences; the record is written in clear, professional technical English, complete sentences, the correct name of every tool, file and component, no typos, no filler, no chat tone. The meaning is his and is not widened, softened or decorated.
 	1. `q` is the question a later unrelated session would ask, self contained, naming the subject: the repo, the component, the mechanism. It ends in `?`.
 	2. `a` is the answer, whole and plain, understandable without the session: what was ruled and, where the user gave one, why. Aim at 120 words or fewer, never cut off mid thought.
-	3. `c` is the one domain it falls within, exactly one of: `access` (claims, claimius, grants, scopes, who sees what), `api` (endpoints, handlers, contracts, envelopes), `database` (sql, schema, migrations, smig, seeds), `ui` (pages, components, layout, styling, design), `workflow` (how work moves, tasks, sessions, answering, asking), `code` (how code is written, patterns), `naming` (names of things), `git` (commits, branches, pull requests), `deploy` (releases, environments), `testing` (tests and checks), `tooling` (clis, scripts, recipes, hooks, skills), `infra` (Azure, containers, hosts), `docs` (documentation and writing), `product` (what the product does and for whom).
+	3. `c` is the one domain it falls within, exactly one of: `access` (claims, claimius, grants, scopes, who sees what), `api` (endpoints, handlers, contracts, envelopes), `database` (sql, schema, migrations, smig, seeds), `ui` (pages, components, layout, styling, design), `workflow` (how work moves, tasks, sessions, answering, asking), `code` (how code is written, patterns), `naming` (names of things), `git` (commits, branches, pull requests), `deploy` (releases, environments), `testing` (tests and checks), `tooling` (clis, scripts, recipes, hooks, skills), `infra` (Azure, containers, hosts), `docs` (documentation and writing), `product` (what the product does and for whom), `glossary` (a word of the project's own and what it means there, `q` "What does <word> mean in this project?").
 	4. `k` is up to 8 lowercase tags: the concrete nouns a later search would use, a file, a tool, a component, a concept.
 	5. A record is about the `PROJECT` repository. The component library `components-nimtech` (the Mar components) and claimius with the samna_auth middleware are what the project is built on, and how they are used, not used and what may not be edited in them belongs to it. Any other repository or product is not written.
 	6. `from` is the `id` of the exchange it came from, in `TASK: EXCHANGES`.
 	7. `graph` is the kind of knowledge it is, exactly one of: `knowledge` (a fact or how something works), `decision` (a choice the user made), `architecture` (how the parts are built and fit together), `design` (how something looks and behaves). Leave it out when `knowledge` is right.
 	8. `decision` is set only when the record is a decision the user made, exactly one of: `product` (what is built and for whom), `design` (how it looks and behaves), `code` (how code is written), `architecture` (how the parts fit together). Leave it out for a record that is not a decision.
 	9. `certain` is `true` only when the input itself shows both the question and one unambiguous answer from the user. Anything less is not written at all; a record without `"certain": true` is discarded.
+	10. `sem` is 3 to 5 synonyms or other words a later search might use for the key terms of `q`, lowercase, none of them already in `q`.
 
 	## When the user is unclear
 
@@ -1644,6 +1767,6 @@ enum Memory {
 
 	or
 
-	[{"q": "...", "a": "...", "c": "workflow", "k": ["tasks", "worktree"], "graph": "decision", "decision": "code", "certain": true, "from": "..."}]
+	[{"q": "...", "a": "...", "c": "workflow", "k": ["tasks", "worktree"], "sem": ["session", "checkout"], "graph": "decision", "decision": "code", "certain": true, "from": "..."}]
 	"""
 }

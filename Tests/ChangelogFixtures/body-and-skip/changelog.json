@@ -1,0 +1,8 @@
+{
+  "parsers": [
+    {"message": "^Revert", "skip": true},
+    {"body": "security", "group": "Security"},
+    {"message": "^fix", "group": "Fixed"}
+  ],
+  "order": ["Security", "Fixed"]
+}

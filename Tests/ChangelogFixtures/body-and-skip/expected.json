@@ -1,0 +1,7 @@
+{
+  "groups": [
+    {"name": "Security", "shas": ["a1"]},
+    {"name": "Fixed", "shas": ["b2"]}
+  ],
+  "skipped": ["c3"]
+}

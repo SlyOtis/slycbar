@@ -1,0 +1,8 @@
+{
+  "parsers": [
+    {"message": "^one", "group": "One"},
+    {"message": "^two", "group": "Two"},
+    {"message": "^three", "group": "Three"}
+  ],
+  "order": ["Three"]
+}

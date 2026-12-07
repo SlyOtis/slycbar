@@ -3,7 +3,7 @@ import Store
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope]|cost [id]|agents|wait [id|status|all] [seconds]|regrade [days]|fanout <id> <n>|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -209,7 +209,10 @@ enum Tasks {
 		case "stop": return stop(rest)
 		case "tree": return tree(rest)
 		case "serve": return serve(rest)
-		case "pass": return pass()
+		case "pass": return rest.isEmpty ? pass() : schedule(rest)
+		case "accept": return accept(rest)
+		case "activity": return activity(rest)
+		case "ledger": return Ledger.run(rest)
 		case "ask": return ask(rest)
 		case "answer": return answer(rest)
 		case "questions": return questions(rest)
@@ -224,7 +227,7 @@ enum Tasks {
 		case "reports": return Reports.index(rest)
 		case "ready": return ready()
 		case "land": return land(rest)
-		case "close": return close(rest.first ?? "stop")
+		case "close": return close(rest)
 		case "get":
 			guard rest.count == 2 else { return Base.fail(usage, 2) }
 			guard let file = find(rest[0]) else { return missing(rest[0]) }
@@ -302,14 +305,49 @@ enum Tasks {
 		return (path, line, symbol, parts.count > 2 ? parts[2].trimmingCharacters(in: .whitespaces) : "")
 	}
 
+	static let longest = 3600
+
+	static func piped(_ fd: Int32 = 0, _ idle: Int32 = 10_000) -> String {
+		var data = Data()
+		var watch = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+		var chunk = [UInt8](repeating: 0, count: 65536)
+		while poll(&watch, 1, idle) > 0 {
+			let count = read(fd, &chunk, chunk.count)
+			guard count > 0 else { break }
+			data.append(contentsOf: chunk[..<count])
+		}
+		return String(decoding: data, as: UTF8.self)
+	}
+
+	static func logged(_ session: String) -> String? {
+		for project in (try? FileManager.default.contentsOfDirectory(atPath: Base.claude + "/projects")) ?? [] {
+			let log = Base.claude + "/projects/" + project + "/" + session + ".jsonl"
+			if FileManager.default.fileExists(atPath: log) { return log }
+		}
+		return nil
+	}
+
 	static func alive(_ session: String, _ live: Set<String>) -> Bool {
 		guard !session.isEmpty else { return false }
 		if live.contains(session) { return true }
-		for project in (try? FileManager.default.contentsOfDirectory(atPath: Base.claude + "/projects")) ?? [] {
-			let log = Base.claude + "/projects/" + project + "/" + session + ".jsonl"
-			if FileManager.default.fileExists(atPath: log) { return Date().timeIntervalSince1970 - Base.modified(log) < 30 * 60 }
+		return logged(session).map { Date().timeIntervalSince1970 - Base.modified($0) < 30 * 60 } ?? false
+	}
+
+	static func release() {
+		let days = facts["expire"] as? Int ?? 14
+		let live = Set(Agents.all().flatMap { [$0.id, $0.name] })
+		let iso = ISO8601DateFormatter()
+		for file in files() where get(file, "status") == "doing" {
+			let session = get(file, "session")
+			guard !session.isEmpty, !alive(session, live) else { continue }
+			let revised = store()?.rows("SELECT max(at) FROM task_revisions WHERE project_id = ? AND task_id = ?", [project, row(file)]).first?.text(0) ?? ""
+			let last = max(iso.date(from: revised)?.timeIntervalSince1970 ?? 0, logged(session).map(Base.modified) ?? 0)
+			guard last > 0, Date().timeIntervalSince1970 - last > Double(days) * 86400 else { continue }
+			let branch = get(file, "tree")
+			put(file, "session", "")
+			put(file, "status", "draft")
+			Base.say("release: task \(get(file, "id")) was quiet \(Int((Date().timeIntervalSince1970 - last) / 86400)) days under \(session), draft again, \(branch) kept; slybar tasks tree \(get(file, "id")) takes it up")
 		}
-		return false
 	}
 
 	static func finished(_ file: String) -> Date? {
@@ -319,6 +357,7 @@ enum Tasks {
 	}
 
 	static func next(_ n: Int = 1) -> Int32 {
+		due()
 		Base.say("focus: " + focused())
 		Base.say("queue")
 		var chosen: [String] = []
@@ -459,6 +498,7 @@ enum Tasks {
 		Base.say("task \(id): \(kind), \(domain), \(title)")
 		Base.say(file)
 		follows.forEach(Base.say)
+		release()
 		return next()
 	}
 
@@ -479,7 +519,11 @@ enum Tasks {
 		guard let file = find(id) else { return missing(id) }
 		let paths = Array(args.dropFirst())
 		guard !paths.isEmpty else {
-			items(file, "scope").forEach(Base.say)
+			let ruled = facts["ledger"] as? Bool == true ? store() : nil
+			for entry in items(file, "scope") {
+				let names = ruled.map { Ledger.covering($0, entry) } ?? []
+				Base.say(entry + (ruled == nil ? "" : "\t" + (names.isEmpty ? "NO RULE" : names.joined(separator: " "))))
+			}
 			return 0
 		}
 		for path in paths {
@@ -494,11 +538,14 @@ enum Tasks {
 		guard args.count == 1 else { return Base.fail("usage: slybar tasks steps <id> with one path:line symbol what per line on stdin, symbol - for none", 2) }
 		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
 		let task = row(file)
-		let said = isatty(0) == 1 ? "" : String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+		let said = isatty(0) == 1 ? "" : piped()
 		let lines = said.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
 		guard !lines.isEmpty else {
 			let held = store.rows("SELECT path, line, symbol, what FROM task_steps WHERE project_id = ? AND task_id = ? ORDER BY n", [project, task])
 			(held.isEmpty ? ["task \(args[0]): no steps"] : held.map { "\($0.text(0)):\($0.int(1)) \($0.text(2).isEmpty ? "-" : $0.text(2)) \($0.text(3))" }).forEach(Base.say)
+			if facts["ledger"] as? Bool == true {
+				Ledger.seams(store, held.map { ($0.text(0), $0.text(2)) }).forEach(Base.say)
+			}
 			return 0
 		}
 		var planned: [[Any?]] = []
@@ -512,6 +559,9 @@ enum Tasks {
 		}
 		revise(task, "steps", nil, "\(planned.count) steps")
 		Base.say("task \(args[0]): \(planned.count) steps")
+		if facts["ledger"] as? Bool == true {
+			Ledger.seams(store, planned.map { ($0[3] as? String ?? "", $0[5] as? String ?? "") }).forEach(Base.say)
+		}
 		return 0
 	}
 
@@ -572,6 +622,7 @@ enum Tasks {
 		put(file, "session", "")
 		put(file, "status", "draft")
 		Base.say("task \(id): stopped, draft again, \(branch) kept with \(left) uncommitted files; slybar tasks tree \(id) takes it up")
+		release()
 		return 0
 	}
 
@@ -671,7 +722,8 @@ enum Tasks {
 
 	static func fanout(_ args: [String]) -> Int32 {
 		guard facts["fanout"] as? Bool == true else { return Base.fail("fanout: off for \(name), .claude/slyed.json turns it on with \"fanout\": true", 2) }
-		guard args.count == 2, let count = Int(args[1]), (2...6).contains(count) else { return Base.fail("usage: slybar tasks fanout <id> <n>, n from 2 to 6", 2) }
+		if args.first == "waves" { return waves(Array(args.dropFirst())) }
+		guard args.count == 2, let count = Int(args[1]), (2...6).contains(count) else { return Base.fail("usage: slybar tasks fanout <id> <n>, n from 2 to 6|fanout waves [limit]", 2) }
 		let id = args[0]
 		guard let file = find(id) else { return missing(id) }
 		let branch = get(file, "tree")
@@ -713,6 +765,41 @@ enum Tasks {
 		put(file, "fanout", "[" + made.joined(separator: ", ") + "]")
 		put(file, "status", "doing")
 		Base.say("task \(id): doing in \(count) trees; slybar tasks gate \(id) gates each, slybar tasks serve \(id) takes the one that passed with the smallest diff")
+		return 0
+	}
+
+	static func planned(_ plan: [(id: String, depends: [String], scope: [String])], _ limit: Int, done: Set<String>, flight: [[String]]) -> (waves: [[String]], blocked: [String]) {
+		var pending = plan
+		var finished = done
+		var waves: [[String]] = []
+		while !pending.isEmpty {
+			var taken: [[String]] = waves.isEmpty ? flight : []
+			var wave: [String] = []
+			for one in pending where wave.count < limit && one.depends.allSatisfy(finished.contains) && !taken.contains(where: { overlap($0, one.scope) }) {
+				wave.append(one.id)
+				taken.append(one.scope)
+			}
+			guard !wave.isEmpty else { break }
+			waves.append(wave)
+			finished.formUnion(wave)
+			pending.removeAll { wave.contains($0.id) }
+		}
+		return (waves, pending.map(\.id))
+	}
+
+	static func waves(_ args: [String]) -> Int32 {
+		let limit = args.first.flatMap { Int($0) } ?? facts["wave"] as? Int ?? 3
+		guard args.count <= 1, limit > 0 else { return Base.fail("usage: slybar tasks fanout waves [limit]", 2) }
+		let open = queue().map(\.file)
+		let drafts = open.filter { get($0, "status") == "draft" }.map { (get($0, "id"), items($0, "depends").map { $0.filter(\.isNumber) }, items($0, "scope")) }
+		let done = Set(files().filter { get($0, "status") == "done" }.map { get($0, "id") })
+		let flying = open.filter { ["doing", "review", "testing"].contains(get($0, "status")) }
+		let made = planned(drafts, limit, done: done, flight: flying.map { items($0, "scope") })
+		Base.say("waves: \(drafts.count) draft tasks, at most \(limit) a wave, a task after what it depends on, none beside a task whose scope it meets")
+		if !flying.isEmpty { Base.say("now: " + flying.map { get($0, "id") }.joined(separator: " ")) }
+		for (at, wave) in made.waves.enumerated() { Base.say("wave \(at + 1): " + wave.joined(separator: " ")) }
+		if made.waves.isEmpty { Base.say("wave 1: none") }
+		if !made.blocked.isEmpty { Base.say("blocked: " + made.blocked.joined(separator: " ") + ", each waits on a task that is neither done nor in a wave") }
 		return 0
 	}
 
@@ -1029,6 +1116,57 @@ enum Tasks {
 		return 0
 	}
 
+	static func interval(_ text: String) -> Int? {
+		guard let unit = text.last, let count = Int(text.dropLast()), count > 0, let each = ["m": 60, "h": 3600, "d": 86400][unit] else { return nil }
+		return count * each
+	}
+
+	static func schedule(_ given: [String]) -> Int32 {
+		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
+		let iso = ISO8601DateFormatter()
+		if given == ["--list"] {
+			let held = store.rows("SELECT id, due, every, agent FROM task_schedules WHERE project_id = ? AND ran_at IS NULL ORDER BY due, id", [project])
+			(held.isEmpty ? ["pass: nothing scheduled"] : held.map { "pass \($0.int(0))\t\($0.text(1))\t" + ($0.int(2) > 0 ? "every \($0.int(2)) s" : "once") + "\t\($0.text(3))" }).forEach(Base.say)
+			return 0
+		}
+		if given == ["--cancel"] {
+			let held = store.rows("SELECT count(*) FROM task_schedules WHERE project_id = ? AND ran_at IS NULL", [project]).first?.int(0) ?? 0
+			store.exec("UPDATE task_schedules SET ran_at = ? WHERE project_id = ? AND ran_at IS NULL", [stamp(), project])
+			Base.say("pass: \(held) scheduled runs cancelled")
+			return 0
+		}
+		var at: Date?
+		var every = 0
+		var rest = given
+		while rest.count >= 2 {
+			switch rest[0] {
+			case "--in": at = interval(rest[1]).map { Date().addingTimeInterval(TimeInterval($0)) }
+			case "--at": at = iso.date(from: rest[1])
+			case "--every": every = interval(rest[1]) ?? 0
+			default: return Base.fail(usage, 2)
+			}
+			rest.removeFirst(2)
+		}
+		guard rest.isEmpty, let due = at ?? (every > 0 ? Date().addingTimeInterval(TimeInterval(every)) : nil), due > Date() else { return Base.fail("usage: slybar tasks pass [--at <iso, in the future>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel", 2) }
+		store.exec("INSERT INTO task_schedules (project_id, kind, due, every, agent, at) VALUES (?, 'pass', ?, ?, ?, ?)", [project, iso.string(from: due), every, agent, stamp()])
+		Base.say("pass: scheduled for \(iso.string(from: due))" + (every > 0 ? ", then every \(every) s" : "") + "; slybar tasks next and board run it when due")
+		return 0
+	}
+
+	static func due() {
+		guard let store = store() else { return }
+		let iso = ISO8601DateFormatter()
+		let now = stamp()
+		for held in store.rows("SELECT id, every FROM task_schedules WHERE project_id = ? AND ran_at IS NULL AND due <= ? ORDER BY due, id", [project, now]) {
+			store.exec("UPDATE task_schedules SET ran_at = ? WHERE id = ?", [now, held.int(0)])
+			if held.int(1) > 0 {
+				store.exec("INSERT INTO task_schedules (project_id, kind, due, every, agent, at) VALUES (?, 'pass', ?, ?, 'schedule', ?)", [project, iso.string(from: Date().addingTimeInterval(TimeInterval(held.int(1)))), held.int(1), now])
+			}
+			Base.say("schedule: pass due")
+			_ = pass()
+		}
+	}
+
 	@discardableResult
 	static func question(_ file: String, _ text: String, _ why: String, _ shape: String, _ choices: [String], label: String? = nil) -> String {
 		guard let store = store() else { return "" }
@@ -1180,6 +1318,7 @@ enum Tasks {
 		let path = Base.cache + "/plans/questions-" + name + "/plan.json"
 		switch args.first ?? "" {
 		case "status", "wait":
+			if args.first == "wait", args.count > 1, !(1...longest).contains(Int(args[1]) ?? 0) { return Base.fail("questions wait: seconds is a whole number from 1 to \(longest), 600 by default", 2) }
 			return Review.review([path] + args)
 		case "":
 			var asked: [Json] = []
@@ -1235,6 +1374,10 @@ enum Tasks {
 				Base.say("task \(id): \(work) is not merged into \(dev) at its newest commit")
 				lacking = true
 			}
+			for line in Ledger.stale(row(file), dev) {
+				Base.say("task \(id): " + line)
+				lacking = true
+			}
 			let result = (store()?.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Result'", [project, row(file)]) ?? []).map { $0.text(0) }
 			if result.isEmpty {
 				Base.say("task \(id): no Result section in the store")
@@ -1262,6 +1405,13 @@ enum Tasks {
 			Base.say("no task is done and waiting for a pull request")
 			return 2
 		}
+		if !lacking, !gating.isEmpty {
+			let said = suite(git(["rev-parse", dev]).out)
+			if !said.isEmpty {
+				Base.say(said)
+				lacking = true
+			}
+		}
 		if lacking {
 			Base.say("not ready")
 			return 3
@@ -1285,6 +1435,17 @@ enum Tasks {
 			Base.say("task \(id): \(branch) has commits that are not on origin/main, push main first")
 			return 4
 		}
+		let stale = Ledger.stale(row(file), "origin/main")
+		if !stale.isEmpty {
+			stale.forEach { Base.say("task \(id): " + $0) }
+			Base.say("task \(id): not landed, covered code changed without a recheck")
+			return 3
+		}
+		let said = suite(git(["rev-parse", "origin/main"]).out)
+		if !said.isEmpty {
+			Base.say("task \(id): not landed, \(said)")
+			return 4
+		}
 		if !tree.isEmpty {
 			git(["worktree", "remove", tree])
 			Base.say("tree: \(tree) removed")
@@ -1303,8 +1464,12 @@ enum Tasks {
 		return 0
 	}
 
-	static func close(_ mode: String) -> Int32 {
-		guard ["stop", "remove", "keep"].contains(mode) else { return Base.fail("usage: slybar tasks close [stop|remove|keep]", 2) }
+	static func close(_ given: [String]) -> Int32 {
+		let apply = given.contains("--apply")
+		let args = given.filter { $0 != "--apply" }
+		let mode = args.first ?? "stop"
+		guard args.count <= 1, ["stop", "remove", "keep"].contains(mode) else { return Base.fail("usage: slybar tasks close [stop|remove|keep] [--apply]", 2) }
+		Base.say(apply ? "close: applied" : "close: preview, nothing is changed; --apply does it")
 		Base.say("trees")
 		for tree in trees() where tree.path != main {
 			let short = (tree.path as NSString).lastPathComponent
@@ -1321,21 +1486,33 @@ enum Tasks {
 				Base.say("  \(short): task unknown, kept")
 				continue
 			}
-			git(["worktree", "remove", tree.path])
-			Base.say("  \(short): removed, \(tree.branch) stays")
+			if apply { git(["worktree", "remove", tree.path]) }
+			Base.say("  \(short): \(apply ? "removed" : "would be removed"), \(tree.branch) stays")
 		}
+		Base.say("branches")
+		let named = Set(files().map { get($0, "tree") })
+		var swept = 0
+		for branch in git(["for-each-ref", "--format=%(refname:short)", "refs/heads/feat", "refs/heads/fix"]).out.split(separator: "\n").map(String.init) where named.contains(branch) {
+			let held = files().filter { get($0, "tree") == branch }
+			let tree = checkout(branch)
+			guard held.allSatisfy({ get($0, "status") == "done" }), git(["rev-list", "--count", dev + ".." + branch]).out == "0", tree.isEmpty || !apply && dirty(tree).isEmpty else { continue }
+			if apply { git(["branch", "-q", "-d", branch]) }
+			Base.say("  \(branch): \(apply ? "deleted" : "would be deleted"), every task of it done and wholly on \(dev)")
+			swept += 1
+		}
+		if swept == 0 { Base.say("  none to delete") }
 		Base.say("stack")
 		if mode == "keep" {
 			Base.say("  left as it is")
 			return 0
 		}
 		let pids = stack()
-		pids.forEach(interrupt)
-		Base.say(pids.isEmpty ? "  \(serving) was not running in \(name)" : "  \(serving) stopped in \(name)")
+		if apply { pids.forEach(interrupt) }
+		Base.say(pids.isEmpty ? "  \(serving) was not running in \(name)" : "  \(serving) \(apply ? "stopped" : "would be stopped") in \(name)")
 		Base.say(mode)
 		for command in facts[mode] as? [String] ?? [] {
-			shell(command, main)
-			Base.say("  " + command)
+			if apply { shell(command, main) }
+			Base.say("  " + (apply ? "" : "would run ") + command)
 		}
 		return 0
 	}
@@ -1359,6 +1536,7 @@ enum Tasks {
 	}
 
 	static func showBoard() -> Int32 {
+		due()
 		Base.say("focus: " + focused())
 		Base.say("tasks")
 		func row(_ file: String) {
@@ -1414,7 +1592,7 @@ enum Tasks {
 	static func section(_ args: [String]) -> Int32 {
 		guard args.count >= 2 else { return Base.fail("usage: slybar tasks section <id> <heading> with the section read from stdin", 2) }
 		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
-		let body = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+		let body = piped().trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !body.isEmpty else { return Base.fail("section: the section is read from stdin and it is empty", 2) }
 		let heading = args.dropFirst().joined(separator: " ")
 		store.exec("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, ?, ?)", [project, row(file), heading, body, agent, stamp()])
@@ -1441,6 +1619,8 @@ enum Tasks {
 		})
 		list("sections", store.rows("SELECT heading, agent, at, body FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { "  ## \($0.text(0))\t\($0.text(1))\t\($0.text(2))\n" + indent($0.text(3)) })
 		list("notes", store.rows("SELECT n, agent, at, state, commit_sha, line FROM task_notes WHERE project_id = ? AND task_id = ? ORDER BY n", [project, task]).map { "  \($0.int(0))\t\($0.text(1))\t\($0.text(2))\t\($0.text(3))\t\($0.text(4).isEmpty ? "-" : String($0.text(4).prefix(9)))\t\($0.text(5))" })
+		list("accepted", store.rows("SELECT who, at, head, reason FROM task_accepts WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2).prefix(9))\t\($0.text(3))" })
+		list("properties", store.rows("SELECT p.name, p.commit_sha, p.at, p.says, (SELECT group_concat(path, ' ') FROM task_property_blobs WHERE property_id = p.id) FROM task_properties p WHERE p.project_id = ? AND p.task_id = ? ORDER BY p.id", [project, task]).map { "  \($0.text(0))\t\($0.text(1).prefix(9))\t\($0.text(2))\t\($0.text(3))\t\($0.text(4))" })
 		list("changes", store.rows("SELECT id, commit_sha, at, author, path, added, removed, subject FROM task_changes WHERE project_id = ? AND task_id = ? ORDER BY at, id", [project, task]).map { c in
 			(["  \(c.text(1).prefix(9))\t\(c.text(2))\t\(c.text(3))\t\(c.text(4))\t+\(c.int(5)) -\(c.int(6))\t\(c.text(7))"] + store.rows("SELECT kind, name, line, end_line FROM task_change_symbols WHERE change_id = ? ORDER BY line", [c.int(0)]).map { "    \($0.text(0)) \($0.text(1))\t\(c.text(4)):\($0.int(2))-\($0.int(3))" }).joined(separator: "\n")
 		})
@@ -1471,10 +1651,14 @@ enum Tasks {
 		let limit = 8000
 		var size = 0
 		var full = false
+		var heading = ""
+		var omitted: [String] = []
 		func say(_ line: String) {
 			let line = line.count > 240 ? String(line.prefix(239)) + "…" : line
+			if !line.hasPrefix(" ") { heading = line.split(whereSeparator: { ",\t".contains($0) }).first.map(String.init) ?? line }
 			guard !full, size + line.utf8.count + 1 <= limit else {
 				full = true
+				if !omitted.contains(heading) { omitted.append(heading) }
 				return
 			}
 			Base.say(line)
@@ -1567,6 +1751,11 @@ enum Tasks {
 			say("review rejections")
 			review.forEach { section in section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(8).forEach { say("  " + $0) } }
 		}
+		for (name, title) in [("Stopped", "handoff, what the last agent left"), ("Trace", "trace, what the code read showed")] {
+			guard let section = sections.last(where: { $0.text(0) == name }) else { continue }
+			say(title)
+			section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(10).forEach { say("  " + $0) }
+		}
 		if ["doing", "review", "testing", "blocked"].contains(get(file, "status")) {
 			let results = sections.filter { $0.text(0).hasPrefix("Result") }.map { "  ## \($0.text(0)) by \($0.text(2)): " + first($0.text(1)) } + store.rows("SELECT n, agent, state, line FROM task_notes WHERE project_id = ? AND task_id = ? ORDER BY n DESC LIMIT 3", [project, task]).map { "  report \($0.int(0)) \($0.text(1)) \($0.text(2)): \($0.text(3))" } + store.rows("SELECT ran, status, exit, cause, head, output FROM task_gates WHERE project_id = ? AND task_id = ? ORDER BY id DESC LIMIT 3", [project, task]).map { "  gate \($0.text(1)) exit \($0.int(2)) \($0.text(3)) at \($0.text(4).prefix(9)), \($0.text(0)): " + ($0.text(5).components(separatedBy: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "") }
 			if !results.isEmpty {
@@ -1637,6 +1826,10 @@ enum Tasks {
 			for other in related.prefix(6) {
 				guard let path = find(String(other.id)) else { continue }
 				say("  #\(other.id) \(get(path, "status")) \(get(path, "title"))\t\(other.why)")
+				if other.why == "depends" {
+					let delivered = store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ? ORDER BY path LIMIT 8", [project, other.id]).map { $0.text(0) }
+					if !delivered.isEmpty { say("    changed " + delivered.joined(separator: " ")) }
+				}
 				for s in store.rows("SELECT heading, body FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY heading LIKE 'Result%' DESC, id DESC LIMIT 3", [project, other.id]) {
 					say("    ## \(s.text(0)): " + first(s.text(1)))
 				}
@@ -1657,6 +1850,11 @@ enum Tasks {
 				say("    A " + hit.row.a)
 			}
 		}
+		let moves = store.rows("SELECT at, agent, key, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? AND key IN ('status', 'gate', 'note', 'question', 'answer', 'section', 'accept') ORDER BY id DESC LIMIT 6", [project, task])
+		if !moves.isEmpty {
+			say("activity, slybar tasks activity \(id)")
+			moves.reversed().forEach { say("  \($0.text(0).prefix(16)) \($0.text(1)) \($0.text(2)) \($0.has(3) ? $0.text(3) : "-")") }
+		}
 		say("commits")
 		for path in cut.prefix(4) {
 			let log = git(["log", "-2", "--format=%h %cs %s", dev, "--", path]).out
@@ -1664,7 +1862,7 @@ enum Tasks {
 			say("  " + path)
 			log.split(separator: "\n").forEach { say("    " + $0) }
 		}
-		Base.say("brief: \(size) bytes" + (full ? ", cut at \(limit)" : ""))
+		Base.say("brief: \(size) bytes" + (full ? ", cut at \(limit), left out: " + omitted.joined(separator: ", ") : ""))
 		return 0
 	}
 
@@ -2033,28 +2231,60 @@ enum Tasks {
 
 	static func locked<T>(_ what: String, _ body: () -> T) -> T? {
 		let common = git(["rev-parse", "--git-common-dir"]).out
-		let lock = (common.hasPrefix("/") ? common : main + "/" + common) + "/slycbar-gate.lock"
+		let stem = (common.hasPrefix("/") ? common : main + "/" + common) + "/slycbar-gate-"
+		let slots = max(facts["slots"] as? Int ?? 1, 1)
 		var waited = 0
-		while (try? FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)) == nil {
-			let pid = Int32(Base.read(lock + "/pid").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-			if pid > 0, kill(pid, 0) != 0 {
-				try? FileManager.default.removeItem(atPath: lock)
-				continue
+		while true {
+			for slot in 0..<slots {
+				let lock = stem + "\(slot).lock"
+				var made = (try? FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)) != nil
+				if !made, let pid = Int32(Base.read(lock + "/pid").trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0, kill(pid, 0) != 0 {
+					try? FileManager.default.removeItem(atPath: lock)
+					made = (try? FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)) != nil
+				}
+				guard made else { continue }
+				Base.write(lock + "/pid", String(getpid()))
+				Base.write(lock + "/what", what)
+				defer { try? FileManager.default.removeItem(atPath: lock) }
+				return body()
 			}
-			if waited == 0 { Base.say("waiting on " + Base.read(lock + "/what").trimmingCharacters(in: .whitespacesAndNewlines)) }
+			if waited == 0 { Base.say("waiting for one of \(slots) slots, held by " + (0..<slots).map { Base.read(stem + "\($0).lock/what").trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "; ")) }
 			waited += 1
 			if waited >= 1800 { return nil }
 			sleep(1)
 		}
-		Base.write(lock + "/pid", String(getpid()))
-		Base.write(lock + "/what", what)
-		defer { try? FileManager.default.removeItem(atPath: lock) }
-		return body()
 	}
 
-	static func execute(_ dir: String) -> (code: Int32, out: String) {
-		let ran = Base.run("/bin/bash", ["-c", "exec 2>&1; " + gating], dir: dir)
+	static func execute(_ dir: String, _ only: [String] = []) -> (code: Int32, out: String) {
+		let ran = Base.run("/bin/bash", ["-c", "exec 2>&1; " + gating + only.map { " '" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined()], dir: dir)
 		return (ran.code, ran.out.components(separatedBy: "\n").suffix(30).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+	}
+
+	static func narrowed(_ file: String, _ tree: String) -> [String] {
+		guard facts["gate_args"] as? Bool == true, let exe = Bundle.main.executablePath else { return [] }
+		let base = get(file, "base")
+		let changed = (git(["diff", "--name-only", base.isEmpty ? dev : base], tree).out + "\n" + git(["ls-files", "--others", "--exclude-standard"], tree).out).split(separator: "\n").map(String.init)
+		guard !changed.isEmpty else { return [] }
+		let found = Base.run(exe, ["index", "tests"] + changed + ["--json"], dir: tree)
+		guard found.code == 0, let listed = Base.parse(found.out)?["tests"] as? [Json] else { return [] }
+		let reached = listed.compactMap { $0["path"] as? String }
+		let own = changed.filter { tested($0) }
+		return Array(Set(reached + own)).filter { FileManager.default.fileExists(atPath: tree + "/" + $0) }.sorted()
+	}
+
+	static func suite(_ head: String) -> String {
+		guard !gating.isEmpty, let store = store() else { return "" }
+		if store.rows("SELECT 1 FROM task_suites WHERE project_id = ? AND head = ? AND ran = ? AND status = 'passed' LIMIT 1", [project, head, gating]).first != nil {
+			Base.say("suite: \(gating) passed at \(head.prefix(9)) before")
+			return ""
+		}
+		var result: (code: Int32, out: String) = (0, "")
+		guard locked("suite \(gating) at \(head.prefix(9))", { detached("suite", "suite", head) { result = execute($0) } }) == true else { return "suite: no detached worktree at \(head.prefix(9)) or the queue held thirty minutes" }
+		let status = result.code == 0 ? "passed" : "failed"
+		store.exec("INSERT INTO task_suites (project_id, head, ran, exit, output, status, at) VALUES (?, ?, ?, ?, ?, ?, ?)", [project, head, gating, Int(result.code), result.out, status, stamp()])
+		Base.say("suite: \(gating) \(status), exit \(result.code), at \(head.prefix(9))")
+		if result.code != 0 { Base.say(result.out) }
+		return result.code == 0 ? "" : "suite: \(gating) fails at \(head.prefix(9))"
 	}
 
 	static func detached(_ id: String, _ kind: String, _ base: String, _ body: (String) -> Void) -> Bool {
@@ -2118,12 +2348,101 @@ enum Tasks {
 
 	static func gated(_ work: String) -> String {
 		guard !gating.isEmpty, let store = store() else { return "" }
-		let ids = files().filter { get($0, "tree") == work }.map { String(row($0)) }.joined(separator: ", ")
+		let held = files().filter { get($0, "tree") == work }
+		let ids = held.map { String(row($0)) }.joined(separator: ", ")
 		let head = git(["rev-parse", work]).out
 		guard let last = store.rows("SELECT status, head FROM task_gates WHERE project_id = ? AND ran = ? AND task_id IN (\(ids)) ORDER BY head = ? DESC, id DESC LIMIT 1", [project, gating, head]).first else { return "the gate has not run on \(work)" }
-		if last.text(0) != "passed" { return "the last gate on \(work) is \(last.text(0))" }
+		if last.text(0) == "unproved" { return "the last gate on \(work) is unproved; slybar tasks accept <id> <who> \"<reason>\" records a proof the user accepted" }
+		if !["passed", "accepted"].contains(last.text(0)) { return "the last gate on \(work) is \(last.text(0))" }
 		if last.text(1) != head { return "the gate is stale: passed at \(last.text(1).prefix(9)) and \(work) is at \(head.prefix(9))" }
+		for file in held where !claims(file).isEmpty {
+			let said = store.rows("SELECT status, head FROM task_gates WHERE project_id = ? AND task_id = ? AND ran = 'claims' ORDER BY id DESC LIMIT 1", [project, row(file)]).first
+			if said?.text(0) != "passed" || said?.text(1) != head { return "the claims of task \(get(file, "id")) are not checked at \(head.prefix(9)), slybar tasks gate \(get(file, "id")) --claims" }
+		}
 		return ""
+	}
+
+	static func claims(_ file: String) -> [(number: String, label: String, command: String)] {
+		let body = store()?.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Result' ORDER BY id DESC LIMIT 1", [project, row(file)]).first?.text(0) ?? ""
+		return body.components(separatedBy: "\n").compactMap { line in
+			let text = line.trimmingCharacters(in: .whitespaces)
+			guard text.hasPrefix("claim: "), let cut = text.range(of: " := ") else { return nil }
+			let head = text[text.index(text.startIndex, offsetBy: 7)..<cut.lowerBound].split(separator: " ", maxSplits: 1).map(String.init)
+			guard let number = head.first, Double(number) != nil else { return nil }
+			return (number, head.count > 1 ? head[1] : "", String(text[cut.upperBound...]).trimmingCharacters(in: .whitespaces))
+		}
+	}
+
+	static func holds(_ number: String, _ output: String) -> (ok: Bool, found: String) {
+		let last = output.components(separatedBy: "\n").last { $0.contains { $0.isNumber } } ?? ""
+		let found = last.range(of: "-?[0-9]+(\\.[0-9]+)?", options: .regularExpression).map { String(last[$0]) } ?? ""
+		return (!found.isEmpty && Double(found) == Double(number), found)
+	}
+
+	static func verify(_ file: String, _ tree: String, _ head: String) -> Int32 {
+		let held = claims(file)
+		guard !held.isEmpty else {
+			Base.say("claims: the Result section of task \(get(file, "id")) states none; a line `claim: <number> <words> := <command>` states one")
+			return 0
+		}
+		var lines: [String] = []
+		var failed = 0
+		for claim in held {
+			let ran = Base.run("/bin/bash", ["-c", "exec 2>&1; " + claim.command], dir: tree)
+			let told = holds(claim.number, ran.out)
+			if !told.ok { failed += 1 }
+			lines.append("\(told.ok ? "holds" : "fails") \(claim.number) \(claim.label): \(claim.command) printed \(told.found.isEmpty ? "no number" : told.found)")
+		}
+		record(file, "claims", failed == 0 ? 0 : 1, "code", head, lines.joined(separator: "\n"), failed == 0 ? "passed" : "failed")
+		Base.say("claims: \(held.count - failed) of \(held.count) hold at \(head.prefix(9))")
+		lines.forEach { Base.say("  " + $0) }
+		return failed == 0 ? 0 : 1
+	}
+
+	static func accepted(_ file: String, _ head: String) -> (who: String, at: String, reason: String)? {
+		store()?.rows("SELECT who, at, reason FROM task_accepts WHERE project_id = ? AND task_id = ? AND head = ? ORDER BY id DESC LIMIT 1", [project, row(file), head]).first.map { ($0.text(0), $0.text(1), $0.text(2)) }
+	}
+
+	static func activity(_ given: [String]) -> Int32 {
+		let json = given.contains("--json")
+		let args = given.filter { $0 != "--json" }
+		guard let id = args.first, args.count <= 2, args.count < 2 || Int(args[1]) != nil else { return Base.fail("usage: slybar tasks activity <id> [n] [--json]", 2) }
+		guard let file = find(id), let store = store() else { return missing(id) }
+		let held = store.rows("SELECT id, at, agent, key, from_value, to_value FROM (SELECT id, at, agent, key, from_value, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id", [project, row(file), args.count > 1 ? Int(args[1]) ?? 50 : 50])
+		for one in held {
+			if json {
+				Base.say(Base.text(["v": 1, "id": one.int(0), "ts": one.text(1), "actor": one.text(2), "kind": one.text(3), "task": row(file), "data": ["from": one.has(4) ? one.text(4) : NSNull(), "to": one.has(5) ? one.text(5) : NSNull()] as Json] as Json))
+			} else {
+				Base.say("\(one.text(1))\t\(one.text(2))\t\(one.text(3))\t\(one.has(4) ? one.text(4) : "-") -> \(one.has(5) ? one.text(5) : "-")")
+			}
+		}
+		if held.isEmpty { Base.say("activity: none") }
+		return 0
+	}
+
+	static func accept(_ args: [String]) -> Int32 {
+		let reason = args.dropFirst(2).joined(separator: " ")
+		guard args.count >= 3 else { return Base.fail("usage: slybar tasks accept <id> <who> \"<reason of at least 6 words>\"", 2) }
+		guard reason.split(separator: " ").count >= 6 else { return Base.fail("accept: the reason says in at least six words why the proof is accepted without a failing test", 2) }
+		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
+		let branch = get(file, "tree")
+		let tree = branch.isEmpty ? "" : checkout(branch)
+		let head = tree.isEmpty ? (branch.isEmpty || !exists(branch) ? "" : git(["rev-parse", branch]).out) : git(["rev-parse", "HEAD"], tree).out
+		guard !head.isEmpty else {
+			Base.say("task \(args[0]): no tree and no branch to take a head from")
+			return 3
+		}
+		let last = store.rows("SELECT status FROM task_gates WHERE project_id = ? AND task_id = ? AND ran = ? AND head = ? ORDER BY id DESC LIMIT 1", [project, row(file), gating, head]).first?.text(0) ?? ""
+		guard last == "unproved" || last == "accepted" else {
+			Base.say("task \(args[0]): the gate at \(head.prefix(9)) is \(last.isEmpty ? "not run" : last), only an unproved result is accepted; slybar tasks gate \(args[0])")
+			return 3
+		}
+		let now = stamp()
+		store.exec("INSERT INTO task_accepts (project_id, task_id, who, reason, head, at) VALUES (?, ?, ?, ?, ?, ?)", [project, row(file), args[1], reason, head, now])
+		record(file, gating, 0, "code", head, "accepted by \(args[1]) at \(now): \(reason)", "accepted")
+		revise(row(file), "accept", nil, "\(args[1]): \(reason)")
+		Base.say("task \(args[0]): proof accepted by \(args[1]) at \(head.prefix(9)), the gate reads accepted and serve lets it through")
+		return 0
 	}
 
 	static func gate(_ given: [String]) -> Int32 {
@@ -2133,11 +2452,14 @@ enum Tasks {
 			cause = args[at + 1]
 			args.removeSubrange(at...(at + 1))
 		}
-		guard args.count == 1 else { return Base.fail("usage: slybar tasks gate <id> [--cause code|env|data|scope]", 2) }
+		let all = args.contains("--all")
+		let only = args.contains("--claims")
+		args.removeAll { $0 == "--all" || $0 == "--claims" }
+		guard args.count == 1 else { return Base.fail("usage: slybar tasks gate <id> [--cause code|env|data|scope] [--all|--claims]", 2) }
 		guard ["code", "env", "data", "scope"].contains(cause) else { return Base.fail("gate: --cause \(cause) is none of code env data scope", 2) }
 		let id = args[0]
 		guard let file = find(id) else { return missing(id) }
-		guard !gating.isEmpty else { return Base.fail("gate: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\"", 2) }
+		guard !gating.isEmpty || only else { return Base.fail("gate: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\"", 2) }
 		let attempts = items(file, "fanout")
 		if !attempts.isEmpty { return fanGate(file, attempts) }
 		let branch = get(file, "tree")
@@ -2147,21 +2469,30 @@ enum Tasks {
 			return 3
 		}
 		let head = git(["rev-parse", "HEAD"], tree).out
-		guard let ran = locked("\(gating) in \((tree as NSString).lastPathComponent)", { execute(tree) }) else { return Base.fail("gate: another gate has held the lock for thirty minutes", 4) }
+		if only { return verify(file, tree, head) }
+		let reached = all ? [] : narrowed(file, tree)
+		if !reached.isEmpty { Base.say("gate: \(reached.count) test files reached by the change, not the whole suite; --all runs the whole") }
+		guard let ran = locked("\(gating) in \((tree as NSString).lastPathComponent)", { execute(tree, reached) }) else { return Base.fail("gate: another gate has held the lock for thirty minutes", 4) }
 		let told = ran.code != 0 && cause == "code" && failedAtBase(file) ? "env" : cause
 		var status = ran.code == 0 ? "passed" : "failed"
 		var proved = ""
 		if ran.code == 0, get(file, "type") == "bug" {
 			let check = prove(file, tree)
 			proved = check.line
-			if !check.ok { status = "unproved" }
+			if !check.ok, let held = accepted(file, head) {
+				proved = "proved by acceptance: \(held.who) at \(held.at): \(held.reason); \(check.line)"
+				status = "accepted"
+			} else if !check.ok {
+				status = "unproved"
+			}
 		}
 		record(file, gating, ran.code, told, head, ran.out, status)
 		if !ran.out.isEmpty { Base.say(ran.out) }
 		Base.say("gate: \(status), exit \(ran.code), cause \(told), at \(head.prefix(9)) in \(tree)" + (told == "env" && cause == "code" ? ", it failed at base as well" : ""))
 		if !proved.isEmpty { Base.say(proved) }
 		if status == "failed", told == "code" { return retried(file) }
-		return status == "passed" ? 0 : status == "unproved" ? 3 : 1
+		guard ["passed", "accepted"].contains(status) else { return status == "unproved" ? 3 : 1 }
+		return claims(file).isEmpty ? 0 : verify(file, tree, head)
 	}
 
 	static func retried(_ file: String) -> Int32 {
@@ -2380,7 +2711,8 @@ enum Tasks {
 	static func watch(_ args: [String]) -> Int32 {
 		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let target = args.first ?? "all"
-		let seconds = args.count > 1 ? Int(args[1]) ?? 300 : 300
+		let seconds = args.count > 1 ? Int(args[1]) ?? 0 : 300
+		guard args.count <= 2, (1...longest).contains(seconds) else { return Base.fail("wait: seconds is a whole number from 1 to \(longest), 300 by default", 2) }
 		let states = ["draft", "doing", "review", "testing", "blocked", "done"]
 		guard target == "all" || states.contains(target) || find(target) != nil else { return Base.fail("usage: slybar tasks wait [id|" + states.joined(separator: "|") + "|all] [seconds]", 2) }
 		var version = store.rows("PRAGMA data_version").first?.int(0) ?? 0

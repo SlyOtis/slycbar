@@ -30,3 +30,23 @@ import Testing
 	#expect(store.exec("INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) VALUES (1, 12, 1, 'go', 'done', '', 'one', 'full', 't')"))
 	#expect(!store.exec("INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) VALUES (1, 12, 1, 'go', 'done', '', 'one', 'full', 't')"))
 }
+
+@Test func clearNeedsNothingInFlightAndTheAdviceIsOneAtASize() throws {
+	let fm = FileManager.default
+	let fx = "/tmp/slycbar-flight-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: fx) }
+	try fm.createDirectory(atPath: fx + "/s/subagents", withIntermediateDirectories: true)
+	let log = fx + "/s.jsonl"
+	#expect(Context.running(log) == 0)
+	try "{\"agentType\":\"swift\"}".write(toFile: fx + "/s/subagents/agent-a.meta.json", atomically: true, encoding: .utf8)
+	try "{}\n".write(toFile: fx + "/s/subagents/agent-a.jsonl", atomically: true, encoding: .utf8)
+	try "{\"agentType\":\"swift\",\"finished\":true}".write(toFile: fx + "/s/subagents/agent-b.meta.json", atomically: true, encoding: .utf8)
+	try "{}\n".write(toFile: fx + "/s/subagents/agent-b.jsonl", atomically: true, encoding: .utf8)
+	#expect(Context.running(log) == 1)
+	#expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: true, agents: 1) == "compact")
+	#expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: true, agents: 0) == "clear")
+	#expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: false, agents: 0) == "compact")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: true, idle: true, agents: 2) == "")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: false, idle: false, agents: 0) == "")
+	for _ in 0..<5 { #expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: true, agents: 1) == "compact") }
+}

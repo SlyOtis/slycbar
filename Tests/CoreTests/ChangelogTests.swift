@@ -24,20 +24,20 @@ private func commit(_ root: String, _ files: [String: String], _ message: String
 
 @Test func subjectsAreGroupedAsGitCliffGroupsThem() {
 	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
-	#expect(Changelog.group("feat: add the board", "") == "Features")
-	#expect(Changelog.group("fix(ui): a crash", "") == "Bug Fixes")
-	#expect(Changelog.group("docs: the pages", "") == "Documentation")
-	#expect(Changelog.group("perf: faster index", "") == "Performance")
-	#expect(Changelog.group("refactor: split the store", "") == "Refactor")
-	#expect(Changelog.group("style: spacing", "") == "Styling")
-	#expect(Changelog.group("test: the parser", "") == "Testing")
-	#expect(Changelog.group("chore: tidy", "") == "Miscellaneous Tasks")
-	#expect(Changelog.group("ci: cache", "") == "Miscellaneous Tasks")
-	#expect(Changelog.group("revert: the board", "") == "Revert")
-	#expect(Changelog.group("Fix the board", "") == "Bug Fixes")
-	#expect(Changelog.group("Task columns, one questions table", "") == "Other")
-	#expect(Changelog.group("Plain subject", "this closes a security hole") == "Security")
-	#expect(Changelog.group("feat: add the board", "this closes a security hole") == "Features")
+	#expect(Changelog.group("feat: add the board", "", Changelog.builtin) == "Features")
+	#expect(Changelog.group("fix(ui): a crash", "", Changelog.builtin) == "Bug Fixes")
+	#expect(Changelog.group("docs: the pages", "", Changelog.builtin) == "Documentation")
+	#expect(Changelog.group("perf: faster index", "", Changelog.builtin) == "Performance")
+	#expect(Changelog.group("refactor: split the store", "", Changelog.builtin) == "Refactor")
+	#expect(Changelog.group("style: spacing", "", Changelog.builtin) == "Styling")
+	#expect(Changelog.group("test: the parser", "", Changelog.builtin) == "Testing")
+	#expect(Changelog.group("chore: tidy", "", Changelog.builtin) == "Miscellaneous Tasks")
+	#expect(Changelog.group("ci: cache", "", Changelog.builtin) == "Miscellaneous Tasks")
+	#expect(Changelog.group("revert: the board", "", Changelog.builtin) == "Revert")
+	#expect(Changelog.group("Fix the board", "", Changelog.builtin) == "Bug Fixes")
+	#expect(Changelog.group("Task columns, one questions table", "", Changelog.builtin) == "Other")
+	#expect(Changelog.group("Plain subject", "this closes a security hole", Changelog.builtin) == "Security")
+	#expect(Changelog.group("feat: add the board", "this closes a security hole", Changelog.builtin) == "Features")
 }
 
 @Test func taskKindWinsAndGroupsKeepGitCliffOrder() {
@@ -49,23 +49,23 @@ private func commit(_ root: String, _ files: [String: String], _ message: String
 		["sha": "d4", "subject": "fix: the crash", "body": ""],
 		["sha": "e5", "subject": "Merge branch 'x'", "body": ""],
 	]
-	let sorted = Changelog.grouped(commits, ["a1": "feature", "c3": "bug"])
+	let sorted = Changelog.grouped(commits, ["a1": "feature", "c3": "bug"], Changelog.builtin)
 	#expect(sorted.groups.map(\.name) == ["Features", "Bug Fixes", "Documentation"])
 	#expect(sorted.groups[0].commits.map { $0["sha"] as? String ?? "" } == ["a1"])
 	#expect(sorted.groups[1].commits.map { $0["sha"] as? String ?? "" } == ["c3", "d4"])
 	#expect(sorted.skipped.map { $0["sha"] as? String ?? "" } == ["e5"])
-	#expect(Changelog.grouped(commits, [:]).groups.map(\.name) == ["Bug Fixes", "Documentation", "Other"])
+	#expect(Changelog.grouped(commits, [:], Changelog.builtin).groups.map(\.name) == ["Bug Fixes", "Documentation", "Other"])
 }
 
 @Test func mergesVersionBumpsAndDependencyChoresAreSkipped() {
 	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
 	for subject in ["Merge branch 'main' into fix/1", "Merge pull request #4 from a/b", "chore(release): prepare for v1.2.0", "chore(deps): bump swift-log", "chore(deps-dev): bump vite", "chore(pr): sync", "chore(pull): sync", "chore: bump version to 1.2.0", "Bump v0.3.1", "release v1.2.0", "v1.2.0"] {
-		#expect(Changelog.group(subject, "") == nil, "\(subject)")
+		#expect(Changelog.group(subject, "", Changelog.builtin) == nil, "\(subject)")
 	}
 	for subject in ["feat: bump the zoom level to 1.5.0", "chore: tidy the board", "Release notes page opens"] {
-		#expect(Changelog.group(subject, "") != nil, "\(subject)")
+		#expect(Changelog.group(subject, "", Changelog.builtin) != nil, "\(subject)")
 	}
-	let sorted = Changelog.grouped([["sha": "a", "subject": "chore(deps): bump x", "body": ""], ["sha": "b", "subject": "feat: add x", "body": ""]], [:])
+	let sorted = Changelog.grouped([["sha": "a", "subject": "chore(deps): bump x", "body": ""], ["sha": "b", "subject": "feat: add x", "body": ""]], [:], Changelog.builtin)
 	#expect(sorted.groups.flatMap(\.commits).count == 1)
 	#expect(sorted.skipped.count == 1)
 }
@@ -183,4 +183,76 @@ private func commit(_ root: String, _ files: [String: String], _ message: String
 	#expect(Changelog.compare("https://github.com/nimling/slycbar", [], "v0.1.0") == nil)
 	#expect(Changelog.compare("https://gitlab.com/nimling/slycbar.git", tags, "v0.11.0") == nil)
 	#expect(Changelog.compare("", tags, "v0.11.0") == nil)
+}
+
+@Test func aFixtureFolderGroupsItsCommitsAsItsConfigSays() throws {
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("ChangelogFixtures").path
+	let names = try FileManager.default.contentsOfDirectory(atPath: base).sorted()
+	#expect(names.count >= 5)
+	for name in names {
+		let dir = base + "/" + name
+		let loaded = Changelog.rules(dir + "/changelog.json")
+		let rules = try #require(loaded.rules, "\(name): \(loaded.error)")
+		let input = Base.json(dir + "/input.json")
+		let held = input["held"] as? [String: String] ?? [:]
+		let sorted = Changelog.grouped(input["commits"] as? [Json] ?? [], held, rules)
+		let groups: [Json] = sorted.groups.map { ["name": $0.name, "shas": $0.commits.map { $0["sha"] as? String ?? "" }] }
+		let actual: Json = ["groups": groups, "skipped": sorted.skipped.map { $0["sha"] as? String ?? "" }]
+		#expect(Base.text(actual, pretty: true) == Base.text(Base.json(dir + "/expected.json"), pretty: true), "\(name)")
+	}
+}
+
+@Test func aConfigThatCannotBeReadIsNamedNotSkipped() {
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	let dir = NSTemporaryDirectory() + "slycbar-changelog-config-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+	defer { try? FileManager.default.removeItem(atPath: dir) }
+	#expect(Changelog.rules(dir + "/none.json").rules != nil)
+	Base.write(dir + "/text.json", "not json")
+	#expect(Changelog.rules(dir + "/text.json").rules == nil)
+	Base.write(dir + "/regex.json", "{\"parsers\": [{\"message\": \"^(feat\", \"group\": \"Features\"}]}")
+	let regex = Changelog.rules(dir + "/regex.json")
+	#expect(regex.rules == nil)
+	#expect(regex.error.contains("parser 1"))
+	Base.write(dir + "/group.json", "{\"parsers\": [{\"message\": \"^feat\"}]}")
+	#expect(Changelog.rules(dir + "/group.json").error.contains("names no group"))
+}
+
+@Test func changeFilesAreReadIntoLinesAndTheHighestBump() throws {
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	let dir = NSTemporaryDirectory() + "slycbar-changes-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+	defer { try? FileManager.default.removeItem(atPath: dir) }
+	Base.write(dir + "/a-news.md", "---\nbump: minor\nroute: /news\n---\n\nThe news page orders posts\nby weight.\n")
+	Base.write(dir + "/b-crash.md", "---\nbump: \"patch\"\n---\nSettings keep the language.\n")
+	Base.write(dir + "/README.md", "not a change")
+	Base.write(dir + "/notes.txt", "not a change")
+	let found = Changelog.sets(dir)
+	#expect(found.error.isEmpty)
+	#expect(found.bump == "minor")
+	#expect(found.files == [dir + "/a-news.md", dir + "/b-crash.md"])
+	#expect(found.lines.map { $0["text"] as? String ?? "" } == ["The news page orders posts by weight.", "Settings keep the language."])
+	#expect(found.lines[0]["route"] as? String == "/news")
+	Base.write(dir + "/c-major.md", "---\nbump: major\n---\nThe board is rebuilt.\n")
+	#expect(Changelog.sets(dir).bump == "major")
+	Base.write(dir + "/d-none.md", "---\nbump: huge\n---\nA line.\n")
+	#expect(Changelog.sets(dir).error.contains("d-none.md names no bump"))
+	Base.write(dir + "/d-none.md", "---\nbump: patch\n---\n\n")
+	#expect(Changelog.sets(dir).error.contains("holds no line"))
+}
+
+@Test func anEntryIsNotWrittenBeforeItsDate() throws {
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	let noon = try #require(Changelog.until("2026-12-10T12:00"))
+	let day = try #require(Changelog.until("2026-12-10"))
+	#expect(noon.timeIntervalSince(day) == 12 * 3600)
+	#expect(Changelog.until("2026-13-10") == nil)
+	#expect(Changelog.until("tomorrow") == nil)
+	#expect(Changelog.early("2026-12-10T12:00", noon.addingTimeInterval(-60)))
+	#expect(!Changelog.early("2026-12-10T12:00", noon))
+	#expect(!Changelog.early("2026-12-10T12:00", noon.addingTimeInterval(60)))
+	#expect(!Changelog.early("", Date.distantPast))
+	#expect(Changelog.early("2026-12-10", day.addingTimeInterval(-1)))
+	#expect(!Changelog.early("2026-12-10", day))
 }

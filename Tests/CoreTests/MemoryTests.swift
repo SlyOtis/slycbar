@@ -63,3 +63,96 @@ import Testing
 	#expect(store.rows("SELECT n FROM memory_records WHERE project_id = ?", [project]).map { $0.text(0) } == ["aaaa0001"])
 	#expect(store.rows("SELECT count(*) FROM links WHERE project_id = ?", [project]).first?.int(0) == 3)
 }
+
+func scratchStore() throws -> Store {
+	try #require(Store(NSTemporaryDirectory() + "slycbar-scratch-\(UUID().uuidString)/slycbar.db"))
+}
+
+@Test func memorySynonymsJoinTheKeywordsAndFindTheRecord() throws {
+	let store = try scratchStore()
+	let bank = Memory.Bank(nil)
+	_ = Memory.append(store, bank, [["q": "How are dependencies installed?", "a": "pnpm only.", "k": ["install"], "sem": ["packages", "dependencies", "fetching", "a", "retrieving", "download", "extra"]] as Json], nil, nil)
+	let held = try #require(store.rows("SELECT k FROM memory_records").first?.text(0)).split(separator: ",").map(String.init)
+	#expect(held.contains("packages") && held.contains("install"))
+	#expect(!held.contains("dependencies"))
+	#expect(held.count <= Memory.keep)
+	#expect(Memory.rank(store, [bank], "retrieving packages", depth: 1).map(\.row.q) == ["How are dependencies installed?"])
+	let more = Memory.seeded(["a"], ["b", "c", "d", "e", "f", "g", "h"], "question")
+	#expect(more.count == 1 + Memory.seeds)
+}
+
+@Test func memoryRefusesAFutureTimestamp() throws {
+	let store = try scratchStore()
+	_ = Memory.append(store, Memory.Bank(nil), [["q": "Which branch ships?", "a": "main.", "t": "9999-12-31T00:00:00Z"] as Json], nil, nil)
+	#expect(try #require(store.rows("SELECT t FROM memory_records").first?.text(0)) <= Memory.now())
+}
+
+@Test func memoryGlossaryHoldsTheProjectsWords() throws {
+	let store = try scratchStore()
+	let bank = Memory.Bank(nil)
+	_ = Memory.append(store, bank, [["q": "What does Bar mean in this project?", "a": "The macOS menu bar app.", "c": "glossary"] as Json, ["q": "How is a release tagged?", "a": "Semver.", "c": "git"] as Json], nil, nil)
+	let rows = Memory.rows(store, bank).filter { $0.c == "glossary" }
+	#expect(rows.map(Memory.term) == ["Bar"])
+	#expect(Memory.rank(store, [bank], "bar menu", c: "glossary", depth: 1).map { Memory.term($0.row) } == ["Bar"])
+	#expect(Memory.rank(store, [bank], "release tagged", c: "glossary", depth: 1).isEmpty)
+	#expect(Memory.domains.contains("glossary"))
+}
+
+@Test func memoryPrivateStoreRefusesLinksToAnotherStore() throws {
+	let fm = FileManager.default
+	let made = NSTemporaryDirectory() + "slycbar-private-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: made) }
+	try fm.createDirectory(atPath: made, withIntermediateDirectories: true)
+	let store = try scratchStore()
+	let project = try #require(Index.project(store, made, create: true))
+	store.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, 'src/app.go', 'go', 'h', 1, 0, 1, '')", [project])
+	store.exec("INSERT INTO memory_records (project_id, n, t, q, a) VALUES (NULL, 'g1', '2026-01-01T00:00:00Z', 'Where is the app?', 'In src/app.go.')")
+	store.exec("INSERT INTO memory_records (project_id, n, t, q, a) VALUES (?, 'p1', '2026-01-01T00:00:00Z', 'Where is the app entry?', 'In src/app.go.')", [project])
+	#expect(Memory.link(made, store, project).linked == 2)
+	store.exec("DELETE FROM links")
+	store.exec("UPDATE memory_records SET linked_at = ''")
+	store.exec("INSERT INTO memory_private (store, at) VALUES ('global', '')")
+	#expect(Memory.isolated(store, nil) && !Memory.isolated(store, project))
+	let done = Memory.link(made, store, project, all: true)
+	#expect(done.linked == 1)
+	#expect(store.rows("SELECT r.n FROM links l JOIN memory_records r ON r.id = l.source_id").map { $0.text(0) } == ["p1"])
+	store.exec("DELETE FROM memory_private")
+	store.exec("INSERT INTO memory_private (store, at) VALUES (?, '')", [made])
+	store.exec("DELETE FROM links")
+	#expect(Memory.link(made, store, project, all: true).linked == 1)
+	#expect(store.rows("SELECT r.n FROM links l JOIN memory_records r ON r.id = l.source_id").map { $0.text(0) } == ["p1"])
+}
+
+@Test func memoryVerificationGoesStaleWhenTheCoveredCodeChanges() throws {
+	let fm = FileManager.default
+	let made = NSTemporaryDirectory() + "slycbar-proof-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: made) }
+	try fm.createDirectory(atPath: made + "/src", withIntermediateDirectories: true)
+	Base.run("/usr/bin/git", ["init", "-q", made])
+	fm.createFile(atPath: made + "/src/lock.rs", contents: Data("fn hit() {}\n".utf8))
+	fm.createFile(atPath: made + "/src/other.rs", contents: Data("fn other() {}\n".utf8))
+	let covers = Memory.fingerprint(made, ["src/lock.rs", "src/other.rs"]).joined(separator: "\n")
+	#expect(!covers.contains("missing") && Memory.drift(made, covers).isEmpty)
+	fm.createFile(atPath: made + "/src/lock.rs", contents: Data("fn hit() { lock(); }\n".utf8))
+	#expect(Memory.drift(made, covers) == ["src/lock.rs"])
+	try fm.removeItem(atPath: made + "/src/other.rs")
+	#expect(Memory.drift(made, covers) == ["src/lock.rs", "src/other.rs"])
+
+	let store = try scratchStore()
+	let project = try #require(Index.project(store, made, create: true))
+	_ = Memory.append(store, Memory.Bank(project), [["q": "What verifies no_lost_hit?", "a": "Every hit is counted. Verified by Counter.tla, running `true`. It covers src/lock.rs.", "c": "testing", "k": ["verified"], "graph": "architecture"] as Json], made, nil)
+	let id = try #require(store.rows("SELECT id FROM memory_records").first?.int(0))
+	store.exec("INSERT INTO memory_proofs (record_id, rule, what, model, command, covers, commit_sha, stale, at) VALUES (?, 'no_lost_hit', 'Every hit is counted.', 'Counter.tla', 'true', ?, '', 0, '')", [id, covers])
+	Memory.stale(store, id, true)
+	#expect(store.rows("SELECT stale FROM memory_proofs").first?.int(0) == 1)
+	#expect(try #require(store.rows("SELECT k FROM memory_records").first?.text(0)).contains("stale"))
+	#expect(Evaluate.verify([], [:], true, made, store) == 1)
+	#expect(store.rows("SELECT bench, verdict FROM evaluation_runs").map { $0.text(1) } == ["pass"])
+	#expect(store.rows("SELECT stale FROM memory_proofs").first?.int(0) == 1)
+	#expect(Evaluate.verify([], ["sync": "true"], true, made, store) == 0)
+	#expect(store.rows("SELECT stale FROM memory_proofs").first?.int(0) == 0)
+	#expect(!(try #require(store.rows("SELECT k FROM memory_records").first?.text(0))).contains("stale"))
+	store.exec("UPDATE memory_proofs SET command = 'false'")
+	#expect(Evaluate.verify([], [:], true, made, store) == 1)
+	#expect(store.rows("SELECT verdict FROM evaluation_runs ORDER BY id").map { $0.text(0) } == ["pass", "pass", "fail"])
+}

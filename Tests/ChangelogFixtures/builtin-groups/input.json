@@ -1,0 +1,11 @@
+{
+  "commits": [
+    {"sha": "a1", "subject": "feat: add the board", "body": ""},
+    {"sha": "b2", "subject": "fix(ui): a crash", "body": ""},
+    {"sha": "c3", "subject": "docs: the pages", "body": ""},
+    {"sha": "d4", "subject": "chore(deps): bump swift-log", "body": ""},
+    {"sha": "e5", "subject": "Merge branch 'main' into fix/1", "body": ""},
+    {"sha": "f6", "subject": "Plain subject", "body": ""}
+  ],
+  "held": {}
+}

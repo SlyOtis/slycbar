@@ -7,7 +7,7 @@ enum Reports {
 
 	static func put(_ id: String, _ args: [String]) -> Int32 {
 		guard args.count >= 4 else { return Base.fail("usage: slybar tasks report <id> put <agent> <state> <commit|-> \"<one sentence>\" with the full report on stdin", 2) }
-		let body = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+		let body = Tasks.piped().trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !body.isEmpty else { return Base.fail("report: the full report is read from stdin and it is empty", 2) }
 		guard let store = Tasks.store(), let task = Int(id) else { return Tasks.missing(id) }
 		let n = (numbers(id).last ?? 0) + 1

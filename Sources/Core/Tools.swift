@@ -110,11 +110,11 @@ enum Tools {
 				text += Base.read(Base.here + "/skills/" + skill + "/" + file)
 			}
 		}
-		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + "hooks: guard on SessionStart, SubagentStop, PreToolUse of writes, runs, Grep, SubagentHandback and ExitPlanMode, PostToolUse of writes, runs, Read and WebFetch; memory on SessionStart, UserPromptSubmit, Stop, AskUserQuestion; mcp: review_open, review_status, review_wait").out
+		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + "hooks: guard on SessionStart, SubagentStop, PreToolUse of writes, runs with the gate before git push and the declared pull request shape, Grep, SubagentHandback and ExitPlanMode, PostToolUse of writes with the project formatter, runs, Read and WebFetch; memory on SessionStart, UserPromptSubmit, Stop, AskUserQuestion; mcp: review_open, review_status, review_wait").out
 		return "v1.0-" + sum.prefix(12)
 	}
 
-	static let hosts = ["claude", "codex", "gemini", "opencode", "desktop", "chatgpt", "antigravity"]
+	static let hosts = ["claude", "codex", "gemini", "opencode", "desktop", "chatgpt", "antigravity", "cursor"]
 	static let about = "Statusline, tray, widget, code editor and machine resources for Claude Code"
 
 	static func skills(_ dir: String) {
@@ -130,18 +130,22 @@ enum Tools {
 		if host == "claude" {
 			let hook: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 5]
 			let memory: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 10]
+			let gated: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 900]
+			let edit: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 30]
 			return ["SessionStart": [["hooks": [hook]]], "UserPromptSubmit": [["hooks": [memory]]], "Stop": [["hooks": [memory]]],
 				"SubagentStop": [["hooks": [hook]]],
-				"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [hook]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [hook]], ["matcher": "Grep|SubagentHandback", "hooks": [hook]], ["matcher": "ExitPlanMode", "hooks": [hook]], ["matcher": "AskUserQuestion", "hooks": [memory]]],
-				"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [hook]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [hook]], ["matcher": "Read|WebFetch", "hooks": [hook]]]]
+				"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [hook]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [gated]], ["matcher": "Grep|SubagentHandback", "hooks": [hook]], ["matcher": "ExitPlanMode", "hooks": [hook]], ["matcher": "AskUserQuestion", "hooks": [memory]]],
+				"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [edit]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [hook]], ["matcher": "Read|WebFetch", "hooks": [hook]]]]
 		}
 		let gemini = host == "gemini"
 		let hook: Json = ["type": "command", "command": Base.bin + " guard", "timeout": gemini ? 5000 : 5]
+		let gated: Json = ["type": "command", "command": Base.bin + " guard", "timeout": gemini ? 900000 : 900]
+		let edit: Json = ["type": "command", "command": Base.bin + " guard", "timeout": gemini ? 30000 : 30]
 		let write = gemini ? "write_file|replace" : "Edit|Write|apply_patch"
 		let run = gemini ? "run_shell_command|mcp_.*" : "Bash|mcp__.*|Agent"
 		return ["SessionStart": [["hooks": [hook]]],
-			(gemini ? "BeforeTool" : "PreToolUse"): [["matcher": write, "hooks": [hook]], ["matcher": run, "hooks": [hook]]],
-			(gemini ? "AfterTool" : "PostToolUse"): [["matcher": write, "hooks": [hook]], ["matcher": run, "hooks": [hook]]]]
+			(gemini ? "BeforeTool" : "PreToolUse"): [["matcher": write, "hooks": [hook]], ["matcher": run, "hooks": [gated]]],
+			(gemini ? "AfterTool" : "PostToolUse"): [["matcher": write, "hooks": [edit]], ["matcher": run, "hooks": [hook]]]]
 	}
 
 	static func found(_ host: String) -> Bool {
@@ -150,6 +154,7 @@ enum Tools {
 		case "desktop": return fm.fileExists(atPath: Base.home + "/Library/Application Support/Claude")
 		case "chatgpt": return fm.fileExists(atPath: "/Applications/ChatGPT.app") || fm.fileExists(atPath: Base.home + "/Applications/ChatGPT.app")
 		case "antigravity": return Base.shell("command -v agy") == 0 || fm.fileExists(atPath: Base.home + "/.gemini/config")
+		case "cursor": return Base.shell("command -v cursor") == 0 || fm.fileExists(atPath: Base.home + "/.cursor")
 		default: return Base.shell("command -v " + host) == 0
 		}
 	}
@@ -265,6 +270,13 @@ enum Tools {
 				all["mcpServers"] = servers
 			}
 			guard merged else { return Base.fail("\(path) is not json and is left as it is") }
+		case "cursor":
+			let dir = Base.home + "/.cursor/plugins/local/slycbar"
+			try? fm.removeItem(atPath: dir + "/skills")
+			try? fm.createDirectory(atPath: dir + "/.cursor-plugin", withIntermediateDirectories: true)
+			skills(dir)
+			Base.write(dir + "/.cursor-plugin/plugin.json", Base.text(["name": "slycbar", "displayName": "slycbar", "version": String(carried.dropFirst()), "description": about, "author": ["name": "Slytech"]] as Json, pretty: true))
+			Base.write(dir + "/mcp.json", Base.text(["mcpServers": ["slycbar": server]] as Json, pretty: true))
 		default:
 			return Base.fail("no host is \(host)", 2)
 		}

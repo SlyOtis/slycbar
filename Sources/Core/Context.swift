@@ -23,14 +23,23 @@ enum Context {
 		return 0
 	}
 
+	static func running(_ log: String) -> Int {
+		let folder = (log as NSString).deletingPathExtension + "/subagents"
+		return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { name in
+			guard name.hasSuffix(".meta.json"), Base.json(folder + "/" + name)["finished"] as? Bool != true else { return false }
+			return Base.now - Base.modified(folder + "/" + name.replacingOccurrences(of: ".meta.json", with: ".jsonl")) < 7200
+		}.count
+	}
+
+	static func decide(_ tokens: Int, _ compact: Int, _ clear: Int, held: Bool, idle: Bool, agents: Int) -> String {
+		if tokens >= clear, held, idle, agents == 0 { return "clear" }
+		return tokens >= compact ? "compact" : ""
+	}
+
 	static func signal(_ log: String) -> (state: String, tokens: Int) {
 		let tokens = size(log)
-		let compact = Int(limit("context.compact"))
-		let clear = Int(limit("context.clear"))
-		if tokens >= clear, !Tasks.main.isEmpty, !Tasks.files().isEmpty, Tasks.idle() {
-			return ("clear", tokens)
-		}
-		return (tokens >= compact ? "compact" : "", tokens)
+		let held = !Tasks.main.isEmpty && !Tasks.files().isEmpty
+		return (decide(tokens, Int(limit("context.compact")), Int(limit("context.clear")), held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
 	}
 
 	static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?) -> String? {

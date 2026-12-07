@@ -1,0 +1,8 @@
+{
+  "commits": [
+    {"sha": "a1", "subject": "fix: the crash", "body": "closes a security hole"},
+    {"sha": "b2", "subject": "fix: the list", "body": ""},
+    {"sha": "c3", "subject": "Revert the board", "body": "security"}
+  ],
+  "held": {}
+}

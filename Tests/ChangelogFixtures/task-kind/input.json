@@ -1,0 +1,8 @@
+{
+  "commits": [
+    {"sha": "a1", "subject": "Task columns", "body": ""},
+    {"sha": "b2", "subject": "Mend the list", "body": ""},
+    {"sha": "c3", "subject": "fix: the crash", "body": ""}
+  ],
+  "held": {"a1": "feature", "b2": "bug"}
+}

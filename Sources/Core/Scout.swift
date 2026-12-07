@@ -2,12 +2,19 @@ import Foundation
 import Store
 
 enum Scout {
-	static let usage = "usage: slybar scout [--json] [--limit n]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id>|mark <id>... seen|look|analysed|dropped|none|analyse <id>|add <url|owner/name>...|sources|source add <reddit|github|trending> <name> [--query q]|source drop <id>; trending takes daily, weekly or monthly as its name and a language as --query; json in a pipe"
-	static let evaluateUsage = "usage: slybar evaluate|evaluate answer <n> <text...> [--session id]|evaluate list [--all] [--json]|evaluate search [--top n] [--json]"
+	static let usage = "usage: slybar scout [--json] [--limit n] [--sort week]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id>|mark <id>... seen|look|analysed|dropped|none|analyse <id>|add <url|owner/name>...|sources|source add <reddit|github|trending> <name> [--query q]|source drop <id>; trending takes daily, weekly or monthly as its name and a language as --query; json in a pipe"
+	static let evaluateUsage = "usage: slybar evaluate|evaluate answer <n> <text...> [--session id]|evaluate list [--all] [--json]|evaluate search [--top n] [--json]|evaluate method [--json]|evaluate bench <name> --ran <text> --verdict <word> [--num key=value,key=value]|evaluate runs [<name>] [--all] [--json]|evaluate skills [<path>...] [--json]|evaluate adversarial [--json]|evaluate audio <folder> [--json]|evaluate d2 <file.d2>... [--json]|evaluate verify [<ref|rule>...] [--sync] [--json]"
 	static let questions = ["What did not work for you?", "Where did you stop?", "What was in the way?", "What tools are you missing?", "What should be restructured or optimized?"]
 	static let marks = ["seen", "look", "analysed", "dropped"]
 	static let folder = Base.cache + "/scout"
 	static let agent = "macos:slybar-scout:1.0"
+	static let weight = (title: 3.0, tags: 2.0, body: 1.0, pattern: 3.0)
+	static let scale = 10.0
+	static let reach = 24
+	static let shown = 20
+	static let recent = 7.0
+	static let span = 30.0
+	static let answers = 100
 	private static var readmes = 0
 
 	static func store() -> Store? {
@@ -209,11 +216,26 @@ enum Scout {
 
 	static let fields = "i.id, i.source, i.kind, i.title, i.url, i.link, i.image, i.score, i.description, i.language, i.topics, i.readme, i.mark, i.note, i.first_seen, i.last_seen"
 
-	static func json(_ store: Store, _ row: Row, _ score: Double? = nil) -> Json {
+	static func gains(_ store: Store) -> [Int: Int] {
+		var before: [Int: Int] = [:]
+		for row in store.rows("SELECT s.item_id, s.score FROM scout_scores s WHERE s.day = (SELECT max(t.day) FROM scout_scores t WHERE t.item_id = s.item_id AND t.day <= ?)", [day(recent)]) {
+			before[row.int(0)] = row.int(1)
+		}
+		for row in store.rows("SELECT s.item_id, s.score FROM scout_scores s WHERE s.day = (SELECT min(t.day) FROM scout_scores t WHERE t.item_id = s.item_id)") where before[row.int(0)] == nil {
+			before[row.int(0)] = row.int(1)
+		}
+		var out: [Int: Int] = [:]
+		for row in store.rows("SELECT id, score FROM scout_items") {
+			out[row.int(0)] = before[row.int(0)].map { row.int(1) - $0 }
+		}
+		return out
+	}
+
+	static func json(_ store: Store, _ row: Row, _ gain: Int, _ score: Double? = nil) -> Json {
 		let history = store.rows("SELECT score FROM scout_scores WHERE item_id = ? ORDER BY day", [row.int(0)]).map { $0.int(0) }
 		let days = max(1.0, (ISO8601DateFormatter().date(from: row.text(15))?.timeIntervalSince(ISO8601DateFormatter().date(from: row.text(14)) ?? Date()) ?? 0) / Improve.day)
 		var out: Json = ["id": row.int(0), "source": row.text(1), "kind": row.text(2), "title": row.text(3), "url": row.text(4), "link": row.text(5), "image": row.text(6), "score": row.int(7), "description": row.text(8), "language": row.text(9),
-			"topics": row.text(10).split(separator: ",").map(String.init), "mark": row.text(12), "note": row.text(13), "first_seen": row.text(14), "last_seen": row.text(15), "history": history, "growth": Double((history.last ?? 0) - (history.first ?? 0)) / days]
+			"topics": row.text(10).split(separator: ",").map(String.init), "mark": row.text(12), "note": row.text(13), "first_seen": row.text(14), "last_seen": row.text(15), "history": history, "week": gain, "growth": Double((history.last ?? 0) - (history.first ?? 0)) / days]
 		if let score { out["rank"] = score }
 		return out
 	}
@@ -225,7 +247,8 @@ enum Scout {
 
 	static func rank(_ store: Store, _ words: String, source: String = "", mark: String = "", top: Int = 20) -> [(row: Row, score: Double)] {
 		let patterns = words.split(separator: " ").map(String.init).filter { $0.hasPrefix("/") && $0.hasSuffix("/") && $0.count > 2 }.compactMap { try? NSRegularExpression(pattern: String($0.dropFirst().dropLast()), options: .caseInsensitive) }
-		let terms = Memory.terms(words, 24)
+		let terms = Memory.terms(words, reach)
+		let gained = gains(store)
 		guard !terms.isEmpty || !patterns.isEmpty else { return [] }
 		let pool = store.rows("SELECT \(fields) FROM scout_items i WHERE (? = '' OR i.source = ? OR i.source LIKE ? || ' %') AND (? = '' OR i.mark = ?) AND i.mark != 'dropped'", [source, source, source, mark, mark]).filter(kept)
 		let total = Double(pool.count)
@@ -235,30 +258,32 @@ enum Scout {
 		for (at, row) in pool.enumerated() {
 			var score = 0.0
 			for (n, term) in terms.enumerated() where df[n] > 0 {
-				let h = (hay[at].title.contains(term) ? 3.0 : 0) + (hay[at].tags.contains(term) ? 2 : 0) + (hay[at].body.contains(term) ? 1 : 0)
+				let h = (hay[at].title.contains(term) ? weight.title : 0) + (hay[at].tags.contains(term) ? weight.tags : 0) + (hay[at].body.contains(term) ? weight.body : 0)
 				score += h * log((total + 1) / Double(df[n]))
 			}
 			for pattern in patterns {
 				let text = hay[at].title + " " + hay[at].tags + " " + hay[at].body
-				if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { score += 3 }
+				if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { score += weight.pattern }
 			}
-			if score > 0 { scored.append((row, (score * 10).rounded() / 10 + log10(Double(max(row.int(7), 1))) / 10)) }
+			if score > 0 { scored.append((row, (score * 10).rounded() / 10 + log10(Double(max(row.int(7), 1))) / scale + log10(Double(max(gained[row.int(0)] ?? 0, 0) + 1)) / scale)) }
 		}
 		return Array(scored.sorted { $0.score > $1.score }.prefix(top))
 	}
 
 	static func say(_ store: Store, _ hits: [(row: Row, score: Double?)], _ piped: Bool) {
+		let gained = gains(store)
 		for hit in hits {
+			let gain = gained[hit.row.int(0)] ?? 0
 			if piped {
-				Base.say(Base.text(json(store, hit.row, hit.score)))
+				Base.say(Base.text(json(store, hit.row, gain, hit.score)))
 			} else {
-				Base.say("\(hit.row.int(0))  \(hit.score.map { String(format: "[%.1f] ", $0) } ?? "")\(hit.row.text(1))  \(hit.row.int(7))  \(hit.row.text(3))" + (hit.row.text(12).isEmpty ? "" : "  " + hit.row.text(12)) + "\n    \(hit.row.text(4))" + (hit.row.text(8).isEmpty ? "" : "\n    " + String(hit.row.text(8).prefix(160)).replacingOccurrences(of: "\n", with: " ")))
+				Base.say("\(hit.row.int(0))  \(hit.score.map { String(format: "[%.1f] ", $0) } ?? "")\(hit.row.text(1))  \(hit.row.int(7))" + (gain == 0 ? "" : String(format: "  %+d week", gain)) + "  \(hit.row.text(3))" + (hit.row.text(12).isEmpty ? "" : "  " + hit.row.text(12)) + "\n    \(hit.row.text(4))" + (hit.row.text(8).isEmpty ? "" : "\n    " + String(hit.row.text(8).prefix(160)).replacingOccurrences(of: "\n", with: " ")))
 			}
 		}
 	}
 
 	static func heard(_ store: Store, _ project: Int) -> String {
-		store.rows("SELECT answer FROM evaluations WHERE project_id = ? AND at >= ? ORDER BY at DESC LIMIT 100", [project, day(30)]).map { $0.text(0) }.joined(separator: " ")
+		store.rows("SELECT answer FROM evaluations WHERE project_id = ? AND at >= ? ORDER BY at DESC LIMIT ?", [project, day(span), answers]).map { $0.text(0) }.joined(separator: " ")
 	}
 
 	static func terms(_ root: String) -> String {
@@ -324,7 +349,7 @@ enum Scout {
 			return 0
 		case "show":
 			guard let id = words.first.flatMap({ Int($0) }), let row = store.rows("SELECT \(fields) FROM scout_items i WHERE i.id = ?", [id]).first else { return Base.fail(usage, 2) }
-			var out = json(store, row)
+			var out = json(store, row, gains(store)[id] ?? 0)
 			out["readme"] = row.text(11)
 			Base.say(piped ? Base.text(out) : "\(row.text(3))\n\(row.text(4))\n\(row.text(1))  \(row.int(7))  \(row.text(9))  \(row.text(10))\n\n\(row.text(8))\n\n\(row.text(13).isEmpty ? row.text(11) : row.text(13))")
 			return 0
@@ -371,9 +396,14 @@ enum Scout {
 				return 0
 			}
 			return Base.fail(usage, 2)
-		case "", "--json", "--limit":
+		case "", "--json", "--limit", "--sort":
 			let limit = Int(Memory.options(args).named["limit"] ?? "") ?? 400
-			let rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC LIMIT ?", [limit]).filter(kept)
+			let weekly = Memory.options(args).named["sort"] == "week"
+			var rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC" + (weekly ? "" : " LIMIT ?"), weekly ? [] : [limit]).filter(kept)
+			if weekly {
+				let gained = gains(store)
+				rows = Array(rows.sorted { (gained[$0.int(0)] ?? 0) > (gained[$1.int(0)] ?? 0) }.prefix(limit))
+			}
 			say(store, rows.map { (row: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
 			return 0
 		default: return Base.fail(usage, 2)
@@ -405,9 +435,17 @@ enum Scout {
 			return 0
 		case "search":
 			guard let project = Index.project(store, root) else { return 0 }
-			let hits = rank(store, heard(store, project), top: Int(named["top"] ?? "") ?? 20)
+			let hits = rank(store, heard(store, project), top: Int(named["top"] ?? "") ?? shown)
 			say(store, hits.map { (row: $0.row, score: Optional($0.score)) }, piped)
 			return 0
+		case "method": return Evaluate.method(piped)
+		case "bench": return Evaluate.bench(words, named, piped, root, store)
+		case "runs": return Evaluate.runs(words, named, piped, root, store)
+		case "verify": return Evaluate.verify(words, named, piped, root, store)
+		case "skills": return Evaluate.skills(words, named, piped, root)
+		case "adversarial": return Evaluate.adversarial(piped)
+		case "audio": return Evaluate.audio(words, piped)
+		case "d2": return Evaluate.d2(words, piped)
 		default: return Base.fail(evaluateUsage, 2)
 		}
 	}

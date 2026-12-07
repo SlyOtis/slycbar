@@ -1,0 +1,9 @@
+{
+  "groups": [
+    {"name": "Features", "shas": ["a1"]},
+    {"name": "Bug Fixes", "shas": ["b2"]},
+    {"name": "Documentation", "shas": ["c3"]},
+    {"name": "Other", "shas": ["f6"]}
+  ],
+  "skipped": ["d4", "e5"]
+}

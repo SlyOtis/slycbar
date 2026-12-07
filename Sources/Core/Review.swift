@@ -1,7 +1,8 @@
 import Foundation
 
 enum Review {
-	static let usage = "usage: slybar review <plan.json|-> [status|wait [seconds]|put]"
+	static let usage = "usage: slybar review <plan.json|-> [status|wait [seconds]|verify|put]; a plan carries watch {name: path} that wakes a wait and head, the commit it was put up on; .claude/slyed.json labels true or {open, sent, approved} mirrors the state on the pull request of the branch"
+	static let longest = 3600
 	static let index = Base.cache + "/plans.json"
 
 	static func parent(_ pid: Int32) -> Int32 {
@@ -82,6 +83,7 @@ enum Review {
 			changes[at] = change
 		}
 		plan["changes"] = changes
+		plan["head"] = head(plan)
 		if plan["comments"] == nil {
 			plan["comments"] = old["comments"] ?? []
 		}
@@ -109,6 +111,10 @@ enum Review {
 		}
 		if plan["state"] == nil {
 			plan["state"] = "open"
+			changed = true
+		}
+		if plan["head"] == nil {
+			plan["head"] = head(plan)
 			changed = true
 		}
 		if changed {
@@ -176,21 +182,75 @@ enum Review {
 		}
 		let decided = rows.filter { ($0["status"] as? String ?? "pending") != "pending" }.count
 		let hunks = (path as NSString).deletingLastPathComponent + "/hunks.jsonl"
+		let current = head(plan)
 		return ["plan": path, "title": plan["title"] ?? "", "state": plan["state"] ?? "open", "round": plan["round"] ?? 1, "session": plan["session"] ?? "", "decided": decided, "pending": rows.count - decided,
-			"comments": plan["comments"] ?? [], "run": plan["run"] ?? NSNull(), "changes": rows, "focus": plan["focus"] ?? [], "groups": plan["groups"] ?? [], "view": plan["view"] ?? "sides", "questions": plan["questions"] ?? [], "hunks": FileManager.default.fileExists(atPath: hunks) ? hunks : NSNull()]
+			"comments": plan["comments"] ?? [], "run": plan["run"] ?? NSNull(), "changes": rows, "focus": plan["focus"] ?? [], "groups": plan["groups"] ?? [], "view": plan["view"] ?? "sides", "questions": plan["questions"] ?? [], "watch": plan["watch"] ?? [:] as Json, "head": plan["head"] ?? "", "current": current, "stale": !(plan["head"] as? String ?? "").isEmpty && plan["head"] as? String != current, "hunks": FileManager.default.fileExists(atPath: hunks) ? hunks : NSNull()]
+	}
+
+	static func repo(_ plan: Json) -> String {
+		var dir = ((plan["changes"] as? [Json])?.first?["path"] as? String).map { ($0 as NSString).deletingLastPathComponent } ?? plan["dir"] as? String ?? ""
+		while dir.count > 1, !FileManager.default.fileExists(atPath: dir) {
+			dir = (dir as NSString).deletingLastPathComponent
+		}
+		return dir
+	}
+
+	static func head(_ plan: Json) -> String {
+		let dir = repo(plan)
+		return dir.isEmpty ? "" : Base.run("/usr/bin/git", ["-C", dir, "rev-parse", "-q", "--verify", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+	}
+
+	static func labels(_ given: Any?, _ state: String) -> (add: String, remove: [String])? {
+		guard given as? Bool == true || given is Json else { return nil }
+		let names = ["open": "review/open", "sent": "review/sent", "approved": "review/approved"].merging((given as? Json ?? [:]).compactMapValues { $0 as? String }) { $1 }
+		let now = names[state == "revising" ? "open" : state] ?? ""
+		guard !now.isEmpty else { return nil }
+		return (now, names.values.filter { $0 != now }.sorted())
+	}
+
+	static func mirror(_ path: String) {
+		var plan = Base.json(path)
+		let dir = repo(plan)
+		guard !dir.isEmpty, let root = Consent.root(dir), let set = labels(Base.json(root + "/.claude/slyed.json")["labels"], plan["state"] as? String ?? "open"), plan["label"] as? String != set.add else { return }
+		let branch = Base.run("/usr/bin/git", ["-C", dir, "branch", "--show-current"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !branch.isEmpty else { return }
+		Base.run("gh", ["label", "create", set.add], dir: dir)
+		guard Base.run("gh", ["pr", "edit", branch, "--add-label", set.add] + set.remove.flatMap { ["--remove-label", $0] }, dir: dir).code == 0 else {
+			_ = Base.fail("review: gh could not put \(set.add) on the pull request of \(branch)")
+			return
+		}
+		plan["label"] = set.add
+		Base.write(path, Base.text(plan, pretty: true))
+	}
+
+	static func bound(_ given: Any?) -> Int? {
+		guard let given else { return 600 }
+		guard let seconds = (given as? NSNumber)?.doubleValue ?? (given as? String).flatMap({ Double($0) }), seconds > 0, seconds < 1e9 else { return nil }
+		return Int(seconds.rounded(.up))
 	}
 
 	static func wait(_ path: String, _ seconds: Int) -> Json {
-		let end = Base.now + Double(max(1, min(seconds, 3600)))
+		let limit = max(1, min(seconds, longest))
+		let end = Base.now + Double(limit)
+		let plan = Base.json(path)
+		let watched = (plan["watch"] as? [String: String] ?? [:]).mapValues { $0.hasPrefix("/") ? $0 : (plan["dir"] as? String ?? "") + "/" + $0 }
+		let before = watched.mapValues(Base.modified)
 		while Base.now < end {
 			let state = Base.json(path)["state"] as? String ?? "open"
 			if state == "sent" || state == "approved" {
+				mirror(path)
 				return status(path)
 			}
-			Thread.sleep(forTimeInterval: 1)
+			let woke = watched.keys.sorted().filter { Base.modified(watched[$0] ?? "") != before[$0] }
+			if !woke.isEmpty {
+				var found = status(path)
+				found["woke"] = woke
+				return found
+			}
+			Thread.sleep(forTimeInterval: min(1, max(0.05, end - Base.now)))
 		}
 		var found = status(path)
-		found["waited"] = seconds
+		found["waited"] = limit
 		return found
 	}
 
@@ -219,6 +279,7 @@ enum Review {
 		if let failed = check(Base.json(path)) { return (nil, failed) }
 		own(path)
 		record(path)
+		mirror(path)
 		let code = show(path)
 		var found = status(path)
 		if code != 0 {
@@ -250,11 +311,77 @@ enum Review {
 			return 0
 		case "wait":
 			guard FileManager.default.fileExists(atPath: path) else { return Base.fail("no plan at \(path)") }
-			Base.say(Base.text(wait(path, args.count > 2 ? Int(args[2]) ?? 600 : 600), pretty: true))
+			guard let seconds = bound(args.count > 2 ? args[2] : nil) else { return Base.fail("review: wait takes a number of seconds above 0, \(longest) at most", 2) }
+			Base.say(Base.text(wait(path, seconds), pretty: true))
 			return 0
+		case "verify":
+			guard FileManager.default.fileExists(atPath: path) else { return Base.fail("no plan at \(path)") }
+			return verify(path)
 		default:
 			return Base.fail(usage, 2)
 		}
+	}
+
+	static let auditing = """
+	You review one plan of proposed file changes as a reader who has none of the author's context. You never talk to the user. You print one JSON array and nothing around it.
+
+	## Input
+
+	`PLAN`, then one `CHANGE` per file with its `TITLE`, its `WHY`, the `CURRENT` lines of the file and the `PROPOSED` lines, each line with its number.
+
+	## Answer
+
+	`[{"change": 1, "side": "proposed", "line": 12, "end": 14, "severity": "blocker", "text": "..."}]`
+
+	1. `change` is the number of the change. `side` is `base` for a line of `CURRENT`, `proposed` for a line of `PROPOSED` and `change` for the whole change, with `line` 0. `line` and `end` are the numbers shown against that side.
+	2. A `blocker` is a defect that breaks behaviour, a contract, access or data, and `text` says what breaks and why. A `nit` is anything else worth the author's time.
+	3. Say nothing about style the neighbouring code does not already hold, and nothing the diff does not touch.
+	4. An empty array is a valid answer.
+	"""
+
+	static func notes(_ reply: String, _ count: Int) -> (blockers: [Json], nits: [Json], notes: [Int: [Json]]) {
+		var blockers: [Json] = []
+		var nits: [Json] = []
+		var notes: [Int: [Json]] = [:]
+		for one in Memory.array(reply) {
+			guard let n = (one["change"] as? Int) ?? Int(one["change"] as? String ?? ""), n >= 1, n <= count, let text = (one["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
+			let line = one["line"] as? Int ?? 0
+			let blocker = one["severity"] as? String == "blocker"
+			let side = one["side"] as? String ?? (line > 0 ? "proposed" : "change")
+			let end = one["end"] as? Int ?? line
+			let found: Json = ["change": n, "side": side, "line": line, "end": end, "text": text]
+			if blocker { blockers.append(found) } else { nits.append(found) }
+			notes[n - 1, default: []].append(["side": side, "line": line, "end": end, "text": (blocker ? "blocker: " : "nit: ") + text, "by": "verify"])
+		}
+		return (blockers, nits, notes)
+	}
+
+	static func verify(_ path: String) -> Int32 {
+		var plan = Base.json(path)
+		if let failed = check(plan) { return Base.fail(failed) }
+		let changes = plan["changes"] as? [Json] ?? []
+		func numbered(_ file: String) -> [String] {
+			Base.read(file).components(separatedBy: "\n").prefix(2000).enumerated().map { "\($0 + 1) \($1)" }
+		}
+		var input = ["PLAN: " + (plan["title"] as? String ?? ""), "ROUND: \(plan["round"] as? Int ?? 1)"]
+		for (at, change) in changes.enumerated() {
+			let target = change["path"] as? String ?? ""
+			let current = (change["base"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? target
+			input += ["", "CHANGE \(at + 1): \(target)", "TITLE: " + (change["title"] as? String ?? ""), "WHY: " + (change["why"] as? String ?? ""), "CURRENT"] + numbered(current) + ["PROPOSED"] + numbered(change["proposed"] as? String ?? "")
+		}
+		guard let reply = Memory.ask(input.joined(separator: "\n"), auditing) else { return Base.fail("review: claude -p did not answer") }
+		let heard = notes(reply, changes.count)
+		var kept = changes
+		for at in kept.indices {
+			kept[at]["comments"] = (kept[at]["comments"] as? [Json] ?? []).filter { $0["by"] as? String != "verify" } + (heard.notes[at] ?? [])
+		}
+		plan["changes"] = kept
+		Base.write(path, Base.text(plan, pretty: true))
+		let verdict: Json = ["reviewer": "independent", "round": plan["round"] as? Int ?? 1, "head": plan["head"] ?? "", "status": heard.blockers.isEmpty ? "pass" : "block", "blockers": heard.blockers, "nits": heard.nits, "at": ISO8601DateFormatter().string(from: Date())]
+		let file = (path as NSString).deletingLastPathComponent + "/review.json"
+		Base.write(file, Base.text(verdict, pretty: true))
+		Base.say(Base.text(verdict.merging(["file": file]) { $1 }, pretty: true))
+		return 0
 	}
 
 	static func why(_ log: String, _ id: String, _ path: String) -> String {
@@ -371,7 +498,8 @@ enum Review {
 				"comments": ["type": "array", "description": "Plan wide comments with answers; omit to keep them."],
 				"focus": ["type": "array", "items": ["type": "string"], "description": "Hunk numbers such as 1.4 and 2.1, read from the hunks file. Slyed shows these open and asks a verdict on these only; every other hunk is listed collapsed. An empty list puts every hunk in focus. Pass it with plan and no changes to refocus an open review."],
 				"groups": ["type": "array", "description": "Named groups of hunks, shown in this order in place of the file order, each under its title. A collapsed group lists its hunks closed and asks no verdict on them. Hunks in no group follow under Everything else, collapsed. Pass it with plan and no changes to regroup an open review.", "items": ["type": "object", "properties": ["title": ["type": "string"], "hunks": ["type": "array", "items": ["type": "string"]], "collapsed": ["type": "boolean"]] as Json, "required": ["title", "hunks"]] as Json],
-				"view": ["type": "string", "enum": ["single", "sides"], "description": "sides, the default, shows the current lines left and the proposed right; single shows each hunk as one column. Pass it with plan and no changes to switch an open review."]] as Json] as Json],
+				"view": ["type": "string", "enum": ["single", "sides"], "description": "sides, the default, shows the current lines left and the proposed right; single shows each hunk as one column. Pass it with plan and no changes to switch an open review."],
+				"watch": ["type": "object", "description": "Named targets as name to path of a file or folder. review_wait returns early with woke set to the names whose target changed while it waited, and a plan is still bound by the seconds of the wait. Pass it with plan and no changes to set them on an open review.", "additionalProperties": ["type": "string"]]] as Json] as Json],
 		["name": "review_status", "description": "Read a review: state (open, sent, revising, approved), round, every change with its status and comments, the plan wide comments, the focus, the view, and hunks, the path of a jsonl file Slyed writes within seconds of opening with one line per hunk: hunk, change, path, side, line, end, added, removed. Questions carry question true.",
 			"inputSchema": ["type": "object", "properties": ["plan": ["type": "string", "description": "Absolute path of the plan file."]] as Json, "required": ["plan"]] as Json,
 			"annotations": ["readOnlyHint": true]],
@@ -391,7 +519,7 @@ enum Review {
 					guard change["contents"] == nil, change["proposed"] == nil, let old = prior.first(where: { $0["path"] as? String == change["path"] as? String }) else { return change }
 					return old.merging(change) { _, mine in mine }
 				}]
-				for key in ["title", "comments", "focus", "groups", "view"] where args[key] != nil {
+				for key in ["title", "comments", "focus", "groups", "view", "watch"] where args[key] != nil {
 					built[key] = args[key]
 				}
 				if !plan.isEmpty {
@@ -406,10 +534,10 @@ enum Review {
 				given = built
 			} else if plan.isEmpty {
 				return ("review_open needs changes, or the plan path of an existing plan", true)
-			} else if args["focus"] != nil || args["groups"] != nil || args["view"] != nil {
+			} else if args["focus"] != nil || args["groups"] != nil || args["view"] != nil || args["watch"] != nil {
 				var old = Base.json(absolute(plan))
 				guard !old.isEmpty else { return ("no plan at \(plan)", true) }
-				for key in ["focus", "groups", "view"] where args[key] != nil {
+				for key in ["focus", "groups", "view", "watch"] where args[key] != nil {
 					old[key] = args[key]
 				}
 				Base.write(absolute(plan), Base.text(old, pretty: true))
@@ -422,7 +550,8 @@ enum Review {
 			return (Base.text(status(absolute(plan)), pretty: true), false)
 		case "review_wait":
 			guard FileManager.default.fileExists(atPath: absolute(plan)) else { return ("no plan at \(plan)", true) }
-			return (Base.text(wait(absolute(plan), args["seconds"] as? Int ?? 600), pretty: true), false)
+			guard let seconds = bound(args["seconds"]) else { return ("seconds is a number above 0, \(longest) at most", true) }
+			return (Base.text(wait(absolute(plan), seconds), pretty: true), false)
 		default:
 			return ("unknown tool \(name)", true)
 		}

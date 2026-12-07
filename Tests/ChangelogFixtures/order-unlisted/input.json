@@ -1,0 +1,9 @@
+{
+  "commits": [
+    {"sha": "a1", "subject": "two a", "body": ""},
+    {"sha": "b2", "subject": "one b", "body": ""},
+    {"sha": "c3", "subject": "three c", "body": ""},
+    {"sha": "d4", "subject": "two d", "body": ""}
+  ],
+  "held": {}
+}

@@ -116,3 +116,72 @@ import Testing
 	#expect(found.map(\.path) == ["src/a.go", "src/a.go", "src/a.go"])
 	#expect(found.map(\.line) == [4, 5, 11])
 }
+
+@Test func stdinIsReadUntilItGoesQuiet() {
+	var ends: [Int32] = [0, 0]
+	#expect(pipe(&ends) == 0)
+	defer { close(ends[0]); close(ends[1]) }
+	let said = "the full report\n"
+	_ = said.withCString { write(ends[1], $0, strlen($0)) }
+	let began = Date()
+	#expect(Tasks.piped(ends[0], 300) == said)
+	#expect(Date().timeIntervalSince(began) < 5)
+	#expect(Tasks.piped(ends[0], 100) == "")
+}
+
+@Test func claimsAreCheckedAgainstTheLastNumberPrinted() {
+	#expect(Tasks.holds("12", "building\n12 tests passed\n").ok)
+	#expect(Tasks.holds("12", "Executed 11 tests\n").found == "11")
+	#expect(!Tasks.holds("12", "Executed 11 tests\n").ok)
+	#expect(!Tasks.holds("3", "no numbers here\n").ok)
+	#expect(Tasks.holds("2.5", "2.50\n").ok)
+}
+
+@Test func intervalsAreWholeMinutesHoursDays() {
+	#expect(Tasks.interval("30m") == 1800)
+	#expect(Tasks.interval("2h") == 7200)
+	#expect(Tasks.interval("1d") == 86400)
+	#expect(Tasks.interval("0m") == nil)
+	#expect(Tasks.interval("5") == nil)
+	#expect(Tasks.interval("xh") == nil)
+}
+
+@Test func wavesRespectDependenciesScopeAndLimit() {
+	let plan: [(id: String, depends: [String], scope: [String])] = [
+		("1", [], ["Sources/Core"]), ("2", [], ["Sources/Core/Tasks.swift"]), ("3", [], ["web"]), ("4", ["1"], ["docs"]), ("5", [], ["api"]), ("6", ["9"], []),
+	]
+	let made = Tasks.planned(plan, 2, done: [], flight: [])
+	#expect(made.waves == [["1", "3"], ["2", "4"], ["5"]])
+	#expect(made.blocked == ["6"])
+	let busy = Tasks.planned(plan, 3, done: ["9"], flight: [["web"]])
+	#expect(busy.waves.first == ["1", "5", "6"])
+	#expect(busy.blocked.isEmpty)
+}
+
+@Test func propertiesGoStaleWhenCoveredBlobsChange() {
+	let held = [(name: "a", path: "x.swift", blob: "1"), (name: "a", path: "y.swift", blob: "2"), (name: "b", path: "z.swift", blob: "3")]
+	let now = ["x.swift": "1", "y.swift": "9"]
+	let found = Ledger.drifted(held) { now[$0] }
+	#expect(found.map(\.path) == ["y.swift", "z.swift"])
+	#expect(found.map(\.why) == ["changed", "gone"])
+	let same = Ledger.drifted(held) { path in held.first { $0.path == path }?.blob }
+	#expect(same.isEmpty)
+}
+
+@Test func revisionsAreAppendOnlyAndAcceptsAreKept() throws {
+	let path = NSTemporaryDirectory() + "slycbar-append-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
+	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
+	let store = try #require(Store(path))
+	#expect(store.version == Store.migrations.count)
+	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
+	#expect(tables.isSuperset(of: ["task_accepts", "task_properties", "task_property_blobs", "task_suites", "task_schedules"]))
+	#expect(store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 1, 'a', '1-a.md', '', 't')"))
+	#expect(store.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key) VALUES (1, 1, 'me', 't', 'take')"))
+	#expect(!store.exec("UPDATE task_revisions SET agent = 'you'"))
+	#expect(!store.exec("DELETE FROM task_revisions"))
+	#expect(store.exec("INSERT INTO task_accepts (project_id, task_id, who, reason, head, at) VALUES (1, 1, 'martin', 'flaky by nature of the clock', 'abc', 't')"))
+	#expect(store.exec("DELETE FROM tasks WHERE id = 1"))
+	#expect(store.rows("SELECT count(*) FROM task_revisions").first?.int(0) == 0)
+	#expect(store.rows("SELECT count(*) FROM task_accepts").first?.int(0) == 0)
+}

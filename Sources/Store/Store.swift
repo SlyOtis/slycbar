@@ -929,6 +929,92 @@ public final class Store {
 			at TEXT NOT NULL,
 			UNIQUE (project_id, category)
 		);
+		""",
+		"""
+		CREATE TABLE memory_private (
+			store TEXT PRIMARY KEY,
+			at TEXT NOT NULL
+		) WITHOUT ROWID;
+		CREATE TABLE memory_proofs (
+			record_id INTEGER PRIMARY KEY REFERENCES memory_records(id) ON DELETE CASCADE,
+			rule TEXT NOT NULL,
+			what TEXT NOT NULL,
+			model TEXT NOT NULL,
+			command TEXT NOT NULL,
+			covers TEXT NOT NULL,
+			commit_sha TEXT NOT NULL,
+			stale INTEGER NOT NULL DEFAULT 0,
+			at TEXT NOT NULL
+		);
+		CREATE TABLE evaluation_runs (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			bench TEXT NOT NULL,
+			ran TEXT NOT NULL,
+			numbers TEXT NOT NULL,
+			verdict TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX evaluation_runs_bench ON evaluation_runs(project_id, bench, at);
+		ALTER TABLE changelog_entries ADD COLUMN not_before TEXT NOT NULL DEFAULT '';
+		CREATE TABLE task_accepts (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL,
+			task_id INTEGER NOT NULL,
+			who TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			head TEXT NOT NULL,
+			at TEXT NOT NULL,
+			FOREIGN KEY (project_id, task_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE
+		);
+		CREATE INDEX task_accepts_task ON task_accepts(project_id, task_id, id);
+		CREATE TABLE task_properties (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL,
+			task_id INTEGER NOT NULL,
+			name TEXT NOT NULL,
+			says TEXT NOT NULL,
+			commit_sha TEXT NOT NULL,
+			agent TEXT NOT NULL,
+			at TEXT NOT NULL,
+			UNIQUE (project_id, name),
+			FOREIGN KEY (project_id, task_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE
+		);
+		CREATE TABLE task_property_blobs (
+			property_id INTEGER NOT NULL REFERENCES task_properties(id) ON DELETE CASCADE,
+			path TEXT NOT NULL,
+			blob TEXT NOT NULL,
+			PRIMARY KEY (property_id, path)
+		) WITHOUT ROWID;
+		CREATE INDEX task_property_blobs_path ON task_property_blobs(path);
+		CREATE TABLE task_suites (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			head TEXT NOT NULL,
+			ran TEXT NOT NULL,
+			exit INTEGER NOT NULL,
+			output TEXT NOT NULL,
+			status TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX task_suites_head ON task_suites(project_id, head, id);
+		CREATE TABLE task_schedules (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			due TEXT NOT NULL,
+			every INTEGER NOT NULL DEFAULT 0,
+			agent TEXT NOT NULL,
+			at TEXT NOT NULL,
+			ran_at TEXT
+		);
+		CREATE INDEX task_schedules_due ON task_schedules(project_id, ran_at, due);
+		CREATE TRIGGER task_revisions_append BEFORE UPDATE ON task_revisions BEGIN
+			SELECT RAISE(ABORT, 'task_revisions is append only');
+		END;
+		CREATE TRIGGER task_revisions_keep BEFORE DELETE ON task_revisions WHEN EXISTS (SELECT 1 FROM tasks WHERE project_id = OLD.project_id AND id = OLD.task_id) BEGIN
+			SELECT RAISE(ABORT, 'task_revisions is append only');
+		END;
 		"""
 	]
 

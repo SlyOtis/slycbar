@@ -2,8 +2,9 @@ import Foundation
 import Store
 
 enum Changelog {
-	static let usage = "usage: slybar changelog [<range>] [--version v] [--json]|folder <path>|entry <version> [--description text]|include <version> <task> on|off|add <version> --text <line> [--route /path] [--task id]|line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]|draft <commit|range|#task> [--version v] [--path dir]... [--json]|propose <version> with [{\"text\",\"route\",\"task\"}] on stdin|write <version>; json in a pipe"
+	static let usage = "usage: slybar changelog [<range>] [--version v] [--json]|folder <path>|entry <version> [--description text] [--not-before YYYY-MM-DD[THH:MM]|none]|include <version> <task> on|off|add <version> --text <line> [--route /path] [--task id]|line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]|draft <commit|range|#task> [--version v] [--path dir]... [--json]|propose <version> with [{\"text\",\"route\",\"task\"}] on stdin, or --changes <folder> of files with bump: patch|minor|major and the line as body|write <version>; json in a pipe; .claude/changelog.json {parsers:[{message|body, group|skip}], order, kinds} replaces the built in groups"
 	static let statuses = ["pending", "accepted", "rejected"]
+	static let bumps = ["patch", "minor", "major"]
 
 	static func piped(_ named: [String: String]) -> Bool {
 		named["json"] != nil || isatty(1) == 0
@@ -85,11 +86,12 @@ enum Changelog {
 		if let found = example(target) {
 			out["example"] = ["file": found.file, "stem": ((found.file as NSString).lastPathComponent as NSString).deletingPathExtension, "keys": found.fields.map(\.key), "values": found.fields.map(\.value), "linked": found.body.range(of: "(?m)^- \\[.*\\]\\(/", options: .regularExpression) != nil] as Json
 		}
-		var written: Json = ["version": version, "description": "", "lines": [] as [Json]]
-		if let id, let row = store.rows("SELECT description, coalesce(written_path, ''), coalesce(written_at, '') FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first {
+		var written: Json = ["version": version, "description": "", "not_before": "", "lines": [] as [Json]]
+		if let id, let row = store.rows("SELECT description, coalesce(written_path, ''), coalesce(written_at, ''), not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first {
 			written["description"] = row.text(0)
 			written["written"] = row.text(1)
 			written["written_at"] = row.text(2)
+			written["not_before"] = row.text(3)
 			written["lines"] = store.rows("SELECT id, n, text, route, coalesce(task_id, 0), origin, status, comment FROM changelog_lines WHERE entry_id = ? ORDER BY n, id", [id]).map { ["id": $0.int(0), "n": $0.int(1), "text": $0.text(2), "route": $0.text(3), "task": $0.int(4), "origin": $0.text(5), "status": $0.text(6), "comment": $0.text(7)] as Json }
 		}
 		out["entry"] = written
@@ -106,6 +108,9 @@ enum Changelog {
 		let items = found["items"] as? [Json] ?? []
 		let loose = found["loose"] as? [Json] ?? []
 		Base.say("changelog \(found["version"] as? String ?? "")  range \(found["range"] as? String ?? "")  folder \((found["folder"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "not picked, slybar changelog folder <path>")")
+		if let held = (found["entry"] as? Json)?["not_before"] as? String, !held.isEmpty {
+			Base.say("not written before \(held)")
+		}
 		for item in items {
 			Base.say("\((item["included"] as? Bool ?? true) ? "+" : "-") #\(item["task"] as? Int ?? 0)  \(item["kind"] as? String ?? "")  \(item["domain"] as? String ?? "")  \(item["title"] as? String ?? "")  \((item["commits"] as? [Json] ?? []).count) commits")
 		}
@@ -148,13 +153,57 @@ enum Changelog {
 		return made
 	}
 
-	static func propose(_ version: String, _ store: Store) -> Int32 {
-		let given = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-		let lines = Memory.array(given)
-		guard !lines.isEmpty else { return Base.fail("changelog: propose reads a JSON array of {\"text\", \"route\", \"task\"} on stdin and it held none", 2) }
-		let made = add(version, lines, origin: "draft", store)
-		Base.say("changelog: \(made.count) lines proposed for \(version), waiting in Slyed")
+	static func sets(_ dir: String) -> (lines: [Json], files: [String], bump: String, error: String) {
+		let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".md") && $0 != "README.md" }.sorted()
+		var lines: [Json] = []
+		var files: [String] = []
+		var top = -1
+		for name in names {
+			let parsed = Tasks.front(Base.read(dir + "/" + name))
+			let fields = Dictionary(parsed.fields.map { ($0.key, $0.value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))) }, uniquingKeysWith: { $1 })
+			guard let kind = bumps.firstIndex(of: fields["bump"] ?? "") else { return ([], [], "", "\(name) names no bump, it is one of " + bumps.joined(separator: ", ")) }
+			let text = parsed.body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+			guard !text.isEmpty else { return ([], [], "", "\(name) holds no line") }
+			lines.append(["text": text, "route": fields["route"] ?? "", "task": fields["task"] ?? ""])
+			files.append(dir + "/" + name)
+			top = max(top, kind)
+		}
+		return (lines, files, top < 0 ? "" : bumps[top], "")
+	}
+
+	static func propose(_ version: String, _ folder: String?, _ store: Store) -> Int32 {
+		guard let folder else {
+			let given = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+			let lines = Memory.array(given)
+			guard !lines.isEmpty else { return Base.fail("changelog: propose reads a JSON array of {\"text\", \"route\", \"task\"} on stdin and it held none", 2) }
+			let made = add(version, lines, origin: "draft", store)
+			Base.say("changelog: \(made.count) lines proposed for \(version), waiting in Slyed")
+			return 0
+		}
+		let dir = folder.hasPrefix("/") ? folder : Tasks.main + "/" + folder
+		let found = sets(dir)
+		guard found.error.isEmpty else { return Base.fail("changelog: " + found.error, 2) }
+		guard !found.lines.isEmpty else { return Base.fail("changelog: \(folder) holds no change file", 2) }
+		let known = Set((entry(store, version, create: false).map { store.rows("SELECT text FROM changelog_lines WHERE entry_id = ?", [$0]) } ?? []).map { $0.text(0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+		let made = add(version, found.lines.filter { !known.contains(($0["text"] as? String ?? "").lowercased()) }, origin: "draft", store)
+		Base.say("changelog: \(made.count) lines proposed for \(version) from \(folder), bump \(found.bump), waiting in Slyed")
+		found.files.forEach { Base.say("rm " + $0) }
 		return 0
+	}
+
+	static func until(_ stamp: String) -> Date? {
+		let format = DateFormatter()
+		format.locale = Locale(identifier: "en_US_POSIX")
+		format.timeZone = .current
+		for shape in ["yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"] {
+			format.dateFormat = shape
+			if let date = format.date(from: stamp) { return date }
+		}
+		return nil
+	}
+
+	static func early(_ stamp: String, _ now: Date) -> Bool {
+		until(stamp).map { now < $0 } ?? false
 	}
 
 	static let order = ["Features", "Bug Fixes", "Refactor", "Documentation", "Performance", "Styling", "Testing", "Miscellaneous Tasks", "Security", "Revert", "Other"]
@@ -182,24 +231,44 @@ enum Changelog {
 	static let diffLeast = 2000
 	static let resultLimit = 3000
 
-	static func group(_ subject: String, _ body: String) -> String? {
-		for parser in parsers where (parser.field == "body" ? body : subject).range(of: parser.pattern, options: [.regularExpression, .caseInsensitive]) != nil {
+	typealias Rules = (parsers: [(field: String, pattern: String, group: String?)], order: [String], kinds: [String: String])
+	static let builtin: Rules = (parsers, order, kinds)
+
+	static func rules(_ file: String) -> (rules: Rules?, error: String) {
+		guard FileManager.default.fileExists(atPath: file) else { return (builtin, "") }
+		guard let config = Base.parse(Base.read(file)) else { return (nil, "\(file) is not a json object") }
+		var found: [(field: String, pattern: String, group: String?)] = []
+		for (at, one) in (config["parsers"] as? [Json] ?? []).enumerated() {
+			let field = one["body"] != nil ? "body" : "message"
+			guard let pattern = one[field] as? String, (try? NSRegularExpression(pattern: pattern)) != nil else { return (nil, "\(file): parser \(at + 1) has no message or body that is a regular expression") }
+			let skip = one["skip"] as? Bool == true
+			guard skip || one["group"] is String else { return (nil, "\(file): parser \(at + 1) names no group and does not skip") }
+			found.append((field, pattern, skip ? nil : one["group"] as? String))
+		}
+		return ((found, config["order"] as? [String] ?? [], config["kinds"] as? [String: String] ?? [:]), "")
+	}
+
+	static func group(_ subject: String, _ body: String, _ rules: Rules) -> String? {
+		for parser in rules.parsers where (parser.field == "body" ? body : subject).range(of: parser.pattern, options: [.regularExpression, .caseInsensitive]) != nil {
 			return parser.group
 		}
 		return "Other"
 	}
 
-	static func grouped(_ commits: [Json], _ held: [String: String]) -> (groups: [(name: String, commits: [Json])], skipped: [Json]) {
+	static func grouped(_ commits: [Json], _ held: [String: String], _ rules: Rules) -> (groups: [(name: String, commits: [Json])], skipped: [Json]) {
 		var groups: [String: [Json]] = [:]
+		var seen: [String] = []
 		var skipped: [Json] = []
 		for commit in commits {
-			guard let found = group(commit["subject"] as? String ?? "", commit["body"] as? String ?? "") else {
+			guard let found = group(commit["subject"] as? String ?? "", commit["body"] as? String ?? "", rules) else {
 				skipped.append(commit)
 				continue
 			}
-			groups[kinds[held[commit["sha"] as? String ?? ""] ?? ""] ?? found, default: []].append(commit)
+			let name = rules.kinds[held[commit["sha"] as? String ?? ""] ?? ""] ?? found
+			if groups[name] == nil { seen.append(name) }
+			groups[name, default: []].append(commit)
 		}
-		return (order.compactMap { name in groups[name].map { (name, $0) } }, skipped)
+		return ((rules.order + seen.filter { !rules.order.contains($0) }).compactMap { name in groups[name].map { (name, $0) } }, skipped)
 	}
 
 	static func history(_ args: [String], _ paths: [String], _ dir: String) -> [Json]? {
@@ -294,6 +363,8 @@ enum Changelog {
 		}
 		let (named, rest) = Memory.options(others)
 		guard let target = rest.first else { return Base.fail(usage, 2) }
+		let loaded = rules(Tasks.main + "/.claude/changelog.json")
+		guard let shape = loaded.rules else { return Base.fail("changelog: " + loaded.error, 2) }
 		var task = 0
 		var found: [Json]?
 		if target.hasPrefix("#") {
@@ -317,7 +388,7 @@ enum Changelog {
 				info[row.int(1)] = ["task": row.int(1), "title": row.text(2), "kind": row.text(3), "result": String(result.trimmingCharacters(in: .whitespacesAndNewlines).prefix(resultLimit))]
 			}
 		}
-		let sorted = grouped(commits, held.mapValues { info[$0]?["kind"] as? String ?? "" })
+		let sorted = grouped(commits, held.mapValues { info[$0]?["kind"] as? String ?? "" }, shape)
 		let kept = sorted.groups.flatMap(\.commits)
 		var counts: [String: (added: Int, removed: Int)] = [:]
 		var names: [String] = []
@@ -435,7 +506,8 @@ enum Changelog {
 	static func write(_ version: String, _ store: Store) -> Int32 {
 		let target = folder(store)
 		guard !target.isEmpty else { return Base.fail("changelog: no folder picked, slybar changelog folder <path>", 2) }
-		guard let id = entry(store, version, create: false), let row = store.rows("SELECT description FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first else { return Base.fail("changelog: nothing written for \(version) yet", 2) }
+		guard let id = entry(store, version, create: false), let row = store.rows("SELECT description, not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first else { return Base.fail("changelog: nothing written for \(version) yet", 2) }
+		guard !early(row.text(1), Date()) else { return Base.fail("changelog: \(version) is not written before \(row.text(1)), slybar changelog entry \(version) --not-before none lifts it", 3) }
 		let lines = store.rows("SELECT text, route FROM changelog_lines WHERE entry_id = ? AND status = 'accepted' ORDER BY n, id", [id])
 		guard !lines.isEmpty else { return Base.fail("changelog: \(version) has no accepted line", 2) }
 		let found = example(target)
@@ -477,6 +549,10 @@ enum Changelog {
 		case "entry":
 			guard let version = words.first, let id = entry(store, version, create: true) else { return Base.fail(usage, 2) }
 			if let text = named["description"] { store.exec("UPDATE changelog_entries SET description = ? WHERE project_id = ? AND id = ?", [text, Tasks.project, id]) }
+			if let held = named["not-before"] {
+				guard held.isEmpty || held == "none" || until(held) != nil else { return Base.fail("changelog: --not-before is YYYY-MM-DD or YYYY-MM-DDTHH:MM in local time, or none", 2) }
+				store.exec("UPDATE changelog_entries SET not_before = ? WHERE project_id = ? AND id = ?", [held == "none" ? "" : held, Tasks.project, id])
+			}
 			Base.say("changelog: entry \(version)")
 			return 0
 		case "include":
@@ -496,7 +572,7 @@ enum Changelog {
 		case "draft": return draft(rest, store)
 		case "propose":
 			guard let version = words.first else { return Base.fail(usage, 2) }
-			return propose(version, store)
+			return propose(version, named["changes"], store)
 		case "write":
 			guard let version = words.first else { return Base.fail(usage, 2) }
 			return write(version, store)

@@ -90,6 +90,10 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		pad.gutter = gutter
 		box.addSubview(gutter)
 		box.addSubview(scroll)
+		box.postsFrameChangedNotifications = true
+		NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: box, queue: .main) { [weak pad] _ in
+			pad?.fit()
+		}
 		scroll.contentView.postsBoundsChangedNotifications = true
 		NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak pad] _ in
 			pad?.tint()
@@ -117,6 +121,9 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		let wide = (CGFloat(max(2, String(starts.count).count)) + 2.5) * ("0" as NSString).size(withAttributes: [.font: font]).width
 		gutter.frame = NSRect(x: 0, y: 0, width: wide, height: box.bounds.height)
 		scroll.frame = NSRect(x: wide, y: 0, width: max(0, box.bounds.width - wide), height: box.bounds.height)
+		if textContainer?.widthTracksTextView == true {
+			setFrameSize(NSSize(width: scroll.contentSize.width, height: frame.height))
+		}
 		gutter.needsDisplay = true
 	}
 

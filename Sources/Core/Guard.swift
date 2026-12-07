@@ -89,11 +89,7 @@ enum Guard {
 	static func budget(_ input: Json) -> String? {
 		let log = input["transcript_path"] as? String ?? ""
 		guard !log.isEmpty else { return nil }
-		let folder = (log as NSString).deletingPathExtension + "/subagents"
-		let live = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { name in
-			guard name.hasSuffix(".meta.json"), Base.json(folder + "/" + name)["finished"] as? Bool != true else { return false }
-			return Base.now - Base.modified(folder + "/" + name.replacingOccurrences(of: ".meta.json", with: ".jsonl")) < 7200
-		}.count
+		let live = Context.running(log)
 		let five = (((Base.json(Base.tray + "/usage.json")[Accounts.active()] as? Json)?["five"] as? Json)?["pct"] as? NSNumber)?.doubleValue ?? 0
 		guard live > 6 || five >= 85 else { return nil }
 		return "\(live) agents in flight, 5 h window at \(Int(five))%: wait for one to return"
@@ -247,7 +243,279 @@ enum Guard {
 		return (false, "slybar guard: \(path) is a markdown or documentation file and nothing accepted in Slyed matches what this call would write. Put the full proposed contents of every such file up for review first, with review_open or `slybar review -`, wait with review_wait, revise on what comes back, and write a file only once its change is accepted, with exactly the accepted contents. The md-review agent does this for a batch of files.")
 	}
 
-	static func run() -> Int32 {
+	static let usage = "usage: slybar guard [sizes|registry|pr <body-file> [--title text]] [--root path]; with no command it is the hook and reads its event on stdin; .claude/guard.json declares sizes {path: bytes}, registry {file, items, shape, unique} and pr {title: {pattern, max}, body: {max, sections: [{name, max}], match, forbid, boxes}}; .claude/slyed.json gate runs before a git push and format {extension: command} after an edit"
+
+	static func project(_ dir: String) -> (top: String, root: String)? {
+		guard FileManager.default.fileExists(atPath: dir) else { return nil }
+		let top = Tasks.git(["rev-parse", "--show-toplevel"], dir).out
+		guard !top.isEmpty, let root = Consent.root(top) else { return nil }
+		return (top, root)
+	}
+
+	static let heredocs = Compress.re(#"\$\(\s*cat\s+<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?[ \t]*\n([\s\S]*?)\n[ \t]*\1[ \t]*\n?[ \t]*\)"#)
+
+	static func tokens(_ command: String) -> [[String]] {
+		let text = NSMutableString(string: command)
+		let found = heredocs.matches(in: command, range: NSRange(command.startIndex..., in: command))
+		var bodies = [String](repeating: "", count: found.count)
+		for (at, one) in found.enumerated().reversed() {
+			bodies[at] = (command as NSString).substring(with: one.range(at: 2))
+			text.replaceCharacters(in: one.range, with: "\u{1}\(at)\u{1}")
+		}
+		let chars = Array(String(text))
+		var commands: [[String]] = []
+		var words: [String] = []
+		var word = ""
+		var open = false
+		var quote: Character?
+		var at = 0
+		while at < chars.count {
+			let c = chars[at]
+			at += 1
+			if let q = quote {
+				if c == q {
+					quote = nil
+				} else if q == "\"", c == "\\", at < chars.count, "\"\\$`".contains(chars[at]) {
+					word.append(chars[at])
+					at += 1
+				} else {
+					word.append(c)
+				}
+				continue
+			}
+			switch c {
+			case "'", "\"":
+				quote = c
+				open = true
+			case "\\":
+				if at < chars.count {
+					if chars[at] != "\n" {
+						word.append(chars[at])
+						open = true
+					}
+					at += 1
+				}
+			case " ", "\t", "\n", ";", "|", "&":
+				if open { words.append(word) }
+				word = ""
+				open = false
+				if !" \t".contains(c), !words.isEmpty {
+					commands.append(words)
+					words = []
+				}
+			default:
+				word.append(c)
+				open = true
+			}
+		}
+		if open { words.append(word) }
+		if !words.isEmpty { commands.append(words) }
+		return commands.map { $0.map { word in bodies.enumerated().reduce(word) { $0.replacingOccurrences(of: "\u{1}\($1.offset)\u{1}", with: $1.element) } } }
+	}
+
+	static func kind(_ value: Any?) -> String {
+		switch value {
+		case is String: return "string"
+		case let number as NSNumber: return CFGetTypeID(number) == CFBooleanGetTypeID() ? "boolean" : "number"
+		case is [Any]: return "array"
+		case is Json: return "object"
+		case is NSNull: return "null"
+		default: return "missing"
+		}
+	}
+
+	static func shaped(_ shape: Any, _ value: Any?, _ at: String) -> [String] {
+		switch shape {
+		case let spec as String:
+			let seen = kind(value)
+			let wanted = spec.split(separator: "|").map(String.init)
+			guard value != nil, wanted.contains(where: { $0 == seen || $0 == "any" || $0 == value as? String }) else { return ["\(at) is \(seen), expected \(spec)"] }
+			return []
+		case let fields as Json:
+			guard let object = value as? Json else { return ["\(at) is \(kind(value)), expected an object"] }
+			return fields.keys.sorted().flatMap { key -> [String] in
+				let name = key.hasSuffix("?") ? String(key.dropLast()) : key
+				guard let held = object[name] else { return key.hasSuffix("?") ? [] : ["\(at).\(name) is missing"] }
+				return shaped(fields[key] as Any, held, at + "." + name)
+			}
+		case let items as [Any]:
+			guard let array = value as? [Any] else { return ["\(at) is \(kind(value)), expected an array"] }
+			guard let one = items.first else { return [] }
+			return array.enumerated().flatMap { shaped(one, $1, "\(at)[\($0)]") }
+		default:
+			return []
+		}
+	}
+
+	static func registry(_ top: String, _ rule: Json) -> [String] {
+		let file = rule["file"] as? String ?? ""
+		guard var node = try? JSONSerialization.jsonObject(with: Data(Base.read(top + "/" + file).utf8)) else { return ["\(file) is not json"] }
+		for key in (rule["items"] as? String ?? "").split(separator: ".") {
+			guard let next = (node as? Json)?[String(key)] else { return ["\(file) has no \(rule["items"] as? String ?? "")"] }
+			node = next
+		}
+		guard let items = node as? [Any] else { return ["\(file) \(rule["items"] as? String ?? "") is \(kind(node)), expected an array"] }
+		var problems = items.enumerated().flatMap { shaped(rule["shape"] as Any, $1, "\(file) items[\($0)]") }
+		if let key = rule["unique"] as? String {
+			var seen = Set<String>()
+			for (at, item) in items.enumerated() {
+				guard let value = (item as? Json)?[key] as? String, !seen.insert(value).inserted else { continue }
+				problems.append("\(file) items[\(at)].\(key) \(value) is held twice")
+			}
+		}
+		return problems
+	}
+
+	static func sizes(_ top: String, _ budgets: Json) -> [String] {
+		budgets.keys.sorted().compactMap { path in
+			guard let limit = (budgets[path] as? NSNumber)?.intValue else { return "\(path): the budget is not a number of bytes" }
+			guard let size = (try? FileManager.default.attributesOfItem(atPath: top + "/" + path))?[.size] as? NSNumber else { return "\(path): missing, its budget is \(limit) bytes" }
+			return size.intValue > limit ? "\(path): \(size.intValue) bytes, \(size.intValue - limit) over its budget of \(limit)" : nil
+		}
+	}
+
+	static func shape(_ title: String?, _ body: String?, _ rules: Json) -> [String] {
+		var problems: [String] = []
+		if let title, let want = rules["title"] as? Json {
+			if let pattern = want["pattern"] as? String {
+				if let match = try? NSRegularExpression(pattern: pattern) {
+					if !Compress.hit(match, title) { problems.append("the title \"\(title)\" does not match \(pattern)") }
+				} else {
+					problems.append("title.pattern \(pattern) is not a regular expression")
+				}
+			}
+			if let most = want["max"] as? Int, title.count > most { problems.append("the title has \(title.count) characters, the limit is \(most)") }
+		}
+		guard let body, let want = rules["body"] as? Json else { return problems }
+		let text = Compress.swap(Compress.re(#"<!--[\s\S]*?-->"#), body, "").replacingOccurrences(of: "\r\n", with: "\n")
+		if let most = want["max"] as? Int, text.count > most { problems.append("the body has \(text.count) characters, the limit is \(most)") }
+		for (key, wanted) in [("match", true), ("forbid", false)] {
+			for pattern in want[key] as? [String] ?? [] {
+				guard let match = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else {
+					problems.append("body.\(key) \(pattern) is not a regular expression")
+					continue
+				}
+				if Compress.hit(match, text) != wanted { problems.append(wanted ? "the body does not match \(pattern)" : "the body matches \(pattern), which this project forbids") }
+			}
+		}
+		var found: [(name: String, text: String)] = []
+		for line in text.components(separatedBy: "\n") {
+			if line.hasPrefix("## ") {
+				found.append((String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces), ""))
+			} else if !found.isEmpty {
+				found[found.count - 1].text += line + "\n"
+			}
+		}
+		var last = -1
+		for spec in want["sections"] as? [Json] ?? [] {
+			let name = spec["name"] as? String ?? ""
+			guard let at = found.firstIndex(where: { $0.name.lowercased() == name.lowercased() }) else {
+				problems.append("the body has no \"## \(name)\" section")
+				continue
+			}
+			if at < last { problems.append("\"## \(name)\" is out of order") }
+			last = max(last, at)
+			let own = found[at].text.trimmingCharacters(in: .whitespacesAndNewlines)
+			if own.isEmpty {
+				problems.append("\"## \(name)\" is empty")
+			} else if let most = spec["max"] as? Int, own.count > most {
+				problems.append("\"## \(name)\" has \(own.count) characters, the limit is \(most)")
+			}
+		}
+		if want["boxes"] as? Bool == true {
+			let boxes = Compress.re(#"^\s*[-*]\s+\[[ xX]\]"#, [.anchorsMatchLines]).numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+			let open = Compress.re(#"^\s*[-*]\s+\[ \]"#, [.anchorsMatchLines]).numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+			if boxes == 0 { problems.append("the body has no checklist box") }
+			if open > 0 { problems.append("\(open) checklist boxes are not ticked") }
+		}
+		return problems
+	}
+
+	static func pulled(_ command: String, _ cwd: String) -> String? {
+		guard let found = project(cwd), let rules = Base.json(found.root + "/.claude/guard.json")["pr"] as? Json else { return nil }
+		for words in tokens(command) where words.count > 2 && words[0] == "gh" && words[1] == "pr" && ["create", "edit"].contains(words[2]) {
+			var title: String?
+			var body: String?
+			var at = 3
+			while at < words.count {
+				let pair = words[at].hasPrefix("--") ? words[at].split(separator: "=", maxSplits: 1).map(String.init) : []
+				let name = pair.first ?? words[at]
+				let value = pair.count == 2 ? pair[1] : at + 1 < words.count ? words[at + 1] : ""
+				let step = pair.count == 2 ? 1 : 2
+				switch name {
+				case "--title", "-t":
+					title = value
+					at += step
+				case "--body", "-b":
+					body = value
+					at += step
+				case "--body-file", "-F":
+					body = value == "-" ? nil : Base.read(value.hasPrefix("/") ? value : cwd + "/" + value)
+					at += step
+				default:
+					at += 1
+				}
+			}
+			var problems = shape(title, body, rules)
+			if words[2] == "create" {
+				if rules["title"] != nil, title == nil { problems.append("the title is not given with --title") }
+				if rules["body"] != nil, body == nil { problems.append("the body is not given with --body or --body-file, a body from stdin or --fill cannot be checked") }
+			}
+			if !problems.isEmpty { return "slybar guard: this pull request breaks the shape the project declares in .claude/guard.json: " + problems.joined(separator: "; ") + "." }
+		}
+		return nil
+	}
+
+	static func pushed(_ command: String, _ cwd: String) -> String? {
+		for words in tokens(command) where words.first == "git" && words.contains("push") && !words.contains("--dry-run") && !words.contains("--delete") {
+			let dir = words.firstIndex(of: "-C").flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil }.map { $0.hasPrefix("/") ? $0 : cwd + "/" + $0 } ?? cwd
+			guard let found = project(dir), let gate = Base.json(found.root + "/.claude/slyed.json")["gate"] as? String, !gate.isEmpty else { continue }
+			let state = Compress.fnv(Tasks.git(["rev-parse", "HEAD"], found.top).out + Tasks.git(["status", "--porcelain"], found.top).out)
+			let mark = Tasks.git(["rev-parse", "--absolute-git-dir"], found.top).out + "/slycbar-gate"
+			if Base.read(mark) == state { continue }
+			let ran = Base.run("/bin/sh", ["-c", gate + " 2>&1"], dir: found.top)
+			if ran.code == 0 {
+				Base.write(mark, state)
+				continue
+			}
+			return "slybar guard: the gate of this project, `\(gate)`, exited \(ran.code), so nothing is pushed. Fix what it names and push again. Its last lines:\n" + ran.out.split(separator: "\n").suffix(30).joined(separator: "\n")
+		}
+		return nil
+	}
+
+	static func format(_ path: String) -> String? {
+		guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path), let found = project((path as NSString).deletingLastPathComponent),
+			let command = (Base.json(found.root + "/.claude/slyed.json")["format"] as? Json)?[(path as NSString).pathExtension] as? String, !command.isEmpty else { return nil }
+		let ran = Base.run("/bin/sh", ["-c", command + " \"$0\" 2>&1", path], dir: found.top)
+		return ran.code == 0 ? nil : "slybar guard: `\(command)` exited \(ran.code) on \(path):\n" + ran.out.split(separator: "\n").suffix(20).joined(separator: "\n")
+	}
+
+	static func run(_ args: [String]) -> Int32 {
+		let (named, rest) = Memory.options(args)
+		let dir = named["root"] ?? FileManager.default.currentDirectoryPath
+		let verb = rest.first ?? ""
+		if verb.isEmpty { return hook() }
+		guard ["sizes", "registry", "pr"].contains(verb) else { return Base.fail(usage, 2) }
+		guard let found = project(dir) else { return Base.fail("guard: \(dir) is not inside a git repository", 2) }
+		let rules = Base.json(found.root + "/.claude/guard.json")
+		var problems: [String] = []
+		switch verb {
+		case "sizes":
+			guard let budgets = rules["sizes"] as? Json, !budgets.isEmpty else { return Base.fail("guard: .claude/guard.json declares no sizes", 2) }
+			problems = sizes(found.top, budgets)
+		case "registry":
+			guard let rule = rules["registry"] as? Json else { return Base.fail("guard: .claude/guard.json declares no registry", 2) }
+			problems = registry(found.top, rule)
+		default:
+			guard let file = rest.dropFirst().first, let declared = rules["pr"] as? Json else { return Base.fail(rules["pr"] == nil ? "guard: .claude/guard.json declares no pr" : usage, 2) }
+			problems = shape(named["title"], Base.read(file.hasPrefix("/") ? file : dir + "/" + file), declared)
+		}
+		guard problems.isEmpty else { return Base.fail(problems.map { "guard \(verb): " + $0 }.joined(separator: "\n")) }
+		Base.say("guard \(verb): within what .claude/guard.json declares")
+		return 0
+	}
+
+	static func hook() -> Int32 {
 		let started = Base.now
 		let input = Base.parse(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)) ?? [:]
 		let named = input["hook_event_name"] as? String ?? ""
@@ -304,6 +572,10 @@ enum Guard {
 		if event == "PreToolUse" {
 			if tool == "Bash" || writes.contains(tool), let found = docs(tool, fields, path, cwd, input["transcript_path"] as? String ?? "") {
 				Base.say(found.ask ? ask(found.reason) : deny(found.reason))
+				return 0
+			}
+			if tool == "Bash", extras, let command = fields["command"] as? String, let reason = pulled(command, here) ?? pushed(command, here) {
+				Base.say(deny(reason))
 				return 0
 			}
 			var notes: [String] = []
@@ -371,6 +643,9 @@ enum Guard {
 			Base.say(said)
 		}
 		if event == "PostToolUse", wrote {
+			if extras, let failed = format(path) {
+				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "additionalContext": failed]] as Json))
+			}
 			Review.snap(sid, path, Review.why(input["transcript_path"] as? String ?? "", input["tool_use_id"] as? String ?? "", path))
 			return 0
 		}

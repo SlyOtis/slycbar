@@ -87,3 +87,140 @@ import Testing
 	#expect(Guard.deadline(0.1, "late") { Thread.sleep(forTimeInterval: 1); return "slow" } == "late")
 	#expect(Guard.deadline(1, "late") { "fast" } == "fast")
 }
+
+private func repo(_ files: [String: String]) -> String {
+	let dir = NSTemporaryDirectory() + "slycbar-guard-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
+	try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+	_ = Base.run("/usr/bin/git", ["-C", dir, "init", "-q", "-b", "main"], env: Base.tools().merging(identity) { $1 })
+	for (path, text) in files {
+		try? FileManager.default.createDirectory(atPath: (dir + "/" + path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		Base.write(dir + "/" + path, text)
+	}
+	_ = Base.run("/usr/bin/git", ["-C", dir, "add", "-A"], env: Base.tools().merging(identity) { $1 })
+	_ = Base.run("/usr/bin/git", ["-C", dir, "commit", "-q", "-m", "first"], env: Base.tools().merging(identity) { $1 })
+	return dir
+}
+
+@Test func aCommandIsSplitIntoItsWordsWithHeredocsKept() {
+	let words = Guard.tokens("cd web && gh pr create --title 'feat: a b' --body \"$(cat <<'EOF'\nOne\n\n## What\nIt \"opens\" (a page).\nEOF\n)\" --base main; echo done")
+	#expect(words.count == 3)
+	#expect(words[0] == ["cd", "web"])
+	#expect(words[1].prefix(4) == ["gh", "pr", "create", "--title"])
+	#expect(words[1][4] == "feat: a b")
+	#expect(words[1][6] == "One\n\n## What\nIt \"opens\" (a page).")
+	#expect(words[1].suffix(2) == ["--base", "main"])
+	#expect(words[2] == ["echo", "done"])
+	#expect(Guard.tokens("git -C \"my dir\" push origin main") == [["git", "-C", "my dir", "push", "origin", "main"]])
+}
+
+@Test func aShapeNamesTheKeysAndTypesOfAnObject() {
+	let shape: Json = ["name": "string", "type": "block|hook", "title?": "string", "files": [["path": "string", "size?": "number"] as Json], "on": "boolean"]
+	#expect(Guard.shaped(shape, ["name": "a", "type": "hook", "files": [["path": "x"]], "on": true] as Json, "i").isEmpty)
+	let bad = Guard.shaped(shape, ["name": 3, "type": "lib", "title": "t", "files": [["path": "x", "size": "big"], ["size": 1]], "on": 1] as Json, "i")
+	#expect(bad.contains("i.name is number, expected string"))
+	#expect(bad.contains("i.type is string, expected block|hook"))
+	#expect(bad.contains("i.files[0].size is string, expected number"))
+	#expect(bad.contains("i.files[1].path is missing"))
+	#expect(bad.contains("i.on is number, expected boolean"))
+	#expect(Guard.shaped(shape, ["a"], "i") == ["i is array, expected an object"])
+}
+
+@Test func aRegistryFileIsHeldToItsDeclaredShape() {
+	let registry = "{\"name\": \"x\", \"items\": [{\"name\": \"a\", \"type\": \"lib\"}, {\"name\": \"b\"}, {\"name\": \"a\", \"type\": \"lib\"}]}"
+	let dir = repo(["registry.json": registry])
+	defer { try? FileManager.default.removeItem(atPath: dir) }
+	let rule: Json = ["file": "registry.json", "items": "items", "shape": ["name": "string", "type": "lib|hook"] as Json, "unique": "name"]
+	let problems = Guard.registry(dir, rule)
+	#expect(problems == ["registry.json items[1].type is missing", "registry.json items[2].name a is held twice"])
+	#expect(Guard.registry(dir, ["file": "registry.json", "items": "nothing", "shape": "any"]) == ["registry.json has no nothing"])
+	#expect(Guard.registry(dir, ["file": "missing.json", "items": "items", "shape": "any"]) == ["missing.json is not json"])
+	#expect(Guard.registry(dir, ["file": "registry.json", "items": "name", "shape": "any"]) == ["registry.json name is string, expected an array"])
+}
+
+@Test func aFileOverItsBudgetFailsAndAMissingOneIsNamed() {
+	let dir = repo(["small.txt": "12345", "big.txt": String(repeating: "x", count: 100)])
+	defer { try? FileManager.default.removeItem(atPath: dir) }
+	#expect(Guard.sizes(dir, ["small.txt": 5, "big.txt": 100]).isEmpty)
+	#expect(Guard.sizes(dir, ["small.txt": 4]) == ["small.txt: 5 bytes, 1 over its budget of 4"])
+	#expect(Guard.sizes(dir, ["gone.txt": 10]) == ["gone.txt: missing, its budget is 10 bytes"])
+	#expect(Guard.sizes(dir, ["small.txt": "ten"]) == ["small.txt: the budget is not a number of bytes"])
+}
+
+@Test func aPullRequestBodyIsHeldToTheShapeTheProjectDeclares() {
+	let rules: Json = ["title": ["pattern": "^(feat|fix): \\S", "max": 30] as Json, "body": ["max": 400, "match": ["^Closes #\\d+"], "forbid": ["Test plan"], "boxes": true,
+		"sections": [["name": "What", "max": 20] as Json, ["name": "Why"] as Json]] as Json]
+	let good = "Closes #4\n\n## What\nIt opens.\n\n## Why\nIt was shut.\n\n- [x] done\n"
+	#expect(Guard.shape("feat: open it", good, rules).isEmpty)
+	let bad = Guard.shape("Open it, a very long title that is over", "## Why\n\n## What\nThis is far more than twenty characters.\n\nTest plan\n- [ ] open\n<!-- Closes #9 -->", rules)
+	#expect(bad.contains("the title \"Open it, a very long title that is over\" does not match ^(feat|fix): \\S"))
+	#expect(bad.contains("the title has 39 characters, the limit is 30"))
+	#expect(bad.contains("the body does not match ^Closes #\\d+"))
+	#expect(bad.contains("the body matches Test plan, which this project forbids"))
+	#expect(bad.contains("\"## What\" has 62 characters, the limit is 20"))
+	#expect(bad.contains("\"## Why\" is empty"))
+	#expect(bad.contains("\"## Why\" is out of order"))
+	#expect(bad.contains("1 checklist boxes are not ticked"))
+	#expect(Guard.shape(nil, nil, rules).isEmpty)
+	#expect(Guard.shape("feat: x", "## Why\nx", ["body": ["sections": [["name": "What"] as Json]] as Json]) == ["the body has no \"## What\" section"])
+}
+
+@Test func aPullRequestCommandIsRefusedOnlyWhereTheProjectDeclaresAShape() {
+	let rules = "{\"pr\": {\"title\": {\"pattern\": \"^feat: \"}, \"body\": {\"match\": [\"^Closes #\\\\d+\"]}}}"
+	let shaped = repo([".claude/guard.json": rules])
+	let bare = repo(["a.txt": "a"])
+	defer {
+		try? FileManager.default.removeItem(atPath: shaped)
+		try? FileManager.default.removeItem(atPath: bare)
+	}
+	let heredoc = "gh pr create --title \"feat: x\" --body \"$(cat <<'EOF'\nCloses #3\n\nIt opens.\nEOF\n)\""
+	#expect(Guard.pulled(heredoc, shaped) == nil)
+	#expect(Guard.pulled("gh pr create --title \"fix: x\" --body \"Closes #3\"", shaped)?.contains("does not match ^feat: ") == true)
+	#expect(Guard.pulled("gh pr create --title \"feat: x\" --body \"No issue\"", shaped)?.contains("the body does not match") == true)
+	#expect(Guard.pulled("gh pr create --fill", shaped)?.contains("is not given") == true)
+	#expect(Guard.pulled("gh pr edit 4 --add-label x", shaped) == nil)
+	#expect(Guard.pulled("gh pr edit 4 --body-file body.md", shaped)?.contains("the body does not match") == true)
+	#expect(Guard.pulled("gh pr view 4", shaped) == nil)
+	#expect(Guard.pulled("gh pr create --fill", bare) == nil)
+	Base.write(shaped + "/body.md", "Closes #7\nText")
+	#expect(Guard.pulled("gh pr edit 4 --body-file body.md", shaped) == nil)
+}
+
+@Test func aPushWaitsForTheGateOfTheProject() {
+	let failing = repo([".claude/slyed.json": "{\"gate\": \"echo broken; exit 3\"}"])
+	let passing = repo([".claude/slyed.json": "{\"gate\": \"true\"}"])
+	let none = repo(["a.txt": "a"])
+	defer { [failing, passing, none].forEach { try? FileManager.default.removeItem(atPath: $0) } }
+	let reason = Guard.pushed("git push origin main", failing)
+	#expect(reason?.contains("exited 3") == true)
+	#expect(reason?.contains("broken") == true)
+	#expect(Guard.pushed("cd x && git push", failing) != nil)
+	#expect(Guard.pushed("git push --dry-run", failing) == nil)
+	#expect(Guard.pushed("git status", failing) == nil)
+	#expect(Guard.pushed("git push", passing) == nil)
+	#expect(Guard.pushed("git push", none) == nil)
+	#expect(Guard.pushed("git -C \(failing) push", none) != nil)
+	#expect(!Base.read(passing + "/.git/slycbar-gate").isEmpty)
+	Base.write(passing + "/.claude/slyed.json", "{\"gate\": \"exit 9\"}")
+	#expect(Guard.pushed("git push", passing)?.contains("exited 9") == true)
+}
+
+@Test func aFormatterRunsOnTheEditedFileOnlyWhereOneIsConfigured() {
+	let dir = repo([".claude/slyed.json": "{\"format\": {\"txt\": \"perl -pi -e 's/hello/HELLO/'\", \"bad\": \"exit 4;\"}}"])
+	let bare = repo(["a.txt": "a"])
+	defer {
+		try? FileManager.default.removeItem(atPath: dir)
+		try? FileManager.default.removeItem(atPath: bare)
+	}
+	Base.write(dir + "/one.txt", "hello\n")
+	Base.write(dir + "/one.md", "hello\n")
+	Base.write(dir + "/one.bad", "hello\n")
+	#expect(Guard.format(dir + "/one.md") == nil)
+	#expect(Guard.format(dir + "/gone.txt") == nil)
+	#expect(Guard.format(bare + "/a.txt") == nil)
+	#expect(Base.read(bare + "/a.txt") == "a")
+	#expect(Guard.format(dir + "/one.bad")?.contains("exited 4") == true)
+	#expect(Guard.format(dir + "/one.txt") == nil)
+	#expect(Base.read(dir + "/one.txt") == "HELLO\n")
+	#expect(Base.read(dir + "/one.md") == "hello\n")
+}
