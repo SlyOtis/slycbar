@@ -1,7 +1,7 @@
 ---
 name: tasks
 description: Moves work through a repo as local task files under .claude/tasks, one file per task with lcp frontmatter, a kind and a domain, queued by domain with one domain in focus, built in git worktrees cut from the working branch and merged back as soon as they build. Use when the user hands over a task, a bug or a list of them, when the user names the domain to focus on, when a task is to be picked up, built or served, when a running task must give way to one in front of it, when an agent reports, when a question to the user must be recorded on a task or its answer written back, when a merged branch is to be cleaned up, or when the user asks what is in motion or what is next, and when a board is to be cleaned up or a repo moved onto this skill from a tasks system of its own.
-argument-hint: "[board|next [n]|focus <domain>|take <title> <slug> <kind> <domain>|scope <id>|steps <id>|align <id>|label <id> <kind> <domain> [size]|stop <id>|tree <id> [id ...]|gate <id>|serve [id ...]|ask <id> <Q> <words>|answer <id> <Q> <words>|section <id> <heading>|show <id>|brief <id>|land <id>|audit|upgrade]"
+argument-hint: "[board|next [n]|focus <domain>|take <title> <slug> <kind> <domain>|scope <id>|steps <id>|align <id>|label <id> <kind> <domain> [size]|stop <id>|tree <id> [id ...]|gate <id> [--all|--claims]|serve [id ...]|pass [--at|--in|--every|--list|--cancel]|accept <id> <who> \"<reason>\"|activity <id> [n]|fanout waves [limit]|ledger [<id>|drift]|context <id> [--show n]|ask <id> <Q> <words>|answer <id> <Q> <words>|section <id> <heading>|show <id>|brief <id>|land <id>|audit|upgrade]"
 allowed-tools: Bash(slybar tasks *), Bash(git *), Agent, SendMessage, TaskStop, Read, Grep, Glob
 ---
 
@@ -24,9 +24,12 @@ align <id>                         the open tasks, and those done in the last 14
 label <id> <feature|bug> <domain> [s|m|l|xl]   the kind, the domain and the size of a task that exists
 stop <id>                          a doing task back to draft, its tree and what is uncommitted there kept, its session emptied
 tree <id> [id ...]                 the worktree ../<repo>-<slug> of the first id on its branch, cut from the working branch; refused for a task without a scope or a Trace section; the `links` of the facts linked from the primary checkout, or node_modules, vendor, target and .venv when it names none, with `sparse` only the scope and `gate_paths` checked out, the `cut` commands run, the gate run once at the base as baseline; every id named turns doing there; a stopped task is taken up in the tree it left
-gate <id> [--cause code|env|data|scope]   the gate run in the task's tree under a lock, the result stored with the HEAD it ran on; a failure that also failed at the baseline is cause env; a bug that passes is proved against its base, see When a task is done
+gate <id> [--cause code|env|data|scope] [--all|--claims]   the gate run in the task's tree under a lock, the result stored with the HEAD it ran on; a failure that also failed at the baseline is cause env; a bug that passes is proved against its base, see When a task is done; with `gate_args` on the gate gets only the test files the change reaches unless `--all` runs the whole suite; `--claims` checks only the ledger properties the task holds, without the gate
+accept <id> <who> "<reason of at least 6 words>"   an `unproved` gate at the task's HEAD taken as proof without a failing test, by <who> and with the reason kept; the gate then reads `accepted` and serve lets the task through
 serve [id ...]                     refused for a tree with uncommitted changes, with a file outside the scope of its tasks (`.claude/` and `test/` aside) or without a gate pass at its HEAD; then the primary checkout on the working branch with the newest origin/main and those branches merged; each task's commits from its base recorded with their files and the symbols each hunk touches, its graph updated at the merged commit; the tasks turn done through pass
 pass                               every task in testing turns done
+pass --at <iso>|--in <n>m|h|d [--every <n>m|h|d]   the pass scheduled once at a time in the future, or repeating; `next` and `board` run it when it is due
+pass --list|--cancel               the scheduled passes, or every pending one cancelled
 ask <id> <Q<n>> <words> --why "<at least 6 words>" [--shape text|yes-no|choice] [--choices "a|b"] [--anyway]   the question stored on the task, the task blocked on it; refused when the same question was answered before in the store or in memory, which prints that answer, unless --anyway; the answers of near questions are printed
 answer <id> <Q<n>> <words>         the answer stored on the question, the task unblocked when none is left
 questions [status|wait [seconds]]  every open question put before the user in Slyed, then its state
@@ -36,15 +39,23 @@ reports [id ...]                   every report: task, number, agent, time, comm
 brief <id> [--for <agent>]         the input of an agent, at most 8000 bytes: the task, its budget, words, questions, review rejections, results, scope, steps, the instruction files and the indexed code the scope reaches, earlier changes to the same files and symbols, related tasks, memory; with --for the scope, steps and rules cut to those the agent's definition names
 cost [id]                          tokens, turns, seconds, gate runs, rejections and lines per task from the session logs, the models of one task with an id
 agents                             per agent that a task names: tasks, done, first pass rate, rejections, tokens
-wait [id|status|all] [seconds]     returns at the first change of a task or a status in the store, 300 seconds by default, exit 1 when none
+wait [id|status|all] [seconds]     returns at the first change of a task or a status in the store, 1 to 3600 seconds, 300 by default, exit 1 when none
+activity <id> [n] [--json]         the last n revisions of the task, 50 by default: time, agent, key and the value before and after
+context <id> [--json] [--show n]   what the sessions of the task looked up and read, per tool; `--show n` prints lookup n
+ledger [<id>]                      the properties recorded, each with the files it covers and whether it holds or is stale
+ledger drift                       the covered files that changed since their property was recorded, exit 1 when any
+ledger <id> add <name> "<what it keeps, at least 6 words>" <path ...>   a property of the task, the blob of each file at the task's HEAD
+ledger <id> sync <name>            the property recorded again at the HEAD once the recheck passes
+ledger <id> retire <name>          the property removed
 regrade [days]                     with `regrade` on: the gate run again at the last commit of every task done in the last days, 7 by default, in a detached worktree
 fanout <id> <n>                    with `fanout` on: n trees of one task, 2 to 6, each cut from the working branch; gate runs in each, serve takes the one that passed with the fewest changed lines and prints the removal of the others
+fanout waves [limit]               the draft tasks in waves of at most limit, 3 by default or `wave` of the facts: a task after what it depends on, none beside a task whose scope it meets, those that wait on a task in no wave as blocked
 mutate <id> [most]                 with `mutate` on: the operators of up to most changed source lines flipped one at a time in a detached worktree, and each mutant the gate still passes is printed as surviving; 8 by default
 rebranch <id> <number>             the branch renamed to the issue number unless it is on origin
 backfill                           the change records of tasks that hold none, from their branch, the merges and the commit subjects naming their number
 ready                              whether the work on the working branch may be pushed: every done task merged, with a Result section, a served: line, an issue, and an image where the facts ask for one
 land <id>                          once its branch is on origin/main: the worktree and the branch removed, the tree line emptied
-close [stop|remove|keep]           every clean worktree whose tasks are done removed, the dev command stopped, the repo's stop or remove commands run
+close [stop|remove|keep] [--apply]   a preview of what it would do, nothing changed; with `--apply` every clean worktree whose tasks are done removed, the dev command stopped, the repo's stop or remove commands run
 get <id> <key>, put <id> <key> [value], path <id>   one field read or written, each write a revision by $SLYCBAR_AGENT or session; the path of the words file
 section <id> <heading>             the section read from stdin stored on the task with its agent: Trace, Scope, Stopped, Docs, Result, Review
 show <id>                          the task whole: fields, words, questions, sections, notes, changes with the symbols they touch, graph, revisions; a symbol's definitions and references are slybar index find <name>
@@ -114,7 +125,7 @@ An agent's own definition states how it works (reads before acting, no `.md` wri
 13. A finished task that changed what a reader is told has a `documentation` task, taken in or updated, and left in the queue.
 14. `slybar tasks serve` and `slybar tasks board` print the removal command of each worktree no longer needed. That line is handed to the user as it is and never run.
 15. A rejection in the `Review` section is the next thing built for that task: only the rejected spots, each answered in a `Review` section.
-16. `slybar tasks ready` before a push, `slybar tasks land <id>` once the branch is on `origin/main`.
+16. `slybar tasks ready` before a push, and the push itself runs the `gate` of `.claude/slyed.json` first through `slybar guard` and is refused when it fails, `slybar tasks land <id>` once the branch is on `origin/main`.
 
 ## Cleaning up and migrating
 
