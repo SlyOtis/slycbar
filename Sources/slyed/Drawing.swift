@@ -301,7 +301,7 @@ struct Drawing: View {
 
 	func load() {
 		let scope = shown
-		let dir = model.repo
+		let dir = model.atlas.isEmpty ? model.repo : model.atlas
 		loading = true
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "400"], dir: dir.isEmpty ? nil : dir)

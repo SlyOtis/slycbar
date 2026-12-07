@@ -306,7 +306,7 @@ final class Model: ObservableObject {
 	var openProject: () -> Void = {}
 	var openWorktrees: () -> Void = {}
 	let grove = Grove()
-	@Published var layers = false
+	@Published var layers = true
 	let lookout = Lookout()
 	@Published var screen = ""
 	@Published var unseen: [String: Int] = [:]
@@ -380,7 +380,7 @@ final class Model: ObservableObject {
 		if !boardOpen {
 			board()
 		}
-		lower(true)
+		lower(false, true)
 		whole = true
 	}
 
@@ -413,7 +413,7 @@ final class Model: ObservableObject {
 			chart(root)
 		} else if !boardOpen {
 			board()
-			lower(true)
+			lower(false, true)
 			whole = true
 		}
 	}
