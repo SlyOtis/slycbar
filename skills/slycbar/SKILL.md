@@ -317,3 +317,29 @@ slybar compress discover [--since days] [dir]   the transcripts of the last days
 ```
 
 A family is a declared pipeline: `{name, match, steps}`, the command matched by a regular expression and the steps run in order, a step a word or `{step, ...options}`. The built in ones are go, hurl, smig, lint, tests, grep, status, gitlog, diff, lock and log; `~/.slycbar/pipelines.json` holds the user's own, and one of the same name replaces the built in.
+
+## Recipes
+
+### Add a `slybar` subcommand
+
+1. `Sources/Core/Core.swift`: add `case "<name>": return <Area>.run(rest)` to the switch in `Core.run`, and the name with its arguments to the `usage` string above it.
+2. `Sources/Core/<Area>.swift`: the area holds `static let usage` and `static func run(_ args: [String]) -> Int32`, a switch on `args.first` with one case per subcommand and `default: return Base.fail(usage, 2)`, as `Agents.swift` does.
+3. `Tests/CoreTests/<Area>Tests.swift`: `@Test` functions with `#expect` on the area's functions, as `GuardTests.swift` does.
+4. `skills/slycbar/SKILL.md`: the command with one line of what it prints, under the section that owns the concern.
+5. `just test`, then `just install`, so the `slybar` on the path is the new build.
+
+### Add a page to Slyed
+
+1. `Sources/slyed/Shell.swift`: the screen name and its title in `Shell.titles`, and a `case "<name>": <Name>Section(model: model, ...)` in the `switch model.screen` that draws the screens; its `default` is `ProjectSection`.
+2. `Sources/slyed/<Name>Section.swift`: the view, ending in `.modifier(Screen(model: model))` as `WorktreeSection.swift` does; `Sources/slyed/Screen.swift` is the modifier.
+3. `Sources/slyed/Host.swift`: an `@objc func <name>Panel(_ sender: Any?)` that calls `openScreen("<name>")`, beside `worktreePanel`.
+4. `Sources/slyed/Host.swift`: the item `("<Title>", #selector(<name>Panel(_:)), "<key>", .command)` in the `View` list of `add("View", ...)`.
+5. `Sources/slyed/Host.swift`: the loader, a `case "<name>": load<Name>()` in `loadScreen`, which `openScreen` and `changed` call; a page with nothing to load takes the `default`.
+6. `just install`, then open the page from the View menu.
+
+### Add a store migration step
+
+1. `Sources/Store/Store.swift`: append one string, the SQL of the step, to `Store.migrations`. `migrate` runs each step at or past `PRAGMA user_version` in its own transaction and sets `user_version` to the step's position, so the position is its identity.
+2. An earlier step is never edited, reordered or removed: a store already past it does not run it again, and a store whose `user_version` is above the step count is refused.
+3. Rehearse on a copy: copy `~/.slycbar/slycbar.db` to a fresh file and run a command that opens the store, such as `slybar memory glossary`, with `SLYCBAR_DB` set to the copy; `sqlite3 <copy> "PRAGMA user_version"` is then the new step count.
+4. `just test`, then `just install`.

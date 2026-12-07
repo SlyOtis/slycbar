@@ -18,6 +18,7 @@ An instruction file is loaded into context every time it applies and steers ever
 3. A rule file holds one concern, named for it, with a `paths:` scope unless every session needs it, and is indexed in its repo's `CLAUDE.md`.
 4. A `CLAUDE.md` stays under 200 lines: what the repo is, its commands, its own conventions, then the index of its rules and skills.
 5. A new file takes the frontmatter, headers and numbering of its nearest sibling in the same layer.
+6. A documentation site that agents read carries an `llms.txt` at its root that indexes its pages, one line per page with its path and what it answers. It is generated from the pages and never written by hand, so it cannot drift from them.
 
 ## Writing a skill
 
