@@ -418,7 +418,7 @@ struct WorktreeSection: View {
 			if all.isEmpty {
 				VStack(spacing: 6) {
 					Image(systemName: "arrow.triangle.branch").font(.system(size: 26)).foregroundStyle(Ink.dim)
-					Text("No linked worktrees in any project.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+					Text(grove.busy ? "Reading the worktrees of every project." : "No linked worktrees in any project.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 				}
 				.frame(maxWidth: .infinity, maxHeight: .infinity)
 			} else if shown.isEmpty {

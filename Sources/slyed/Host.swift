@@ -1373,7 +1373,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func loadWorktrees() {
+		model.grove.busy = true
 		slybar(["project", "worktrees", "--all", "--json"]) { code, out in
+			self.model.grove.busy = false
 			guard code == 0 else { return }
 			let ago = RelativeDateTimeFormatter()
 			ago.unitsStyle = .abbreviated

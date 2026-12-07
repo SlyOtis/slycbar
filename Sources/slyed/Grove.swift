@@ -13,6 +13,7 @@ final class Grove: ObservableObject {
 	@Published var query = ""
 	@Published var column = "repo"
 	@Published var rising = true
+	@Published var busy = false
 	var load: () -> Void = {}
 
 	static func hue(_ state: String) -> NSColor {
