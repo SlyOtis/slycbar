@@ -204,6 +204,10 @@ body {
   padding-left: 1.5em !important;
 }
 
+.np-doc .mar-block-editor-content .mar-block-surface ol.mar-block-edit-block > [data-node-view-content] {
+  display: contents;
+}
+
  li {
   margin-bottom: 0.4em;
 }
@@ -313,136 +317,8 @@ body {
   margin: 0;
 }
 
-.np-doc .mar-block-editor-content .mar-block-surface .np-inline-image {
-  display: inline-block;
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  max-height: 1.3em;
-  margin: 0 0.125rem;
-  vertical-align: -0.25em;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface .np-inline-image.np-image-left {
-  float: left;
-  max-width: 45%;
-  max-height: none;
-  margin: 0.25rem 1.5rem 0.75rem 0;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface .np-inline-image.np-image-right {
-  float: right;
-  max-width: 45%;
-  max-height: none;
-  margin: 0.25rem 0 0.75rem 1.5rem;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface mark {
-  padding: 0 0.1875em;
-  border-radius: var(--mar-block-radius);
-  background: var(--mar-highlight-background);
-  color: inherit;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface ins {
-  text-decoration: underline;
-  text-decoration-color: var(--mar-success-color);
-  text-decoration-thickness: 2px;
-}
-
 .np-doc .mar-block-editor-content .mar-block-surface s {
   text-decoration-color: var(--mar-danger-color);
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface sub,
-.np-doc .mar-block-editor-content .mar-block-surface sup {
-  font-size: 0.75em;
-  line-height: 0;
-}
-
-.np-doc .np-keys {
-  display: inline-flex;
-  gap: 0.1875em;
-  align-items: center;
-  white-space: nowrap;
-}
-
-.np-doc .np-key {
-  padding: 0.0625em 0.375em;
-  border: 1px solid var(--mar-content-border-color);
-  border-bottom-width: 2px;
-  border-radius: var(--mar-block-radius);
-  background: var(--mar-surface-50);
-  font-family: var(--mar-font-mono);
-  font-size: 0.75em;
-}
-
-.np-doc .np-key-join {
-  color: var(--mar-surface-500);
-  font-size: 0.75em;
-}
-
-.np-doc .np-math {
-  font-family: var(--mar-font-serif);
-  font-style: italic;
-  white-space: pre-wrap;
-}
-
-.np-doc .np-math-display {
-  margin: 1rem 0;
-  overflow-x: auto;
-  text-align: center;
-}
-
-.np-doc .np-abbr {
-  text-decoration: underline dotted;
-  text-decoration-color: var(--mar-surface-500);
-  text-underline-offset: 0.2em;
-  cursor: help;
-}
-
-.np-doc .np-footnote-ref {
-  font-size: 0.75em;
-  line-height: 0;
-}
-
-.np-doc .np-footnote-ref a {
-  text-decoration: none;
-}
-
-.np-doc .np-footnotes {
-  margin-top: 2.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--mar-surface-200);
-  color: var(--mar-text-muted-color);
-  font-size: 0.875em;
-}
-
-.np-doc .np-footnotes ol {
-  margin: 0;
-  padding-left: 1.5rem;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface p.np-dt,
-.np-doc .mar-block-editor-content .mar-block-surface p.np-dd {
-  margin: 0;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface p.np-dt {
-  margin-top: 1rem;
-  padding: 0.75rem 1rem 0.25rem;
-  background: color-mix(in srgb, var(--mar-primary-color), transparent 94%);
-  color: var(--mar-primary-color);
-  font-family: var(--mar-font-mono);
-  font-size: 0.84em;
-  font-weight: 600;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface p.np-dd {
-  padding: 0.25rem 1rem 0.75rem 1.75rem;
-  background: color-mix(in srgb, var(--mar-primary-color), transparent 94%);
-  color: var(--mar-text-muted-color);
-  font-size: 0.9em;
 }
 
 .np-doc .np-code {
@@ -514,25 +390,6 @@ body {
   color: var(--mar-text-color);
 }
 
-.np-doc .mar-block-editor-content .mar-block-surface .np-code pre {
-  margin: 0;
-  padding: 1rem 1.25rem;
-  border-radius: 0;
-  background: transparent;
-  font-family: var(--mar-font-mono);
-  font-size: 0.8125em;
-  line-height: 1.65;
-  overflow-x: auto;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface .np-code pre code {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-size: inherit;
-  white-space: pre;
-}
-
 .np-doc .mar-block-editor-content .mar-be-tabs-code .np-code {
   margin: 0;
   border: 0;
@@ -541,10 +398,6 @@ body {
 
 .np-doc .mar-block-editor-content .mar-be-tabs-code .np-code-bar {
   display: none;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface .mar-be-tabs-code .mar-be-tabs-panel pre {
-  margin: 0;
 }
 
 .np-doc .mar-block-editor-content .mar-block-surface .mar-be-tabs-bar {
@@ -630,82 +483,8 @@ body {
   margin: 1rem 0;
 }
 
-.np-doc .np-card-wrap {
-  display: contents;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface a.np-card {
-  display: block;
-  padding: 1.25rem;
-  border: 1px solid var(--mar-content-border-color);
-  border-radius: var(--mar-content-border-radius);
-  background: var(--mar-surface-50);
-  color: var(--mar-text-color);
-  text-decoration: none;
-  transition: border-color 150ms ease;
-}
-
-.np-doc .mar-block-editor-content .mar-block-surface a.np-card:hover {
-  border-color: var(--mar-primary-color);
-}
-
-.np-doc .np-card-icon {
-  display: block;
-  margin-bottom: 0.5rem;
-  font-size: 1.5em;
-  line-height: 1;
-}
-
-.np-doc .np-card-title {
-  font-size: 1em;
-  font-weight: 600;
-}
-
 .np-doc .mar-block-editor-content .mar-be-component {
   background: var(--mar-surface-50);
-}
-
-.np-doc .np-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.np-doc .np-tags {
-  margin-top: 2.5rem;
-}
-
-.np-doc .np-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem 0.625rem;
-  border: 1px solid var(--mar-content-border-color);
-  border-radius: 999px;
-  background: var(--mar-surface-50);
-  color: var(--mar-text-muted-color);
-  font-size: 0.75rem;
-  line-height: 1.5;
-}
-
-.np-doc .np-page-footer {
-  margin: 2rem 0 0;
-  color: var(--mar-surface-500);
-  font-size: 0.8125em;
-  text-align: center;
-}
-
-.np-doc .np-readonly {
-  margin: 0 0 1.5em;
-  padding: 0.5em 0.75em;
-  border: 1px solid var(--mar-content-border-color);
-  border-radius: var(--mar-block-radius);
-  background: var(--mar-surface-50);
-  color: var(--mar-text-muted-color);
-  font-size: 0.9em;
-}
-
-.np-doc .np-readonly[hidden] {
-  display: none;
 }
 
 .np-doc img[src$='#only-light'] {
