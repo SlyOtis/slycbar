@@ -1065,10 +1065,21 @@ enum Tasks {
 		for id in ids {
 			guard let file = find(id) else { continue }
 			let work = get(file, "tree")
+			let held = git(["rev-parse", "HEAD"]).out
+			let moved = git(["merge-base", "--is-ancestor", held, work]).code != 0
 			if git(["merge", "-q", "--no-edit", work]).code != 0 {
 				git(["merge", "--abort"])
 				Base.say("task \(id): \(work) does not merge into \(dev), which stays at \(git(["rev-parse", "--short", "HEAD"]).out)")
 				return 5
+			}
+			if moved, !gating.isEmpty, git(["rev-parse", "HEAD"]).out != held {
+				guard let ran = locked("\(gating) in \((main as NSString).lastPathComponent)", { execute(main) }) else { return Base.fail("gate: another gate has held the lock for thirty minutes", 4) }
+				if ran.code != 0 {
+					git(["reset", "-q", "--merge", held])
+					Base.say("task \(id): the gate fails on \(dev) with \(work) merged, \(dev) is back at \(git(["rev-parse", "--short", "HEAD"]).out); merge \(dev) into the tree and run slybar tasks gate \(id)")
+					Base.say(ran.out)
+					return 5
+				}
 			}
 			put(file, "status", "testing")
 			Base.say("task \(id): \(work) merged into \(dev), testing")
