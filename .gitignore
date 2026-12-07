@@ -5,3 +5,4 @@ celery.*
 .claude/
 CLAUDE.md
 .impeccable/hook.cache.json
+.nimon/history/
