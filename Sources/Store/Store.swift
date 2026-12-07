@@ -692,6 +692,102 @@ public final class Store {
 		INSERT INTO scout_sources (kind, name, query, active, at) VALUES
 			('trending', 'daily', '', 1, '2026-12-07T00:00:00Z'),
 			('trending', 'weekly', '', 1, '2026-12-07T00:00:00Z');
+		""",
+		"""
+		ALTER TABLE memory_candidates ADD COLUMN graph TEXT NOT NULL DEFAULT 'knowledge';
+		ALTER TABLE memory_candidates ADD COLUMN decision TEXT NOT NULL DEFAULT '';
+		""",
+		"""
+		ALTER TABLE tasks ADD COLUMN parent TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN depends TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN relations TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN title TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN type TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN domain TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN size TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN status TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN tree TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN session TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN review TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN blocked_from TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN retries TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN github TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN assignee TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN description TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN scope TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN repos TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN skills TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN base TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN commits TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN images TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN fanout TEXT NOT NULL DEFAULT '';
+		UPDATE tasks SET
+			parent = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'parent'), ''),
+			depends = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'depends'), ''),
+			relations = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'relations'), ''),
+			title = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'title'), ''),
+			type = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'type'), ''),
+			domain = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'domain'), ''),
+			size = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'size'), ''),
+			status = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'status'), ''),
+			tree = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'tree'), ''),
+			session = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'session'), ''),
+			review = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'review'), ''),
+			blocked_from = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'blocked_from'), ''),
+			retries = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'retries'), ''),
+			github = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'github'), ''),
+			assignee = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'assignee'), ''),
+			description = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'description'), ''),
+			tags = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'tags'), ''),
+			scope = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'scope'), ''),
+			repos = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'repos'), ''),
+			skills = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'skills'), ''),
+			base = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'base'), ''),
+			commits = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'commits'), ''),
+			updated_at = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'updated_at'), ''),
+			images = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'images'), ''),
+			fanout = coalesce((SELECT value FROM task_fields f WHERE f.project_id = tasks.project_id AND f.task_id = tasks.id AND f.key = 'fanout'), '');
+		DROP TABLE task_fields;
+		CREATE INDEX tasks_status ON tasks(project_id, status);
+		CREATE INDEX tasks_tree ON tasks(project_id, tree);
+		CREATE INDEX tasks_session ON tasks(project_id, session);
+		CREATE TABLE questions (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			task_id INTEGER,
+			session TEXT NOT NULL DEFAULT '',
+			label TEXT NOT NULL,
+			point TEXT NOT NULL DEFAULT '',
+			text TEXT NOT NULL,
+			asked_by TEXT NOT NULL DEFAULT '',
+			asked_at TEXT NOT NULL,
+			answer TEXT,
+			answered_by TEXT,
+			answered_at TEXT,
+			why TEXT NOT NULL DEFAULT '',
+			shape TEXT NOT NULL DEFAULT 'text',
+			choices TEXT NOT NULL DEFAULT '',
+			FOREIGN KEY (project_id, task_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE
+		);
+		CREATE INDEX questions_task ON questions(project_id, task_id);
+		CREATE UNIQUE INDEX questions_session ON questions(project_id, session, label) WHERE task_id IS NULL;
+		INSERT INTO questions (project_id, task_id, session, label, point, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices)
+			SELECT project_id, task_id, session, label, point, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices FROM task_questions ORDER BY id;
+		INSERT INTO questions (project_id, task_id, session, label, point, text, asked_at, answer, answered_by, answered_at)
+			SELECT project_id, NULL, session, label, point, text, asked_at, answer, answered_by, answered_at FROM session_questions ORDER BY id;
+		DROP TABLE task_questions;
+		DROP TABLE session_questions;
+		INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at)
+			SELECT project_id, 'task', task_id, CASE rel WHEN 'file' THEN 'changes' ELSE rel END, CASE rel WHEN 'file' THEN 'file' ELSE 'task' END, target, CASE rel WHEN 'file' THEN target ELSE '' END, commit_sha, at FROM task_links;
+		DROP TABLE task_links;
+		INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at)
+			SELECT e.project_id, 'changelog_entry', i.entry_id, CASE i.included WHEN 1 THEN 'includes' ELSE 'excludes' END, 'task', i.task_id, '', '', e.at FROM changelog_items i JOIN changelog_entries e ON e.id = i.entry_id;
+		DROP TABLE changelog_items;
+		INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at)
+			SELECT c.project_id, 'concept', x.concept_id, 'takes', 'image', x.image_id, x.takes, '', c.at FROM design_concept_images x JOIN design_concepts c ON c.id = x.concept_id;
+		DROP TABLE design_concept_images;
 		"""
 	]
 

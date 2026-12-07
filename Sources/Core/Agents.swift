@@ -103,7 +103,7 @@ enum Agents {
 		let top = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: one.dir).out.split(separator: "\n").first.map(String.init) ?? ""
 		guard top.hasPrefix("worktree ") else { return "" }
 		guard let store = Index.open(), let project = Index.project(store, String(top.dropFirst(9))) else { return "" }
-		return store.rows("SELECT task_id FROM task_fields WHERE project_id = ? AND key = 'session' AND value = ? ORDER BY task_id", [project, one.name]).map { String($0.int(0)) }.joined(separator: " ")
+		return store.rows("SELECT id FROM tasks WHERE project_id = ? AND session = ? ORDER BY id", [project, one.name]).map { String($0.int(0)) }.joined(separator: " ")
 	}
 
 	static func post(_ path: String, _ text: String) -> Bool {

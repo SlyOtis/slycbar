@@ -357,17 +357,26 @@ enum Index {
 			func reached(_ def: Def) -> Bool {
 				viaFile[row.int(1)]?.contains(def.file) == true || (viaDir[row.int(1)]?.contains { def.dir == $0 || (here.language != "go" && def.dir.hasPrefix($0 + "/")) } == true)
 			}
+			func target(_ dir: String) -> String? {
+				let parts = dir.split(separator: "/").map(String.init)
+				guard let at = parts.firstIndex(where: { $0 == "Sources" || $0 == "Tests" }), at + 1 < parts.count else { return nil }
+				return parts[0...(at + 1)].joined(separator: "/")
+			}
 			if row.int(4) == 1 { all = all.filter { $0.member || reached($0) } }
 			var picked: Int?
 			let sameFile = all.filter { $0.file == row.int(1) }
 			let sameDir = all.filter { $0.dir == here.dir }
 			let imported = all.filter(reached)
+			let closed = ["go", "web", "swift", "rust"].contains(Parse.group(here.language))
+			let sameTarget = here.language == "swift" ? all.filter { target($0.dir) != nil && target($0.dir) == target(here.dir) } : []
 			if !sameFile.isEmpty {
 				picked = only(sameFile)
 			} else if !imported.isEmpty {
 				picked = only(imported)
 			} else if !sameDir.isEmpty {
 				picked = only(sameDir)
+			} else if closed {
+				picked = only(sameTarget)
 			} else {
 				picked = only(all)
 			}

@@ -84,30 +84,32 @@ enum Consent {
 	}
 
 	static let moved = [
-		"INSERT INTO tasks (project_id, id, slug, file, words, created_at) SELECT ?1, id, slug, file, words, created_at FROM old.tasks",
-		"INSERT INTO task_fields (project_id, task_id, key, value, place) SELECT ?1, task_id, key, value, place FROM old.task_fields",
+		{ () -> String in
+			let columns = Tasks.fields.filter { $0 != "id" && $0 != "created_at" }
+			return "INSERT INTO tasks (project_id, id, slug, file, words, created_at, " + columns.joined(separator: ", ") + ") SELECT ?1, t.id, t.slug, t.file, t.words, t.created_at, " + columns.map { "coalesce((SELECT f.value FROM old.task_fields f WHERE f.task_id = t.id AND f.key = '\($0)'), '')" }.joined(separator: ", ") + " FROM old.tasks t"
+		}(),
 		"INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) SELECT ?1, task_id, agent, at, key, from_value, to_value FROM old.task_revisions ORDER BY id",
 		"INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) SELECT ?1, key, agent, at, from_value, to_value FROM old.task_board_revisions ORDER BY id",
-		"INSERT INTO task_questions (project_id, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices, session, point) SELECT ?1, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices, session, point FROM old.task_questions ORDER BY id",
-		"INSERT INTO session_questions (project_id, session, label, point, text, asked_at, answer, answered_by, answered_at) SELECT ?1, session, label, point, text, asked_at, answer, answered_by, answered_at FROM old.session_questions ORDER BY id",
+		"INSERT INTO questions (project_id, task_id, session, label, point, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices) SELECT ?1, task_id, session, label, point, text, asked_by, asked_at, answer, answered_by, answered_at, why, shape, choices FROM old.task_questions ORDER BY id",
+		"INSERT INTO questions (project_id, task_id, session, label, point, text, asked_at, answer, answered_by, answered_at) SELECT ?1, NULL, session, label, point, text, asked_at, answer, answered_by, answered_at FROM old.session_questions ORDER BY id",
 		"INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) SELECT ?1, task_id, heading, body, agent, at FROM old.task_sections ORDER BY id",
 		"INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) SELECT ?1, task_id, n, agent, state, commit_sha, line, body, at FROM old.task_notes ORDER BY id",
 		"INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) SELECT ?1, task_id, commit_sha, author, at, subject, path, added, removed FROM old.task_changes ORDER BY id",
 		"INSERT INTO task_change_symbols (change_id, kind, name, line, end_line) SELECT n.id, s.kind, s.name, s.line, s.end_line FROM old.task_change_symbols s JOIN old.task_changes o ON o.id = s.change_id JOIN main.task_changes n ON n.project_id = ?1 AND n.task_id = o.task_id AND n.commit_sha = o.commit_sha AND n.path = o.path",
-		"INSERT INTO task_links (project_id, task_id, rel, target, commit_sha, at) SELECT ?1, task_id, rel, target, commit_sha, at FROM old.task_links",
+		"INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) SELECT ?1, 'task', task_id, CASE rel WHEN 'file' THEN 'changes' ELSE rel END, CASE rel WHEN 'file' THEN 'file' ELSE 'task' END, target, CASE rel WHEN 'file' THEN target ELSE '' END, commit_sha, at FROM old.task_links",
 		"INSERT INTO task_steps (project_id, task_id, n, path, line, symbol, what) SELECT ?1, task_id, n, path, line, symbol, what FROM old.task_steps",
 		"INSERT INTO task_gates (project_id, task_id, ran, exit, cause, head, output, status, at) SELECT ?1, task_id, ran, exit, cause, head, output, status, at FROM old.task_gates ORDER BY id",
 		"INSERT INTO task_outcomes (project_id, task_id, seconds, turns, gate_runs, gate_first, reopens, rejections, lines_added, lines_removed, first_pass, at) SELECT ?1, task_id, seconds, turns, gate_runs, gate_first, reopens, rejections, lines_added, lines_removed, first_pass, at FROM old.task_outcomes",
 		"INSERT INTO task_outcome_models (project_id, task_id, agent, model, input, output, cache_write, cache_read, turns) SELECT ?1, task_id, agent, model, input, output, cache_write, cache_read, turns FROM old.task_outcome_models",
 		"INSERT INTO changelog_targets (project_id, folder, at) SELECT ?1, folder, at FROM old.changelog_targets",
 		"INSERT INTO changelog_entries (project_id, version, description, written_path, written_at, at) SELECT ?1, version, description, written_path, written_at, at FROM old.changelog_entries ORDER BY id",
-		"INSERT INTO changelog_items (entry_id, task_id, included) SELECT n.id, i.task_id, i.included FROM old.changelog_items i JOIN old.changelog_entries o ON o.id = i.entry_id JOIN main.changelog_entries n ON n.project_id = ?1 AND n.version = o.version",
+		"INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) SELECT ?1, 'changelog_entry', n.id, CASE i.included WHEN 1 THEN 'includes' ELSE 'excludes' END, 'task', i.task_id, '', '', n.at FROM old.changelog_items i JOIN old.changelog_entries o ON o.id = i.entry_id JOIN main.changelog_entries n ON n.project_id = ?1 AND n.version = o.version",
 		"INSERT INTO changelog_lines (entry_id, n, text, route, task_id, origin, status, comment, at) SELECT n.id, l.n, l.text, l.route, l.task_id, l.origin, l.status, l.comment, l.at FROM old.changelog_lines l JOIN old.changelog_entries o ON o.id = l.entry_id JOIN main.changelog_entries n ON n.project_id = ?1 AND n.version = o.version ORDER BY l.id",
 		"INSERT INTO design_boards (project_id, name, kind, round, at) SELECT ?1, name, kind, round, at FROM old.design_boards ORDER BY id",
 		"INSERT INTO design_images (board_id, name, source, hash, width, height, image, thumb, palette, note, round, at) SELECT n.id, i.name, i.source, i.hash, i.width, i.height, i.image, i.thumb, i.palette, i.note, i.round, i.at FROM old.design_images i JOIN old.design_boards o ON o.id = i.board_id JOIN main.design_boards n ON n.project_id = ?1 AND n.name = o.name ORDER BY i.id",
 		"INSERT INTO design_pins (image_id, n, x, y, w, h, text, status, round, at) SELECT m.id, p.n, p.x, p.y, p.w, p.h, p.text, p.status, p.round, p.at FROM old.design_pins p JOIN old.design_images i ON i.id = p.image_id JOIN old.design_boards o ON o.id = i.board_id JOIN main.design_boards n ON n.project_id = ?1 AND n.name = o.name JOIN main.design_images m ON m.board_id = n.id AND m.hash = i.hash ORDER BY p.id",
 		"INSERT INTO design_concepts (project_id, name, chosen, palette, spec, at) SELECT ?1, name, chosen, palette, spec, at FROM old.design_concepts ORDER BY id",
-		"INSERT INTO design_concept_images (concept_id, image_id, takes) SELECT c.id, m.id, x.takes FROM old.design_concept_images x JOIN old.design_concepts oc ON oc.id = x.concept_id JOIN main.design_concepts c ON c.project_id = ?1 AND c.name = oc.name JOIN old.design_images i ON i.id = x.image_id JOIN old.design_boards o ON o.id = i.board_id JOIN main.design_boards n ON n.project_id = ?1 AND n.name = o.name JOIN main.design_images m ON m.board_id = n.id AND m.hash = i.hash",
+		"INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) SELECT ?1, 'concept', c.id, 'takes', 'image', m.id, x.takes, '', c.at FROM old.design_concept_images x JOIN old.design_concepts oc ON oc.id = x.concept_id JOIN main.design_concepts c ON c.project_id = ?1 AND c.name = oc.name JOIN old.design_images i ON i.id = x.image_id JOIN old.design_boards o ON o.id = i.board_id JOIN main.design_boards n ON n.project_id = ?1 AND n.name = o.name JOIN main.design_images m ON m.board_id = n.id AND m.hash = i.hash",
 	]
 
 	static let shared = [
@@ -192,7 +194,7 @@ enum Consent {
 			let merged = Base.run("/usr/bin/git", ["-C", root, "merge-base", "--is-ancestor", sha, "HEAD"]).code == 0
 			let dirty = prunable ? 0 : Base.run("/usr/bin/git", ["-C", path, "status", "--porcelain"]).out.split(separator: "\n").count
 			let task = project.flatMap { id in
-				branch.isEmpty ? nil : store.rows("SELECT t.task_id, coalesce(s.value, '') FROM task_fields t LEFT JOIN task_fields s ON s.project_id = t.project_id AND s.task_id = t.task_id AND s.key = 'status' WHERE t.project_id = ? AND t.key = 'tree' AND t.value = ? ORDER BY t.task_id DESC", [id, branch]).first
+				branch.isEmpty ? nil : store.rows("SELECT id, status FROM tasks WHERE project_id = ? AND tree = ? ORDER BY id DESC", [id, branch]).first
 			}
 			var entry: Json = ["repo": root, "path": path, "branch": branch, "head": made[0], "date": made.count > 1 ? made[1] : "", "subject": made.count > 2 ? made[2] : "", "ahead": apart.count == 2 ? apart[1] : 0, "behind": apart.count == 2 ? apart[0] : 0, "primary": primary, "merged": merged, "dirty": dirty, "prunable": prunable, "task": NSNull(),
 				"stale": prunable || (dirty == 0 && merged && (task.map { $0.text(1) == "done" } ?? true))]

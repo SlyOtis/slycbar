@@ -77,7 +77,7 @@ enum Guard {
 		let branch = said[2]
 		guard common.hasSuffix("/.git"), primary != top, branch != "HEAD" else { return nil }
 		guard let store = Index.open(), let project = Index.project(store, primary) else { return nil }
-		let scope = store.rows("SELECT s.value FROM task_fields t JOIN task_fields s ON s.project_id = t.project_id AND s.task_id = t.task_id AND s.key = 'scope' WHERE t.project_id = ? AND t.key = 'tree' AND t.value = ?", [project, branch])
+		let scope = store.rows("SELECT scope FROM tasks WHERE project_id = ? AND tree = ?", [project, branch])
 			.flatMap { $0.text(0).filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init) }
 		guard !scope.isEmpty else { return nil }
 		let full = real(dir) + "/" + (path as NSString).lastPathComponent
@@ -134,7 +134,7 @@ enum Guard {
 	static func working(_ input: Json) -> Bool {
 		if !(Base.env["SLYCBAR_AGENT"] ?? "").isEmpty { return true }
 		let agent = input["agent_id"] as? String ?? ""
-		return !agent.isEmpty && !(Tasks.store()?.rows("SELECT 1 FROM task_fields WHERE project_id = ? AND key = 'session' AND value = ?", [Tasks.project, agent]).isEmpty ?? true)
+		return !agent.isEmpty && !(Tasks.store()?.rows("SELECT 1 FROM tasks WHERE project_id = ? AND session = ?", [Tasks.project, agent]).isEmpty ?? true)
 	}
 
 	static func last(_ log: String) -> String {

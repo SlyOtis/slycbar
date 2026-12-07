@@ -206,7 +206,7 @@ enum Graph {
 	static func task(_ store: Store, _ project: Int, _ model: inout Model, _ id: Int) -> String {
 		let key = "task:\(id)"
 		guard !model.has(key) else { return key }
-		let row = store.rows("SELECT t.file, coalesce(ti.value, t.slug), coalesce(st.value, '') FROM tasks t LEFT JOIN task_fields ti ON ti.project_id = t.project_id AND ti.task_id = t.id AND ti.key = 'title' LEFT JOIN task_fields st ON st.project_id = t.project_id AND st.task_id = t.id AND st.key = 'status' WHERE t.project_id = ? AND t.id = ?", [project, id]).first
+		let row = store.rows("SELECT t.file, coalesce(nullif(t.title, ''), t.slug), t.status FROM tasks t WHERE t.project_id = ? AND t.id = ?", [project, id]).first
 		let up = model.top()
 		model.node(key, "task", ("#\(id) " + (row?.text(1) ?? "")).trimmingCharacters(in: .whitespaces), parent: up, note: row?.text(2) ?? "", path: row?.text(0) ?? "")
 		return key
@@ -386,7 +386,7 @@ enum Graph {
 		}
 		var tasks: [Int] = wanted.map { [$0] } ?? []
 		if !terms.isEmpty {
-			for row in store.rows("SELECT t.id, (\(score(terms, "ti.value || ' ' || t.slug"))) AS hit FROM tasks t JOIN task_fields ti ON ti.project_id = t.project_id AND ti.task_id = t.id AND ti.key = 'title' WHERE t.project_id = ? AND hit > 0 ORDER BY hit DESC, t.id DESC LIMIT ?", bound + [project, top]) where !tasks.contains(row.int(0)) {
+			for row in store.rows("SELECT t.id, (\(score(terms, "t.title || ' ' || t.slug"))) AS hit FROM tasks t WHERE t.project_id = ? AND hit > 0 ORDER BY hit DESC, t.id DESC LIMIT ?", bound + [project, top]) where !tasks.contains(row.int(0)) {
 				tasks.append(row.int(0))
 			}
 		}

@@ -60,14 +60,14 @@ enum Changelog {
 			order.append(parts[0])
 		}
 		let marks = Array(repeating: "?", count: max(order.count, 1)).joined(separator: ", ")
-		let changes = order.isEmpty ? [] : store.rows("SELECT c.task_id, c.commit_sha, c.path, c.added, c.removed FROM task_changes c JOIN task_fields s ON s.project_id = c.project_id AND s.task_id = c.task_id AND s.key = 'status' AND s.value = 'done' WHERE c.project_id = ? AND c.commit_sha IN (\(marks)) ORDER BY c.task_id, c.at, c.path", [Tasks.project as Any?] + order.map { $0 as Any? })
+		let changes = order.isEmpty ? [] : store.rows("SELECT c.task_id, c.commit_sha, c.path, c.added, c.removed FROM task_changes c JOIN tasks s ON s.project_id = c.project_id AND s.id = c.task_id AND s.status = 'done' WHERE c.project_id = ? AND c.commit_sha IN (\(marks)) ORDER BY c.task_id, c.at, c.path", [Tasks.project as Any?] + order.map { $0 as Any? })
 		let id = entry(store, version, create: false)
-		let left = Set((id.map { store.rows("SELECT task_id FROM changelog_items WHERE entry_id = ? AND included = 0", [$0]) } ?? []).map { $0.int(0) })
+		let left = Set((id.map { store.rows("SELECT CAST(target AS INTEGER) FROM links WHERE project_id = ? AND source_kind = 'changelog_entry' AND source_id = ? AND rel = 'excludes' AND target_kind = 'task'", [Tasks.project, $0]) } ?? []).map { $0.int(0) })
 		var held: Set<String> = []
 		var items: [Json] = []
 		for (task, rows) in Dictionary(grouping: changes, by: { $0.int(0) }).sorted(by: { $0.key < $1.key }) where !Consent.ruled(Tasks.main, "task", String(task), "changelog") {
-			var fields: [String: String] = [:]
-			store.rows("SELECT key, value FROM task_fields WHERE project_id = ? AND task_id = ? AND key IN ('title', 'type', 'domain')", [Tasks.project, task]).forEach { fields[$0.text(0)] = $0.text(1) }
+			let one = store.rows("SELECT title, type, domain FROM tasks WHERE project_id = ? AND id = ?", [Tasks.project, task]).first
+			let fields = ["title": one?.text(0) ?? "", "type": one?.text(1) ?? "", "domain": one?.text(2) ?? ""]
 			let result = store.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading LIKE 'Result%' ORDER BY id DESC LIMIT 1", [Tasks.project, task]).first?.text(0) ?? ""
 			var shas: [String] = []
 			var files: [String: [Json]] = [:]
@@ -209,7 +209,10 @@ enum Changelog {
 			return 0
 		case "include":
 			guard words.count == 3, let task = Int(words[1]), ["on", "off"].contains(words[2]), let id = entry(store, words[0], create: true) else { return Base.fail(usage, 2) }
-			store.exec("INSERT INTO changelog_items (entry_id, task_id, included) VALUES (?, ?, ?) ON CONFLICT (entry_id, task_id) DO UPDATE SET included = excluded.included", [id, task, words[2] == "on"])
+			store.transaction {
+				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'changelog_entry' AND source_id = ? AND target_kind = 'task' AND target = ?", [Tasks.project, id, String(task)])
+				store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) VALUES (?, 'changelog_entry', ?, ?, 'task', ?, ?)", [Tasks.project, id, words[2] == "on" ? "includes" : "excludes", String(task), Tasks.stamp()])
+			}
 			Base.say("changelog: #\(task) \(words[2] == "on" ? "included" : "left out")")
 			return 0
 		case "add":

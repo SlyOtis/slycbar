@@ -4,7 +4,7 @@ import Foundation
 import Store
 
 enum Memory {
-	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--session id]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
+	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--session id]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
 	static let decisions = ["product", "design", "code", "architecture"]
@@ -903,8 +903,8 @@ enum Memory {
 			if on {
 				said += append(store, Bank(repoId), [record], tag(top), owned)
 			}
-			store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
-				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", tags(record["k"]).joined(separator: ","), owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil])
+			store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
+				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", tags(record["k"]).joined(separator: ","), (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge", (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? "", owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil])
 			if !on {
 				said.append("Proposed for memory, waiting for the user in Slyed as d\(store.last): " + q)
 			}
@@ -934,9 +934,9 @@ enum Memory {
 		let wanted = named["status"] ?? ""
 		for project in projects {
 			let top = place(store, project)
-			for row in store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, coalesce(decided_at, '') FROM memory_candidates WHERE project_id = ? AND (? = '' OR status = ?) ORDER BY status != 'waiting', id DESC", [project, wanted, wanted]) where !Consent.ruled(top, "draft", "d\(row.int(0))", "memory") {
+			for row in store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, coalesce(decided_at, ''), graph, decision FROM memory_candidates WHERE project_id = ? AND (? = '' OR status = ?) ORDER BY status != 'waiting', id DESC", [project, wanted, wanted]) where !Consent.ruled(top, "draft", "d\(row.int(0))", "memory") {
 				if named["json"] != nil || isatty(1) == 0 {
-					Base.say("{\"id\":\(row.int(0)),\"store\":" + enc(top) + ",\"q\":" + enc(row.text(1)) + ",\"a\":" + enc(row.text(2)) + ",\"c\":" + enc(row.text(3)) + ",\"k\":[" + row.text(4).split(separator: ",").map { enc(String($0)) }.joined(separator: ",") + "],\"session\":" + enc(row.text(5)) + ",\"transcript\":" + enc(row.text(6)) + ",\"turn\":" + enc(row.text(7)) + ",\"near\":" + enc(row.text(8)) + ",\"status\":" + enc(row.text(9)) + ",\"ref\":" + enc(row.text(10)) + ",\"reason\":" + enc(row.text(11)) + ",\"at\":" + enc(row.text(12)) + ",\"decided_at\":" + enc(row.text(13)) + "}")
+					Base.say("{\"id\":\(row.int(0)),\"store\":" + enc(top) + ",\"q\":" + enc(row.text(1)) + ",\"a\":" + enc(row.text(2)) + ",\"c\":" + enc(row.text(3)) + ",\"k\":[" + row.text(4).split(separator: ",").map { enc(String($0)) }.joined(separator: ",") + "],\"graph\":" + enc(row.text(14)) + ",\"decision\":" + enc(row.text(15)) + ",\"session\":" + enc(row.text(5)) + ",\"transcript\":" + enc(row.text(6)) + ",\"turn\":" + enc(row.text(7)) + ",\"near\":" + enc(row.text(8)) + ",\"status\":" + enc(row.text(9)) + ",\"ref\":" + enc(row.text(10)) + ",\"reason\":" + enc(row.text(11)) + ",\"at\":" + enc(row.text(12)) + ",\"decided_at\":" + enc(row.text(13)) + "}")
 				} else {
 					Base.say("d\(row.int(0))  \(row.text(9))\(row.text(10).isEmpty ? "" : " " + row.text(10))  \(repo(top))  \(row.text(3).isEmpty ? "-" : row.text(3))\n  Q  \(row.text(1))\n  A  \(row.text(2))" + (row.text(11).isEmpty ? "" : "\n  why  " + row.text(11)) + "\n")
 				}
@@ -947,8 +947,10 @@ enum Memory {
 
 	static func decide(_ verb: String, _ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard let id = rest.first.flatMap({ Int($0.hasPrefix("d") ? String($0.dropFirst()) : $0) }), let found = pending(named, dir), let held = found.store.rows("SELECT q, a, c, k, session, status, ref FROM memory_candidates WHERE project_id = ? AND id = ?", [found.project, id]).first else { return Base.fail("usage: slybar memory accept|edit <d<id>> [--q text] [--a text] [--c domain] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref> [--store repo]", 2) }
+		guard let id = rest.first.flatMap({ Int($0.hasPrefix("d") ? String($0.dropFirst()) : $0) }), let found = pending(named, dir), let held = found.store.rows("SELECT q, a, c, k, session, status, ref, graph, decision FROM memory_candidates WHERE project_id = ? AND id = ?", [found.project, id]).first else { return Base.fail("usage: slybar memory accept|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref> [--store repo]", 2) }
 		if let c = named["c"], !c.isEmpty, !domains.contains(c) { return Base.fail("memory: the domain is one of " + domains.joined(separator: ", ")) }
+		if let graph = named["graph"], !graphs.contains(graph) { return Base.fail("memory: the graph is one of " + graphs.joined(separator: ", ")) }
+		if let decision = named["decision"], !decision.isEmpty, !decisions.contains(decision) { return Base.fail("memory: the decision is one of " + decisions.joined(separator: ", ")) }
 		let (top, store, project) = found
 		let at = Bank(project)
 		let status = held.text(5)
@@ -958,16 +960,18 @@ enum Memory {
 		let a = named["a"].flatMap { $0.isEmpty ? nil : $0 } ?? held.text(1)
 		let c = named["c"] ?? held.text(2)
 		let k = named["k"].map { tags($0) } ?? held.text(3).split(separator: ",").map(String.init)
+		let graph = named["graph"] ?? held.text(7)
+		let decision = named["decision"] ?? held.text(8)
 		let written = !ref.isEmpty && ["auto", "accepted", "superseded"].contains(status)
-		var record: Json = ["q": q, "a": a, "k": k]
+		var record: Json = ["q": q, "a": a, "k": k, "graph": graph, "decision": decision]
 		if !c.isEmpty { record["c"] = c }
 		func settle(_ status: String, _ ref: String, _ reason: String) {
-			store.exec("UPDATE memory_candidates SET q = ?, a = ?, c = ?, k = ?, status = ?, ref = ?, reason = ?, decided_at = ? WHERE project_id = ? AND id = ?", [q, a, c, k.joined(separator: ","), status, ref, reason, now(), project, id])
+			store.exec("UPDATE memory_candidates SET q = ?, a = ?, c = ?, k = ?, graph = ?, decision = ?, status = ?, ref = ?, reason = ?, decided_at = ? WHERE project_id = ? AND id = ?", [q, a, c, k.joined(separator: ","), graph, decision, status, ref, reason, now(), project, id])
 		}
 		switch verb {
 		case "accept", "edit":
 			if written {
-				guard update([ref, "--store", top, "--q", q, "--a", a, "--c", c, "--k", k.joined(separator: ",")], dir) == 0 else { return 1 }
+				guard update([ref, "--store", top, "--q", q, "--a", a, "--c", c, "--graph", graph, "--decision", decision, "--k", k.joined(separator: ",")], dir) == 0 else { return 1 }
 				settle(status, at.mark + hash(q, a), "")
 				return 0
 			}
@@ -991,7 +995,7 @@ enum Memory {
 		case "supersede":
 			guard rest.count > 1, let old = locate(store, rest[1], [at]) else { return Base.fail("memory: no record \(rest.count > 1 ? rest[1] : "") to supersede in \(repo(top))") }
 			if written {
-				guard update([ref, "--store", top, "--q", q, "--a", a, "--c", c, "--k", k.joined(separator: ",")], dir) == 0 else { return 1 }
+				guard update([ref, "--store", top, "--q", q, "--a", a, "--c", c, "--graph", graph, "--decision", decision, "--k", k.joined(separator: ",")], dir) == 0 else { return 1 }
 			} else {
 				append(store, at, [record], repo(top), held.text(4)).forEach(Base.say)
 			}
@@ -1301,7 +1305,7 @@ enum Memory {
 		}
 		let tasks = Set(store.rows("SELECT id FROM tasks WHERE project_id = ?", [project]).map { $0.int(0) })
 		var sessions: [String: [Int]] = [:]
-		for row in store.rows("SELECT value, task_id FROM task_fields WHERE project_id = ? AND key = 'session' AND value != ''", [project]) {
+		for row in store.rows("SELECT session, id FROM tasks WHERE project_id = ? AND session != ''", [project]) {
 			sessions[row.text(0), default: []].append(row.int(1))
 		}
 		var cache: [String: [Link]] = [:]

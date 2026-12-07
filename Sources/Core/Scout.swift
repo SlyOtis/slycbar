@@ -265,7 +265,7 @@ enum Scout {
 		guard let index = Index.open(), let project = Index.project(index, root) else { return "" }
 		let dependencies = index.rows("SELECT d.name FROM dependencies d JOIN files g ON g.id = d.file_id WHERE g.project_id = ? GROUP BY d.name ORDER BY count(*) DESC LIMIT 30", [project]).map { $0.text(0) }
 		let symbols = index.rows("SELECT s.name FROM symbols s JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.kind IN ('function', 'type', 'component') ORDER BY u.refs DESC LIMIT 30", [project]).map { $0.text(0) }
-		let open = index.rows("SELECT f.value FROM task_fields f JOIN task_fields s ON s.project_id = f.project_id AND s.task_id = f.task_id AND s.key = 'status' AND s.value != 'done' WHERE f.project_id = ? AND f.key = 'title' LIMIT 40", [project]).map { $0.text(0) }
+		let open = index.rows("SELECT title FROM tasks WHERE project_id = ? AND status != 'done' LIMIT 40", [project]).map { $0.text(0) }
 		return (dependencies + symbols + open).joined(separator: " ") + " " + heard(index, project)
 	}
 

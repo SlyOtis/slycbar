@@ -25,7 +25,7 @@ enum Tasks {
 		Int(name.prefix { $0.isNumber }) ?? 0
 	}
 
-	static let fields = ["id", "parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images"]
+	static let fields = ["id", "parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images", "fanout"]
 	private static var held: Int?
 	static var project: Int { held ?? 0 }
 
@@ -64,7 +64,8 @@ enum Tasks {
 	}
 
 	static func get(_ file: String, _ key: String) -> String {
-		store()?.rows("SELECT value FROM task_fields WHERE project_id = ? AND task_id = ? AND key = ?", [project, row(file), key]).first?.text(0) ?? ""
+		guard fields.contains(key) else { return "" }
+		return store()?.rows("SELECT CAST(\(key) AS TEXT) FROM tasks WHERE project_id = ? AND id = ?", [project, row(file)]).first?.text(0) ?? ""
 	}
 
 	static func stamp() -> String {
@@ -76,13 +77,14 @@ enum Tasks {
 	}
 
 	static func set(_ store: Store, _ task: Int, _ key: String, _ value: String) {
-		store.exec("INSERT INTO task_fields (project_id, task_id, key, value, place) VALUES (?, ?, ?, ?, (SELECT coalesce(max(place), -1) + 1 FROM task_fields WHERE project_id = ? AND task_id = ?)) ON CONFLICT (project_id, task_id, key) DO UPDATE SET value = excluded.value", [project, task, key, value, project, task])
+		guard fields.contains(key), key != "id" else { return }
+		store.exec("UPDATE tasks SET \(key) = ? WHERE project_id = ? AND id = ?", [value, project, task])
 	}
 
 	static func put(_ file: String, _ key: String, _ value: String) {
-		guard let store = store() else { return }
+		guard let store = store(), fields.contains(key) else { return }
 		let task = row(file)
-		let was = store.rows("SELECT value FROM task_fields WHERE project_id = ? AND task_id = ? AND key = ?", [project, task, key]).first?.text(0)
+		let was = get(file, key)
 		guard was != value else { return }
 		set(store, task, key, value)
 		set(store, task, "updated_at", stamp())
@@ -446,13 +448,11 @@ enum Tasks {
 		let file = board + "/" + name
 		let words = args.dropFirst(4).joined(separator: " ")
 		let now = stamp()
-		let values = ["id": String(id), "depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
-			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "created_at": now, "updated_at": now, "images": "[]"]
+		let values = ["depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
+			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "updated_at": now, "images": "[]"]
+		let columns = fields.filter { $0 != "id" && $0 != "created_at" }
 		Base.write(file, (["# " + title] + (words.isEmpty ? [] : ["", words])).joined(separator: "\n") + "\n")
-		store.transaction {
-			store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (?, ?, ?, ?, ?, ?)", [project, id, slug, name, words, now])
-			store.many("INSERT INTO task_fields (project_id, task_id, key, value, place) VALUES (?, ?, ?, ?, ?)", fields.enumerated().map { [project, id, $0.element, values[$0.element] ?? "", $0.offset] })
-		}
+		store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, name, words, now] + columns.map { (values[$0] ?? "") as Any? })
 		revise(id, "take", nil, title)
 		Base.say("task \(id): \(kind), \(domain), \(title)")
 		Base.say(file)
@@ -1031,8 +1031,8 @@ enum Tasks {
 	static func question(_ file: String, _ text: String, _ why: String, _ shape: String, _ choices: [String], label: String? = nil) -> String {
 		guard let store = store() else { return "" }
 		let task = row(file)
-		let label = label ?? "Q" + String((store.rows("SELECT label FROM task_questions WHERE project_id = ? AND task_id = ?", [project, task]).compactMap { Int($0.text(0).dropFirst()) }.max() ?? 0) + 1)
-		store.exec("INSERT INTO task_questions (project_id, task_id, label, text, asked_by, asked_at, why, shape, choices) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, task, label, text, agent, stamp(), why, shape, choices.joined(separator: "|")])
+		let label = label ?? "Q" + String((store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id = ?", [project, task]).compactMap { Int($0.text(0).dropFirst()) }.max() ?? 0) + 1)
+		store.exec("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at, why, shape, choices) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, task, label, text, agent, stamp(), why, shape, choices.joined(separator: "|")])
 		revise(task, "question", nil, label + ": " + text)
 		put(file, "status", "blocked")
 		put(file, "blocked_from", label)
@@ -1059,7 +1059,7 @@ enum Tasks {
 		guard why.split(separator: " ").count >= 6 else { return Base.fail("ask: --why says in at least six words what cannot be decided without the answer", 2) }
 		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
 		let task = row(file)
-		if !store.rows("SELECT 1 FROM task_questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, args[1]]).isEmpty {
+		if !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, args[1]]).isEmpty {
 			Base.say("task \(args[0]): \(args[1]) is already open")
 			return 3
 		}
@@ -1082,8 +1082,8 @@ enum Tasks {
 	}
 
 	static func prior(_ store: Store, _ text: String) -> [(ref: String, q: String, a: String, score: Double)] {
-		let answered = store.rows("SELECT task_id, label, text, answer FROM task_questions WHERE project_id = ? AND answer IS NOT NULL", [project]).map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
-		let spoken = store.rows("SELECT session, label, text, answer FROM session_questions WHERE project_id = ? AND answer IS NOT NULL", [project]).map { (ref: "session \($0.text(0).prefix(8)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
+		let answered = store.rows("SELECT task_id, label, text, answer FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND answer IS NOT NULL", [project]).map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
+		let spoken = store.rows("SELECT session, label, text, answer FROM questions WHERE project_id = ? AND task_id IS NULL AND answer IS NOT NULL", [project]).map { (ref: "session \($0.text(0).prefix(8)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
 		let held = Memory.rank(store, Memory.scope(store, [:], main), text, top: 3, strong: true).map { (ref: $0.ref, q: $0.row.q, a: $0.row.a, score: alike(text, $0.row.q)) }
 		return (answered + spoken + held).sorted { $0.score > $1.score }
 	}
@@ -1091,13 +1091,13 @@ enum Tasks {
 	@discardableResult
 	static func reply(_ store: Store, _ task: Int?, _ session: String, _ label: String, _ words: String, by: String) -> Bool {
 		guard let task else {
-			guard let asked = store.rows("SELECT id FROM session_questions WHERE project_id = ? AND session = ? AND label = ? AND answer IS NULL", [project, session, label]).first else { return false }
-			return store.exec("UPDATE session_questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
+			guard let asked = store.rows("SELECT id FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND answer IS NULL", [project, session, label]).first else { return false }
+			return store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
 		}
-		guard let asked = store.rows("SELECT id FROM task_questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, label]).first, let file = find(String(task)) else { return false }
-		store.exec("UPDATE task_questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
+		guard let asked = store.rows("SELECT id FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, label]).first, let file = find(String(task)) else { return false }
+		store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
 		revise(task, "answer", nil, label + ": " + words, by: by)
-		if store.rows("SELECT 1 FROM task_questions WHERE project_id = ? AND task_id = ? AND answer IS NULL", [project, task]).isEmpty {
+		if store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND answer IS NULL", [project, task]).isEmpty {
 			put(file, "blocked_from", "")
 			put(file, "status", "draft")
 		}
@@ -1108,7 +1108,7 @@ enum Tasks {
 		guard args.count >= 3 else { return Base.fail("usage: slybar tasks answer <id|session> <Q<n>> <words>", 2) }
 		guard let store = store() else { return missing(args[0]) }
 		let file = find(args[0])
-		guard file != nil || !store.rows("SELECT 1 FROM session_questions WHERE project_id = ? AND session = ? LIMIT 1", [project, args[0]]).isEmpty else { return missing(args[0]) }
+		guard file != nil || !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? LIMIT 1", [project, args[0]]).isEmpty else { return missing(args[0]) }
 		guard reply(store, file.map(row), args[0], args[1], args.dropFirst(2).joined(separator: " "), by: agent) else {
 			Base.say((file == nil ? "session " : "task ") + "\(args[0]): \(args[1]) is not open")
 			return 3
@@ -1119,7 +1119,7 @@ enum Tasks {
 
 	static func open(_ store: Store, _ session: String, _ label: String) -> (task: Int?, session: String)? {
 		for scope in [session, ""] {
-			if let found = store.rows("SELECT task_id, session, asked_at FROM task_questions WHERE project_id = ? AND label = ? AND answer IS NULL AND (? = '' OR session = ?) UNION ALL SELECT NULL, session, asked_at FROM session_questions WHERE project_id = ? AND label = ? AND answer IS NULL AND (? = '' OR session = ?) ORDER BY 3 DESC LIMIT 1", [project, label, scope, scope, project, label, scope, scope]).first {
+			if let found = store.rows("SELECT task_id, session, asked_at FROM questions WHERE project_id = ? AND label = ? AND answer IS NULL AND (? = '' OR session = ?) ORDER BY 3 DESC LIMIT 1", [project, label, scope, scope]).first {
 				return (found.has(0) ? found.int(0) : nil, found.text(1))
 			}
 		}
@@ -1134,23 +1134,23 @@ enum Tasks {
 			let label = String(found.1)
 			let point = found.2.map(String.init) ?? ""
 			let text = String(found.3).trimmingCharacters(in: .whitespaces)
-			guard text.count >= 8, store.rows("SELECT 1 FROM task_questions WHERE project_id = ? AND session = ? AND label = ? UNION ALL SELECT 1 FROM session_questions WHERE project_id = ? AND session = ? AND label = ?", [project, session, label, project, session, label]).isEmpty else { continue }
+			guard text.count >= 8, store.rows("SELECT 1 FROM questions WHERE project_id = ? AND session = ? AND label = ?", [project, session, label]).isEmpty else { continue }
 			guard (prior(store, text).first?.score ?? 0) < 0.85 else { continue }
-			if let number = (point + " " + text).firstMatch(of: #/#(\d+)/#).map({ String($0.1) }), let file = find(number), store.rows("SELECT 1 FROM task_questions WHERE project_id = ? AND task_id = ? AND label = ?", [project, row(file), label]).isEmpty {
+			if let number = (point + " " + text).firstMatch(of: #/#(\d+)/#).map({ String($0.1) }), let file = find(number), store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ?", [project, row(file), label]).isEmpty {
 				question(file, text, "asked in the chat of session " + session, "text", [], label: label)
-				store.exec("UPDATE task_questions SET session = ?, point = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [session, point, project, row(file), label])
+				store.exec("UPDATE questions SET session = ?, point = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [session, point, project, row(file), label])
 			} else {
-				store.exec("INSERT OR IGNORE INTO session_questions (project_id, session, label, point, text, asked_at) VALUES (?, ?, ?, ?, ?, ?)", [project, session, label, point, text, stamp()])
+				store.exec("INSERT OR IGNORE INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, ?, ?, ?, ?, ?)", [project, session, label, point, text, stamp()])
 			}
 		}
-		for held in store.rows("SELECT task_id, label FROM task_questions WHERE project_id = ? AND session = ? AND answer = 'you decide' AND answered_by = 'session' UNION ALL SELECT NULL, label FROM session_questions WHERE project_id = ? AND session = ? AND answer = 'you decide' AND answered_by = 'session'", [project, session, project, session]) {
+		for held in store.rows("SELECT task_id, label FROM questions WHERE project_id = ? AND session = ? AND answer = 'you decide' AND answered_by = 'session'", [project, session]) {
 			let label = held.text(1)
 			guard let decided = lines.first(where: { $0.range(of: "\\b" + label + "\\b", options: .regularExpression) != nil && !$0.trimmingCharacters(in: .whitespaces).hasSuffix("?") })?.trimmingCharacters(in: .whitespaces) else { continue }
 			let words = "you decide; decided: " + decided
 			if held.has(0) {
-				store.exec("UPDATE task_questions SET answer = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer = 'you decide'", [words, project, held.int(0), label])
+				store.exec("UPDATE questions SET answer = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer = 'you decide'", [words, project, held.int(0), label])
 			} else {
-				store.exec("UPDATE session_questions SET answer = ? WHERE project_id = ? AND session = ? AND label = ? AND answer = 'you decide'", [words, project, session, label])
+				store.exec("UPDATE questions SET answer = ? WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND answer = 'you decide'", [words, project, session, label])
 			}
 		}
 	}
@@ -1167,7 +1167,7 @@ enum Tasks {
 			if reply(store, found.task, found.session, label, words, by: "user") { named.insert(label) }
 		}
 		guard prompt.range(of: "\\byou decide\\b", options: [.regularExpression, .caseInsensitive]) != nil else { return }
-		for held in store.rows("SELECT task_id, label FROM task_questions WHERE project_id = ? AND session = ? AND answer IS NULL UNION ALL SELECT NULL, label FROM session_questions WHERE project_id = ? AND session = ? AND answer IS NULL", [project, session, project, session]) where !named.contains(held.text(1)) {
+		for held in store.rows("SELECT task_id, label FROM questions WHERE project_id = ? AND session = ? AND answer IS NULL", [project, session]) where !named.contains(held.text(1)) {
 			reply(store, held.has(0) ? held.int(0) : nil, session, held.text(1), "you decide", by: "session")
 		}
 	}
@@ -1180,11 +1180,11 @@ enum Tasks {
 		case "":
 			var asked: [Json] = []
 			let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
-			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point FROM task_questions WHERE project_id = ? AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
+			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
 				guard let file = find(String(open.int(0))) else { continue }
 				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6)])
 			}
-			for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at FROM session_questions WHERE project_id = ? AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
+			for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
 				asked.append(["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": "text", "choices": [] as [String], "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4)])
 			}
 			asked.sort { ($0["status"] as? String == "answered" ? 1 : 0) < ($1["status"] as? String == "answered" ? 1 : 0) }
@@ -1430,9 +1430,9 @@ enum Tasks {
 		func indent(_ text: String) -> String {
 			text.components(separatedBy: "\n").map { "    " + $0 }.joined(separator: "\n")
 		}
-		list("definition", store.rows("SELECT key, value FROM task_fields WHERE project_id = ? AND task_id = ? ORDER BY place", [project, task]).map { "  \($0.text(0)): \($0.text(1))" })
+		list("definition", store.rows("SELECT \(fields.map { "CAST(\($0) AS TEXT)" }.joined(separator: ", ")) FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first.map { held in fields.enumerated().map { "  \($0.element): \(held.text($0.offset))" } } ?? [])
 		list("words, " + file, store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, task]).map { indent($0.text(0)) })
-		list("questions", store.rows("SELECT label, text, asked_by, asked_at, answer, answered_by, answered_at FROM task_questions WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { q in
+		list("questions", store.rows("SELECT label, text, asked_by, asked_at, answer, answered_by, answered_at FROM questions WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { q in
 			"  \(q.text(0))\t\(q.text(2))\t\(q.text(3))\t\(q.text(1))" + (q.has(4) ? "\n    answered by \(q.text(5)) at \(q.text(6)): \(q.text(4))" : "\n    open")
 		})
 		list("sections", store.rows("SELECT heading, agent, at, body FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { "  ## \($0.text(0))\t\($0.text(1))\t\($0.text(2))\n" + indent($0.text(3)) })
@@ -1440,7 +1440,7 @@ enum Tasks {
 		list("changes", store.rows("SELECT id, commit_sha, at, author, path, added, removed, subject FROM task_changes WHERE project_id = ? AND task_id = ? ORDER BY at, id", [project, task]).map { c in
 			(["  \(c.text(1).prefix(9))\t\(c.text(2))\t\(c.text(3))\t\(c.text(4))\t+\(c.int(5)) -\(c.int(6))\t\(c.text(7))"] + store.rows("SELECT kind, name, line, end_line FROM task_change_symbols WHERE change_id = ? ORDER BY line", [c.int(0)]).map { "    \($0.text(0)) \($0.text(1))\t\(c.text(4)):\($0.int(2))-\($0.int(3))" }).joined(separator: "\n")
 		})
-		list("graph", store.rows("SELECT rel, target, commit_sha, at FROM task_links WHERE project_id = ? AND task_id = ? ORDER BY rel, target", [project, task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2).prefix(9))\t\($0.text(3))" })
+		list("graph", store.rows("SELECT CASE rel WHEN 'changes' THEN 'file' ELSE rel END, target, commit_sha, at FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ? ORDER BY 1, 2", [project, task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2).prefix(9))\t\($0.text(3))" })
 		list("revisions", store.rows("SELECT at, agent, key, from_value, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2))\t\($0.has(3) ? $0.text(3) : "-") -> \($0.has(4) ? $0.text(4) : "-")" })
 		return 0
 	}
@@ -1483,7 +1483,7 @@ enum Tasks {
 			count == 0 ? "NULL" : Array(repeating: "?", count: count).joined(separator: ", ")
 		}
 		let words = store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first?.text(0) ?? ""
-		let asked = store.rows("SELECT label, text, answer FROM task_questions WHERE project_id = ? AND task_id = ? ORDER BY answer IS NOT NULL, id", [project, task])
+		let asked = store.rows("SELECT label, text, answer FROM questions WHERE project_id = ? AND task_id = ? ORDER BY answer IS NOT NULL, id", [project, task])
 		let sections = store.rows("SELECT heading, body, agent FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task])
 		let text = ([get(file, "title"), words] + asked.flatMap { [$0.text(1), $0.text(2)] }).joined(separator: "\n")
 		var tokens: [String] = []
@@ -1625,7 +1625,7 @@ enum Tasks {
 			}
 		}
 		var related: [(id: Int, why: String)] = []
-		for link in store.rows("SELECT rel, target FROM task_links WHERE project_id = ? AND task_id = ? AND rel IN ('parent', 'depends', 'relations') UNION SELECT rel, CAST(task_id AS TEXT) FROM task_links WHERE project_id = ? AND target = ? AND rel IN ('parent', 'depends', 'relations')", [project, task, project, String(task)]) {
+		for link in store.rows("SELECT rel, target FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ? AND target_kind = 'task' AND rel IN ('parent', 'depends', 'relations') UNION SELECT rel, CAST(source_id AS TEXT) FROM links WHERE project_id = ? AND source_kind = 'task' AND target_kind = 'task' AND target = ? AND rel IN ('parent', 'depends', 'relations')", [project, task, project, String(task)]) {
 			if let other = Int(link.text(1)), other != task, !related.contains(where: { $0.id == other }) { related.append((other, link.text(0))) }
 		}
 		if !related.isEmpty {
@@ -1714,13 +1714,13 @@ enum Tasks {
 		var links: [[Any?]] = []
 		for rel in ["parent", "depends", "relations"] {
 			for target in items(file, rel) where !target.isEmpty {
-				links.append([project, task, rel, target, head, now])
+				links.append([project, task, rel, "task", target, "", head, now])
 			}
 		}
-		links += store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ?", [project, task]).map { [project, task, "file", $0.text(0), head, now] }
+		links += store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ?", [project, task]).map { [project, task, "changes", "file", $0.text(0), $0.text(0), head, now] }
 		store.transaction {
-			store.exec("DELETE FROM task_links WHERE project_id = ? AND task_id = ?", [project, task])
-			store.many("INSERT OR IGNORE INTO task_links (project_id, task_id, rel, target, commit_sha, at) VALUES (?, ?, ?, ?, ?, ?)", links)
+			store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ?", [project, task])
+			store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'task', ?, ?, ?, ?, ?, ?, ?)", links)
 		}
 	}
 
@@ -1782,11 +1782,11 @@ enum Tasks {
 				func field(_ key: String) -> String { note.fields.first { $0.key == key }?.value ?? "" }
 				return [project, task, n, field("agent"), field("state"), field("commit"), field("line"), note.body.trimmingCharacters(in: .whitespacesAndNewlines), field("time")]
 			}
+			let columns = fields.filter { column in column != "id" && column != "created_at" && values.contains { $0.key == column } }
 			store.transaction {
-				store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (?, ?, ?, ?, ?, ?)", [project, task, slug(path), name, words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), values.first { $0.key == "created_at" }?.value ?? at])
-				store.many("INSERT OR IGNORE INTO task_fields (project_id, task_id, key, value, place) VALUES (?, ?, ?, ?, ?)", values.enumerated().map { [project, task, $0.element.key, $0.element.value, $0.offset] })
-				store.many("INSERT INTO task_questions (project_id, task_id, label, text, asked_by, asked_at) VALUES (?, ?, ?, ?, 'upgrade', ?)", open.map { [project, task, $0.0, $0.1, at] })
-				store.many("INSERT INTO task_questions (project_id, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at) VALUES (?, ?, ?, ?, 'upgrade', ?, ?, 'upgrade', ?)", answered.map { [project, task, $0.label, $0.text, at, $0.answer, at] })
+				store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at\(columns.map { ", " + $0 }.joined())) VALUES (?, ?, ?, ?, ?, ?\(columns.map { _ in ", ?" }.joined()))", [project, task, slug(path), name, words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), values.first { $0.key == "created_at" }?.value ?? at] + columns.map { column in (values.first { $0.key == column }?.value ?? "") as Any? })
+				store.many("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at) VALUES (?, ?, ?, ?, 'upgrade', ?)", open.map { [project, task, $0.0, $0.1, at] })
+				store.many("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at) VALUES (?, ?, ?, ?, 'upgrade', ?, ?, 'upgrade', ?)", answered.map { [project, task, $0.label, $0.text, at, $0.answer, at] })
 				store.many("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, 'upgrade', ?)", kept.map { [project, task, $0.heading, $0.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at] })
 				store.many("INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", notes)
 			}
@@ -1934,7 +1934,7 @@ enum Tasks {
 				found.append("last " + git(["log", "-1", "--format=%cs", branch]).out)
 			}
 			if !(store()?.rows("SELECT 1 FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Result'", [project, row(file)]) ?? []).isEmpty { found.append("has a result") }
-			let asked = store()?.rows("SELECT count(*) FROM task_questions WHERE project_id = ? AND task_id = ? AND answer IS NULL", [project, row(file)]).first?.int(0) ?? 0
+			let asked = store()?.rows("SELECT count(*) FROM questions WHERE project_id = ? AND task_id = ? AND answer IS NULL", [project, row(file)]).first?.int(0) ?? 0
 			if asked > 0 { found.append("\(asked) open questions") }
 			Base.say("  \(get(file, "id"))\t\(state)\t\(branch.isEmpty ? "-" : branch)\t\(found.joined(separator: ", "))\t\(get(file, "title"))")
 		}
@@ -2388,7 +2388,7 @@ enum Tasks {
 			guard now != version else { continue }
 			version = now
 			var lines: [String] = []
-			for r in store.rows("SELECT r.id, r.task_id, r.agent, r.at, r.key, r.from_value, r.to_value, coalesce(f.value, '') FROM task_revisions r LEFT JOIN task_fields f ON f.project_id = r.project_id AND f.task_id = r.task_id AND f.key = 'status' WHERE r.project_id = ? AND r.id > ? ORDER BY r.id", [project, seen]) {
+			for r in store.rows("SELECT r.id, r.task_id, r.agent, r.at, r.key, r.from_value, r.to_value, coalesce(f.status, '') FROM task_revisions r LEFT JOIN tasks f ON f.project_id = r.project_id AND f.id = r.task_id WHERE r.project_id = ? AND r.id > ? ORDER BY r.id", [project, seen]) {
 				seen = r.int(0)
 				guard target == "all" || String(r.int(1)) == target || r.text(7) == target || (r.text(4) == "status" && r.text(6) == target) else { continue }
 				lines.append("task \(r.int(1))\t\(r.text(4))\t\(r.has(5) ? r.text(5) : "-") -> \(r.has(6) ? r.text(6) : "-")\t\(r.text(2))\t\(r.text(3))")

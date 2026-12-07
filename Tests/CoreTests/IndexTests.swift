@@ -330,6 +330,30 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	#expect(last.removed == 1)
 }
 
+@Test func swiftRefsStayInTheirTarget() throws {
+	let fm = FileManager.default
+	let root = NSTemporaryDirectory() + "slycbar-targets-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: root) }
+	func put(_ path: String, _ text: String) {
+		try? fm.createDirectory(atPath: (root + "/" + path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		fm.createFile(atPath: root + "/" + path, contents: Data(text.utf8))
+	}
+	put("Sources/Alpha/A.swift", "func alphaOnly() {}\nfunc alphaViaImport() {}\n")
+	put("Sources/Beta/B.swift", "func betaRun() {\n\talphaOnly()\n\tbetaDeep()\n}\n")
+	put("Sources/Beta/Deep/D.swift", "func betaDeep() {}\n")
+	put("Sources/Gamma/G.swift", "import Alpha\n\nfunc gammaRun() {\n\talphaViaImport()\n}\n")
+
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	_ = try #require(Index.refresh(root, full: true))
+	let store = try #require(Index.open())
+	func target(_ path: String, _ name: String) -> [String] {
+		store.rows("SELECT coalesce(t.path, '-') FROM refs r JOIN files f ON f.id = r.file_id LEFT JOIN symbols s ON s.id = r.symbol_id LEFT JOIN files t ON t.id = s.file_id WHERE f.path = ? AND r.name = ? ORDER BY r.line", [path, name]).map { $0.text(0) }
+	}
+	#expect(target("Sources/Beta/B.swift", "alphaOnly") == ["-"])
+	#expect(target("Sources/Beta/B.swift", "betaDeep") == ["Sources/Beta/Deep/D.swift"])
+	#expect(target("Sources/Gamma/G.swift", "alphaViaImport") == ["Sources/Alpha/A.swift"])
+}
+
 @Test func manifestDependencies() {
 	let mod = parse("go.mod", "module example.com/app\n\ngo 1.22\n\nrequire github.com/labstack/echo/v4 v4.12.0\n\nrequire (\n\tgithub.com/uptrace/bun v1.2.5 // indirect\n)\n")
 	#expect(mod.deps.map { "\($0.name)@\($0.version):\($0.line)" } == ["github.com/labstack/echo/v4@v4.12.0:5", "github.com/uptrace/bun@v1.2.5:8"])

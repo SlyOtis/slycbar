@@ -171,12 +171,12 @@ enum Design {
 	}
 
 	static func shown(_ store: Store, _ concept: Int) -> [Json] {
-		store.rows("SELECT i.name, c.takes, i.note FROM design_concept_images c JOIN design_images i ON i.id = c.image_id WHERE c.concept_id = ? ORDER BY i.id", [concept]).map { ["image": $0.text(0), "takes": $0.text(1).split(separator: ",").map(String.init), "note": $0.text(2)] as Json }
+		store.rows("SELECT i.name, c.path, i.note FROM links c JOIN design_images i ON i.id = CAST(c.target AS INTEGER) WHERE c.project_id = ? AND c.source_kind = 'concept' AND c.source_id = ? AND c.rel = 'takes' AND c.target_kind = 'image' ORDER BY i.id", [Tasks.project, concept]).map { ["image": $0.text(0), "takes": $0.text(1).split(separator: ",").map(String.init), "note": $0.text(2)] as Json }
 	}
 
 	static func palette(_ store: Store, _ concept: Int) {
 		var merged: [String] = []
-		for row in store.rows("SELECT i.palette, c.takes FROM design_concept_images c JOIN design_images i ON i.id = c.image_id WHERE c.concept_id = ? ORDER BY i.id", [concept]) where row.text(1).isEmpty || row.text(1).contains("palette") {
+		for row in store.rows("SELECT i.palette, c.path FROM links c JOIN design_images i ON i.id = CAST(c.target AS INTEGER) WHERE c.project_id = ? AND c.source_kind = 'concept' AND c.source_id = ? AND c.rel = 'takes' AND c.target_kind = 'image' ORDER BY i.id", [Tasks.project, concept]) where row.text(1).isEmpty || row.text(1).contains("palette") {
 			for colour in row.text(0).split(separator: ",").map(String.init) where merged.allSatisfy({ far($0, colour) > 40 }) {
 				merged.append(colour)
 			}
@@ -219,7 +219,7 @@ enum Design {
 		}
 		let concepts = store.rows("SELECT id, name, chosen, palette, spec FROM design_concepts WHERE project_id = ? ORDER BY id", [Tasks.project]).map { row -> Json in
 			["id": row.int(0), "name": row.text(1), "chosen": row.int(2) == 1, "palette": row.text(3).split(separator: ",").map(String.init), "spec": spec(store, row.text(1)) ?? [:],
-				"images": store.rows("SELECT image_id, takes FROM design_concept_images WHERE concept_id = ? ORDER BY image_id", [row.int(0)]).map { ["image": $0.int(0), "takes": $0.text(1).split(separator: ",").map(String.init)] as Json }]
+				"images": store.rows("SELECT CAST(target AS INTEGER), path FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'takes' AND target_kind = 'image' ORDER BY CAST(target AS INTEGER)", [Tasks.project, row.int(0)]).map { ["image": $0.int(0), "takes": $0.text(1).split(separator: ",").map(String.init)] as Json }]
 		}
 		return ["store": Index.database, "boards": boards, "images": images, "concepts": concepts]
 	}
@@ -227,18 +227,24 @@ enum Design {
 	static func concept(_ store: Store, _ name: String, _ named: [String: String]) -> Int32 {
 		guard !name.isEmpty else { return Base.fail(usage, 2) }
 		if named["drop"] != nil {
-			store.exec("DELETE FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name])
+			store.transaction {
+				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id IN (SELECT id FROM design_concepts WHERE project_id = ? AND name = ?)", [Tasks.project, Tasks.project, name])
+				store.exec("DELETE FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name])
+			}
 			Base.say("design: concept \(name) dropped")
 			return 0
 		}
 		store.exec("INSERT OR IGNORE INTO design_concepts (project_id, name, chosen, palette, spec, at) VALUES (?, ?, 0, '', '', ?)", [Tasks.project, name, Tasks.stamp()])
 		guard let id = store.rows("SELECT id FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name]).first?.int(0) else { return Base.fail("design: concept \(name) could not be written") }
 		let ids = { (key: String) in (named[key] ?? "").split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) } }
-		ids("add").forEach { store.exec("INSERT OR IGNORE INTO design_concept_images (concept_id, image_id, takes) VALUES (?, ?, '')", [id, $0]) }
-		ids("remove").forEach { store.exec("DELETE FROM design_concept_images WHERE concept_id = ? AND image_id = ?", [id, $0]) }
+		ids("add").forEach { store.exec("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) SELECT ?1, 'concept', ?2, 'takes', 'image', CAST(id AS TEXT), ?4 FROM design_images WHERE id = ?3", [Tasks.project, id, $0, Tasks.stamp()]) }
+		ids("remove").forEach { store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'takes' AND target_kind = 'image' AND target = ?", [Tasks.project, id, String($0)]) }
 		if let take = named["take"], let eq = take.firstIndex(of: "="), let image = Int(take[..<eq]) {
 			let picked = take[take.index(after: eq)...].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { takes.contains($0) }
-			store.exec("INSERT INTO design_concept_images (concept_id, image_id, takes) VALUES (?, ?, ?) ON CONFLICT (concept_id, image_id) DO UPDATE SET takes = excluded.takes", [id, image, picked.joined(separator: ",")])
+			store.transaction {
+				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'takes' AND target_kind = 'image' AND target = ?", [Tasks.project, id, String(image)])
+				store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, at) SELECT ?1, 'concept', ?2, 'takes', 'image', CAST(id AS TEXT), ?4, ?5 FROM design_images WHERE id = ?3", [Tasks.project, id, image, picked.joined(separator: ","), Tasks.stamp()])
+			}
 		}
 		if named["choose"] != nil {
 			store.exec("UPDATE design_concepts SET chosen = (id = ?) WHERE project_id = ?", [id, Tasks.project])
@@ -271,7 +277,12 @@ enum Design {
 		case "drop":
 			let ids = words.compactMap { Int($0) }
 			guard !ids.isEmpty else { return Base.fail(usage, 2) }
-			ids.forEach { store.exec("DELETE FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [$0, Tasks.project]) }
+			ids.forEach { id in
+				store.transaction {
+					store.exec("DELETE FROM links WHERE project_id = ? AND target_kind = 'image' AND target IN (SELECT CAST(id AS TEXT) FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?))", [Tasks.project, id, Tasks.project])
+					store.exec("DELETE FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [id, Tasks.project])
+				}
+			}
 			Base.say("design: \(ids.count) images dropped")
 			return 0
 		case "pin":
