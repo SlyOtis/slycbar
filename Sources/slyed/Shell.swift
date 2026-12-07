@@ -272,6 +272,18 @@ struct Shell: View {
 		.shadow(color: .black.opacity(0.4), radius: 9, y: 2)
 	}
 
+	@ViewBuilder var bar: some View {
+		switch model.screen {
+		case "": EmptyView()
+		case "changelog": ChangelogBar(chronicle: model.chronicle)
+		case "settings": TuningBar()
+		case "design": DesignBar(model: model, studio: model.studio)
+		case "scout": ScoutBar(lookout: model.lookout)
+		case "worktrees": WorktreeBar(model: model, grove: model.grove)
+		default: ProjectBar(model: model)
+		}
+	}
+
 	var body: some View {
 		let coding = !model.file.isEmpty && model.media.isEmpty
 		let easel = coding && model.screen.isEmpty && model.mode == "canvas" && !model.canvas.isEmpty && !model.boardOpen && !model.kitOpen && !model.memoryOpen
@@ -300,6 +312,7 @@ struct Shell: View {
 							Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.file)]) }
 						}
 				}
+				bar
 				Spacer(minLength: 8)
 				Crew(tick: model.tick) { crew in
 					if let agent = crew.first(where: { $0.files.contains(model.file) }) {

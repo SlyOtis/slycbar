@@ -56,31 +56,6 @@ struct WorktreeSection: View {
 		.padding(2)
 	}
 
-	func head(_ all: [Worktree]) -> some View {
-		let stale = all.filter(\.stale).map(\.path)
-		let red = Ink.bad
-		return HStack(spacing: 7) {
-			Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Ink.accent)
-			Text("Worktrees").font(.system(size: 13, weight: .semibold))
-			TextField("Search the branch, repo and task", text: $grove.query).textFieldStyle(.plain).font(.system(size: 12))
-				.padding(.horizontal, 7).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 300)
-			Spacer(minLength: 6)
-			Toggles {
-				ForEach(Grove.views, id: \.0) { one in
-					Icon(name: one.1, on: grove.view == one.0, tip: one.2) { grove.view = one.0 }
-				}
-			}
-			Button { model.untree(stale) } label: {
-				Label("Remove stale \(stale.count)", systemImage: "trash").font(.system(size: 11, weight: .medium)).foregroundStyle(stale.isEmpty ? Ink.dim : red)
-					.padding(.horizontal, 8).padding(.vertical, 2).overlay(Capsule().strokeBorder(stale.isEmpty ? Ink.line : red.opacity(0.6), lineWidth: 1))
-			}
-			.buttonStyle(.plain).focusable(false).disabled(stale.isEmpty)
-			.tip("Remove the \(stale.count) stale worktrees: merged, clean and their task done; git refuses a dirty or locked one")
-			Icon(name: "arrow.clockwise", tip: "Read the worktrees again") { grove.load() }
-			Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
-		}
-	}
-
 	func strip(_ all: [Worktree]) -> some View {
 		let chips: [(String, String, Int, Color)] = [("", "worktrees", all.count, Ink.fg), ("stale", "stale", all.filter(\.stale).count, Grove.tone("stale")), ("dirty", "dirty", all.filter { $0.dirty > 0 }.count, Grove.tone("dirty")),
 			("merged", "merged", all.filter(\.merged).count, Grove.tone("merged")), ("task", "with an open task", all.filter { $0.task > 0 && $0.status != "done" }.count, Grove.tone("work"))]
@@ -413,7 +388,6 @@ struct WorktreeSection: View {
 		let all = model.worktrees
 		let shown = grove.shown(all)
 		VStack(alignment: .leading, spacing: 8) {
-			head(all)
 			strip(all)
 			if all.isEmpty {
 				VStack(spacing: 6) {

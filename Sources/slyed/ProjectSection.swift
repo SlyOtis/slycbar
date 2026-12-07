@@ -14,17 +14,6 @@ struct ProjectSection: View {
 	var body: some View {
 		let standing = model.standing
 		VStack(alignment: .leading, spacing: 6) {
-			HStack(spacing: 7) {
-				Image(systemName: "switch.2").font(.system(size: 12)).foregroundStyle(Ink.accent)
-				Text("slycbar for " + (standing.root as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
-				Text(standing.state.isEmpty ? "waits on the choice, nothing runs until it is made" : standing.state == "on" ? "on" : "off, nothing runs here").font(.system(size: 11)).foregroundStyle(standing.state == "on" ? Ink.dim : Ink.accent)
-				Spacer(minLength: 6)
-				Pill(title: "Worktrees \(model.worktrees.count)", on: false) { model.openWorktrees() }
-					.tip("Every linked worktree of every project, with its branch, task and what is stale")
-				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 11))
-					.tip("Off stops every part for every session in this repo at once; on picks up where it was, nothing is deleted")
-				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
-			}
 			ScrollView {
 				VStack(alignment: .leading, spacing: 4) {
 					LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 8)], alignment: .leading, spacing: 6) {

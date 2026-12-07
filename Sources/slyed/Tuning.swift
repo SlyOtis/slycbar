@@ -73,13 +73,6 @@ struct Tuning: View {
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 6) {
-			HStack(spacing: 7) {
-				Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(Ink.accent)
-				Text("Settings").font(.system(size: 13, weight: .semibold))
-				Text("~/.slycbar/settings.json").font(.system(size: 11)).foregroundStyle(Ink.dim)
-				Spacer(minLength: 6)
-				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
-			}
 			ScrollView {
 				VStack(alignment: .leading, spacing: 4) {
 					head("Editor")
