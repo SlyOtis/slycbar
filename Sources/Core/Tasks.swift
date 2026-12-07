@@ -3,7 +3,7 @@ import Store
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope]|cost [id]|agents|wait [id|status|all] [seconds]|regrade [days]|fanout <id> <n>|mutate <id> [most]"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope]|cost [id]|agents|wait [id|status|all] [seconds]|regrade [days]|fanout <id> <n>|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]"
 
 	static let main: String = {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"]).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -219,6 +219,8 @@ enum Tasks {
 		case "regrade": return regrade(rest)
 		case "fanout": return fanout(rest)
 		case "mutate": return mutate(rest)
+		case "context": return Trail.lookups(rest)
+		case "solution": return Trail.chain(rest)
 		case "reports": return Reports.index(rest)
 		case "ready": return ready()
 		case "land": return land(rest)
@@ -1703,6 +1705,7 @@ enum Tasks {
 		}
 		if count > 0 {
 			revise(task, "changes", nil, "\(count) changed files from \(from)")
+			Trail.solution(store, project, task)
 		}
 		return count
 	}

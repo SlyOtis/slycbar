@@ -187,7 +187,7 @@ struct Resolver {
 }
 
 enum Index {
-	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|stat"
+	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|stat|history [n]|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]"
 	static let largest = 1_500_000
 	static let common = 40
 	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
@@ -622,6 +622,7 @@ enum Index {
 				changedIds[id] = parsed
 				changedPaths[id] = job.path
 			}
+			History.resolve(store, project)
 			resolveImports(store, project)
 			let after = names(store, project)
 			var grouped: [String: [(Int, String)]] = [:]
@@ -696,19 +697,34 @@ enum Index {
 		"index: \(summary.files) files (\(summary.added) added, \(summary.changed) changed, \(summary.removed) removed), \(summary.symbols) symbols, \(summary.imports) imports, \(summary.refs) references in \(String(format: "%.2f", summary.seconds))s" + (summary.counted < 0 ? "" : ", usage counted in \(String(format: "%.2f", summary.counted))s")
 	}
 
+	static func off(_ top: String) -> String {
+		"index: the index is off for \(top), nothing is written; slybar project on index turns it on"
+	}
+
 	static func run(_ args: [String]) -> Int32 {
 		let here = FileManager.default.currentDirectoryPath
 		let top = root(here)
 		switch args.first ?? "" {
 		case "", "--full":
-			guard Consent.allows(top, "index") else { return Base.fail("index: the index is off for \(top), nothing is written; slybar project on index turns it on", 3) }
+			guard Consent.allows(top, "index") else { return Base.fail(off(top), 3) }
 			guard let summary = refresh(top, full: args.first == "--full") else { return Base.fail("index: cannot open \(database)", 1) }
 			Base.say(report(summary))
 			if let store = open(), let project = Index.project(store, top) {
 				let done = Memory.link(top, store, project)
 				if done.records > 0 { Base.say(Memory.linking(done)) }
+				let head = Base.run("/usr/bin/git", ["-C", top, "rev-parse", "--verify", "--quiet", "HEAD"])
+				let sha = head.out.trimmingCharacters(in: .whitespacesAndNewlines)
+				if head.code == 0, let recorded = History.record(store, project, top, sha), !recorded.skipped { Base.say(History.report(sha, recorded)) }
 			}
 			return 0
+		case "history":
+			guard Consent.allows(top, "index") else { return Base.fail(off(top), 3) }
+			return History.history(Array(args.dropFirst()), top)
+		case "repeats":
+			guard Consent.allows(top, "index") else { return Base.fail(off(top), 3) }
+			return Trail.repeats(Array(args.dropFirst()), top)
+		case "at": return History.at(Array(args.dropFirst()), top)
+		case "log": return History.log(Array(args.dropFirst()), top)
 		case "find": return find(Array(args.dropFirst()), top)
 		case "deps": return deps(Array(args.dropFirst()), top, here)
 		case "uses": return uses(Array(args.dropFirst()), top, here)

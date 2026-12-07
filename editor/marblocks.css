@@ -33,7 +33,11 @@
   --mar-primary-contrast-color: var(--mar-surface-0);
   --mar-amber-500: #f59e0b;
   --mar-green-500: #22c55e;
+  --mar-blue-500: #3b82f6;
+  --mar-violet-500: #8b5cf6;
+  --mar-red-500: #ef4444;
   --mar-success-color: var(--mar-green-500);
+  --mar-danger-color: var(--mar-red-500);
   --mar-text-color: var(--mar-surface-900);
   --mar-text-muted-color: var(--mar-surface-600);
   --mar-content-border-color: var(--mar-surface-200);

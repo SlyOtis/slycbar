@@ -788,6 +788,95 @@ public final class Store {
 		INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at)
 			SELECT c.project_id, 'concept', x.concept_id, 'takes', 'image', x.image_id, x.takes, '', c.at FROM design_concept_images x JOIN design_concepts c ON c.id = x.concept_id;
 		DROP TABLE design_concept_images;
+		""",
+		"""
+		CREATE TABLE commits (
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			sha TEXT NOT NULL,
+			branch TEXT NOT NULL,
+			parent TEXT NOT NULL,
+			at TEXT NOT NULL,
+			PRIMARY KEY (project_id, sha)
+		) WITHOUT ROWID;
+		CREATE INDEX commits_at ON commits(project_id, at);
+		CREATE TABLE blobs (
+			id INTEGER PRIMARY KEY,
+			hash TEXT NOT NULL UNIQUE,
+			language TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			lines INTEGER NOT NULL,
+			parsed_at TEXT NOT NULL
+		);
+		CREATE TABLE trees (
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			commit_sha TEXT NOT NULL,
+			path TEXT NOT NULL,
+			blob_id INTEGER NOT NULL REFERENCES blobs(id),
+			PRIMARY KEY (project_id, commit_sha, path)
+		) WITHOUT ROWID;
+		CREATE INDEX trees_blob ON trees(blob_id);
+		CREATE TABLE symbol_keys (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			key TEXT NOT NULL,
+			UNIQUE (project_id, key)
+		);
+		CREATE TABLE blob_symbols (
+			blob_id INTEGER NOT NULL REFERENCES blobs(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			container TEXT,
+			line INTEGER NOT NULL,
+			end_line INTEGER NOT NULL,
+			signature TEXT NOT NULL,
+			body TEXT NOT NULL
+		);
+		CREATE INDEX blob_symbols_blob ON blob_symbols(blob_id);
+		CREATE INDEX blob_symbols_name ON blob_symbols(name);
+		ALTER TABLE symbols ADD COLUMN key_id INTEGER REFERENCES symbol_keys(id);
+		CREATE INDEX symbols_key ON symbols(key_id);
+		CREATE TABLE task_contexts (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL,
+			task_id INTEGER NOT NULL,
+			session TEXT NOT NULL,
+			tool TEXT NOT NULL,
+			target TEXT NOT NULL,
+			transcript TEXT NOT NULL,
+			start INTEGER NOT NULL,
+			length INTEGER NOT NULL,
+			at TEXT NOT NULL,
+			FOREIGN KEY (project_id, task_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE
+		);
+		CREATE INDEX task_contexts_task ON task_contexts(project_id, task_id);
+		CREATE TABLE solutions (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL,
+			task_id INTEGER NOT NULL,
+			plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+			commit_sha TEXT NOT NULL,
+			contexts INTEGER NOT NULL,
+			tools TEXT NOT NULL,
+			at TEXT NOT NULL,
+			UNIQUE (project_id, task_id, commit_sha),
+			FOREIGN KEY (project_id, task_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE
+		);
+		CREATE TABLE recurrences (
+			id INTEGER PRIMARY KEY,
+			hash TEXT NOT NULL UNIQUE,
+			tokens INTEGER NOT NULL,
+			count INTEGER NOT NULL,
+			sample TEXT NOT NULL
+		);
+		CREATE TABLE recurrence_uses (
+			recurrence_id INTEGER NOT NULL REFERENCES recurrences(id) ON DELETE CASCADE,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			path TEXT NOT NULL,
+			line INTEGER NOT NULL,
+			end_line INTEGER NOT NULL,
+			PRIMARY KEY (recurrence_id, project_id, path, line)
+		) WITHOUT ROWID;
+		CREATE INDEX recurrence_uses_path ON recurrence_uses(project_id, path);
 		"""
 	]
 

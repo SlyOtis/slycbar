@@ -209,6 +209,15 @@ enum Graph {
 		let row = store.rows("SELECT t.file, coalesce(nullif(t.title, ''), t.slug), t.status FROM tasks t WHERE t.project_id = ? AND t.id = ?", [project, id]).first
 		let up = model.top()
 		model.node(key, "task", ("#\(id) " + (row?.text(1) ?? "")).trimmingCharacters(in: .whitespaces), parent: up, note: row?.text(2) ?? "", path: row?.text(0) ?? "")
+		for solved in store.rows("SELECT s.id, s.commit_sha, s.contexts, s.tools, p.id, p.title FROM solutions s LEFT JOIN plans p ON p.id = s.plan_id WHERE s.project_id = ? AND s.task_id = ? ORDER BY s.id", [project, id]) {
+			let made = "solution:\(solved.int(0))"
+			model.node(made, "solution", String(solved.text(1).prefix(9)), parent: up, note: "\(solved.int(2)) lookups " + solved.text(3))
+			model.edge(made, key, "solves")
+			if solved.has(4) {
+				model.node("plan:\(solved.int(4))", "plan", solved.text(5), layer: 0)
+				model.edge(made, "plan:\(solved.int(4))", "follows")
+			}
+		}
 		return key
 	}
 
@@ -393,6 +402,16 @@ enum Graph {
 		for id in tasks {
 			_ = Graph.task(store, project, &model, id)
 		}
+		if let wanted {
+			let from = Graph.task(store, project, &model, wanted)
+			for row in store.rows("SELECT target, count(*) FROM task_contexts WHERE project_id = ? AND task_id = ? AND tool = 'Read' GROUP BY target", [project, wanted]) {
+				let target = row.text(0)
+				let inside = target.hasPrefix(root + "/") ? String(target.dropFirst(root.count + 1)) : target.hasPrefix(root + "-") ? String(target.drop { $0 != "/" }.dropFirst()) : ""
+				guard !inside.isEmpty, !store.rows("SELECT 1 FROM files WHERE project_id = ? AND path = ?", [project, inside]).isEmpty else { continue }
+				let to = model.file(inside)
+				model.edge(from, to, "read", row.int(1))
+			}
+		}
 		var paths = files.map(\.path)
 		if let file, !paths.contains(file) { paths.append(file) }
 		if !paths.isEmpty {
@@ -456,6 +475,15 @@ enum Graph {
 		for row in store.rows("SELECT c.task_id, count(DISTINCT c.commit_sha) FROM task_changes c WHERE c.project_id = ? AND c.path = ? GROUP BY c.task_id ORDER BY max(c.at) DESC LIMIT 10", [project, path]) {
 			let from = Graph.task(store, project, &model, row.int(0))
 			model.edge(from, center, "changed", row.int(1))
+		}
+		let up = model.top()
+		for row in store.rows("SELECT r.id, r.tokens, r.count FROM recurrences r JOIN recurrence_uses u ON u.recurrence_id = r.id WHERE u.project_id = ? AND u.path = ? GROUP BY r.id ORDER BY r.tokens * r.count DESC, r.id LIMIT 8", [project, path]) {
+			let made = "recurrence:\(row.int(0))"
+			model.node(made, "recurrence", "\(row.int(1)) tokens in \(row.int(2)) places", parent: up)
+			for place in store.rows("SELECT DISTINCT path FROM recurrence_uses WHERE recurrence_id = ? AND project_id = ? ORDER BY path LIMIT 12", [row.int(0), project]) {
+				let held = model.file(place.text(0))
+				model.edge(made, held, "repeats")
+			}
 		}
 		records(&model, Memory.linked(store, project, banks, paths: [path], top: 12), center)
 		return model
