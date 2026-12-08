@@ -128,13 +128,6 @@ struct QuestionsPanel: View {
 						}
 						.tip("The open questions of " + model.short(one.root))
 					}
-					Rectangle().fill(Ink.line).frame(width: 1, height: 14).padding(.horizontal, 8)
-					HStack(spacing: 4) {
-						ForEach([("question", "Questions"), ("todo", "Todos"), ("decision", "Decisions")], id: \.0) { kind in
-							Pill(title: kind.1 + " \(model.questions.filter { $0.status == "pending" && $0.item == kind.0 }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
-								.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
-						}
-					}
 				}
 			}
 			.scrollIndicators(.never)
@@ -328,7 +321,10 @@ struct QuestionsPanel: View {
 				Text("Questions").font(.system(size: 13, weight: .semibold))
 				Text((model.folder as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 				Spacer(minLength: 8)
-				Icon(name: "xmark", tip: "Close, esc") { model.screen = "" }
+				ForEach([("question", "Questions"), ("todo", "Todos"), ("decision", "Decisions")], id: \.0) { kind in
+					Pill(title: kind.1 + " \(model.questions.filter { $0.status == "pending" && $0.item == kind.0 }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
+						.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
+				}
 			}
 			.padding(.horizontal, 14).padding(.vertical, 10)
 			Rectangle().fill(Ink.line).frame(height: 1)
@@ -344,5 +340,10 @@ struct QuestionsPanel: View {
 		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
 		.onAppear { pulse.focus += 1 }
 		.onChange(of: model.question) { _, _ in pulse.focus += 1 }
+		.onChange(of: pulse.draft) { _, text in
+			if let asked = model.listed.first(where: { $0.id == model.question }) {
+				model.drafts[model.folder + "\u{1f}" + asked.label + "\u{1f}" + asked.task] = text
+			}
+		}
 	}
 }

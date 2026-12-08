@@ -180,8 +180,8 @@ struct Idle: View {
 		let turn = 0.6
 		let still = Aim()
 		let pull = hypot(aim.x, aim.y)
-		let wide = 1 + 0.9 * abs(aim.x) * aim.look
-		let tall = 1 + 0.9 * abs(aim.y) * aim.look
+		let wide = 1 + 0.35 * abs(aim.x) * aim.look
+		let tall = 1 + 0.35 * abs(aim.y) * aim.look
 		let lean = 0.35
 		var grid: [(point: CGPoint, k: Double, run: Double)] = []
 		grid.reserveCapacity((rows + 1) * cols)
@@ -194,7 +194,7 @@ struct Idle: View {
 				let flat = r * ridge * cos(phi + turn)
 				let rise = r * cos(theta)
 				let toward = pull > 0.001 ? max(0, (flat * aim.x + rise * aim.y) / (max(hypot(flat, rise), 0.001) * pull)) : 0
-				let reach = 1 + 0.7 * toward * min(1, pull * 2) * aim.look
+				let reach = 1 + 0.4 * toward * min(1, pull * 2) * aim.look
 				let x = flat * wide * reach
 				let y = rise * tall * reach
 				let z = r * ridge * sin(phi + turn)

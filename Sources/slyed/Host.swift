@@ -523,7 +523,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let moved = model.question != at
 		model.question = at
 		if moved {
-			model.pulse.draft = model.questions[at].answer
+			model.pulse.draft = model.drafts[model.folder + "\u{1f}" + model.questions[at].label + "\u{1f}" + model.questions[at].task] ?? model.questions[at].answer
 		}
 		model.sheeted = false
 		win.title = model.questions[at].label + " " + model.questions[at].title
