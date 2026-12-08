@@ -33,14 +33,6 @@ struct KitPanel: View {
 	var body: some View {
 		let kit = model.kit
 		VStack(spacing: 0) {
-			HStack(spacing: 8) {
-				Image(systemName: "shippingbox").font(.system(size: 13)).foregroundStyle(Ink.accent)
-				Text("Project").font(.system(size: 13, weight: .semibold))
-				Text(model.short(kit.top) + "/.claude").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
-				Spacer(minLength: 8)
-			}
-			.padding(.horizontal, 14).padding(.vertical, 10)
-			Rectangle().fill(Ink.line).frame(height: 1)
 			HStack(alignment: .top, spacing: 0) {
 				VStack(alignment: .leading, spacing: 3) {
 					head("Tasks · \(kit.tasks.count)")
@@ -103,5 +95,8 @@ struct KitPanel: View {
 		}
 		.foregroundStyle(Ink.fg)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+		.background(Ink.pane)
+		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 	}
 }

@@ -1099,6 +1099,15 @@ enum Tasks {
 			Base.say("task \(id): \(made) changed files recorded, graph at \(head.prefix(9))")
 		}
 		_ = pass()
+		for id in ids {
+			guard let file = find(id) else { continue }
+			let work = get(file, "tree")
+			let tree = checkout(work)
+			guard !tree.isEmpty, tree != main, dirty(tree).isEmpty, !files().contains(where: { get($0, "tree") == work && get($0, "status") != "done" }) else { continue }
+			if git(["worktree", "remove", tree]).code == 0 {
+				Base.say("tree: \(tree) removed, \(work) is merged into \(dev)")
+			}
+		}
 		unneeded()
 		for entry in facts["after"] as? [Json] ?? [] {
 			let paths = entry["paths"] as? [String] ?? []

@@ -224,3 +224,25 @@ private func repo(_ files: [String: String]) -> String {
 	#expect(Base.read(dir + "/one.txt") == "HELLO\n")
 	#expect(Base.read(dir + "/one.md") == "hello\n")
 }
+
+@Test func aNotDonePointNamedUnderQuestionsIsHeld() {
+	let reply = "**Done**\n\nBuilt.\n\n**Not done**\n\n1. The notifier.\n2. The board.\n\n**Questions**\n\nQ15, on 1 and 2: which order?\n"
+	#expect(Guard.unheld(reply) == nil)
+	let part = "**Not done**\n\n1. The notifier.\n2. The board.\n\n**Questions**\n\nQ3, on 2: which order?\n"
+	#expect(Guard.unheld(part)?.contains("1. The notifier.") == true)
+	#expect(Guard.unheld(part)?.contains("2. The board.") == false)
+}
+
+@Test func aNotDonePointThatNamesWhatItWaitsOnIsHeld() {
+	let reply = "**Not done**\n\n1. The merge, waits on your review.\n2. The deploy, blocked by the gate\n3. The rename, see Q4\n"
+	#expect(Guard.unheld(reply) == nil)
+}
+
+@Test func aNotDonePointNothingBlocksRefusesTheStop() {
+	let reply = "**Done**\n\nBuilt.\n\n**Not done**\n\n1. The notifier is not changed.\n2. The merge, waits on your word.\n3. The docs\n   are not written.\n\n**Questions**\n\nQ1, on 2: which branch?\n"
+	let reason = Guard.unheld(reply)
+	#expect(reason?.contains("1. The notifier is not changed.") == true)
+	#expect(reason?.contains("3. The docs are not written.") == true)
+	#expect(reason?.contains("2. The merge") == false)
+	#expect(Guard.unheld("**Done**\n\nAll of it.\n") == nil)
+}

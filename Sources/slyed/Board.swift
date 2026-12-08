@@ -248,7 +248,7 @@ struct Board: View {
 				Splitter(model: model, key: "split.board", total: tall, down: true)
 			}
 			if chat, model.drawing {
-				Drawing(model: model, scope: "repo").transition(.opacity)
+				Drawing(model: model, scope: model.atlas.isEmpty ? "work" : "repo").transition(.opacity)
 			} else if chat, model.graph {
 				Orbit(model: model, live: live, tick: tick, cards: picked).transition(.opacity)
 			} else if chat {

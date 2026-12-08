@@ -273,10 +273,16 @@ struct Shell: View {
 	}
 
 	@ViewBuilder var bar: some View {
+		if model.memoryOpen {
+			MemoryBar(model: model, recall: model.recall)
+		} else if model.kitOpen {
+			Text(model.short(model.kit.top) + "/.claude").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+		} else {
 		switch model.screen {
 		case "design": DesignBar(model: model, studio: model.studio)
 		case "scout": ScoutBar(model: model, lookout: model.lookout)
 		default: EmptyView()
+		}
 		}
 	}
 
@@ -289,11 +295,11 @@ struct Shell: View {
 				Spacer().frame(width: 70)
 				Icon(name: "chevron.left", tip: "Back, ⌘[") { model.back() }.disabled(!model.earlier).opacity(model.earlier ? 1 : 0.3)
 				Icon(name: "chevron.right", tip: "Forward, ⌘]") { model.forward() }.disabled(!model.later).opacity(model.later ? 1 : 0.3)
-				Text(model.paged ? Shell.titles[model.screen] ?? "" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
-				if !model.paged, model.dirty.contains(model.file) {
+				Text(model.memoryOpen ? "Memory" : model.kitOpen ? "Project" : model.paged ? Shell.titles[model.screen] ?? "" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
+				if !model.paged, !model.memoryOpen, !model.kitOpen, model.dirty.contains(model.file) {
 					Circle().fill(Ink.dim).frame(width: 6, height: 6)
 				}
-				if !model.paged, !model.file.isEmpty {
+				if !model.paged, !model.memoryOpen, !model.kitOpen, !model.file.isEmpty {
 					Text(model.short(model.file)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 						.textSelection(.enabled)
 						.tip("Click to copy the path")
@@ -346,7 +352,7 @@ struct Shell: View {
 					Pill(title: "accept", on: true) { model.decide(true) }
 					Pill(title: "reject", on: false) { model.decide(false) }
 				}
-					if model.reviewing, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+					if model.reviewing, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 						Toggles {
 							Icon(name: "rectangle", on: model.view == "single", tip: "Single view, each change in one column") { model.look("single") }
 							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the current lines left and the proposed right") { model.look("sides") }
@@ -523,7 +529,7 @@ struct Shell: View {
 								FunctionGraph(model: model, path: model.inspected).transition(.opacity)
 							}
 						}
-						if model.reviewing || model.sheeted || model.noting || model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+						if model.reviewing || model.sheeted || model.noting || model.questioning, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							Feedback(model: model)
 						}
 					}

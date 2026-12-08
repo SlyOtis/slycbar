@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Graph {
-	static let usage = "usage: slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
+	static let usage = "usage: slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|work [--top n]|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
 	static let clouds = ["dependency", "external"]
 	static let cylinders = ["store", "database", "table"]
 	static let order = ["project", "plan", "dir", "file", "symbol", "dependency", "external", "task", "record"]
@@ -181,6 +181,7 @@ enum Graph {
 				switch node.kind {
 				case "symbol": return !tied.contains(node.id) ? 3 : node.form == "const" ? 2 : 1
 				case "file": return 1
+				case "command", "skill": return 2
 				default: return 0
 				}
 			}
@@ -664,6 +665,102 @@ enum Graph {
 		return model
 	}
 
+	static func hang(_ model: inout Model, _ owner: String, _ key: String, _ seen: Trail.Seen, _ span: (String, String) -> String) {
+		let tools = Dictionary(grouping: seen.uses.values, by: \.tool).map { (name: $0.key, uses: $0.value, count: $0.value.reduce(0) { $0 + $1.count }) }.sorted { ($1.count, $0.name) < ($0.count, $1.name) }
+		for tool in tools {
+			let id = "tool:" + key + ":" + tool.name
+			let parts = tool.name.components(separatedBy: "__")
+			let from = tool.uses.map(\.from).filter { !$0.isEmpty }.min() ?? "", to = tool.uses.map(\.to).max() ?? ""
+			model.node(id, "tool", parts.count > 2 && parts[0] == "mcp" ? parts.dropFirst().joined(separator: " ") : tool.name, parent: owner, note: "\(tool.count) calls · " + span(from, to))
+			model.edge(owner, id, "calls", tool.count)
+			for use in tool.uses.filter({ !$0.kind.isEmpty }).sorted(by: { ($1.count, $0.target) < ($0.count, $1.target) }).prefix(10) {
+				let note = "\(use.count) " + use.rel + " · " + span(use.from, use.to)
+				var target = use.kind + ":" + use.target
+				switch use.kind {
+				case "file", "dir":
+					model.node(target, use.kind, (use.target as NSString).lastPathComponent, parent: id, note: note, path: use.target)
+				case "command", "agent":
+					target = use.kind + ":" + key + ":" + use.target
+					model.node(target, use.kind, use.target, parent: id, note: note)
+				default:
+					model.node(target, use.kind, use.target, parent: id, note: note)
+				}
+				model.edge(id, target, use.rel, use.count)
+			}
+		}
+	}
+
+	static func work(_ store: Store, _ project: Int, _ root: String, _ top: Int) -> Model {
+		var model = Model("work " + (root as NSString).lastPathComponent, store, project)
+		let head = model.top()
+		let fm = FileManager.default
+		let fine = ISO8601DateFormatter()
+		fine.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+		let plain = ISO8601DateFormatter()
+		let short = DateFormatter()
+		short.dateFormat = "MM-dd HH:mm"
+		func moment(_ at: String) -> String {
+			(fine.date(from: at) ?? plain.date(from: at)).map(short.string) ?? ""
+		}
+		func span(_ from: String, _ to: String) -> String {
+			let a = moment(from), b = moment(to)
+			return a == b || b.isEmpty ? a : a.prefix(5) == b.prefix(5) ? a + "–" + b.suffix(5) : a + " – " + b
+		}
+		for tree in Consent.worktrees(root, store) {
+			let path = tree["path"] as? String ?? "", branch = tree["branch"] as? String ?? ""
+			let id = "worktree:" + path
+			let facts = ["ahead \(tree["ahead"] as? Int ?? 0)", "behind \(tree["behind"] as? Int ?? 0)"] + ((tree["dirty"] as? Int ?? 0) > 0 ? ["\(tree["dirty"] as? Int ?? 0) dirty"] : []) + (tree["merged"] as? Bool == true ? ["merged"] : [])
+			model.node(id, "worktree", branch.isEmpty ? (path as NSString).lastPathComponent : branch, parent: head, note: facts.joined(separator: " · ") + " · " + (tree["subject"] as? String ?? ""), path: path, state: tree["stale"] as? Bool == true ? "stale" : "")
+			if let held = tree["task"] as? Json, let number = held["id"] as? Int {
+				model.edge(id, task(store, project, &model, number), "builds")
+			}
+		}
+		let live = Dictionary(Agents.all().map { ($0.id, $0.name) }) { first, _ in first }
+		let folder = Base.claude + "/projects/" + String(root.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+		let logs = ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".jsonl") }.map { name in
+			(name: String(name.dropLast(6)), at: ((try? fm.attributesOfItem(atPath: folder + "/" + name))?[.modificationDate] as? Date) ?? .distantPast)
+		}.sorted { $0.at > $1.at }.prefix(top)
+		for log in logs {
+			let seen = Trail.calls(folder + "/" + log.name + ".jsonl", root)
+			guard seen.total > 0 else { continue }
+			let id = "session:" + log.name
+			let name = live[log.name] ?? ""
+			let held = name.isEmpty ? [] : store.rows("SELECT id FROM tasks WHERE project_id = ? AND session = ? ORDER BY id", [project, name]).map { $0.int(0) }
+			let tasks = held.map { task(store, project, &model, $0) }
+			model.node(id, "session", name.isEmpty ? (seen.slug.isEmpty ? String(log.name.prefix(8)) : seen.slug) : name, parent: tasks.first ?? head, note: seen.model + " · \(seen.total) calls · " + span(seen.from, seen.to), state: name.isEmpty ? "" : "live")
+			for other in tasks.dropFirst() {
+				model.edge(other, id, "worked by")
+			}
+			hang(&model, id, log.name, seen, span)
+			let side = folder + "/" + log.name + "/subagents"
+			var spawned: [String: Trail.Seen] = [:]
+			for meta in ((try? fm.contentsOfDirectory(atPath: side)) ?? []).filter({ $0.hasSuffix(".meta.json") }) {
+				let kind = Base.json(side + "/" + meta)["agentType"] as? String ?? "general-purpose"
+				let ran = Trail.calls(side + "/" + String(meta.dropLast(10)) + ".jsonl", root)
+				var sum = spawned[kind] ?? Trail.Seen()
+				sum.model = ran.model.isEmpty ? sum.model : ran.model
+				sum.from = [sum.from, ran.from].filter { !$0.isEmpty }.min() ?? ""
+				sum.to = max(sum.to, ran.to)
+				sum.total += ran.total
+				for (key, use) in ran.uses {
+					var joined = sum.uses[key] ?? Trail.Use(tool: use.tool, kind: use.kind, target: use.target, rel: use.rel, from: use.from)
+					joined.count += use.count
+					joined.from = min(joined.from, use.from)
+					joined.to = max(joined.to, use.to)
+					sum.uses[key] = joined
+				}
+				spawned[kind] = sum
+			}
+			for (kind, sum) in spawned.sorted(by: { $0.key < $1.key }) where sum.total > 0 {
+				let agent = "agent:" + log.name + ":" + kind
+				model.node(agent, "agent", kind, parent: id, note: sum.model + " · \(sum.total) calls · " + span(sum.from, sum.to))
+				model.edge(id, agent, "spawns")
+				hang(&model, agent, log.name + ":" + kind, sum, span)
+			}
+		}
+		return model
+	}
+
 	static func plan(_ store: Store, _ project: Int, _ root: String, _ args: [String], _ named: [String: String], _ given: Set<String>) -> Int32 {
 		func found(_ text: String) -> (id: Int, title: String)? {
 			guard let id = Int(text), let row = store.rows("SELECT id, title FROM plans WHERE id = ? AND project_id = ?", [id, project]).first else {
@@ -938,7 +1035,7 @@ enum Graph {
 		let flags: Set<String> = ["--json", "--d2", "--mermaid", "--render"]
 		let given = Set(args.filter { flags.contains($0) })
 		let (named, words) = Memory.options(args.filter { !flags.contains($0) })
-		guard let command = words.first, ["find", "box", "repo", "external", "all", "plan"].contains(command) else { return Base.fail(usage, 2) }
+		guard let command = words.first, ["find", "box", "repo", "work", "external", "all", "plan"].contains(command) else { return Base.fail(usage, 2) }
 		guard !(given.contains("--d2") && given.contains("--mermaid")) else { return Base.fail(usage, 2) }
 		if let limit = named["limit"], (Int(limit) ?? 0) < 1 { return Base.fail(usage, 2) }
 		if let depth = named["depth"], (Int(depth) ?? 0) < 1 { return Base.fail(usage, 2) }
@@ -966,6 +1063,8 @@ enum Graph {
 			return emit(model, named, given)
 		case "repo":
 			return emit(repo(store, project, root, Int(named["limit"] ?? "") ?? 200), named, given)
+		case "work":
+			return emit(work(store, project, root, Int(named["top"] ?? "") ?? 6), named, given)
 		case "external":
 			return emit(external(store, project, root), named, given)
 		default:

@@ -277,6 +277,95 @@ enum Trail {
 		return 0
 	}
 
+	struct Use {
+		var tool: String
+		var kind: String
+		var target: String
+		var rel: String
+		var count = 0
+		var from = ""
+		var to = ""
+	}
+
+	struct Seen {
+		var slug = ""
+		var model = ""
+		var from = ""
+		var to = ""
+		var total = 0
+		var uses: [String: Use] = [:]
+	}
+
+	static func aim(_ name: String, _ input: Json, _ root: String) -> (kind: String, target: String, rel: String)? {
+		func inside(_ path: String?) -> String? {
+			guard let path, path.hasPrefix(root + "/") else { return nil }
+			return String(path.dropFirst(root.count + 1))
+		}
+		switch name {
+		case "Read", "Edit", "Write", "MultiEdit", "NotebookEdit":
+			guard let path = inside(input["file_path"] as? String ?? input["notebook_path"] as? String) else { return nil }
+			return ("file", path, name == "Read" ? "reads" : "edits")
+		case "Grep", "Glob":
+			guard let path = inside(input["path"] as? String) else { return nil }
+			var folder: ObjCBool = false
+			FileManager.default.fileExists(atPath: root + "/" + path, isDirectory: &folder)
+			return (folder.boolValue ? "dir" : "file", path, "searches")
+		case "Bash":
+			var command = (input["command"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+			while command.hasPrefix("cd "), let cut = command.range(of: "&&") ?? command.range(of: ";") {
+				command = command[cut.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+			}
+			guard let word = command.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).first(where: { !$0.contains("=") }) else { return nil }
+			let program = (String(word) as NSString).lastPathComponent
+			return program.isEmpty || program.count > 40 ? nil : ("command", program, "runs")
+		case "WebFetch":
+			guard let host = (input["url"] as? String).flatMap({ URL(string: $0)?.host }) else { return nil }
+			return ("external", host, "fetches")
+		case "Skill":
+			guard let skill = input["skill"] as? String, !skill.isEmpty else { return nil }
+			return ("skill", skill, "invokes")
+		case "Agent", "Task":
+			return ("agent", input["subagent_type"] as? String ?? "general-purpose", "spawns")
+		default:
+			return nil
+		}
+	}
+
+	static func calls(_ path: String, _ root: String) -> Seen {
+		var seen = Seen()
+		guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return seen }
+		let marker = Array("\"tool_use\"".utf8)
+		data.withUnsafeBytes { raw in
+			guard let base = raw.baseAddress else { return }
+			var start = 0
+			while start < raw.count {
+				let rest = raw.count - start
+				let length = memchr(base + start, 10, rest).map { base.distance(to: UnsafeRawPointer($0)) - start } ?? rest
+				let line = start
+				start += length + 1
+				guard length > 0, memmem(base + line, length, marker, marker.count) != nil else { continue }
+				guard let entry = (try? JSONSerialization.jsonObject(with: Data(bytes: base + line, count: length))) as? Json, entry["type"] as? String == "assistant", let message = entry["message"] as? Json, let content = message["content"] as? [Json] else { continue }
+				let at = entry["timestamp"] as? String ?? ""
+				if seen.slug.isEmpty { seen.slug = entry["slug"] as? String ?? "" }
+				if let model = message["model"] as? String, !model.isEmpty { seen.model = model }
+				for part in content where part["type"] as? String == "tool_use" {
+					let name = part["name"] as? String ?? ""
+					guard !name.isEmpty else { continue }
+					let aimed = aim(name, part["input"] as? Json ?? [:], root)
+					let key = name + "\t" + (aimed?.kind ?? "") + "\t" + (aimed?.target ?? "")
+					var use = seen.uses[key] ?? Use(tool: name, kind: aimed?.kind ?? "", target: aimed?.target ?? "", rel: aimed?.rel ?? "", from: at)
+					use.count += 1
+					use.to = at
+					seen.uses[key] = use
+					seen.total += 1
+					if seen.from.isEmpty { seen.from = at }
+					seen.to = at
+				}
+			}
+		}
+		return seen
+	}
+
 	static func transcript(_ session: String) -> String? {
 		guard !session.isEmpty else { return nil }
 		if FileManager.default.fileExists(atPath: session) { return session }

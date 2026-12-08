@@ -15,12 +15,12 @@ struct Agent: Identifiable, Equatable {
 	let logs: [String]
 
 	var state: String {
-		status == "busy" ? "working" : questions.isEmpty && status == "idle" ? "idle" : "blocked"
+		!questions.isEmpty ? "blocked" : status == "busy" ? "working" : status == "idle" ? "idle" : "blocked"
 	}
 
 	var why: String {
+		if !questions.isEmpty { return questions.map { $0.components(separatedBy: "\t")[0] }.joined(separator: ", ") + " has no answer" + (status == "busy" ? ", and work still runs in the background" : "") }
 		if status == "busy" { return "the session reports busy" }
-		if !questions.isEmpty { return questions.map { $0.components(separatedBy: "\t")[0] }.joined(separator: ", ") + " has no answer" }
 		return "the session reports " + status
 	}
 

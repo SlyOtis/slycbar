@@ -127,6 +127,31 @@ enum Guard {
 		return "slybar guard: the report is \(words) words and lacks " + missing.joined(separator: " and ") + ". Hand back short: the `#<id> <state> <sentence> (slybar tasks report <id> put …)` line, `not looked:` with what was not read, and nothing the diff, the report and the transcript already carry."
 	}
 
+	static func unheld(_ reply: String) -> String? {
+		let lines = reply.components(separatedBy: "\n")
+		func section(_ head: Regex<Substring>) -> [String] {
+			guard let at = lines.lastIndex(where: { $0.firstMatch(of: head) != nil }) else { return [] }
+			return Array(lines[(at + 1)...].prefix { $0.firstMatch(of: #/^\s*\*\*[^*]+\*\*:?\s*$/#) == nil })
+		}
+		var points: [(number: Int, text: String)] = []
+		for line in section(#/^\s*\*\*Not done\*\*:?\s*$/#) {
+			if let found = line.firstMatch(of: #/^\s*(\d+)\.\s+(.*)$/#) {
+				points.append((Int(found.1) ?? 0, String(found.2)))
+			} else if !points.isEmpty, !line.trimmingCharacters(in: .whitespaces).isEmpty {
+				points[points.count - 1].text += " " + line.trimmingCharacters(in: .whitespaces)
+			}
+		}
+		var named: Set<Int> = []
+		for line in section(#/^\s*\*\*Questions\*\*:?\s*$/#) {
+			guard let found = line.firstMatch(of: #/^\s*\**Q\d+\**[,:.]?\s*on\s+([^:]{1,80}):/#) else { continue }
+			named.formUnion(found.1.matches(of: #/\d+/#).compactMap { Int($0.output) })
+		}
+		let waits = #/(?i)waits on|waiting on|blocked|your (?:review|decision|verdict|answer|word)|Q\d+/#
+		let loose = points.filter { !named.contains($0.number) && $0.text.firstMatch(of: waits) == nil }
+		guard !loose.isEmpty else { return nil }
+		return "slybar guard: the reply stops with **Not done** points that nothing blocks: " + loose.map { "\($0.number). \($0.text)" }.joined(separator: "; ") + ". Carry on with these now, in parallel where they are independent. A point that truly cannot move is restated with what it waits on and a `Q<n>, on <number>:` line under **Questions**."
+	}
+
 	static func working(_ input: Json) -> Bool {
 		if !(Base.env["SLYCBAR_AGENT"] ?? "").isEmpty { return true }
 		let agent = input["agent_id"] as? String ?? ""
@@ -556,10 +581,15 @@ enum Guard {
 			if !remembers, event == "UserPromptSubmit" {
 				Tasks.told(input["prompt"] as? String ?? "", sid)
 			}
-			if !remembers, event == "Stop", input["stop_hook_active"] as? Bool != true, let log = input["transcript_path"] as? String, let turn = Memory.turn(log) {
-				Tasks.heard(turn.reply, sid)
+			let ended = event == "Stop" && input["stop_hook_active"] as? Bool != true ? (input["transcript_path"] as? String).flatMap { Memory.turn($0) } : nil
+			if !remembers, let ended {
+				Tasks.heard(ended.reply, sid)
 			}
 			let recalled = remembers ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
+			if let ended, let loose = unheld(ended.reply) {
+				Base.say(Base.text(["decision": "block", "reason": loose] as Json))
+				return 0
+			}
 			if let said = extras ? Context.hook(event, tool, input, recalled) : recalled {
 				Base.say(said)
 			}

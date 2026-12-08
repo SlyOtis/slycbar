@@ -20,14 +20,15 @@ enum Agents {
 
 		var state: String {
 			if !dialog.isEmpty { return "blocked" }
+			if !open.isEmpty { return "blocked" }
 			if status == "busy" { return "working" }
-			return open.isEmpty && status == "idle" ? "idle" : "blocked"
+			return status == "idle" ? "idle" : "blocked"
 		}
 
 		var why: String {
 			if !dialog.isEmpty { return "its last turn ends in \(dialog), which waits on the user" }
+			if !open.isEmpty { return open.map(\.0).joined(separator: ", ") + " has no answer after it" + (status == "busy" ? ", and work still runs in the background" : ", the session reports \(status)") }
 			if status == "busy" { return "the session reports busy" + (act.isEmpty ? "" : ", last " + act) }
-			if !open.isEmpty { return "the session reports \(status) and " + open.map(\.0).joined(separator: ", ") + " has no answer after it" }
 			return status == "idle" ? "the session reports idle and no question is open" : "the session reports \(status)"
 		}
 	}

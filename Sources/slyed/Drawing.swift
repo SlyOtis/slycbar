@@ -34,7 +34,7 @@ struct Drawing: View {
 	}
 
 	static let cli = NSHomeDirectory() + "/.local/bin/slybar"
-	static let kinds: [(String, String, Int)] = [("project", "projects", 0xd5b778), ("plan", "plans", 0xf2a66b), ("package", "packages", 0xe8bf6a), ("dir", "dirs", 0xe06c75), ("file", "files", 0x6aab73), ("symbol", "symbols", 0xe5c07b), ("dependency", "dependencies", 0xb48ead), ("external", "externals", 0x2aacb8), ("task", "tasks", 0x56a8f5), ("record", "records", 0xff7eb6)]
+	static let kinds: [(String, String, Int)] = [("project", "projects", 0xd5b778), ("plan", "plans", 0xf2a66b), ("package", "packages", 0xe8bf6a), ("dir", "dirs", 0xe06c75), ("file", "files", 0x6aab73), ("symbol", "symbols", 0xe5c07b), ("dependency", "dependencies", 0xb48ead), ("external", "externals", 0x2aacb8), ("task", "tasks", 0x56a8f5), ("record", "records", 0xff7eb6), ("worktree", "worktrees", 0x7aa2f7), ("session", "sessions", 0x57c1c8), ("agent", "agents", 0xbb9af7), ("tool", "tools", 0xa9b1bd), ("command", "commands", 0xc9a26d), ("skill", "skills", 0xf7768e)]
 	static let others = [0x57c1c8, 0xc9a26d, 0x7aa2f7, 0xf7768e, 0x9ece6a, 0xbb9af7]
 	static let lift: [String: CGFloat] = ["task": 1.4, "record": -1.4, "plan": 0.8]
 	@ObservedObject var model: Model
@@ -244,7 +244,7 @@ struct Drawing: View {
 		let root = node.id == base
 		return VStack(spacing: 1) {
 			Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-			Text(Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
+			Text(["worktree", "session", "agent", "tool", "command", "skill"].contains(node.kind) && !node.note.isEmpty ? node.note : Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
 		}
 		.padding(.horizontal, 4)
 		.frame(width: width, height: height)
@@ -260,6 +260,7 @@ struct Drawing: View {
 
 	var layered: some View {
 		let tier = Drawing.tier(nodes)
+		let known = Dictionary(nodes.map { ($0.id, $0) }) { first, _ in first }
 		return GeometryReader { area in
 			let across = min(max(area.size.width / 6, 120), 190)
 			let down = min(max(area.size.height / 5, 56), 84)
@@ -269,7 +270,7 @@ struct Drawing: View {
 			let tall = tier.deep.map { down + CGFloat($0 - 1) * pitch }
 			let tops = tall.indices.map { tall[..<$0].reduce(0, +) }
 			let high = max(tall.reduce(0, +), down)
-			let fit = min(1, max(0.5, area.size.width / max(wide, 1)))
+			let fit = min(1, max(0.75, area.size.width / max(wide, 1)))
 			let level = min(3, max(0.05, fit * zoom * pinch))
 			let spot = { (id: String) -> CGPoint in
 				let row = tier.rows[id] ?? 0
@@ -294,13 +295,15 @@ struct Drawing: View {
 							line.addLine(to: CGPoint(x: to.x, y: to.y - half))
 							context.stroke(line, with: .color(Color.white.opacity(0.22)), lineWidth: 1)
 						}
-						for tie in ties where ["imports", "calls", "uses"].contains(tie.rel) {
+						for tie in ties where tie.rel != "contains" && known[tie.from]?.parent != tie.to && known[tie.to]?.parent != tie.from {
 							guard tier.slots[tie.from] != nil, tier.slots[tie.to] != nil else { continue }
 							let held = tie.from == over || tie.to == over
 							var line = Path()
-							line.move(to: spot(tie.from))
-							line.addLine(to: spot(tie.to))
-							context.stroke(line, with: .color(Color(nsColor: Drawing.tint(tie.rel == "imports" ? "dependency" : "symbol")).opacity(held ? 1 : over.isEmpty ? 0.45 : 0.12)), style: StrokeStyle(lineWidth: held ? 1.6 : 0.8, dash: [3, 3]))
+							let a = spot(tie.from), b = spot(tie.to)
+							let bend = max(abs(b.y - a.y) * 0.5, down * 0.5)
+							line.move(to: a)
+							line.addCurve(to: b, control1: CGPoint(x: a.x, y: a.y + bend), control2: CGPoint(x: b.x, y: b.y - bend))
+							context.stroke(line, with: .color(Color(nsColor: Drawing.tint(tie.rel == "imports" ? "dependency" : known[tie.to]?.kind ?? "symbol")).opacity(held ? 1 : over.isEmpty ? 0.45 : 0.12)), style: StrokeStyle(lineWidth: held ? 1.6 : 0.8, dash: [3, 3]))
 						}
 					}
 					.frame(width: wide, height: high)
@@ -420,11 +423,12 @@ struct Drawing: View {
 		HStack(spacing: 8) {
 			Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.accent)
 			Toggles {
-				choice("Repo", "repo", "Every folder of this repo and what each imports")
-				choice("External", "external", "What this repo imports from outside it")
-				choice("All", "all", "Every indexed project")
+				choice("Work", "work", "The worktrees, tasks and sessions of this repo: which tools each model called, what it ran and which files it read and edited, with when")
+				choice("Code", "repo", "The folders, files and functions of this repo and what each calls, uses and imports")
+				choice("Dependencies", "external", "What this repo imports from outside it")
+				choice("Projects", "all", "Every indexed project and which depends on which")
 				if !model.file.isEmpty {
-					choice("This file", "box " + model.file, "The open file with its symbols, callers, dependencies, tasks and records")
+					choice("File", "box " + model.file, "The open file with its symbols, callers, dependencies, tasks and records")
 				}
 			}
 			Menu {
@@ -504,7 +508,7 @@ struct Drawing: View {
 			}
 			ZStack(alignment: .topLeading) {
 				if model.layers {
-					layered
+					layered.background(Ink.slab.opacity(0.55))
 				} else {
 					Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { id in
 						over = id
@@ -528,7 +532,7 @@ struct Drawing: View {
 							}
 						}
 						Spacer(minLength: 8)
-						Text(model.layers ? "scroll pans, pinch zooms, click a folder or file re-roots the tree on it, a symbol opens the code, dashed lines are imports, calls and uses" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
+						Text(model.layers ? "scroll pans, pinch zooms, click a folder re-roots the tree, a file or symbol opens the code, dashed lines are calls, uses, reads and edits" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
 					}
 					.font(.system(size: 11)).foregroundStyle(Ink.dim)
 					.padding(.horizontal, 6).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.pane.opacity(model.layers ? 0.92 : 0)))

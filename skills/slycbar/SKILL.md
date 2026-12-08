@@ -122,7 +122,7 @@ Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next a
 
 ## Slyed
 
-Slyed is native: the editor, the diff view and the previews are AppKit and SwiftUI views. A markdown, html or svg file opens with its preview beside the code, and images, pdf, video and audio open in place. The markdown preview is an editor: an edit made in it is written back into the file's text. Settings is a page, opened from the Slyed menu as Settings… (⌘,).
+Slyed is native: the editor, the diff view and the previews are AppKit and SwiftUI views. A markdown, html or svg file opens with its preview beside the code, and images, pdf, video and audio open in place. The markdown preview is an editor: an edit made in it is written back into the file's text. Settings is a dialog over the content area, opened from the Slyed menu as Settings… (⌘,).
 
 Keys: ⌘K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E recent, ⌘L line, ⌘B declaration, ⌘[ and ⌘] back and forward, ⌘F find, ⇧⌘D inline diff with the change marks in the gutter, ⇧⌘M comment to the agent on the selected lines.
 
@@ -132,7 +132,7 @@ Keys: ⌘K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E 
 4. Editing keys: ⌘D duplicate line, ⌘Y delete line, ⇧⌥↑ and ⇧⌥↓ move lines, ⌘/ comment, ⌥↑ and ⌥↓ grow and shrink the selection, ⌃G add the next occurrence, ⌃⌘G every occurrence, ⌘-click another caret, ⌃− and ⌃= fold and unfold, ⌥⌘L format.
 5. The zoom control at the bottom right sets the text size per file type and stores it in `~/.slycbar/settings.json`.
 
-The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. The project's ⋮ menu holds Code Graph, which shows the project's code graph below the editor, and a file's ⋮ menu holds Index Now, which runs `slybar index` for its project, and Inspect Function Graph, which shows the function graph of the file. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
+The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. The project's ⋮ menu holds Code Graph, which shows the project's code graph below the editor as a 2D layered drawing with a dashed line for every `imports`, `calls` and `uses` edge, and a file's ⋮ menu holds Index Now, which runs `slybar index` for its project, and Inspect Function Graph, which shows the function graph of the file. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
 
 ## Language servers
 
@@ -202,9 +202,9 @@ slybar graph plan list
 slybar graph plan <id>               draws the plan; planned nodes are dashed
 ```
 
-Every graph command takes `--json`, `--d2` or `--mermaid`, `--out <path>`, `--limit n` and `--depth n`, the number of layers kept below the scope's root; `--limit` and `--depth` keep the ancestors of what they keep. `--render` with `--d2 --out <path.d2>` runs `d2` and writes the svg beside it, and needs `brew install d2`.
+Every graph command takes `--json`, `--d2` or `--mermaid`, `--out <path>`, `--limit n` and `--depth n`, the number of layers kept below the scope's root; `--limit` and `--depth` keep the ancestors of what they keep. `--limit` keeps the projects, packages and folders first, then the files and the functions, methods and types that have an edge besides `contains`, by their number of edges, then such constants, and last the symbols with no such edge. `--render` with `--d2 --out <path.d2>` runs `d2` and writes the svg beside it, and needs `brew install d2`.
 
-The json has `title`, `root`, `nodes` and `edges`. A node has `id`, `kind`, `label`, `parent`, `layer`, `form` (a symbol's kind: function, method, type, const), `note`, `path`, `line` and `state`. A `kind` is also `solution`, how a task was solved, on the task's graph, and `recurrence`, a repeated sequence, on a file's box. `graph find --task` adds `read` edges to what the task's sessions read. D2 and Mermaid nest by `parent`.
+The json has `title`, `root`, `nodes` and `edges`. A node has `id`, `kind`, `label`, `parent`, `layer`, `form` (a symbol's kind: function, method, type, const), `note`, `path`, `line` and `state`. An edge has `from`, `to`, `rel` and `weight`. Between two symbols the edge runs from the symbol holding a reference to the symbol referenced, with `rel` `calls` when the target is a function, a method or an sql function and `uses` when it is anything else, a type or a constant, and the weight is the number of references. A `kind` is also `solution`, how a task was solved, on the task's graph, and `recurrence`, a repeated sequence, on a file's box. `graph find --task` adds `read` edges to what the task's sessions read. D2 and Mermaid nest by `parent`.
 
 Planning writes the node graph: the parts of a plan are recorded with `plan node` and `plan edge` as the plan is made.
 
@@ -222,7 +222,7 @@ slybar project worktrees [--all] [--json]   every linked worktree of the repo, o
 slybar project worktrees drop <path>...     removes each worktree, or prunes the record of a prunable one
 ```
 
-Each worktree lists its branch, head, date, subject, ahead and behind the primary checkout, merged, dirty count, prunable, its task and status, and stale: prunable, or clean and merged with no task that is not done. `drop` runs `git worktree remove` for each path and `git worktree prune` for a prunable record, never forced; git's refusal on a dirty or locked worktree is printed and the branch is kept. Slyed shows them on the Worktrees page, View menu, ⌘3.
+Each worktree lists its branch, head, date, subject, ahead and behind the primary checkout, merged, dirty count, prunable, its task and status, and stale: prunable, or clean and merged with no task that is not done. `drop` runs `git worktree remove` for each path and `git worktree prune` for a prunable record, never forced; git's refusal on a dirty or locked worktree is printed and the branch is kept. Slyed shows them in the Worktrees dialog, View menu, ⌘3.
 
 ## Draft a changelog entry from a change
 
@@ -235,11 +235,11 @@ slybar changelog entry <version> [--description text] [--not-before YYYY-MM-DD[T
 
 `.claude/changelog.json` `{parsers, order, kinds}` replaces the built in groups: each parser matches a commit `message` or `body` and puts it in a `group` or skips it.
 
-Commits are grouped the way git-cliff groups them: Features, Bug Fixes, Refactor, Documentation, Performance, Styling, Testing, Miscellaneous Tasks, Security, Revert, Other. Merges, version bumps and dependency chores are skipped, and `--path` keeps only what is under those folders. The lines arrive pending on Slyed's Changelog page to accept or reject; a change with nothing a user can see proposes no line and says why. `#task` must be quoted in zsh. `write` adds a compare link to the previous `v` tag when the origin is on GitHub.
+Commits are grouped the way git-cliff groups them: Features, Bug Fixes, Refactor, Documentation, Performance, Styling, Testing, Miscellaneous Tasks, Security, Revert, Other. Merges, version bumps and dependency chores are skipped, and `--path` keeps only what is under those folders. The lines arrive pending in Slyed's Changelog dialog to accept or reject; a change with nothing a user can see proposes no line and says why. `#task` must be quoted in zsh. `write` adds a compare link to the previous `v` tag when the origin is on GitHub.
 
 The json has `version`, `lines` (each `id`, `text`, `route`, `task`, `group`), `skipped` and `material` (`commits`, `files`, `cut`).
 
-In Slyed the same draft runs from a task card's menu on the board (Draft Changelog Item), from the sparkles button on a commit in the Git panel, and from a task or commit on the Changelog page's range part.
+In Slyed the same draft runs from a task card's menu on the board (Draft Changelog Item), from the sparkles button on a commit in the Git panel, and from a task or commit in the Changelog dialog's range part.
 
 ## Find what repeats in the sessions
 
@@ -330,9 +330,9 @@ A family is a declared pipeline: `{name, match, steps}`, the command matched by 
 
 ### Add a page to Slyed
 
-1. `Sources/slyed/Shell.swift`: the screen name and its title in `Shell.titles`, and a `case "<name>": <Name>Section(model: model, ...)` in the `switch model.screen` that draws the screens; its `default` is `ProjectSection`.
-2. `Sources/slyed/<Name>Section.swift`: the view, ending in `.modifier(Screen(model: model))` as `WorktreeSection.swift` does; `Sources/slyed/Screen.swift` is the modifier.
-3. `Sources/slyed/Host.swift`: an `@objc func <name>Panel(_ sender: Any?)` that calls `openScreen("<name>")`, beside `worktreePanel`.
+1. `Sources/slyed/Shell.swift`: the screen name and its title in `Shell.titles`, and a `case "<name>": <Name>Section(model: model, ...)` in the `switch model.screen` that draws the pages, and a `case "<name>": <Name>Bar(model: model, ...)` in `var bar` when the page has controls for the title row.
+2. `Sources/slyed/<Name>Section.swift`: the view, ending in `.modifier(Screen(model: model))` as `ScoutSection.swift` does; `Sources/slyed/Screen.swift` is the modifier.
+3. `Sources/slyed/Host.swift`: an `@objc func <name>Panel(_ sender: Any?)` that calls `openScreen("<name>")`, beside `scoutPanel`.
 4. `Sources/slyed/Host.swift`: the item `("<Title>", #selector(<name>Panel(_:)), "<key>", .command)` in the `View` list of `add("View", ...)`.
 5. `Sources/slyed/Host.swift`: the loader, a `case "<name>": load<Name>()` in `loadScreen`, which `openScreen` and `changed` call; a page with nothing to load takes the `default`.
 6. `just install`, then open the page from the View menu.
