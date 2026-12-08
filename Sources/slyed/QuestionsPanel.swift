@@ -305,7 +305,7 @@ struct QuestionsPanel: View {
 					}
 				}
 			}
-			if !asked.session.isEmpty {
+			if !asked.session.isEmpty, !asked.context.isEmpty {
 				rule()
 				origin(asked)
 			}

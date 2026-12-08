@@ -614,6 +614,7 @@ struct Shell: View {
 					Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.talk = nil }
 					Talking(model: model).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
+				.zIndex(2)
 			}
 			if model.requesting {
 				ZStack {
