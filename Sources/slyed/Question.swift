@@ -14,6 +14,7 @@ struct Question: Identifiable {
 	var why = ""
 	var shape = "text"
 	var choices: [String] = []
+	var suggestion = ""
 
 	var picks: [String] {
 		shape == "yes-no" ? ["yes", "no"] : choices

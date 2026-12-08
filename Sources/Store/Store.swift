@@ -1015,6 +1015,9 @@ public final class Store {
 		CREATE TRIGGER task_revisions_keep BEFORE DELETE ON task_revisions WHEN EXISTS (SELECT 1 FROM tasks WHERE project_id = OLD.project_id AND id = OLD.task_id) BEGIN
 			SELECT RAISE(ABORT, 'task_revisions is append only');
 		END;
+		""",
+		"""
+		ALTER TABLE questions ADD COLUMN suggestion TEXT;
 		"""
 	]
 

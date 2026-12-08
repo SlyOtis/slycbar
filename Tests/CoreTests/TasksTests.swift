@@ -91,7 +91,7 @@ import Testing
 	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
 	#expect(tables.isSuperset(of: ["task_gates", "task_outcomes", "task_outcome_models"]))
 	let columns = Set(store.rows("SELECT name FROM pragma_table_info('questions')").map { $0.text(0) })
-	#expect(columns.isSuperset(of: ["project_id", "task_id", "why", "shape", "choices"]))
+	#expect(columns.isSuperset(of: ["project_id", "task_id", "why", "shape", "choices", "suggestion"]))
 	#expect(Index.project(store, "/tmp/one") == nil)
 	let one = Index.project(store, "/tmp/one", create: true)
 	let two = Index.project(store, "/tmp/two", create: true)

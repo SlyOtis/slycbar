@@ -1336,6 +1336,27 @@ enum Tasks {
 		}
 	}
 
+	static let suggesting = """
+	You suggest the answer to one open question a coding session put to its user. You never talk to the user. You print the suggested answer and nothing around it.
+
+	The input holds the QUESTION, why it was asked, its SHAPE, the CHOICES when the shape is choice, the TASK it belongs to and what memory holds that is near it. The answer is one or two plain sentences in the words the user would use. For the shape yes-no the first word is yes or no, for the shape choice it is one of the choices word for word. Memory answers the user gave before outrank a guess; a question memory and the task cannot settle gets the most likely answer the task points to. Print nothing at all when there is none.
+	"""
+
+	static func suggest(_ store: Store) {
+		let open = store.rows("SELECT id, task_id, text, why, shape, choices FROM questions WHERE project_id = ? AND answer IS NULL AND suggestion IS NULL ORDER BY id", [project])
+		let inputs: [String] = open.map { held in
+			var input = "QUESTION: " + held.text(2) + "\nWHY: " + held.text(3) + "\nSHAPE: " + held.text(4) + "\nCHOICES: " + held.text(5)
+			if held.has(1), let file = find(String(held.int(1))) {
+				input += "\nTASK: " + get(file, "title") + "\n" + String((store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, held.int(1)]).first?.text(0) ?? "").prefix(1500))
+			}
+			return input + "\nMEMORY:\n" + prior(store, held.text(2)).prefix(4).map { "\($0.ref) Q " + $0.q + "\nA " + $0.a }.joined(separator: "\n")
+		}
+		DispatchQueue.concurrentPerform(iterations: open.count) { at in
+			let said = Memory.ask(inputs[at], suggesting)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+			store.exec("UPDATE questions SET suggestion = ? WHERE project_id = ? AND id = ? AND suggestion IS NULL", [said, project, open[at].int(0)])
+		}
+	}
+
 	static func questions(_ args: [String]) -> Int32 {
 		let path = Base.cache + "/plans/questions-" + name + "/plan.json"
 		switch args.first ?? "" {
@@ -1343,14 +1364,15 @@ enum Tasks {
 			if args.first == "wait", args.count > 1, !(1...longest).contains(Int(args[1]) ?? 0) { return Base.fail("questions wait: seconds is a whole number from 1 to \(longest), 600 by default", 2) }
 			return Review.review([path] + args)
 		case "":
+			if let store = store() { suggest(store) }
 			var asked: [Json] = []
 			let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
-			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
+			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point, coalesce(suggestion, '') FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
 				guard let file = find(String(open.int(0))) else { continue }
-				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6)])
+				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6), "suggestion": open.text(8)])
 			}
-			for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
-				asked.append(["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": "text", "choices": [] as [String], "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4)])
+			for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(suggestion, '') FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
+				asked.append(["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": "text", "choices": [] as [String], "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4), "suggestion": open.text(6)])
 			}
 			asked.sort { ($0["status"] as? String == "answered" ? 1 : 0) < ($1["status"] as? String == "answered" ? 1 : 0) }
 			guard asked.contains(where: { $0["status"] as? String == "pending" }) else {

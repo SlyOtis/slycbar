@@ -33,6 +33,12 @@ struct QuestionsPanel: View {
 										}
 									}
 								}
+								if asked.status == "pending", !asked.suggestion.isEmpty {
+									HStack(alignment: .firstTextBaseline, spacing: 6) {
+										Text(asked.suggestion).font(.system(size: 12)).foregroundStyle(Ink.dim).textSelection(.enabled)
+										Button("Take") { model.respond(asked.id, asked.suggestion) }.buttonStyle(.bordered).controlSize(.small)
+									}
+								}
 								if !asked.answer.isEmpty {
 									HStack(alignment: .firstTextBaseline, spacing: 6) {
 										Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10)).foregroundStyle(asked.tint)
