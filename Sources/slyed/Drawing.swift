@@ -48,6 +48,7 @@ struct Drawing: View {
 	@State private var base = ""
 	@State private var zoom: CGFloat = 1
 	@State private var pinch: CGFloat = 1
+	@State private var whole = false
 	@State private var problem = ""
 	@State private var loading = false
 	@State private var plans: [(Int, String)] = []
@@ -239,17 +240,30 @@ struct Drawing: View {
 		.padding(.horizontal, 10).padding(.vertical, 3).background(Ink.pane)
 	}
 
-	func box(_ node: Node, _ width: CGFloat, _ height: CGFloat) -> some View {
+	static let glyphs = ["project": "shippingbox", "package": "cube", "dir": "folder", "file": "doc.text", "symbol": "curlybraces", "dependency": "link", "external": "globe", "task": "checkmark.square", "record": "bookmark", "plan": "map", "solution": "lightbulb", "worktree": "arrow.triangle.branch", "session": "terminal", "agent": "cpu", "tool": "wrench.adjustable", "command": "chevron.left.forwardslash.chevron.right", "skill": "sparkles"]
+
+	func box(_ node: Node, _ width: CGFloat, _ height: CGFloat, _ links: Int) -> some View {
 		let tint = Color(nsColor: Drawing.tint(node.kind))
 		let root = node.id == base
-		return VStack(spacing: 1) {
-			Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-			Text(["worktree", "session", "agent", "tool", "command", "skill"].contains(node.kind) && !node.note.isEmpty ? node.note : Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
+		let held = over == node.id
+		return HStack(spacing: 6) {
+			Image(systemName: Drawing.glyphs[node.kind] ?? "circle").font(.system(size: 10, weight: .medium)).foregroundStyle(tint)
+				.frame(width: height * 0.5, height: height * 0.5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(tint.opacity(0.18)))
+			VStack(alignment: .leading, spacing: 1) {
+				Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+				Text(["worktree", "session", "agent", "tool", "command", "skill"].contains(node.kind) && !node.note.isEmpty ? node.note : Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
+			}
+			Spacer(minLength: 0)
+			if links > 0 {
+				Text("\(links)").font(.system(size: 8.5, weight: .semibold)).monospacedDigit().foregroundStyle(tint).padding(.horizontal, 4).padding(.vertical, 1).background(Capsule().fill(tint.opacity(0.18)))
+			}
 		}
-		.padding(.horizontal, 4)
+		.padding(.horizontal, 6)
 		.frame(width: width, height: height)
-		.background(RoundedRectangle(cornerRadius: Ink.row).fill(tint.opacity(node.state == "planned" ? 0.08 : over == node.id ? 0.3 : 0.16)))
-		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(root ? Ink.accent : tint.opacity(over == node.id ? 1 : 0.55), lineWidth: root ? 2 : 1))
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.slab))
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(tint.opacity(held ? 0.3 : 0.1)))
+		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(root ? Ink.accent : tint.opacity(held ? 1 : 0.5), lineWidth: root ? 2 : 1))
+		.opacity(node.state == "planned" ? 0.6 : 1)
 		.contentShape(Rectangle())
 		.onHover { inside in
 			over = inside ? node.id : ""
@@ -261,6 +275,10 @@ struct Drawing: View {
 	var layered: some View {
 		let tier = Drawing.tier(nodes)
 		let known = Dictionary(nodes.map { ($0.id, $0) }) { first, _ in first }
+		let degree = ties.filter { $0.rel != "contains" }.reduce(into: [String: Int]()) { sum, tie in
+			sum[tie.from, default: 0] += 1
+			sum[tie.to, default: 0] += 1
+		}
 		return GeometryReader { area in
 			let across = min(max(area.size.width / 6, 120), 190)
 			let down = min(max(area.size.height / 5, 56), 84)
@@ -270,7 +288,7 @@ struct Drawing: View {
 			let tall = tier.deep.map { down + CGFloat($0 - 1) * pitch }
 			let tops = tall.indices.map { tall[..<$0].reduce(0, +) }
 			let high = max(tall.reduce(0, +), down)
-			let fit = min(1, max(0.75, area.size.width / max(wide, 1)))
+			let fit = whole ? min(1, area.size.width / max(wide, 1), area.size.height / max(high, 1)) : min(1, max(0.75, area.size.width / max(wide, 1)))
 			let level = min(3, max(0.05, fit * zoom * pinch))
 			let spot = { (id: String) -> CGPoint in
 				let row = tier.rows[id] ?? 0
@@ -308,7 +326,7 @@ struct Drawing: View {
 					}
 					.frame(width: wide, height: high)
 					ForEach(nodes, id: \.id) { node in
-						box(node, across * 0.88, down * 0.64).position(spot(node.id))
+						box(node, across * 0.88, down * 0.64, degree[node.id] ?? 0).position(spot(node.id))
 					}
 				}
 				.frame(width: wide, height: high)
@@ -316,6 +334,20 @@ struct Drawing: View {
 				.frame(width: wide * level, height: high * level, alignment: .topLeading)
 			}
 			.scrollIndicators(.visible)
+			.overlay(alignment: .topTrailing) {
+				if wide * level > area.size.width * 1.2 {
+					Canvas { context, size in
+						for node in nodes {
+							let at = spot(node.id)
+							context.fill(Path(CGRect(x: at.x / wide * size.width - 1.5, y: at.y / high * size.height - 1, width: 3, height: 2)), with: .color(Color(nsColor: Drawing.tint(node.kind))))
+						}
+					}
+					.frame(width: 180, height: 180 * min(1, max(0.2, high / wide)))
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.slab.opacity(0.9)))
+					.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.line, lineWidth: 1))
+					.padding(10).allowsHitTesting(false)
+				}
+			}
 			.gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { done in
 				zoom = min(20, max(0.3, zoom * done.magnification))
 				pinch = 1
@@ -457,6 +489,10 @@ struct Drawing: View {
 				.font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 			Spacer(minLength: 8)
 			if model.layers {
+				Icon(name: "arrow.up.left.and.arrow.down.right", on: whole, tip: "Fit the whole graph in the pane") {
+					whole.toggle()
+					zoom = 1
+				}
 				Icon(name: "minus.magnifyingglass", tip: "Zoom out, or pinch") { zoom = max(0.3, zoom / 1.25) }
 				Icon(name: "plus.magnifyingglass", tip: "Zoom in, or pinch") { zoom = min(20, zoom * 1.25) }
 			}

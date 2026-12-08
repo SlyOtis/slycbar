@@ -47,39 +47,82 @@ struct Board: View {
 		"SubagentHandback": ("arrowshape.turn.up.left", 0xd5b778), "WebFetch": ("globe", 0x57c1c8), "WebSearch": ("globe", 0x57c1c8), "Skill": ("sparkles", 0xc9a26d), "ToolSearch": ("shippingbox", 0x9aa0a8),
 		"TodoWrite": ("checklist", 0x9aa0a8), "AskUserQuestion": ("questionmark.bubble", 0xe8bf6a), "ExitPlanMode": ("checkmark.seal", 0x6aab73), "EnterPlanMode": ("map", 0x9aa0a8), "Monitor": ("waveform.path.ecg", 0x2aacb8)]
 
-	func log(_ id: String, _ lines: [String], _ wide: Bool) -> some View {
-		VStack(alignment: .leading, spacing: 0) {
-			ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-				let key = id + "\n" + line
-				let open = wide || grown.contains(key)
-				let said = line.hasPrefix("›")
-				let tool = said ? "" : String(line.prefix { $0 != " " })
-				let rest = said ? String(line.dropFirst(2)) : String(line.dropFirst(tool.count).drop { $0 == " " })
-				let known = Board.tools[tool] ?? ("wrench.and.screwdriver", 0x9aa0a8)
-				let tint = said ? Ink.accent : Color(nsColor: Sheet.tone(known.1))
-				let lead = said ? "" : String(rest.prefix { $0 != " " })
-				let shown: AttributedString = said ? Markdown(text: rest).inline(rest) : { var head = AttributedString(lead); head.foregroundColor = tint; var tail = AttributedString(String(rest.dropFirst(lead.count))); tail.foregroundColor = Ink.dim; return head + tail }()
-				Hover { over in
-					HStack(alignment: .firstTextBaseline, spacing: 5) {
-						Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
-						Text(shown).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.fg)
-							.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
-						if over, !wide {
-							Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+	func log(_ id: String, _ lines: [String], _ wide: Bool, _ files: [String]) -> some View {
+		var runs: [(at: Int, tool: String, lines: [String])] = []
+		for (at, line) in lines.enumerated() {
+			let tool = line.hasPrefix("›") ? "" : String(line.prefix { $0 != " " })
+			if !tool.isEmpty, runs.last?.tool == tool {
+				runs[runs.count - 1].lines.append(line)
+			} else {
+				runs.append((at, tool, [line]))
+			}
+		}
+		return VStack(alignment: .leading, spacing: 0) {
+			ForEach(runs, id: \.at) { run in
+				let fold = id + "\nrun \(run.at) " + run.tool
+				let known = Board.tools[run.tool] ?? ("wrench.and.screwdriver", 0x9aa0a8)
+				let tint = Color(nsColor: Sheet.tone(known.1))
+				if run.lines.count > 1 {
+					Hover { over in
+						HStack(alignment: .firstTextBaseline, spacing: 5) {
+							Image(systemName: known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12)
+							Text(run.tool).font(.system(size: 11, design: .monospaced)).foregroundStyle(tint)
+							Text("\(run.lines.count)").font(.system(size: 9.5, weight: .semibold)).monospacedDigit().foregroundStyle(tint).padding(.horizontal, 5).background(Capsule().fill(tint.opacity(0.18)))
+							Spacer(minLength: 0)
+							Image(systemName: grown.contains(fold) ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+						}
+						.padding(.horizontal, 4).padding(.vertical, 1)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : Color.clear))
+						.contentShape(Rectangle())
+						.onTapGesture {
+							if grown.contains(fold) { grown.remove(fold) } else { grown.insert(fold) }
 						}
 					}
-					.padding(.horizontal, 4).padding(.vertical, 1)
-					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : open && !wide ? Ink.tile : Color.clear))
-					.contentShape(Rectangle())
-					.onTapGesture {
-						guard !wide else { return }
-						if open { grown.remove(key) } else { grown.insert(key) }
+					.tip("\(run.lines.count) " + run.tool + " calls in a row, click to list them")
+				}
+				if run.lines.count == 1 || grown.contains(fold) {
+					ForEach(Array(run.lines.enumerated()), id: \.offset) { _, line in
+						entry(id, line, wide, files).padding(.leading, run.lines.count > 1 ? 12 : 0)
 					}
 				}
 			}
 		}
 		.frame(maxWidth: .infinity, alignment: .leading)
+	}
+
+	func entry(_ id: String, _ line: String, _ wide: Bool, _ files: [String]) -> some View {
+		let key = id + "\n" + line
+		let open = wide || grown.contains(key)
+		let said = line.hasPrefix("›")
+		let tool = said ? "" : String(line.prefix { $0 != " " })
+		let rest = said ? String(line.dropFirst(2)) : String(line.dropFirst(tool.count).drop { $0 == " " })
+		let known = Board.tools[tool] ?? ("wrench.and.screwdriver", 0x9aa0a8)
+		let tint = said ? Ink.accent : Color(nsColor: Sheet.tone(known.1))
+		let lead = said ? "" : String(rest.prefix { $0 != " " })
+		let shown: AttributedString = said ? Markdown(text: rest).inline(rest) : { var head = AttributedString(lead); head.foregroundColor = tint; var tail = AttributedString(String(rest.dropFirst(lead.count))); tail.foregroundColor = Ink.dim; return head + tail }()
+		return Hover { over in
+			HStack(alignment: .firstTextBaseline, spacing: 5) {
+				Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
+				Text(shown).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.fg)
+					.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
+				if over, !wide {
+					Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+				}
+			}
+			.padding(.horizontal, 4).padding(.vertical, 1)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : open && !wide ? Ink.tile : Color.clear))
+			.contentShape(Rectangle())
+			.onTapGesture {
+				if ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].contains((lead as NSString).pathExtension.lowercased()), let image = files.last(where: { ($0 as NSString).lastPathComponent == lead }) {
+					model.peeked = image
+					return
+				}
+				guard !wide else { return }
+				if open { grown.remove(key) } else { grown.insert(key) }
+			}
+		}
 	}
 
 	func head(_ title: String, _ count: Int) -> some View {
@@ -183,9 +226,9 @@ struct Board: View {
 				}
 			}
 			ViewThatFits(in: .vertical) {
-				log(feed.id, feed.lines, wide)
+				log(feed.id, feed.lines, wide, feed.files)
 				ScrollView {
-					log(feed.id, feed.lines, wide)
+					log(feed.id, feed.lines, wide, feed.files)
 				}
 				.defaultScrollAnchor(.bottom)
 				.scrollIndicators(.never)

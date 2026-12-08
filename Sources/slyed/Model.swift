@@ -268,6 +268,7 @@ final class Model: ObservableObject {
 	@Published var talk: Talk?
 	@Published var reply = ""
 	@Published var kitOpen = false
+	@Published var peeked = ""
 	@Published var kit = Kit()
 	var converse: (Agent?, String, String, String) -> Void = { _, _, _, _ in }
 	@Published var requesting = false
@@ -308,7 +309,18 @@ final class Model: ObservableObject {
 	let grove = Grove()
 	@Published var layers = true
 	let lookout = Lookout()
-	@Published var screen = ""
+	var beneath = ""
+	@Published var screen = "" {
+		didSet {
+			guard screen.isEmpty, !beneath.isEmpty else { return }
+			if !boardOpen, !kitOpen, !memoryOpen {
+				boardOpen = beneath == "board"
+				kitOpen = beneath == "kit"
+				memoryOpen = beneath == "memory"
+			}
+			beneath = ""
+		}
+	}
 	@Published var unseen: [String: Int] = [:]
 	@Published var canvas = ""
 	let lectern = Lectern()

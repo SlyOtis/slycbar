@@ -627,6 +627,38 @@ struct Shell: View {
 					GitPanel(model: model, depot: model.depot).movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
 				}
 			}
+			if !model.peeked.isEmpty {
+				ZStack {
+					Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture { model.peeked = "" }
+					VStack(spacing: 0) {
+						HStack(spacing: 8) {
+							Image(systemName: "photo").font(.system(size: 12)).foregroundStyle(Ink.accent)
+							Text((model.peeked as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+							Text(model.short(model.peeked)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+							Spacer(minLength: 8)
+							Icon(name: "arrow.up.forward.square", tip: "Open the image in the editor") {
+								let path = model.peeked
+								model.peeked = ""
+								model.boardOpen = false
+								model.jump(path, nil)
+							}
+							Icon(name: "xmark", tip: "Close, esc") { model.peeked = "" }
+						}
+						.padding(.horizontal, 14).padding(.vertical, 10)
+						Rectangle().fill(Ink.line).frame(height: 1)
+						if let image = NSImage(contentsOfFile: model.peeked) {
+							Image(nsImage: image).resizable().scaledToFit().padding(12)
+						} else {
+							Text("the image is gone from " + model.short(model.peeked)).font(.system(size: 12)).foregroundStyle(Ink.dim).padding(40)
+						}
+					}
+					.foregroundStyle(Ink.fg)
+					.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.float))
+					.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(Ink.line, lineWidth: 1))
+					.shadow(color: .black.opacity(0.45), radius: 28, y: 10)
+					.padding(60)
+				}
+			}
 			if !model.palette.isEmpty {
 				ZStack(alignment: .top) {
 					Color.black.opacity(0.2).contentShape(Rectangle()).onTapGesture { model.close() }

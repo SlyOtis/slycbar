@@ -5,6 +5,9 @@ struct GitPanel: View {
 	@ObservedObject var model: Model
 	@ObservedObject var depot: Depot
 	@State private var name = ""
+	@State private var opened = ""
+	@State private var held: [String] = []
+	@State private var over = ""
 
 	func head(_ title: String) -> some View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
@@ -31,8 +34,13 @@ struct GitPanel: View {
 			}
 		}
 		.padding(.horizontal, 4).padding(.vertical, 2)
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(over == (staged ? "s:" : "w:") + change.path ? Ink.hover : Color.clear))
 		.contentShape(Rectangle())
-		.onTapGesture { model.review(model.top + "/" + change.path, "") }
+		.onHover { over = $0 ? (staged ? "s:" : "w:") + change.path : "" }
+		.onTapGesture {
+			model.review(model.top + "/" + change.path, "")
+			model.gitOpen = false
+		}
 	}
 
 	var body: some View {
@@ -108,6 +116,11 @@ struct GitPanel: View {
 									}
 								}
 								.padding(.horizontal, 4).padding(.vertical, 2)
+								.background(RoundedRectangle(cornerRadius: Ink.row).fill(over == "b:" + branch ? Ink.hover : Color.clear))
+								.contentShape(Rectangle())
+								.onHover { over = $0 ? "b:" + branch : "" }
+								.onTapGesture(count: 2) { if branch != depot.branch { depot.git(["switch", branch], "") } }
+								.tip(branch == depot.branch ? branch + " is checked out" : "Double click switches to " + branch)
 							}
 						}
 					}
@@ -147,7 +160,34 @@ struct GitPanel: View {
 									Act(name: "arrow.uturn.backward.circle", tip: "Revert \(commit.id) with a new commit") { depot.git(["revert", "--no-edit", commit.id], "") }
 								}
 								.padding(.horizontal, 4).padding(.vertical, 2)
+								.background(RoundedRectangle(cornerRadius: Ink.row).fill(opened == commit.id ? Ink.accent.opacity(0.18) : over == "c:" + commit.id ? Ink.hover : Color.clear))
+								.contentShape(Rectangle())
+								.onHover { over = $0 ? "c:" + commit.id : "" }
+								.onTapGesture {
+									opened = opened == commit.id ? "" : commit.id
+									held = opened.isEmpty ? [] : String(decoding: git(model.top, ["show", "--name-status", "--format=", commit.id]).out, as: UTF8.self).split(separator: "\n").map(String.init)
+								}
 								.tip(commit.subject + " · " + commit.who)
+								if opened == commit.id {
+									ForEach(held, id: \.self) { line in
+										let parts = line.split(separator: "\t").map(String.init)
+										HStack(spacing: 6) {
+											Text(parts.first ?? "").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.warn).frame(width: 22)
+											Text(parts.last ?? "").font(.system(size: 11)).lineLimit(1).truncationMode(.head)
+											Spacer(minLength: 0)
+										}
+										.padding(.leading, 22).padding(.vertical, 2)
+										.background(RoundedRectangle(cornerRadius: Ink.row).fill(over == "f:" + line ? Ink.hover : Color.clear))
+										.contentShape(Rectangle())
+										.onHover { over = $0 ? "f:" + line : "" }
+										.onTapGesture {
+											depot.compare(commit.id + "~1")
+											model.review(model.top + "/" + (parts.last ?? ""), "")
+											model.gitOpen = false
+										}
+										.tip("Open " + (parts.last ?? "") + " compared against the commit before " + commit.id)
+									}
+								}
 							}
 						}
 					}

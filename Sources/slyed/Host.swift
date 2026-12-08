@@ -1526,9 +1526,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.screen = ""
 			return
 		}
-		model.boardOpen = false
-		model.kitOpen = false
-		model.memoryOpen = false
+		if !Model.dialogs.contains(name) {
+			if model.boardOpen || model.kitOpen || model.memoryOpen {
+				model.beneath = model.boardOpen ? "board" : model.kitOpen ? "kit" : "memory"
+			}
+			model.boardOpen = false
+			model.kitOpen = false
+			model.memoryOpen = false
+		}
 		model.inspected = ""
 		model.screen = name
 		model.unseen[name] = nil
@@ -4311,6 +4316,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			if self.model.boardOpen, !self.model.needle.isEmpty, !self.model.gitOpen, !self.model.kitOpen, self.model.palette.isEmpty {
 				self.model.needle = ""
+				return nil
+			}
+			if !self.model.peeked.isEmpty {
+				self.model.peeked = ""
 				return nil
 			}
 			if !self.model.gitOpen && !self.model.kitOpen && self.model.palette.isEmpty {
