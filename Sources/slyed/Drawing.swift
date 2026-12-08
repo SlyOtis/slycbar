@@ -49,6 +49,8 @@ struct Drawing: View {
 	@State private var base = ""
 	@State private var zoom: CGFloat = 1
 	@State private var pinch: CGFloat = 1
+	@State private var inside = false
+	@State private var wheel: Any?
 	@State private var whole = false
 	@State private var pointer = CGPoint.zero
 	@State private var problem = ""
@@ -248,9 +250,8 @@ struct Drawing: View {
 		let tint = Color(nsColor: Drawing.tint(node.kind))
 		let root = node.id == base
 		let held = over == node.id
-		return HStack(spacing: 6) {
-			Image(systemName: Drawing.glyphs[node.kind] ?? "circle").font(.system(size: 10, weight: .medium)).foregroundStyle(tint)
-				.frame(width: height * 0.5, height: height * 0.5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(tint.opacity(0.18)))
+		return HStack(alignment: .top, spacing: 5) {
+			Image(systemName: Drawing.glyphs[node.kind] ?? "circle").font(.system(size: 10, weight: .medium)).foregroundStyle(tint).frame(width: 12, height: 12)
 			VStack(alignment: .leading, spacing: 1) {
 				Text(node.kind == "dir" || node.kind == "file" ? (node.label as NSString).lastPathComponent : node.label).font(.system(size: 11, weight: .semibold)).lineLimit(1).truncationMode(.middle)
 				Text(["worktree", "session", "agent", "tool", "command", "skill"].contains(node.kind) && !node.note.isEmpty ? node.note : Drawing.band(node)).font(.system(size: 8.5)).foregroundStyle(Ink.dim).lineLimit(1)
@@ -260,7 +261,7 @@ struct Drawing: View {
 				Text("\(links)").font(.system(size: 8.5, weight: .semibold)).monospacedDigit().foregroundStyle(tint).padding(.horizontal, 4).padding(.vertical, 1).background(Capsule().fill(tint.opacity(0.18)))
 			}
 		}
-		.padding(.horizontal, 6)
+		.padding(.horizontal, 6).padding(.vertical, 5)
 		.frame(width: width, height: height)
 		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.slab))
 		.background(RoundedRectangle(cornerRadius: Ink.row).fill(tint.opacity(held ? 0.3 : 0.1)))
@@ -499,8 +500,13 @@ struct Drawing: View {
 				Icon(name: "minus.magnifyingglass", tip: "Zoom out, or pinch") { zoom = max(0.3, zoom / 1.25) }
 				Icon(name: "plus.magnifyingglass", tip: "Zoom in, or pinch") { zoom = min(20, zoom * 1.25) }
 			}
-			Icon(name: "doc.on.doc", tip: "Copy the D2 source of this graph") { source("--d2", "D2") }
-			Icon(name: "square.on.square", tip: "Copy the Mermaid source of this graph") { source("--mermaid", "Mermaid") }
+			Menu {
+				Button("Copy as D2") { source("--d2", "D2") }
+				Button("Copy as Mermaid") { source("--mermaid", "Mermaid") }
+			} label: {
+				Image(systemName: "square.and.arrow.up").font(.system(size: 12)).foregroundStyle(Ink.dim)
+			}
+			.menuStyle(.borderlessButton).menuIndicator(.hidden).focusable(false).focusEffectDisabled().fixedSize().cursor(.pointingHand).tip("Export this graph")
 		}
 		.padding(.horizontal, 10).padding(.vertical, 5).background(Ink.pane)
 	}
@@ -580,7 +586,12 @@ struct Drawing: View {
 				.allowsHitTesting(false)
 			}
 			.onContinuousHover { phase in
-				if case .active(let at) = phase { pointer = at }
+				if case .active(let at) = phase {
+					pointer = at
+					inside = true
+				} else {
+					inside = false
+				}
 			}
 		}
 		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
@@ -589,6 +600,15 @@ struct Drawing: View {
 		.onAppear {
 			load()
 			listPlans()
+			wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+				guard inside, model.layers, !event.modifierFlags.intersection([.command, .control]).isEmpty else { return event }
+				zoom = min(20, max(0.3, zoom * (1 + event.scrollingDeltaY * 0.01)))
+				return nil
+			}
+		}
+		.onDisappear {
+			wheel.map(NSEvent.removeMonitor)
+			wheel = nil
 		}
 		.onChange(of: scope) { chosen = "" }
 		.onChange(of: shown) { load() }

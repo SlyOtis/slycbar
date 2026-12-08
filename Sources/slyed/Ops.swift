@@ -25,7 +25,6 @@ struct Ops: View {
 			Button(model.screen == "scout" ? "Close Inspiration" : "Inspiration") { model.openScout() }
 			Button(model.screen == "project" ? "Close Project Settings" : "Project Settings") { model.openProject() }
 			Button(model.screen == "git" ? "Close Git" : "Git") { model.openGit() }
-			Switches(model: model)
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
 				Button("Close This Project") { model.drop(path) }

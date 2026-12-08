@@ -169,6 +169,9 @@ struct Shell: View {
 					ForEach(model.tick.agents) { agent in
 						HStack(spacing: 6) {
 							Circle().fill(agent.color).frame(width: 7, height: 7)
+								.phaseAnimator([false, true]) { dot, lit in
+									dot.scaleEffect(agent.status == "busy" && lit ? 1.35 : 1).shadow(color: agent.color.opacity(agent.status == "busy" && lit ? 0.9 : 0), radius: 4)
+								} animation: { _ in .easeInOut(duration: 0.9) }
 							Mentioned(model: model, text: agent.name, base: model.base, size: 12 * model.scale, semibold: true, lines: 1, lazy: true)
 							Text(agent.status).foregroundStyle(Ink.dim)
 							Spacer(minLength: 0)
@@ -197,12 +200,20 @@ struct Shell: View {
 								.padding(.leading, 17).padding(.vertical, 2)
 								.frame(maxWidth: .infinity, alignment: .leading)
 								.background(RoundedRectangle(cornerRadius: Ink.row).fill(path == model.file ? Ink.hover : Color.clear))
+								.background {
+									if agent.status == "busy", path == agent.files.first {
+										RoundedRectangle(cornerRadius: Ink.row).fill(agent.color)
+											.phaseAnimator([0.06, 0.2]) { row, glow in row.opacity(glow) } animation: { _ in .easeInOut(duration: 1.1) }
+									}
+								}
 								.contentShape(Rectangle())
 								.cursor(.pointingHand).onTapGesture { model.review(path, agent.acts[path] == "reads" ? agent.name : "") }
 								.tip(model.hint(agent, path))
 								.onHover { model.status = $0 ? model.hint(agent, path) : "" }
 								.contextMenu { Button("Copy Path") { copy(path) } }
+								.transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
 						}
+						.animation(.spring(response: 0.36, dampingFraction: 0.82), value: agent.files)
 					}
 				}
 		}
