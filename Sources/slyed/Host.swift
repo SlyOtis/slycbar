@@ -3183,7 +3183,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				let dirty = path == dir ? changes.count : FileManager.default.fileExists(atPath: path) ? git(path, ["status", "--porcelain"]).out.split(separator: UInt8(ascii: "\n")).count : 0
 				return Checkout(path: path, head: String(head.dropFirst(5)), branch: held, dirty: dirty)
 			}
-			let text = String(decoding: git(dir, ["log", "--all", "--date-order", "--decorate=full", "-n", "\(reach)", Lanes.format] + checkouts.map(\.head)).out, as: UTF8.self)
+			let text = String(decoding: git(dir, ["log", "--branches", "--remotes", "--date-order", "--decorate=full", "-n", "\(reach)", Lanes.format] + checkouts.map(\.head)).out, as: UTF8.self)
 			let rows = Lanes.rows(text, checkouts.filter { $0.dirty > 0 }.map { (path: $0.path, head: $0.head) })
 			var drift: [String: [Int]] = [:]
 			for held in String(decoding: git(dir, ["branch", "--format=%(refname:short)"]).out, as: UTF8.self).split(separator: "\n").map(String.init) where !primaryBranch.isEmpty && held != primaryBranch {
