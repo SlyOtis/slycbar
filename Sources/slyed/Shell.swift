@@ -1,4 +1,3 @@
-if !model.file.isEmpty, !coding || (model.preview && model.mode != "code") {
 import AppKit
 import SwiftUI
 import WebKit
@@ -263,7 +262,7 @@ struct Shell: View {
 				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(model.pane == "preview" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				.opacity(!coding || (model.preview && model.mode != "code") ? 1 : 0)
 				.overlay(alignment: .bottomTrailing) {
-					if !coding || (model.preview && model.mode != "code") {
+					if !model.file.isEmpty, !coding || (model.preview && model.mode != "code") {
 						Enlarger(sight: model.sight, model: model)
 					}
 				}
