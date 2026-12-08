@@ -12,7 +12,6 @@ struct QuestionsPanel: View {
 	@State private var lit = ""
 	@State private var risen = false
 	@State private var shown = ""
-	@State private var replies: [String: String] = [:]
 
 	init(model: Model, pulse: Pulse, window: CGSize) {
 		self.model = model
@@ -223,54 +222,28 @@ struct QuestionsPanel: View {
 		.tip("Task #" + asked.task + ", " + asked.title)
 	}
 
-	func refers(_ asked: Question) -> some View {
-		let long = asked.context.count > 320 || asked.context.split(separator: "\n").count > 5
-		let open = unfolded.contains("Refers to")
-		return VStack(alignment: .leading, spacing: 4) {
-			if asked.context.isEmpty {
-				head("Refers to")
-				Text("Not kept: the points on " + asked.point + " were not found in the reply it came from").font(.system(size: 11)).foregroundStyle(Ink.dim)
-			} else {
-				if long {
-					fold("Refers to", "on " + asked.point)
-				} else {
-					head("Refers to")
-				}
-				Mentioned(model: model, text: asked.context, base: model.folder, color: Ink.dim, lines: long && !open ? 3 : 0)
-			}
-		}
-	}
-
 	func origin(_ asked: Question) -> some View {
-		let key = asked.session + "\u{1f}" + asked.turn
-		let open = unfolded.contains("Came from")
-		return VStack(alignment: .leading, spacing: 6) {
-			fold("Came from", model.named(asked.session))
-			if open {
-				HStack(spacing: 5) {
-					Image(systemName: "bubble.left").font(.system(size: 10)).foregroundStyle(Ink.accent)
-					Text(model.named(asked.session)).font(.system(size: 12)).foregroundStyle(Ink.accent).lineLimit(1)
-				}
-				.contentShape(Rectangle())
-				.cursor(.pointingHand).onTapGesture {
-					guard let agent = model.tick.agents.first(where: { $0.sid == asked.session || $0.name == asked.session }) else {
-						model.status = "session " + model.named(asked.session) + " is not running, there is nothing to open"
-						return
+		let lines = asked.context.replacingOccurrences(of: #"(?<=[.:;]) - "#, with: "\n• ", options: .regularExpression).split(separator: "\n").map(String.init)
+		return VStack(alignment: .leading, spacing: 4) {
+			HStack(spacing: 6) {
+				head("Came from")
+				Text(model.named(asked.session)).font(.system(size: 11)).foregroundStyle(Ink.accent).lineLimit(1)
+					.contentShape(Rectangle())
+					.cursor(.pointingHand).onTapGesture {
+						guard let agent = model.tick.agents.first(where: { $0.sid == asked.session || $0.name == asked.session }) else {
+							model.status = "session " + model.named(asked.session) + " is not running, there is nothing to open"
+							return
+						}
+						model.converse(agent, agent.name, agent.logs.first ?? "", "")
 					}
-					model.converse(agent, agent.name, agent.logs.first ?? "", "")
-				}
-				.tip("Open the session " + model.named(asked.session) + " that asked this")
-				if !asked.turn.isEmpty {
-					Mentioned(model: model, text: replies[key] ?? "Reading the reply from the transcript", base: model.folder, color: Ink.dim)
+					.tip("Open the session " + model.named(asked.session) + " that asked this")
+				if !asked.point.isEmpty {
+					Text("on " + asked.point).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 				}
 			}
-		}
-		.task(id: open ? key : "") {
-			let session = asked.session
-			let turn = asked.turn
-			guard open, !turn.isEmpty, replies[key] == nil else { return }
-			let found = await Task.detached { Memory.transcripts()[session].flatMap { log in Memory.turns(log, tail: false).first { $0.uuid == turn }?.reply } }.value
-			replies[key] = found ?? "The transcript of this session is gone, or no longer holds that reply."
+			ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+				Mentioned(model: model, text: line, base: model.folder, color: Ink.dim)
+			}
 		}
 	}
 
@@ -284,9 +257,6 @@ struct QuestionsPanel: View {
 			Mentioned(model: model, text: asked.said, base: model.folder, size: 13)
 			if asked.todo {
 				step(asked)
-			}
-			if !asked.point.isEmpty {
-				refers(asked)
 			}
 			if !asked.why.isEmpty {
 				rule()

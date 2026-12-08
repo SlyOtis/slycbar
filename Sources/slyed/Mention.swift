@@ -172,7 +172,15 @@ final class Mention: NSTextView {
 				let spot = aimed?.first { $0.name == "path" }?.value
 				attributes[.mention] = spot.map { $0 + (aimed?.first { $0.name == "line" }?.value.map { ":" + $0 } ?? "") } ?? piece
 			}
-			out.append(NSAttributedString(string: intent.contains(.code) ? "\u{200A}" + piece + "\u{200A}" : piece, attributes: attributes))
+			if intent.contains(.code) {
+				var edge = attributes
+				edge[.font] = NSFont.systemFont(ofSize: 4)
+				out.append(NSAttributedString(string: "\u{200A}", attributes: edge))
+				out.append(NSAttributedString(string: piece, attributes: attributes))
+				out.append(NSAttributedString(string: "\u{200A}", attributes: edge))
+			} else {
+				out.append(NSAttributedString(string: piece, attributes: attributes))
+			}
 		}
 		let plain = out.string
 		for found in plain.matches(of: #/(?:~|\.{1,2})?/?[\w.@\-]+(?:/[\w.@\-]+)+(?::\d+)?|[\w\-]+\.[A-Za-z]\w{0,5}(?::\d+)?/#) {
