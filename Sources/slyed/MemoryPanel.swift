@@ -18,7 +18,7 @@ struct MemoryPanel: View {
 			HStack(spacing: 6) {
 				if let fold {
 					Image(systemName: fold ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10, height: 16)
-						.contentShape(Rectangle()).onTapGesture(perform: toggle)
+						.contentShape(Rectangle()).cursor(.pointingHand).onTapGesture(perform: toggle)
 				} else {
 					Color.clear.frame(width: 10, height: 1)
 				}
@@ -30,7 +30,7 @@ struct MemoryPanel: View {
 			.padding(.leading, 4 + Double(depth) * 14).padding(.trailing, 6).padding(.vertical, 4)
 			.background(RoundedRectangle(cornerRadius: Ink.row).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
-			.onTapGesture(perform: action)
+			.cursor(.pointingHand).onTapGesture(perform: action)
 		}
 		.tip(tip)
 	}
@@ -93,7 +93,7 @@ struct MemoryPanel: View {
 	func field(_ title: String, _ text: Binding<String>, _ tall: Double) -> some View {
 		VStack(alignment: .leading, spacing: 3) {
 			head(title)
-			TextEditor(text: text).font(.system(size: 12)).scrollContentBackground(.hidden).padding(4)
+			TextEditor(text: text).font(.system(size: 12)).scrollContentBackground(.hidden).cursor(.iBeam).padding(4)
 				.frame(minHeight: tall, maxHeight: tall > 60 ? .infinity : tall)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 		}
@@ -129,7 +129,7 @@ struct MemoryPanel: View {
 			.background(RoundedRectangle(cornerRadius: Ink.card).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Ink.line))
 			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
-			.onTapGesture { recall.pick(memo) }
+			.cursor(.pointingHand).onTapGesture { recall.pick(memo) }
 			.contextMenu { Gate(model: model, kind: "record", target: (memo.store == "global" ? "g" : "p") + memo.n, title: "this record") }
 		}
 	}
@@ -279,7 +279,7 @@ struct MemoryPanel: View {
 			.background(RoundedRectangle(cornerRadius: Ink.card).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Ink.line))
 			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 			.contentShape(Rectangle())
-			.onTapGesture { recall.choose(one) }
+			.cursor(.pointingHand).onTapGesture { recall.choose(one) }
 			.contextMenu { Gate(model: model, kind: "draft", target: "d\(one.n)", title: "this draft") }
 		}
 	}
@@ -300,7 +300,7 @@ struct MemoryPanel: View {
 					Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
 					Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
 				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The one domain of the lesson")
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The one domain of the lesson")
 				Spacer(minLength: 4)
 			}
 			field("Tags, comma separated", $recall.k, 30)
@@ -328,7 +328,7 @@ struct MemoryPanel: View {
 				} label: {
 					Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13)).foregroundStyle(Ink.dim)
 				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("Supersede: this lesson replaces a record it was shown, the later word stands")
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("Supersede: this lesson replaces a record it was shown, the later word stands")
 				Spacer(minLength: 4)
 				if !one.transcript.isEmpty {
 					Act(name: "text.bubble", tip: "Open the turn it came from") { recall.turn() }
@@ -420,7 +420,7 @@ struct MemoryPanel: View {
 								Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
 								Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
 							}
-							.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The one domain of the record")
+							.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The one domain of the record")
 							Spacer(minLength: 4)
 						}
 						field("Tags, comma separated", $recall.k, 30)
@@ -432,7 +432,7 @@ struct MemoryPanel: View {
 									Label(recall.sessions.first { $0.store == memo.store && $0.session == memo.s }.map { $0.title.isEmpty ? memo.s : $0.title } ?? memo.s, systemImage: "text.bubble")
 								}
 							}
-							.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+							.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).textSelection(.enabled).cursor(.iBeam)
 						}
 						Rectangle().fill(Ink.line).frame(height: 1)
 						HStack(spacing: 6) {

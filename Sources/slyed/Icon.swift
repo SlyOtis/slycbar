@@ -17,7 +17,7 @@ struct Icon: View {
 				.frame(width: size * 1.1 + 9, height: size * 1.1 + 7)
 				.contentShape(Rectangle())
 		}
-		.buttonStyle(.plain).focusable(false)
+		.buttonStyle(.plain).focusable(false).cursor(.pointingHand)
 		.onHover { over = $0 }
 		.tip(tip)
 		.accessibilityLabel(tip)

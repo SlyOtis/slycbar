@@ -26,7 +26,7 @@ struct ChangelogSection: View {
 		} label: {
 			Label(chronicle.lines[at].route.isEmpty ? "no route" : chronicle.lines[at].route, systemImage: "link").font(.system(size: 11)).foregroundStyle(chronicle.lines[at].route.isEmpty ? Ink.dim : Ink.fg)
 		}
-		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The router path the line links to, where the page has one")
+		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The router path the line links to, where the page has one")
 	}
 
 	var lines: some View {
@@ -43,7 +43,7 @@ struct ChangelogSection: View {
 							HStack(spacing: 7) {
 								Image(systemName: one.mark).font(.system(size: 11)).foregroundStyle(one.tint)
 								Text("\(at + 1)").font(.system(size: 12, weight: .bold)).monospacedDigit()
-								TextField("the line", text: $chronicle.lines[at].text, axis: .vertical).textFieldStyle(.plain).font(.system(size: 12)).strikethrough(one.status == "rejected")
+								TextField("the line", text: $chronicle.lines[at].text, axis: .vertical).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).strikethrough(one.status == "rejected")
 									.foregroundStyle(one.status == "rejected" ? Ink.dim : Ink.fg)
 									.onSubmit { chronicle.change(at) }
 								Spacer(minLength: 4)
@@ -65,7 +65,7 @@ struct ChangelogSection: View {
 						.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Ink.tile))
 						.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 						.contentShape(Rectangle())
-						.onTapGesture { chronicle.at = at }
+						.cursor(.pointingHand).onTapGesture { chronicle.at = at }
 						.contextMenu { Gate(model: model, kind: "task", target: one.task > 0 ? String(one.task) : "", title: "task #\(one.task)") }
 						.id(at)
 					}
@@ -90,7 +90,7 @@ struct ChangelogSection: View {
 					VStack(alignment: .leading, spacing: 3) {
 						HStack(spacing: 6) {
 							Image(systemName: item.included ? "checkmark.square.fill" : "square").font(.system(size: 12)).foregroundStyle(item.included ? Ink.accent : Ink.dim)
-								.contentShape(Rectangle()).onTapGesture { chronicle.include(item.id, !item.included) }
+								.contentShape(Rectangle()).cursor(.pointingHand).onTapGesture { chronicle.include(item.id, !item.included) }
 								.tip(item.included ? "Included in the draft; click to leave it out" : "Left out of the draft; click to include it")
 							Text("#\(item.id)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
 							chip(item.kind, "tag")
@@ -102,12 +102,12 @@ struct ChangelogSection: View {
 							Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 12)
 						}
 						.contentShape(Rectangle())
-						.onTapGesture {
+						.cursor(.pointingHand).onTapGesture {
 							if open { chronicle.open.remove(String(item.id)) } else { chronicle.open.insert(String(item.id)) }
 						}
 						if open {
 							if !item.result.isEmpty {
-								Text(item.result).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(6).padding(.leading, 18).textSelection(.enabled)
+								Text(item.result).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(6).padding(.leading, 18).textSelection(.enabled).cursor(.iBeam)
 							}
 							ForEach(item.commits) { commit in
 								VStack(alignment: .leading, spacing: 1) {
@@ -140,7 +140,7 @@ struct ChangelogSection: View {
 		let shown = chronicle.preview
 		return ScrollView {
 			VStack(alignment: .leading, spacing: 6) {
-				Text(shown.head).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled)
+				Text(shown.head).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled).cursor(.iBeam)
 				if shown.body.isEmpty {
 					Text("No accepted line, nothing would be written.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 				} else {
@@ -160,7 +160,7 @@ struct ChangelogSection: View {
 				Image(systemName: line.mark).font(.system(size: 12)).foregroundStyle(line.tint)
 				Text("\(chronicle.at + 1) of \(chronicle.lines.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
 			}
-			TextField("version", text: $chronicle.version).textFieldStyle(.plain).font(.system(size: 12, weight: .semibold)).monospacedDigit().frame(width: 84)
+			TextField("version", text: $chronicle.version).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12, weight: .semibold)).monospacedDigit().frame(width: 84)
 				.onSubmit { chronicle.load() }.tip("The version this entry releases; return reads it again")
 			Text(chronicle.range).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).layoutPriority(-1)
 			Spacer(minLength: 8)
@@ -189,7 +189,7 @@ struct ChangelogSection: View {
 			header
 			Rectangle().fill(Ink.line).frame(height: 1)
 			VStack(alignment: .leading, spacing: 6) {
-				TextField("One sentence saying what the release is", text: $chronicle.summary).textFieldStyle(.plain).font(.system(size: 12))
+				TextField("One sentence saying what the release is", text: $chronicle.summary).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12))
 					.padding(.horizontal, 7).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 					.onSubmit { chronicle.describe() }
 				Group {

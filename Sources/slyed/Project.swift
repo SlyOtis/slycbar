@@ -29,7 +29,7 @@ struct Project: View {
 		.background(RoundedRectangle(cornerRadius: Ink.group).fill(on ? Ink.hover : over ? Ink.tile : Color.clear))
 		.contentShape(Rectangle())
 		.onHover { over = $0 }
-		.onTapGesture {
+		.cursor(.pointingHand).onTapGesture {
 			if !on {
 				model.ask(path)
 			}

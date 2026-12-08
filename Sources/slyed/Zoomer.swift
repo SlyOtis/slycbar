@@ -11,7 +11,7 @@ struct Zoomer: View {
 			Text(title).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.fg)
 				.padding(.horizontal, 7).padding(.vertical, 3).contentShape(Rectangle())
 		}
-		.buttonStyle(.plain).focusable(false).tip(tip)
+		.buttonStyle(.plain).focusable(false).cursor(.pointingHand).tip(tip)
 	}
 
 	var body: some View {
@@ -21,7 +21,7 @@ struct Zoomer: View {
 					Image(systemName: "text.bubble").font(.system(size: 13)).foregroundStyle(Ink.fg)
 						.frame(width: 22.2, height: 20.2).contentShape(Capsule())
 				}
-				.buttonStyle(.plain).focusable(false).tip("Comment on the selected lines and send it to the agent with the file and line range, ⇧⌘M")
+				.buttonStyle(.plain).focusable(false).cursor(.pointingHand).tip("Comment on the selected lines and send it to the agent with the file and line range, ⇧⌘M")
 				.background(Capsule().fill(Ink.slab.opacity(0.9)))
 				.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
 				.opacity(over ? 1 : 0.4)

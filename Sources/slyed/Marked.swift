@@ -20,7 +20,7 @@ struct Marked: View {
 				Button(action: { model.unmark() }) {
 					Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).contentShape(Rectangle())
 				}
-				.buttonStyle(.plain).focusable(false)
+				.buttonStyle(.plain).cursor(.pointingHand).focusable(false)
 			}
 			.foregroundStyle(Color.white)
 			.padding(.horizontal, 8).padding(.vertical, 3)

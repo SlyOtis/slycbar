@@ -19,7 +19,7 @@ struct Trail: View {
 								.padding(.horizontal, 3).padding(.vertical, 1)
 								.background(Capsule().fill(over ? Ink.hover : Color.clear))
 								.contentShape(Rectangle())
-								.onTapGesture { model.climb(path) }
+								.cursor(.pointingHand).onTapGesture { model.climb(path) }
 						}
 						.tip("Go up to " + path)
 						.id(path)

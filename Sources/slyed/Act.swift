@@ -13,6 +13,6 @@ struct Act: View {
 			Image(systemName: name).font(.system(size: 13)).foregroundStyle(over ? (danger ? Ink.bad : Ink.fg) : Ink.dim)
 				.frame(width: 22.2, height: 20.2).contentShape(Rectangle())
 		}
-		.buttonStyle(.plain).focusable(false).onHover { over = $0 }.tip(tip)
+		.buttonStyle(.plain).focusable(false).cursor(.pointingHand).onHover { over = $0 }.tip(tip)
 	}
 }

@@ -36,8 +36,32 @@ struct WorktreeSection: View {
 			.tip("\(tree.ahead) commits ahead of and \(tree.behind) behind the primary checkout" + (tree.primary.isEmpty ? "" : ", " + tree.primary))
 	}
 
+	func sure(_ tree: Worktree) -> String {
+		(tree.prunable ? "prune " : "remove ") + (tree.branch.isEmpty ? (tree.path as NSString).lastPathComponent : tree.branch)
+	}
+
+	@ViewBuilder func again(_ sure: String) -> some View {
+		if model.depot.armedGit == sure {
+			Text("click again to " + sure).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.bad).lineLimit(1).fixedSize().padding(.horizontal, 4)
+		}
+	}
+
+	func why(_ tree: Worktree) -> String {
+		tree.prunable ? "its folder is missing" : "merged and clean, " + (tree.task > 0 ? "task #\(tree.task) done" : "no task")
+	}
+
+	func live(_ tree: Worktree) -> Bool {
+		model.tick.agents.contains { $0.dir == tree.path || $0.dir.hasPrefix(tree.path + "/") }
+	}
+
+	func idle(_ tree: Worktree) -> Int? {
+		let days = Int(Date().timeIntervalSince(tree.at) / 86400)
+		return tree.stale || tree.dirty > 0 || days < Grove.unused || live(tree) ? nil : days
+	}
+
 	func actions(_ tree: Worktree) -> some View {
 		HStack(spacing: 0) {
+			again(sure(tree))
 			Act(name: "folder", tip: "Open the worktree folder in Slyed") { enter(tree.path) }.disabled(tree.prunable)
 			Act(name: "arrow.up.forward.app", tip: "Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }.disabled(tree.prunable)
 			Act(name: "doc.on.doc", tip: "Copy the path") {
@@ -47,8 +71,11 @@ struct WorktreeSection: View {
 			if tree.task > 0 {
 				Act(name: "checklist", tip: "Open task #\(tree.task)") { openTask(tree) }
 			}
-			Act(name: "trash", tip: tree.dirty > 0 ? "git refuses to remove a worktree with \(tree.dirty) changed files" : tree.prunable ? "Prune the record of the missing worktree" : "Remove the worktree", danger: true) { model.untree([tree.path]) }
-				.disabled(tree.dirty > 0).opacity(tree.dirty > 0 ? 0.35 : 1)
+			Act(name: "trash", tip: tree.prunable ? "Prune the record of the missing worktree, asks first" : "Remove the worktree, asks first; git refuses one with changes or a lock and says so in the status line", danger: true) {
+				if model.depot.ask(sure(tree)) {
+					model.untree([tree.path])
+				}
+			}
 		}
 		.padding(.horizontal, 2)
 		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.row))
@@ -95,90 +122,223 @@ struct WorktreeSection: View {
 		}
 	}
 
-	func trunk(_ tint: Color, _ last: Bool) -> some View {
-		Canvas { context, size in
-			let x: CGFloat = 5.5, mid = size.height / 2
-			var line = Path()
-			line.move(to: CGPoint(x: x, y: 0))
-			line.addLine(to: CGPoint(x: x, y: last ? mid - 7 : size.height))
-			context.stroke(line, with: .color(Color.white.opacity(0.2)), lineWidth: 1.5)
-			var branch = Path()
-			branch.move(to: CGPoint(x: x, y: mid - 7))
-			branch.addQuadCurve(to: CGPoint(x: x + 10, y: mid), control: CGPoint(x: x, y: mid))
-			branch.addLine(to: CGPoint(x: x + 14, y: mid))
-			context.stroke(branch, with: .color(tint.opacity(0.8)), lineWidth: 1.5)
-			let node = CGRect(x: x + 14, y: mid - 4.5, width: 9, height: 9)
-			context.fill(Path(ellipseIn: node.insetBy(dx: -3, dy: -3)), with: .color(tint.opacity(0.2)))
-			context.fill(Path(ellipseIn: node), with: .color(tint))
-		}
-		.frame(width: 30)
-	}
-
 	func branch(_ tree: Worktree) -> some View {
 		Text(tree.branch.isEmpty ? "detached" : tree.branch).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
 	}
 
-	func row(_ tree: Worktree, _ last: Bool) -> some View {
-		Hover { over in
-			HStack(spacing: 4) {
-				trunk(Grove.tone(tree.state), last)
-				VStack(alignment: .leading, spacing: 3) {
-					HStack(spacing: 6) {
-						branch(tree)
-						Spacer(minLength: 4)
-						Text(tree.age).font(.system(size: 11)).foregroundStyle(Ink.dim)
-					}
-					if !tree.subject.isEmpty {
-						Text(tree.subject).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
-					}
-					chips(tree)
-				}
-				.padding(.vertical, 5).padding(.trailing, 6)
-				.frame(maxWidth: .infinity, alignment: .leading)
-			}
-			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
-			.contentShape(Rectangle())
-			.overlay(alignment: .topTrailing) {
-				if over {
-					actions(tree)
-				}
-			}
-			.modifier(Lift(over: over))
+	func sign(_ text: String, _ tint: Color) -> some View {
+		Label(text, systemImage: "flag.fill").font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(tint.opacity(0.16))).lineLimit(1).truncationMode(.tail)
+	}
+
+	@ViewBuilder func flag(_ tree: Worktree) -> some View {
+		if tree.stale {
+			sign((tree.prunable ? "prunable: " : "stale: ") + why(tree), Grove.tone(tree.state)).tip(tree.prunable ? "git no longer finds the folder, pruning the record frees the branch" : "Merged into \(tree.primary), nothing uncommitted and no open task: nothing is left to lose by removing it")
+		} else if let days = idle(tree) {
+			sign("not in use: no commit for \(days) days, no changes, no live session", Ink.warn).tip("The last commit is \(tree.age), nothing is uncommitted and no session of Slyed runs in this folder")
 		}
-		.tip(tree.path)
-		.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
+	}
+
+	func note(_ text: String) -> some View {
+		Text(text).font(.system(size: 11)).foregroundStyle(Ink.dim).padding(.vertical, 3)
+	}
+
+	func touch(_ one: Divergence.Delta, _ tree: Worktree, _ working: Bool) -> some View {
+		let tint = working ? Grove.tone("dirty") : one.code == "A" ? Ink.good : one.code == "D" ? Ink.bad : Ink.info
+		let openable = one.code != "D" && !one.path.hasSuffix("/")
+		return Hover { over in
+			HStack(spacing: 6) {
+				Text(one.code).font(.system(size: 10, weight: .bold)).foregroundStyle(tint).frame(width: 12)
+				Text((one.path as NSString).lastPathComponent).font(.system(size: 12)).lineLimit(1)
+				Text((one.path as NSString).deletingLastPathComponent).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+				Spacer(minLength: 2)
+				if one.added + one.removed > 0 {
+					Counts(added: one.added, removed: one.removed)
+				}
+			}
+			.padding(.horizontal, 4).padding(.vertical, 2)
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over && openable ? Ink.hover : Color.clear))
+			.contentShape(Rectangle())
+			.onTapGesture {
+				guard openable else { return }
+				model.depot.compare(working ? "HEAD" : tree.primary)
+				model.review(tree.path + "/" + one.path, "")
+			}
+		}
+		.tip(openable ? "Open " + one.path + " compared against " + (working ? "HEAD" : tree.primary) : one.path + (one.code == "D" ? " is deleted, there is no file to open" : " is a folder"))
+	}
+
+	func deltas(_ title: String, _ list: [Divergence.Delta], _ tint: Color, _ tree: Worktree, _ working: Bool) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			HStack(spacing: 6) {
+				Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(tint).lineLimit(1)
+				Text("\(list.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
+				Spacer(minLength: 2)
+				Counts(added: list.map(\.added).reduce(0, +), removed: list.map(\.removed).reduce(0, +))
+			}
+			.padding(.horizontal, 4).padding(.vertical, 3)
+			ForEach(list.prefix(Grove.listed)) { touch($0, tree, working) }
+			if list.count > Grove.listed {
+				note("and \(list.count - Grove.listed) more files")
+			}
+		}
+	}
+
+	func trail(_ tree: Worktree) -> some View {
+		let found = grove.divergences[tree.path]
+		return VStack(alignment: .leading, spacing: 4) {
+			if tree.prunable {
+				note("The folder of this worktree is missing, there is nothing to read.")
+			} else if let found {
+				if tree.primary.isEmpty {
+					note("The primary checkout is detached, there is no branch to compare against.")
+				} else if found.committed.isEmpty {
+					note("No commit beyond " + tree.primary + ".")
+				} else {
+					deltas("Changes against " + tree.primary, found.committed, Ink.dim, tree, false)
+				}
+				if found.working.isEmpty {
+					note("No uncommitted files.")
+				} else {
+					deltas("Uncommitted", found.working, Grove.tone("dirty"), tree, true)
+				}
+			} else {
+				note("Reading the changes.")
+			}
+		}
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.padding(.leading, 28).padding(.trailing, 10).padding(.bottom, 6)
+		.overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1).padding(.leading, 15).padding(.bottom, 6) }
+		.task(id: tree) { grove.read(tree) }
+	}
+
+	func row(_ tree: Worktree) -> some View {
+		let open = grove.opened.contains(tree.path)
+		return VStack(alignment: .leading, spacing: 0) {
+			Hover { over in
+				HStack(alignment: .top, spacing: 6) {
+					Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.dim).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12, height: 16)
+					VStack(alignment: .leading, spacing: 3) {
+						Columns(weights: [3.4, 1.5, 1, 1]) {
+							HStack(spacing: 6) {
+								Circle().fill(Grove.tone(tree.state)).frame(width: 7, height: 7)
+								branch(tree)
+							}
+							Group {
+								if tree.task > 0 { tag(work(tree), Board.tone(tree.status)) } else { Color.clear.frame(height: 1) }
+							}
+							Group {
+								if tree.ahead > 0 || tree.behind > 0 { drift(tree) } else { Color.clear.frame(height: 1) }
+							}
+							Text(tree.age).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+						}
+						HStack(spacing: 6) {
+							Text(tree.subject.isEmpty ? " " : tree.subject).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+							Spacer(minLength: 2)
+							if tree.dirty > 0 {
+								tag("\(tree.dirty) dirty", Grove.tone("dirty"))
+							}
+							if tree.merged && !tree.stale {
+								tag("merged", Grove.tone("merged"))
+							}
+						}
+						flag(tree)
+					}
+				}
+				.padding(.horizontal, 10).padding(.vertical, 6)
+				.background(over ? Ink.hover : Color.clear)
+				.contentShape(Rectangle())
+				.overlay(alignment: .topTrailing) {
+					if over {
+						actions(tree)
+					}
+				}
+				.onTapGesture { withAnimation(.easeOut(duration: 0.15)) { grove.opened.formSymmetricDifference([tree.path]) } }
+			}
+			.tip(tree.path)
+			if open {
+				trail(tree)
+			}
+		}
+	}
+
+	func summary(_ trees: [Worktree]) -> some View {
+		let counts: [(Int, String, Color)] = [(trees.filter { $0.dirty > 0 }.count, "dirty", Grove.tone("dirty")), (trees.filter(\.stale).count, "stale", Grove.tone("stale")), (trees.filter(\.merged).count, "merged", Grove.tone("merged")), (trees.filter { idle($0) != nil }.count, "not in use", Ink.warn)]
+		return HStack(spacing: 8) {
+			ForEach(counts.filter { $0.0 > 0 }, id: \.1) { count in
+				Text("\(count.0) \(count.1)").font(.system(size: 11)).foregroundStyle(count.2).lineLimit(1).fixedSize()
+			}
+		}
+	}
+
+	func head(_ repo: String, _ trees: [Worktree]) -> some View {
+		let folded = grove.folded.contains(repo)
+		let stale = trees.filter(\.stale)
+		let name = (repo as NSString).lastPathComponent
+		let sure = "remove the \(stale.count) stale worktrees of " + name
+		let primary = trees.first?.primary ?? ""
+		return Hover { over in
+			HStack(spacing: 7) {
+				Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.dim).rotationEffect(.degrees(folded ? 0 : 90)).frame(width: 12)
+				Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).tip(repo)
+				Text("\(trees.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim).padding(.horizontal, 5).background(Capsule().fill(Ink.line))
+				summary(trees).layoutPriority(-1)
+				Spacer(minLength: 4)
+				again(sure)
+				if !stale.isEmpty {
+					Act(name: "trash", tip: "Remove the \(stale.count) stale worktrees of \(name), asks first; git refuses one with changes or a lock and says so in the status line", danger: true) {
+						if model.depot.ask(sure) {
+							model.untree(stale.map(\.path))
+						}
+					}
+				}
+				Label(primary.isEmpty ? "detached" : primary, systemImage: "arrow.triangle.branch").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).layoutPriority(-2).tip("The branch of the primary checkout")
+			}
+			.padding(.horizontal, 10).padding(.vertical, 6)
+			.background(over ? Ink.hover : Color.clear)
+			.contentShape(Rectangle())
+			.onTapGesture { withAnimation(.easeOut(duration: 0.15)) { grove.folded.formSymmetricDifference([repo]) } }
+		}
 	}
 
 	func card(_ repo: String, _ trees: [Worktree]) -> some View {
-		let primary = trees.first?.primary ?? ""
-		return VStack(alignment: .leading, spacing: 2) {
-			HStack(spacing: 6) {
-				Circle().strokeBorder(Ink.dim, lineWidth: 1.5).frame(width: 9, height: 9).padding(.leading, 1)
-				Text((repo as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold)).lineLimit(1).tip(repo)
-				Text("\(trees.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim).padding(.horizontal, 5).background(Capsule().fill(Ink.line))
-				Spacer(minLength: 4)
-				Label(primary.isEmpty ? "detached" : primary, systemImage: "arrow.triangle.branch").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).tip("The branch of the primary checkout")
-			}
-			.padding(.bottom, 2)
-			ForEach(Array(trees.enumerated()), id: \.element.id) { at, tree in
-				row(tree, at == trees.count - 1)
+		VStack(alignment: .leading, spacing: 0) {
+			head(repo, trees)
+			if !grove.folded.contains(repo) {
+				ForEach(trees) { tree in
+					Rectangle().fill(Ink.line).frame(height: 1)
+					row(tree)
+				}
 			}
 		}
-		.padding(10)
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
+		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 	}
 
 	func cards(_ shown: [Worktree]) -> some View {
-		ScrollView {
-			LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 560), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
-				ForEach(Array(Set(shown.map(\.repo))).sorted(), id: \.self) { repo in
-					card(repo, shown.filter { $0.repo == repo })
+		GeometryReader { area in
+			let count = max(1, Int(area.size.width / 420))
+			let repos = Array(Set(shown.map(\.repo))).sorted()
+			let stacks: [[String]] = repos.reduce(into: (Array(repeating: [String](), count: count), Array(repeating: 0, count: count))) { held, repo in
+				let at = held.1.indices.min { held.1[$0] < held.1[$1] } ?? 0
+				held.0[at].append(repo)
+				held.1[at] += 2 + shown.filter { $0.repo == repo }.count * 2
+			}.0
+			ScrollView {
+				HStack(alignment: .top, spacing: 8) {
+					ForEach(Array(stacks.enumerated()), id: \.offset) { _, stack in
+						VStack(spacing: 8) {
+							ForEach(stack, id: \.self) { repo in
+								card(repo, shown.filter { $0.repo == repo })
+							}
+						}
+						.frame(maxWidth: .infinity, alignment: .top)
+					}
 				}
+				.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map(\.id))
 			}
-			.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map(\.id))
+			.scrollIndicators(.visible)
 		}
-		.scrollIndicators(.visible)
 	}
 
 	func line(_ tree: Worktree) -> some View {
@@ -287,32 +447,6 @@ struct WorktreeSection: View {
 		.transition(.opacity)
 	}
 
-	func lanes(_ shown: [Worktree]) -> some View {
-		HStack(alignment: .top, spacing: 8) {
-			ForEach(Grove.states, id: \.self) { state in
-				let held = shown.filter { $0.state == state }
-				VStack(alignment: .leading, spacing: 6) {
-					HStack(spacing: 6) {
-						Circle().fill(Grove.tone(state)).frame(width: 7, height: 7)
-						Text(Grove.names[state] ?? state).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-						Text("\(held.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
-						Spacer(minLength: 2)
-					}
-					ScrollView {
-						LazyVStack(spacing: 6) {
-							ForEach(held) { tile($0) }
-						}
-					}
-					.scrollIndicators(.never)
-				}
-				.padding(8)
-				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-			}
-		}
-		.frame(maxHeight: .infinity)
-		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map { $0.id + $0.state })
-	}
-
 	func web(_ shown: [Worktree]) -> ([Galaxy.Spot], [(String, String)]) {
 		var spots: [Galaxy.Spot] = []
 		var links: [(String, String)] = []
@@ -339,47 +473,6 @@ struct WorktreeSection: View {
 		return (spots, links)
 	}
 
-	func chart(_ shown: [Worktree]) -> some View {
-		let laid = web(shown)
-		let spot = laid.0.first { $0.id == spotted }
-		let counted = Dictionary(grouping: shown, by: \.state).mapValues(\.count)
-		let repos = Set(shown.map(\.repo)).count
-		return ZStack(alignment: .topLeading) {
-			Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { spotted = $0 }, pick: { id in
-				if id.hasPrefix("w:") {
-					enter(String(id.dropFirst(2)))
-				}
-			}, read: { $0.detail }, home: ("worktrees\t\(repos)", SCNVector3(0, 0, 0), min(90, 8 + CGFloat(repos) * 1.5)))
-			VStack(alignment: .leading, spacing: 0) {
-				if let spot {
-					HStack(spacing: 7) {
-						Circle().fill(Color(nsColor: spot.color)).frame(width: 8, height: 8).shadow(color: Color(nsColor: spot.color), radius: 4)
-						Text(spot.kind.uppercased()).font(.system(size: 9.5, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
-						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
-					}
-					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(3).padding(.leading, 15)
-				}
-				Spacer(minLength: 0)
-				HStack(spacing: 12) {
-					ForEach(Grove.states, id: \.self) { state in
-						HStack(spacing: 5) {
-							Circle().fill(Grove.tone(state)).frame(width: 6, height: 6).shadow(color: Grove.tone(state), radius: 3)
-							Text("\(counted[state] ?? 0) " + (Grove.names[state] ?? state).lowercased()).monospacedDigit()
-						}
-					}
-					Spacer(minLength: 8)
-					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, click a worktree opens its folder").foregroundStyle(Ink.dim.opacity(0.7))
-				}
-				.font(.system(size: 11)).foregroundStyle(Ink.dim)
-			}
-			.padding(10)
-			.allowsHitTesting(false)
-		}
-		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
-		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
-		.frame(maxWidth: .infinity, maxHeight: .infinity)
-	}
-
 	var body: some View {
 		let all = model.worktrees
 		let shown = grove.shown(all)
@@ -396,8 +489,7 @@ struct WorktreeSection: View {
 			} else {
 				switch grove.view {
 				case "list": list(shown)
-				case "lanes": lanes(shown)
-				case "graph": chart(shown)
+				case "graph": Drawing(model: model, scope: "work")
 				default: cards(shown)
 				}
 			}

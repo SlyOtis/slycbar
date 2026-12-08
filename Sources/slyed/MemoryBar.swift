@@ -19,7 +19,7 @@ struct MemoryBar: View {
 					Text(recall.domain).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent)
 				}
 			}
-			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip(recall.domain.isEmpty ? "Every domain; pick one to see only its records" : "Only the records of " + recall.domain)
+			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip(recall.domain.isEmpty ? "Every domain; pick one to see only its records" : "Only the records of " + recall.domain)
 			Toggles {
 				ForEach(Recall.orders, id: \.0) { order in
 					Icon(name: order.1, on: recall.order == order.0, tip: order.2) { recall.order = order.0 }

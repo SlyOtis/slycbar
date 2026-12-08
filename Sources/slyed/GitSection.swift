@@ -53,7 +53,7 @@ struct GitSection: View {
 		.background(RoundedRectangle(cornerRadius: Ink.row).fill(over == (staged ? "s:" : "w:") + change.path ? Ink.hover : Color.clear))
 		.contentShape(Rectangle())
 		.onHover { over = $0 ? (staged ? "s:" : "w:") + change.path : "" }
-		.onTapGesture { model.review(depot.dir + "/" + change.path, "") }
+		.cursor(.pointingHand).onTapGesture { model.review(depot.dir + "/" + change.path, "") }
 	}
 
 	func actions(_ one: Lanes.Row) -> some View {
@@ -91,7 +91,7 @@ struct GitSection: View {
 		.overlay(Capsule().strokeBorder(tint.opacity(current ? 0.9 : 0.35), lineWidth: 1))
 		.contentShape(Capsule())
 		.onTapGesture(count: 2) { if !current { depot.git(["switch", branch], "") } }
-		.onTapGesture { pick(one) }
+		.cursor(.pointingHand).onTapGesture { pick(one) }
 		.contextMenu {
 			Button("Compare open files against " + branch) { depot.compare(branch) }
 			if !current {
@@ -116,7 +116,7 @@ struct GitSection: View {
 		.foregroundStyle(Ink.dim).padding(.horizontal, 6).padding(.vertical, 1)
 		.overlay(Capsule().strokeBorder(Ink.dim.opacity(0.5), lineWidth: 1))
 		.contentShape(Capsule())
-		.onTapGesture { pick(one) }
+		.cursor(.pointingHand).onTapGesture { pick(one) }
 		.contextMenu { Button("Compare open files against " + branch) { depot.compare(branch) } }
 		.tip(branch + ", the remote branch")
 	}
@@ -138,7 +138,7 @@ struct GitSection: View {
 		.background(Capsule().fill(tint.opacity(on ? 0.3 : 0.14)))
 		.overlay(Capsule().strokeBorder(on ? Ink.accent : tint.opacity(0.35), lineWidth: on ? 1.5 : 1))
 		.contentShape(Capsule())
-		.onTapGesture {
+		.cursor(.pointingHand).onTapGesture {
 			guard !gone else { return }
 			depot.dir = one.path
 			depot.load()
@@ -243,7 +243,7 @@ struct GitSection: View {
 				}
 			}
 			.onHover { over = $0 ? key : "" }
-			.onTapGesture { pick(one) }
+			.cursor(.pointingHand).onTapGesture { pick(one) }
 			.tip(one.pending ? "Select this checkout, its changes are on the left" : one.subject + " · " + one.who)
 			if open {
 				ForEach(held, id: \.self) { line in
@@ -257,7 +257,7 @@ struct GitSection: View {
 					.background(RoundedRectangle(cornerRadius: Ink.row).fill(over == "f:" + line ? Ink.hover : Color.clear))
 					.contentShape(Rectangle())
 					.onHover { over = $0 ? "f:" + line : "" }
-					.onTapGesture {
+					.cursor(.pointingHand).onTapGesture {
 						depot.compare(one.short + "~1")
 						model.review(depot.dir + "/" + (parts.last ?? ""), "")
 					}
@@ -316,14 +316,14 @@ struct GitSection: View {
 					.padding(.horizontal, 4).padding(.vertical, 3)
 					.background(RoundedRectangle(cornerRadius: Ink.row).fill(one.path == depot.dir ? Ink.accent.opacity(0.18) : over ? Ink.hover : Color.clear))
 					.contentShape(Rectangle())
-					.onTapGesture {
+					.cursor(.pointingHand).onTapGesture {
 						depot.dir = one.path
 						depot.load()
 					}
 				}
 				.tip("Show the changes of " + one.path)
 			}
-			TextField("new branch from here", text: $name).textFieldStyle(.plain).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
+			TextField("new branch from here", text: $name).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 				.onSubmit {
 					if !name.isEmpty {
 						depot.git(["switch", "-c", name], "")
@@ -340,7 +340,7 @@ struct GitSection: View {
 				Act(name: "plus.circle", tip: "Stage everything") { depot.git(["add", "-A"], "") }
 			}
 			ScrollView { VStack(spacing: 0) { ForEach(work) { file($0, false) } } }.scrollIndicators(.never)
-			TextField("Commit message", text: $depot.message, axis: .vertical).textFieldStyle(.plain).font(.system(size: 12)).lineLimit(1...4)
+			TextField("Commit message", text: $depot.message, axis: .vertical).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).lineLimit(1...4)
 				.padding(7).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 				.onSubmit { depot.commit(false) }
 			HStack(spacing: 6) {

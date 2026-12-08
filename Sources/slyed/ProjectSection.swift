@@ -23,7 +23,7 @@ struct ProjectSection: View {
 				Spacer(minLength: 8)
 				Pill(title: "Worktrees \(model.worktrees.count)", on: false) { model.openGit() }
 					.tip("Every linked worktree of every project, with its branch, task and what is stale")
-				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).controlSize(.small).font(.system(size: 11))
+				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).cursor(.pointingHand).controlSize(.small).font(.system(size: 11))
 					.tip("Off stops every part for every session in this repo at once; on picks up where it was, nothing is deleted")
 				Icon(name: "xmark", tip: "Close, esc or ⌘W") { model.screen = "" }
 			}
@@ -39,7 +39,7 @@ struct ProjectSection: View {
 								Text(ProjectSection.about[system] ?? "").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
 							}
 							Spacer(minLength: 6)
-							Toggle("", isOn: toggle(system)).labelsHidden().toggleStyle(.switch).controlSize(.mini).disabled(standing.state != "on")
+							Toggle("", isOn: toggle(system)).labelsHidden().toggleStyle(.switch).cursor(.pointingHand).controlSize(.mini).disabled(standing.state != "on")
 						}
 						.padding(.horizontal, 4).padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading)
 					}

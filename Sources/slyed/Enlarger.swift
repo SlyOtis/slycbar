@@ -11,7 +11,7 @@ struct Enlarger: View {
 			Text(title).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.fg)
 				.padding(.horizontal, 7).padding(.vertical, 3).contentShape(Rectangle())
 		}
-		.buttonStyle(.plain).focusable(false).tip(tip)
+		.buttonStyle(.plain).focusable(false).cursor(.pointingHand).tip(tip)
 	}
 
 	var body: some View {

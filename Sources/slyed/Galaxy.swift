@@ -412,8 +412,21 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 		addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
 	}
 
+	override func resetCursorRects() {
+		addCursorRect(bounds, cursor: .openHand)
+	}
+
+	override func viewWillMove(toWindow newWindow: NSWindow?) {
+		super.viewWillMove(toWindow: newWindow)
+		if newWindow == nil, let window, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+			NSCursor.arrow.set()
+		}
+	}
+
 	override func mouseMoved(with event: NSEvent) {
-		light(spot(at: convert(event.locationInWindow, from: nil)))
+		let id = spot(at: convert(event.locationInWindow, from: nil))
+		light(id)
+		(id.isEmpty ? NSCursor.openHand : NSCursor.pointingHand).set()
 	}
 
 	override func mouseExited(with event: NSEvent) {
@@ -428,6 +441,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 	override func mouseDragged(with event: NSEvent) {
 		dragged = dragged || hypot(convert(event.locationInWindow, from: nil).x - pressed.x, convert(event.locationInWindow, from: nil).y - pressed.y) > 3
 		guard dragged else { return }
+		NSCursor.closedHand.set()
 		if event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.option) {
 			pan(event.deltaX, event.deltaY)
 		} else {
@@ -438,8 +452,9 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 	}
 
 	override func mouseUp(with event: NSEvent) {
-		guard !dragged else { return }
 		let id = spot(at: convert(event.locationInWindow, from: nil))
+		(id.isEmpty ? NSCursor.openHand : NSCursor.pointingHand).set()
+		guard !dragged else { return }
 		if !id.isEmpty {
 			pick(id)
 		}

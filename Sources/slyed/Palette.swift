@@ -29,7 +29,7 @@ struct Palette: View {
 									Button(action: { model.query += (model.query.isEmpty || model.query.hasSuffix(" ") ? "" : " ") + parts[0].lowercased() + " " }) {
 										Text(parts[0]).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.white).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Ink.accent))
 									}
-									.buttonStyle(.plain).focusable(false).tip(parts.count > 1 ? parts[1] : "")
+									.buttonStyle(.plain).cursor(.pointingHand).focusable(false).tip(parts.count > 1 ? parts[1] : "")
 								}
 							}
 						}
@@ -48,14 +48,14 @@ struct Palette: View {
 					}
 					.foregroundStyle(Color.white).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Ink.accent))
 					.contentShape(Capsule())
-					.onTapGesture {
+					.cursor(.pointingHand).onTapGesture {
 						model.scope = ""
 						model.search()
 					}
 					.tip("Scoped to the board; click searches everywhere")
 				}
 			TextField(model.palette == "line" ? "Go to line" : model.palette == "answer" ? "Answer the agent" : model.palette == "order" ? "The order to plan, Claude Code reads the repo and drafts the tasks" : model.palette == "comment" ? (model.step >= 0 ? "Comment on this change, it goes with accept or reject" : "Comment to the agent on this spot") : model.palette == "recent" ? "Recent files" : model.scope == "board" ? "Search the tasks: number, title, kind, status, branch, session" : model.palette == "search" ? "Search actions, files and text" : "Go to file, or type / or ~ to browse", text: $model.query)
-				.textFieldStyle(.plain).font(.system(size: 14)).padding(.vertical, 10)
+				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 14)).padding(.vertical, 10)
 				.focused($focus)
 				.onSubmit { model.pick() }
 				.onKeyPress(.downArrow) { model.at = min(model.at + 1, max(0, model.count - 1)); return .handled }
@@ -65,7 +65,7 @@ struct Palette: View {
 					ProgressView().controlSize(.small)
 				}
 				Text("esc").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.dim).padding(.horizontal, 6).padding(.vertical, 2).overlay(RoundedRectangle(cornerRadius: Ink.chip).strokeBorder(Ink.line, lineWidth: 1))
-					.onTapGesture { model.close() }
+					.cursor(.pointingHand).onTapGesture { model.close() }
 			}
 			.padding(.horizontal, 12)
 			if model.palette == "search", model.scope == "board" {
@@ -109,7 +109,7 @@ struct Palette: View {
 							.padding(.horizontal, 10).padding(.vertical, 5)
 							.background(RoundedRectangle(cornerRadius: Ink.row).fill(at == model.at ? Ink.accent.opacity(0.55) : Color.clear).padding(.horizontal, 4))
 							.contentShape(Rectangle())
-							.onTapGesture {
+							.cursor(.pointingHand).onTapGesture {
 								model.at = at
 								model.pick()
 							}
@@ -143,7 +143,7 @@ struct Palette: View {
 						.padding(.horizontal, 10).padding(.vertical, 4)
 						.background(at == model.at ? Ink.accent.opacity(0.5) : Color.clear)
 						.contentShape(Rectangle())
-						.onTapGesture {
+						.cursor(.pointingHand).onTapGesture {
 							model.at = at
 							model.pick()
 						}

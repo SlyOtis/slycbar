@@ -10,6 +10,7 @@ struct Glass: ViewModifier {
 			.padding(10)
 			.frame(maxWidth: .infinity, maxHeight: model.deep > 0 ? .infinity : nil, alignment: .topLeading)
 			.frame(height: model.deep > 0 ? model.deep : nil)
+			.cursor(.arrow)
 			.background(GeometryReader { box in
 				Color.clear.onAppear { model.depth = box.size.height }.onChange(of: box.size.height) { _, tall in model.depth = tall }
 			})
@@ -21,7 +22,7 @@ struct Glass: ViewModifier {
 			.overlay(alignment: .top) {
 				Color.clear.frame(height: 7)
 					.contentShape(Rectangle())
-					.onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
+					.cursor(.resizeUpDown)
 					.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
 						model.deep = min(900, max(110, (model.deep > 0 ? model.deep : model.depth) - drag.translation.height + model.dragged))
 						model.dragged = drag.translation.height

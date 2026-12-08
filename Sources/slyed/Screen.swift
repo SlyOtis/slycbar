@@ -10,6 +10,7 @@ struct Screen: ViewModifier {
 			.tint(Ink.accent)
 			.padding(10)
 			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+			.cursor(.arrow)
 			.background(Ink.pane)
 			.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))

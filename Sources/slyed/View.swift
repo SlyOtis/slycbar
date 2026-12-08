@@ -9,4 +9,8 @@ extension View {
 	func movable() -> some View {
 		modifier(Movable())
 	}
+
+	func cursor(_ cursor: NSCursor) -> some View {
+		modifier(Cursored(cursor: cursor))
+	}
 }

@@ -22,7 +22,7 @@ struct Verdict: View {
 				.overlay(Capsule().strokeBorder(filled ? Color.white.opacity(on ? 0.5 : 0) : over ? red : Ink.dim.opacity(0.6), lineWidth: 1))
 				.contentShape(Capsule())
 		}
-		.buttonStyle(.plain).focusable(false)
+		.buttonStyle(.plain).focusable(false).cursor(.pointingHand)
 		.onHover { over = $0 }
 		.tip(tip)
 	}

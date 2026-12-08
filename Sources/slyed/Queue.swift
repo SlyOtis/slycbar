@@ -19,7 +19,7 @@ struct Queue: View {
 			} label: {
 				Label(named ? focus : "focus", systemImage: "scope").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .semibold)).foregroundStyle(named ? Ink.accent : Ink.dim)
 			}
-			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand)
 			.tip("Focus: the domain first in the queue of " + (repo as NSString).lastPathComponent + ", then frontend, data, access, backend; bugs before features; documentation last")
 			Icon(name: "plus.bubble", on: model.requesting, tip: "New request: a task with its kind and domain in " + (repo as NSString).lastPathComponent) { model.requesting = true }
 		}

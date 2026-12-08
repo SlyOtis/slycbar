@@ -714,6 +714,16 @@ enum Graph {
 			if let held = tree["task"] as? Json, let number = held["id"] as? Int {
 				model.edge(id, task(store, project, &model, number), "builds")
 			}
+			let primary = tree["primary"] as? String ?? ""
+			if !primary.isEmpty, !branch.isEmpty {
+				for line in Base.run("/usr/bin/git", ["-C", root, "diff", "--numstat", "--no-renames", primary + "..." + branch]).out.split(separator: "\n").prefix(24) {
+					let parts = line.split(separator: "\t").map(String.init)
+					guard parts.count == 3 else { continue }
+					let file = "file:" + parts[2]
+					model.node(file, "file", (parts[2] as NSString).lastPathComponent, parent: id, note: "+" + parts[0] + " -" + parts[1] + " on " + branch, path: parts[2])
+					model.edge(id, file, "changes", (Int(parts[0]) ?? 0) + (Int(parts[1]) ?? 0))
+				}
+			}
 		}
 		let live = Dictionary(Agents.all().map { ($0.id, $0.name) }) { first, _ in first }
 		let folder = Base.claude + "/projects/" + String(root.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })

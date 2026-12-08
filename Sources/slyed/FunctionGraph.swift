@@ -36,7 +36,7 @@ struct FunctionGraph: View {
 		Button { model.aim(seen.root, relative, symbol) } label: {
 			Image(systemName: "scope").font(.system(size: 10)).foregroundStyle(Ink.dim)
 		}
-		.buttonStyle(.plain).tip("Move the code graph to it")
+		.buttonStyle(.plain).cursor(.pointingHand).tip("Move the code graph to it")
 	}
 
 	func link(_ mark: String, _ item: Inspection.Link) -> some View {
@@ -48,7 +48,7 @@ struct FunctionGraph: View {
 					Text(item.path + ":\(item.line)").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				}
 			}
-			.buttonStyle(.plain)
+			.buttonStyle(.plain).cursor(.pointingHand)
 			if item.count > 1 {
 				Text("\(item.count)×").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 			}
@@ -64,13 +64,13 @@ struct FunctionGraph: View {
 			HStack(spacing: 6) {
 				Image(systemName: open.contains(symbol.id) ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10, height: 16)
 					.contentShape(Rectangle())
-					.onTapGesture { if open.contains(symbol.id) { open.remove(symbol.id) } else { open.insert(symbol.id) } }
+					.cursor(.pointingHand).onTapGesture { if open.contains(symbol.id) { open.remove(symbol.id) } else { open.insert(symbol.id) } }
 				Text(symbol.kind).font(.system(size: 9.5)).foregroundStyle(Color(nsColor: Orbit.tint("symbol"))).frame(width: 58, alignment: .leading)
 					.contextMenu { Gate(model: model, kind: "node", target: model.relative(path), title: "this file's graph") }
 				Button { go(seen.relative, symbol.line) } label: {
 					Text(symbol.name).font(.system(size: 12, weight: .medium)).foregroundStyle(symbol.unused ? Ink.dim : Ink.fg).lineLimit(1)
 				}
-				.buttonStyle(.plain)
+				.buttonStyle(.plain).cursor(.pointingHand)
 				Text(":\(symbol.line)").font(.system(size: 10)).foregroundStyle(Ink.dim)
 				graph(seen.relative, symbol.id)
 				Spacer(minLength: 8)
@@ -110,7 +110,7 @@ struct FunctionGraph: View {
 									Button { go(seen.relative, Int(value.lines.split(separator: ",").first ?? "") ?? 1) } label: {
 										Text(value.kind == "string" ? "\"" + value.value + "\"" : value.value).font(.system(size: 12, design: .monospaced)).foregroundStyle(Ink.fg).lineLimit(1)
 									}
-									.buttonStyle(.plain)
+									.buttonStyle(.plain).cursor(.pointingHand)
 									Text("at " + value.lines).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
 									Spacer(minLength: 8)
 									Text("\(value.places) places in \(value.files) files").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
@@ -136,7 +136,7 @@ struct FunctionGraph: View {
 									Button { go(dep.manifest, dep.line) } label: {
 										Text(dep.manifest + ":\(dep.line)").font(.system(size: 10)).foregroundStyle(Ink.accent)
 									}
-									.buttonStyle(.plain)
+									.buttonStyle(.plain).cursor(.pointingHand)
 								}
 								Spacer(minLength: 8)
 								Text("\(dep.here) uses here · \(dep.files) files · \(dep.uses) uses repo wide").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)

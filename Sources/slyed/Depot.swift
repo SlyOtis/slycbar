@@ -32,15 +32,21 @@ final class Depot: ObservableObject {
 	var load: () -> Void = {}
 	var disarmGit: Timer?
 
-	func git(_ args: [String], _ sure: String) {
+	func ask(_ sure: String) -> Bool {
 		if !sure.isEmpty && armedGit != sure {
 			armedGit = sure
 			disarmGit?.invalidate()
 			disarmGit = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in self?.armedGit = "" }
-			return
+			return false
 		}
 		armedGit = ""
-		act(args)
+		return true
+	}
+
+	func git(_ args: [String], _ sure: String) {
+		if ask(sure) {
+			act(args)
+		}
 	}
 
 	func commit(_ amend: Bool) {

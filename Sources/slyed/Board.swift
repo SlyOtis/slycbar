@@ -76,7 +76,7 @@ struct Board: View {
 						.frame(maxWidth: .infinity, alignment: .leading)
 						.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : Color.clear))
 						.contentShape(Rectangle())
-						.onTapGesture {
+						.cursor(.pointingHand).onTapGesture {
 							if grown.contains(fold) { grown.remove(fold) } else { grown.insert(fold) }
 						}
 					}
@@ -109,7 +109,7 @@ struct Board: View {
 					Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
 					if let touch {
 						Text((touch.path as NSString).lastPathComponent).font(.system(size: 11, design: .monospaced)).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
-							.onTapGesture {
+							.cursor(.pointingHand).onTapGesture {
 								model.boardOpen = false
 								model.jump(touch.path, touch.line)
 							}
@@ -135,7 +135,7 @@ struct Board: View {
 				.frame(maxWidth: .infinity, alignment: .leading)
 				.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : lifted ? Ink.tile : Color.clear))
 				.contentShape(Rectangle())
-				.onTapGesture {
+				.cursor(.pointingHand).onTapGesture {
 					if ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].contains((lead as NSString).pathExtension.lowercased()), let image = files.last(where: { ($0 as NSString).lastPathComponent == lead }) {
 						model.peeked = image
 						return
@@ -224,7 +224,7 @@ struct Board: View {
 		.shadow(color: glow.opacity(0.45), radius: 8)
 		.matchedGeometryEffect(id: card.id, in: places)
 		.contentShape(Rectangle())
-		.onTapGesture {
+		.cursor(.pointingHand).onTapGesture {
 			let agent = model.tick.agents.first { $0.name == card.session } ?? workers.first.flatMap { feed in model.tick.agents.first { $0.sid == feed.group } }
 			model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
 		}
@@ -287,7 +287,7 @@ struct Board: View {
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(feed.questions.isEmpty ? Ink.line : Board.asked.opacity(0.6), lineWidth: 1))
 		.contentShape(Rectangle())
-		.onTapGesture { model.converse(model.tick.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "") }
+		.cursor(.pointingHand).onTapGesture { model.converse(model.tick.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "") }
 	}
 
 	var body: some View {
@@ -353,7 +353,7 @@ struct Board: View {
 									Spacer(minLength: 0)
 								}
 								.contentShape(Rectangle())
-								.onTapGesture {
+								.cursor(.pointingHand).onTapGesture {
 									if let agent {
 										model.converse(agent, agent.name, agent.logs.first ?? "", "")
 									}

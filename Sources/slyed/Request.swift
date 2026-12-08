@@ -18,7 +18,7 @@ struct Request: View {
 				Icon(name: "xmark", tip: "Close, esc") { model.requesting = false }
 			}
 			TextField("What is wanted, in your own words; the first line is the title", text: $model.request, axis: .vertical)
-				.textFieldStyle(.plain).font(.system(size: 13)).lineLimit(3...12).focused($focus)
+				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 13)).lineLimit(3...12).focused($focus)
 				.onSubmit { model.take(repo, model.wanted, model.layer, model.request) }
 				.padding(8)
 				.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
@@ -42,7 +42,7 @@ struct Request: View {
 					.foregroundStyle(Color.white).padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
 					.background(Capsule().fill(Ink.accent))
 				}
-				.buttonStyle(.plain).focusable(false).disabled(empty || repo.isEmpty).opacity(empty || repo.isEmpty ? 0.5 : 1).tip("Write the task file and tell the session of this project")
+				.buttonStyle(.plain).cursor(.pointingHand).focusable(false).disabled(empty || repo.isEmpty).opacity(empty || repo.isEmpty ? 0.5 : 1).tip("Write the task file and tell the session of this project")
 			}
 		}
 		.padding(14)

@@ -25,7 +25,7 @@ struct KitPanel: View {
 			.padding(.horizontal, 4).padding(.vertical, 3)
 			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
-			.onTapGesture { open(path, nil) }
+			.cursor(.pointingHand).onTapGesture { open(path, nil) }
 		}
 		.tip(path)
 	}

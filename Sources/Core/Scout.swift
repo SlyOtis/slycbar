@@ -46,20 +46,24 @@ public enum Scout {
 	static func keep(_ store: Store, _ item: Json) -> String {
 		let key = item["key"] as? String ?? ""
 		let score = item["score"] as? Int ?? 0
-		let hash = Memory.sha([item["title"], item["description"], item["topics"], item["image"]].map { $0 as? String ?? "" }.joined(separator: "\n") + "\n\(score)", 16)
+		let held = store.rows("SELECT id, hash, image FROM scout_items WHERE key = ?", [key]).first
+		let carried = item["image"] as? String ?? ""
+		let image = carried.isEmpty ? held?.text(2) ?? "" : carried
+		let readme = item["readme"] as? String ?? ""
+		let hash = Memory.sha([item["title"] as? String ?? "", item["description"] as? String ?? "", item["topics"] as? String ?? "", image].joined(separator: "\n") + "\n\(score)", 16)
 		let now = Tasks.stamp()
-		guard let held = store.rows("SELECT id, hash FROM scout_items WHERE key = ?", [key]).first else {
+		guard let held else {
 			store.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)",
-				[key, item["source"] as? String ?? "", item["kind"] as? String ?? "", item["title"] as? String ?? "", item["url"] as? String ?? "", item["link"] as? String ?? "", item["image"] as? String ?? "", score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", item["readme"] as? String ?? "", hash, now, now])
+				[key, item["source"] as? String ?? "", item["kind"] as? String ?? "", item["title"] as? String ?? "", item["url"] as? String ?? "", item["link"] as? String ?? "", image, score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", readme, hash, now, now])
 			store.exec("INSERT OR REPLACE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [store.last, day(), score])
 			return "fresh"
 		}
 		guard held.text(1) != hash else {
-			store.exec("UPDATE scout_items SET last_seen = ? WHERE id = ?", [now, held.int(0)])
+			store.exec("UPDATE scout_items SET readme = CASE WHEN ? = '' THEN readme ELSE ? END, last_seen = ? WHERE id = ?", [readme, readme, now, held.int(0)])
 			return "same"
 		}
 		store.exec("UPDATE scout_items SET title = ?, image = ?, score = ?, description = ?, language = ?, topics = ?, readme = CASE WHEN ? = '' THEN readme ELSE ? END, hash = ?, last_seen = ? WHERE id = ?",
-			[item["title"] as? String ?? "", item["image"] as? String ?? "", score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", item["readme"] as? String ?? "", item["readme"] as? String ?? "", hash, now, held.int(0)])
+			[item["title"] as? String ?? "", image, score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", readme, readme, hash, now, held.int(0)])
 		store.exec("INSERT OR REPLACE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [held.int(0), day(), score])
 		return "changed"
 	}
@@ -131,16 +135,19 @@ public enum Scout {
 		return ran.code == 0 ? try? JSONSerialization.jsonObject(with: Data(ran.out.utf8)) : nil
 	}
 
-	static func repo(_ store: Store, _ json: Json, _ source: String) -> Json {
+	static func repo(_ store: Store, _ json: Json, _ source: String, _ force: Bool) -> Json {
 		let full = json["full_name"] as? String ?? ""
-		let known = store.rows("SELECT readme FROM scout_items WHERE key = ?", ["github:" + full.lowercased()]).first?.text(0) ?? ""
-		var readme = known
-		if readme.isEmpty, readmes < 80 {
+		let held = store.rows("SELECT readme, last_seen FROM scout_items WHERE key = ?", ["github:" + full.lowercased()]).first
+		let pushed = json["pushed_at"] as? String ?? ""
+		let moved = force || pushed > held?.text(1) ?? ""
+		var readme = held?.text(0) ?? ""
+		if readme.isEmpty || moved, readmes < 80 {
 			readmes += 1
 			let ran = Base.run("gh", ["api", "repos/" + full + "/readme", "-H", "Accept: application/vnd.github.raw"])
-			readme = ran.code == 0 ? String(ran.out.prefix(1500)) : ""
+			readme = ran.code == 0 ? String(ran.out.prefix(1500)) : readme
 		}
-		return ["key": "github:" + full.lowercased(), "source": source, "kind": "repo", "title": full, "url": json["html_url"] as? String ?? "https://github.com/" + full, "link": "", "image": "https://opengraph.githubassets.com/1/" + full,
+		let version = (force ? Tasks.stamp() : pushed).filter(\.isNumber)
+		return ["key": "github:" + full.lowercased(), "source": source, "kind": "repo", "title": full, "url": json["html_url"] as? String ?? "https://github.com/" + full, "link": "", "image": "https://opengraph.githubassets.com/" + version + "/" + full,
 			"score": json["stargazers_count"] as? Int ?? 0, "description": json["description"] as? String ?? "", "language": json["language"] as? String ?? "", "topics": (json["topics"] as? [String] ?? []).joined(separator: ","), "readme": readme]
 	}
 
@@ -174,10 +181,11 @@ public enum Scout {
 					let preview = ((((post["preview"] as? Json)?["images"] as? [Json])?.first?["source"] as? Json)?["url"] as? String ?? "").replacingOccurrences(of: "&amp;", with: "&")
 					let thumb = post["thumbnail"] as? String ?? ""
 					let url = post["url"] as? String ?? ""
+					let direct = url.range(of: #"\.(jpe?g|png|gif|webp)(\?.*)?$"#, options: [.regularExpression, .caseInsensitive]) == nil ? "" : url
 					let text = url + "\n" + (post["selftext"] as? String ?? "")
 					for full in repos(text) where linked[full] == nil { linked[full] = "r/" + name }
 					let item: Json = ["key": "reddit:" + id, "source": "r/" + name, "kind": "post", "title": post["title"] as? String ?? "", "url": url, "link": "https://www.reddit.com" + (post["permalink"] as? String ?? ""),
-						"image": preview.isEmpty ? (thumb.hasPrefix("http") ? thumb : "") : preview, "score": post["score"] as? Int ?? 0, "description": String((post["selftext"] as? String ?? "").prefix(600)), "language": "", "topics": post["link_flair_text"] as? String ?? "", "readme": ""]
+						"image": !preview.isEmpty ? preview : !direct.isEmpty ? direct : thumb.hasPrefix("http") ? thumb : "", "score": post["score"] as? Int ?? 0, "description": String((post["selftext"] as? String ?? "").prefix(600)), "language": "", "topics": post["link_flair_text"] as? String ?? "", "readme": ""]
 					counts[keep(store, item), default: 0] += 1
 				}
 				continue
@@ -192,7 +200,7 @@ public enum Scout {
 				}
 				for full in page {
 					guard let json = gh(["repos/" + full]) as? Json else { continue }
-					counts[keep(store, repo(store, json, "trending " + name)), default: 0] += 1
+					counts[keep(store, repo(store, json, "trending " + name, force)), default: 0] += 1
 				}
 				continue
 			}
@@ -201,12 +209,12 @@ public enum Scout {
 					failed.append("github " + name)
 					continue
 				}
-				for json in items { counts[keep(store, repo(store, json, "github " + name)), default: 0] += 1 }
+				for json in items { counts[keep(store, repo(store, json, "github " + name, force)), default: 0] += 1 }
 			}
 		}
 		for (full, from) in linked.sorted(by: { $0.key < $1.key }).prefix(60) {
 			guard let json = gh(["repos/" + full]) as? Json else { continue }
-			counts[keep(store, repo(store, json, from + " link")), default: 0] += 1
+			counts[keep(store, repo(store, json, from + " link", force)), default: 0] += 1
 		}
 		let seconds = Date().timeIntervalSince(started)
 		store.exec("INSERT INTO scout_runs (at, seconds, fresh, changed, same, failed) VALUES (?, ?, ?, ?, ?, ?)", [Tasks.stamp(), seconds, counts["fresh"] ?? 0, counts["changed"] ?? 0, counts["same"] ?? 0, failed.joined(separator: ", ")])
@@ -384,7 +392,7 @@ public enum Scout {
 					missed += 1
 					continue
 				}
-				let item = repo(store, json, "added")
+				let item = repo(store, json, "added", false)
 				let state = keep(store, item)
 				let id = store.rows("SELECT id FROM scout_items WHERE key = ?", [item["key"] as? String ?? ""]).first?.int(0) ?? 0
 				store.exec("UPDATE scout_items SET mark = 'look' WHERE id = ? AND mark = ''", [id])

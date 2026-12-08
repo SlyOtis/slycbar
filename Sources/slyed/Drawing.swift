@@ -233,7 +233,7 @@ struct Drawing: View {
 						.padding(.horizontal, 6).padding(.vertical, 2)
 						.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : Color.clear))
 						.contentShape(Rectangle())
-						.onTapGesture { climb(node) }
+						.cursor(.pointingHand).onTapGesture { climb(node) }
 				}
 				.tip(node.path.isEmpty ? node.label : node.path)
 			}
@@ -443,7 +443,7 @@ struct Drawing: View {
 				.padding(.horizontal, 7).padding(.vertical, 3)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(shown == value ? Ink.accent.opacity(0.22) : Color.clear))
 				.contentShape(Rectangle())
-				.onTapGesture { chosen = value }
+				.cursor(.pointingHand).onTapGesture { chosen = value }
 		}
 		.tip(tip)
 	}
@@ -479,9 +479,9 @@ struct Drawing: View {
 					Text(shown).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent)
 				}
 			}
-			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The plans drawn in this repo")
+			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The plans drawn in this repo")
 			TextField("Find words or /regexp/", text: $term)
-				.textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 3)
+				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 3)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 220)
 				.onSubmit { find() }
 			Toggles {

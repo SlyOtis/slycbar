@@ -10,6 +10,6 @@ struct Choice<Content: View>: View {
 		Menu(content: content) {
 			Image(systemName: name).font(.system(size: 13)).foregroundStyle(Ink.dim).frame(width: 22.2, height: 20.2).contentShape(Rectangle())
 		}
-		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip(tip)
+		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip(tip)
 	}
 }

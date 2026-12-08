@@ -20,7 +20,7 @@ struct Shell: View {
 						.contextMenu { Ops(model: model, path: model.root, dir: true, top: true) }
 					if model.standing.state != "on", !model.standing.root.isEmpty {
 						Text(model.standing.state.isEmpty ? "waits on the slycbar choice" : "slycbar off").font(.system(size: 9.5 * model.scale, weight: .semibold)).foregroundStyle(Ink.warn)
-							.onTapGesture { model.openProject() }.tip("Open the slycbar settings of this project")
+							.cursor(.pointingHand).onTapGesture { model.openProject() }.tip("Open the slycbar settings of this project")
 					}
 					Trail(model: model)
 				}
@@ -88,7 +88,7 @@ struct Shell: View {
 					}
 					.padding(.horizontal, 4).padding(.vertical, 3)
 					.contentShape(Rectangle())
-					.onTapGesture {
+					.cursor(.pointingHand).onTapGesture {
 						if current {
 							model.folded.toggle()
 						} else {
@@ -143,7 +143,7 @@ struct Shell: View {
 				.padding(.horizontal, 4).padding(.vertical, 2)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(asked.id == model.question ? Ink.hover : Color.clear))
 				.contentShape(Rectangle())
-				.onTapGesture { model.visit(asked.id) }
+				.cursor(.pointingHand).onTapGesture { model.visit(asked.id) }
 				.tip(asked.text)
 			}
 			ForEach(Array(model.steps.enumerated()), id: \.element.id) { at, step in
@@ -161,7 +161,7 @@ struct Shell: View {
 				.padding(.horizontal, 4).padding(.vertical, 2)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(at == model.step ? Ink.hover : Color.clear))
 				.contentShape(Rectangle())
-				.onTapGesture { model.visit(at) }
+				.cursor(.pointingHand).onTapGesture { model.visit(at) }
 				.tip(model.short(step.path) + (step.why.isEmpty ? "" : " · " + step.why))
 				.contextMenu {
 					Button("Copy Path") { copy(step.path) }
@@ -187,7 +187,7 @@ struct Shell: View {
 						.font(.system(size: 12 * model.scale))
 						.padding(.horizontal, 4).padding(.top, 4)
 						.contentShape(Rectangle())
-						.onTapGesture {
+						.cursor(.pointingHand).onTapGesture {
 							model.asking = agent
 							model.palette = "answer"
 							model.query = ""
@@ -208,7 +208,7 @@ struct Shell: View {
 								.frame(maxWidth: .infinity, alignment: .leading)
 								.background(RoundedRectangle(cornerRadius: Ink.row).fill(path == model.file ? Ink.hover : Color.clear))
 								.contentShape(Rectangle())
-								.onTapGesture { model.review(path, agent.acts[path] == "reads" ? agent.name : "") }
+								.cursor(.pointingHand).onTapGesture { model.review(path, agent.acts[path] == "reads" ? agent.name : "") }
 								.tip(model.hint(agent, path))
 								.onHover { model.status = $0 ? model.hint(agent, path) : "" }
 								.contextMenu { Button("Copy Path") { copy(path) } }
@@ -310,7 +310,7 @@ struct Shell: View {
 					Text(model.short(model.file)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 						.textSelection(.enabled)
 						.tip("Click to copy the path")
-						.onTapGesture {
+						.cursor(.pointingHand).onTapGesture {
 							copy(model.file)
 							model.status = "path copied"
 						}
@@ -400,7 +400,7 @@ struct Shell: View {
 					} label: {
 						Label("\(model.waiting.count)", systemImage: "checklist").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Board.asked)
 					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand)
 					.tip("Reviews a running session waits on; pick one to open it")
 				}
 				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
@@ -451,7 +451,7 @@ struct Shell: View {
 								if !crew.isEmpty {
 									Color.clear.frame(height: 4)
 										.contentShape(Rectangle())
-										.onHover { $0 ? NSCursor.resizeUpDown.push() : NSCursor.pop() }
+										.cursor(.resizeUpDown)
 										.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
 											model.high = max(40, (model.high > 0 ? model.high : model.grown) - drag.translation.height + model.dragged)
 											model.dragged = drag.translation.height
@@ -575,14 +575,14 @@ struct Shell: View {
 							Button(action: model.impact) {
 								Text("☢").font(.system(size: 17)).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
 							}
-							.buttonStyle(.plain).focusable(false)
+							.buttonStyle(.plain).cursor(.pointingHand).focusable(false)
 						}
 						.tip("What your total token usage costs the planet in energy and water")
 						Hover { over in
 							Button(action: model.warp) {
 								Text("WARP").font(.custom("Impact", size: 11)).tracking(1.5).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
 							}
-							.buttonStyle(.plain).focusable(false)
+							.buttonStyle(.plain).cursor(.pointingHand).focusable(false)
 						}
 						.tip("Warp through the git history of what is open, by who did what")
 						.opacity(model.hidden.contains("warp") ? 0 : 1).allowsHitTesting(!model.hidden.contains("warp")).frame(maxWidth: model.hidden.contains("warp") ? 0 : nil)
@@ -603,20 +603,20 @@ struct Shell: View {
 			ZStack(alignment: .top) {
 			if model.talk != nil {
 				ZStack {
-					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.talk = nil }
+					Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.talk = nil }
 					Talking(model: model).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
 			}
 			if model.requesting {
 				ZStack {
-					Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { model.requesting = false }
+					Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.requesting = false }
 					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
 			}
 			if model.dialog {
 				GeometryReader { window in
 					ZStack(alignment: .top) {
-						Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { model.screen = "" }
+						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }
 						Group {
 							switch model.screen {
 							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
@@ -630,7 +630,7 @@ struct Shell: View {
 			}
 			if !model.peeked.isEmpty {
 				ZStack {
-					Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture { model.peeked = "" }
+					Color.black.opacity(0.45).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.peeked = "" }
 					VStack(spacing: 0) {
 						HStack(spacing: 8) {
 							Image(systemName: "photo").font(.system(size: 12)).foregroundStyle(Ink.accent)
@@ -662,7 +662,7 @@ struct Shell: View {
 			}
 			if !model.palette.isEmpty {
 				ZStack(alignment: .top) {
-					Color.black.opacity(0.2).contentShape(Rectangle()).onTapGesture { model.close() }
+					Color.black.opacity(0.2).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.close() }
 					Palette(model: model).movable().padding(.top, 70).transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -14)))
 				}
 			}

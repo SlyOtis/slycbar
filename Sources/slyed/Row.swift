@@ -43,7 +43,7 @@ struct Row: View {
 				model.enter(node.path)
 			}
 		}
-		.onTapGesture {
+		.cursor(.pointingHand).onTapGesture {
 			if node.dir {
 				if model.open.contains(node.path) {
 					model.open.remove(node.path)

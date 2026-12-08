@@ -30,6 +30,10 @@ struct GitBar: View {
 					Icon(name: one.1, on: grove.view == one.0, tip: one.2) { grove.view = one.0 }
 				}
 			}
+			if grove.view == "cards" {
+				let open = grove.unfolded(grove.shown(model.worktrees))
+				Icon(name: open ? "rectangle.compress.vertical" : "rectangle.expand.vertical", tip: open ? "Fold every repo and worktree" : "Open every repo and its worktrees") { grove.fold(grove.shown(model.worktrees)) }
+			}
 			Button { model.untree(stale) } label: {
 				Label("Remove stale \(stale.count)", systemImage: "trash").font(.system(size: 11, weight: .medium)).foregroundStyle(stale.isEmpty ? Ink.dim : Ink.bad).lineLimit(1)
 					.padding(.horizontal, 8).padding(.vertical, 2).overlay(Capsule().strokeBorder(stale.isEmpty ? Ink.line : Ink.bad.opacity(0.6), lineWidth: 1))

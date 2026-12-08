@@ -24,7 +24,7 @@ struct DesignBar: View {
 			} label: {
 				Label(studio.mood.map { $0.name + ($0.kind == "screens" ? " · round \($0.round)" : "") } ?? "no board", systemImage: "square.grid.2x2").font(.system(size: 11, weight: .medium)).lineLimit(1)
 			}
-			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tip("The board: inspiration boards, and the screenshots of the app with their findings")
+			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The board: inspiration boards, and the screenshots of the app with their findings")
 			if let current = studio.current {
 				Label(current.name, systemImage: "rectangle.stack").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).layoutPriority(-1).tip("The concept an accepted image goes into")
 			}

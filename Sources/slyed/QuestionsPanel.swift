@@ -29,20 +29,20 @@ struct QuestionsPanel: View {
 								if asked.status == "pending", !asked.picks.isEmpty {
 									HStack(spacing: 6) {
 										ForEach(asked.picks, id: \.self) { pick in
-											Button(pick) { model.respond(asked.id, pick) }.buttonStyle(.bordered).controlSize(.small)
+											Button(pick) { model.respond(asked.id, pick) }.buttonStyle(.bordered).controlSize(.small).cursor(.pointingHand)
 										}
 									}
 								}
 								if asked.status == "pending", !asked.suggestion.isEmpty {
 									HStack(alignment: .firstTextBaseline, spacing: 6) {
-										Text(asked.suggestion).font(.system(size: 12)).foregroundStyle(Ink.dim).textSelection(.enabled)
-										Button("Take") { model.respond(asked.id, asked.suggestion) }.buttonStyle(.bordered).controlSize(.small)
+										Text(asked.suggestion).font(.system(size: 12)).foregroundStyle(Ink.dim).textSelection(.enabled).cursor(.iBeam)
+										Button("Take") { model.respond(asked.id, asked.suggestion) }.buttonStyle(.bordered).controlSize(.small).cursor(.pointingHand)
 									}
 								}
 								if !asked.answer.isEmpty {
 									HStack(alignment: .firstTextBaseline, spacing: 6) {
 										Image(systemName: "arrowshape.turn.up.left").font(.system(size: 10)).foregroundStyle(asked.tint)
-										Text(asked.answer).font(.system(size: 12)).foregroundStyle(Ink.dim).textSelection(.enabled)
+										Text(asked.answer).font(.system(size: 12)).foregroundStyle(Ink.dim).textSelection(.enabled).cursor(.iBeam)
 									}
 								}
 							}
@@ -52,7 +52,7 @@ struct QuestionsPanel: View {
 							.background(RoundedRectangle(cornerRadius: Ink.group).fill(current ? Ink.hover : Color.clear))
 							.overlay(RoundedRectangle(cornerRadius: Ink.group).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 							.contentShape(Rectangle())
-							.onTapGesture { model.visit(asked.id) }
+							.cursor(.pointingHand).onTapGesture { model.visit(asked.id) }
 							.id(asked.id)
 						}
 					}

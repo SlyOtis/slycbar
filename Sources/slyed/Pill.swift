@@ -16,7 +16,7 @@ struct Pill: View {
 				.overlay(Capsule().strokeBorder(on ? Ink.accent : Ink.line, lineWidth: 1))
 				.contentShape(Capsule())
 		}
-		.buttonStyle(.plain).focusable(false)
+		.buttonStyle(.plain).focusable(false).cursor(.pointingHand)
 		.onHover { over = $0 }
 	}
 }

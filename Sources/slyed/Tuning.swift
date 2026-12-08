@@ -36,7 +36,7 @@ struct Tuning: View {
 
 	func flag(_ key: String) -> some View {
 		tile(key) {
-			Toggle("", isOn: Binding(get: { model.set[key] as? Bool ?? true }, set: { model.store(key, $0 ? "true" : "false") })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+			Toggle("", isOn: Binding(get: { model.set[key] as? Bool ?? true }, set: { model.store(key, $0 ? "true" : "false") })).labelsHidden().toggleStyle(.switch).cursor(.pointingHand).controlSize(.mini)
 		}
 	}
 
@@ -48,7 +48,7 @@ struct Tuning: View {
 				RoundedRectangle(cornerRadius: Ink.chip).fill(Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)).frame(width: 16, height: 16)
 			}
 			TextField(stored, text: Binding(get: { typed[key] ?? stored }, set: { typed[key] = $0 }))
-				.textFieldStyle(.plain).font(.system(size: 12, design: .monospaced)).multilineTextAlignment(.trailing)
+				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12, design: .monospaced)).multilineTextAlignment(.trailing)
 				.padding(.horizontal, 6).padding(.vertical, 3).frame(maxWidth: rgb == nil ? 150 : 80)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 				.onSubmit {
@@ -63,7 +63,7 @@ struct Tuning: View {
 		let value = (model.set[key] as? NSNumber)?.doubleValue ?? range.lowerBound
 		return tile(key) {
 			Text(String(format: step < 1 ? "%.2f" : "%.0f", value)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
-			Stepper("", value: Binding(get: { value }, set: { model.store(key, String(format: "%.2f", min(range.upperBound, max(range.lowerBound, $0)))) }), step: step).labelsHidden().controlSize(.small)
+			Stepper("", value: Binding(get: { value }, set: { model.store(key, String(format: "%.2f", min(range.upperBound, max(range.lowerBound, $0)))) }), step: step).labelsHidden().controlSize(.small).cursor(.pointingHand)
 		}
 	}
 

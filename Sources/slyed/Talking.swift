@@ -41,7 +41,7 @@ struct Talking: View {
 									.background(Capsule().fill(fill))
 									.overlay(Capsule().strokeBorder(Ink.accent, lineWidth: 1))
 							}
-							.buttonStyle(.plain).focusable(false).tip(hint)
+							.buttonStyle(.plain).cursor(.pointingHand).focusable(false).tip(hint)
 						}
 					}
 					.padding(.horizontal, 12).padding(.top, 8)
@@ -61,13 +61,13 @@ struct Talking: View {
 							.background(Capsule().fill(Ink.accent.opacity(0.16)))
 							.overlay(Capsule().strokeBorder(Ink.accent.opacity(0.5), lineWidth: 1))
 							.contentShape(Capsule())
-							.onTapGesture { picked.removeAll { $0 == name } }
+							.cursor(.pointingHand).onTapGesture { picked.removeAll { $0 == name } }
 							.tip(hint)
 						}
 					}
 				}
 				TextField("Answer " + agent.name, text: $model.reply, axis: .vertical)
-					.textFieldStyle(.plain).font(.system(size: 13)).lineLimit(2...8).focused($focus)
+					.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 13)).lineLimit(2...8).focused($focus)
 					.onSubmit { send() }
 				HStack(spacing: 5) {
 					Text("↵").font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(Ink.dim)
@@ -84,7 +84,7 @@ struct Talking: View {
 						.foregroundStyle(Color.white).padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
 						.background(Capsule().fill(Ink.accent))
 					}
-					.buttonStyle(.plain).focusable(false).disabled(empty).opacity(empty ? 0.5 : 1).tip("Send to " + agent.name)
+					.buttonStyle(.plain).cursor(.pointingHand).focusable(false).disabled(empty).opacity(empty ? 0.5 : 1).tip("Send to " + agent.name)
 					.padding(3)
 					.background(Capsule().fill(Ink.well))
 					.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
@@ -95,7 +95,7 @@ struct Talking: View {
 			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(edge, lineWidth: 1))
 			.background(RoundedRectangle(cornerRadius: Ink.card).stroke(ring, lineWidth: 6))
 			.contentShape(Rectangle())
-			.onTapGesture { focus = true }
+			.cursor(.iBeam).onTapGesture { focus = true }
 			.padding(12)
 		}
 	}
@@ -104,7 +104,7 @@ struct Talking: View {
 		VStack(alignment: .leading, spacing: 10) {
 			ForEach(Array(talk.lines.enumerated()), id: \.offset) { _, line in
 				if line.hasPrefix("· ") {
-					Text(line).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled)
+					Text(line).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled).cursor(.iBeam)
 				} else {
 					Markdown(text: line, base: talk.agent?.dir ?? "")
 				}

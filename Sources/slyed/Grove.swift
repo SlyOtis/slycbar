@@ -6,7 +6,7 @@ final class Grove: ObservableObject {
 	static let names = ["work": "In work", "dirty": "Dirty", "merged": "Merged and clean", "stale": "Stale", "prunable": "Prunable"]
 	static let tones: [String: Int] = ["work": 0x56a8f5, "dirty": 0xe8bf6a, "merged": 0x6aab73, "stale": 0xb46331, "prunable": 0xa05a5a]
 	static let views = [("tree", "list.bullet.indent", "Tree: the branches with their worktrees, the changes of the selected one and its history"), ("cards", "square.grid.2x2", "Cards: one card per repo, every worktree a branch off its trunk"), ("list", "list.bullet", "List: one sortable table over every project, click a column to sort by it"),
-		("lanes", "rectangle.split.3x1", "Lanes: a column per state"), ("graph", "circle.hexagongrid", "Graph: the repos, their worktrees and tasks as a web, click a worktree to open its folder")]
+		("graph", "point.3.connected.trianglepath.dotted", "Graph: the worktrees of this repo with their tasks, the files each changes, and the sessions, tools and files behind them")]
 	static let columns: [(String, String, CGFloat)] = [("repo", "Repo", 1), ("branch", "Branch", 2), ("task", "Task", 1.2), ("state", "State", 1.1), ("drift", "Ahead / behind", 1), ("dirty", "Dirty", 0.7), ("age", "Age", 0.8)]
 	@Published var view = "tree"
 	@Published var filter = ""
@@ -14,7 +14,30 @@ final class Grove: ObservableObject {
 	@Published var column = "repo"
 	@Published var rising = true
 	@Published var busy = false
+	@Published var folded: Set<String> = []
+	@Published var opened: Set<String> = []
+	@Published var divergences: [String: Divergence] = [:]
 	var load: () -> Void = {}
+	static let unused = 14
+	static let listed = 60
+
+	func read(_ tree: Worktree) {
+		guard !tree.prunable, divergences[tree.path]?.of != tree else { return }
+		DispatchQueue.global().async {
+			let found = Divergence.read(tree)
+			DispatchQueue.main.async { self.divergences[tree.path] = found }
+		}
+	}
+
+	func unfolded(_ all: [Worktree]) -> Bool {
+		!all.contains { folded.contains($0.repo) || !opened.contains($0.path) }
+	}
+
+	func fold(_ all: [Worktree]) {
+		let open = unfolded(all)
+		folded = open ? Set(all.map(\.repo)) : []
+		opened = open ? [] : Set(all.map(\.path))
+	}
 
 	static func hue(_ state: String) -> NSColor {
 		state == "stale" ? NSColor(Ink.accent) : Sheet.tone(tones[state] ?? 0x9aa0a8)

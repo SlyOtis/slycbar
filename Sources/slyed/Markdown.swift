@@ -123,7 +123,7 @@ struct Markdown: View {
 			}
 		}
 		.lineSpacing(3)
-		.textSelection(.enabled)
+		.textSelection(.enabled).cursor(.iBeam)
 		.frame(maxWidth: .infinity, alignment: .leading)
 	}
 }

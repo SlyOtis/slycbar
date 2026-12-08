@@ -8,7 +8,7 @@ struct DesignSection: View {
 	func chip(_ text: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
 		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(on ? Color.white : Ink.dim)
 			.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(on ? Ink.accent : Ink.well)).fixedSize()
-			.contentShape(Capsule()).onTapGesture(perform: action)
+			.contentShape(Capsule()).cursor(.pointingHand).onTapGesture(perform: action)
 	}
 
 	func swatches(_ palette: [String], _ size: Double = 12) -> some View {
@@ -55,7 +55,7 @@ struct DesignSection: View {
 			studio.opened = shot.id
 			studio.region = nil
 		}
-		.onTapGesture {
+		.cursor(.pointingHand).onTapGesture {
 			studio.at = at
 			if NSEvent.modifierFlags.contains(.command) {
 				if studio.picked.contains(shot.id) { studio.picked.remove(shot.id) } else { studio.picked.insert(shot.id) }
@@ -115,7 +115,7 @@ struct DesignSection: View {
 				}
 			}
 			.frame(width: wide, height: tall)
-			.contentShape(Rectangle())
+			.contentShape(Rectangle()).cursor(.crosshair)
 			.gesture(DragGesture(minimumDistance: 4).onChanged { drag in
 				let a = CGPoint(x: min(max(drag.startLocation.x / wide, 0), 1), y: min(max(drag.startLocation.y / tall, 0), 1))
 				let b = CGPoint(x: min(max(drag.location.x / wide, 0), 1), y: min(max(drag.location.y / tall, 0), 1))
@@ -149,7 +149,7 @@ struct DesignSection: View {
 									Text(pin.status == "present" ? "still present" : pin.status == "partial" ? "partly resolved" : pin.status).font(.system(size: 11)).foregroundStyle(pin.tint)
 									Text("round \(pin.round)").font(.system(size: 10)).foregroundStyle(Ink.dim)
 								}
-								Text(pin.text).font(.system(size: 12)).textSelection(.enabled)
+								Text(pin.text).font(.system(size: 12)).textSelection(.enabled).cursor(.iBeam)
 							}
 							Spacer(minLength: 0)
 						}
@@ -157,7 +157,7 @@ struct DesignSection: View {
 						.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Ink.tile))
 						.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 						.contentShape(Rectangle())
-						.onTapGesture { studio.at = at }
+						.cursor(.pointingHand).onTapGesture { studio.at = at }
 						.onTapGesture(count: 2) {
 							studio.at = at
 							studio.opened = pin.image
@@ -193,7 +193,7 @@ struct DesignSection: View {
 							}
 							Spacer(minLength: 2)
 							Image(systemName: studio.compare.contains(one.id) ? "rectangle.split.2x1.fill" : "rectangle.split.2x1").font(.system(size: 11)).foregroundStyle(studio.compare.contains(one.id) ? Ink.accent : Ink.dim)
-								.contentShape(Rectangle()).onTapGesture {
+								.contentShape(Rectangle()).cursor(.pointingHand).onTapGesture {
 									if studio.compare.contains(one.id) { studio.compare.remove(one.id) } else if studio.compare.count < 4 { studio.compare.insert(one.id) }
 								}
 								.tip("Compare side by side, two to four")
@@ -223,7 +223,7 @@ struct DesignSection: View {
 					.background(RoundedRectangle(cornerRadius: Ink.group).fill(current ? Ink.hover : Ink.tile))
 					.overlay(RoundedRectangle(cornerRadius: Ink.group).strokeBorder(one.chosen ? Ink.good.opacity(0.7) : current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 					.contentShape(Rectangle())
-					.onTapGesture {
+					.cursor(.pointingHand).onTapGesture {
 						studio.at = at
 						studio.concept = one.id
 					}
@@ -240,10 +240,10 @@ struct DesignSection: View {
 	func ratio(_ title: String, _ base: Binding<String>, _ ratio: Binding<Double>) -> some View {
 		HStack(spacing: 6) {
 			Text(title).font(.system(size: 11)).foregroundStyle(Ink.dim).frame(width: 52, alignment: .leading)
-			TextField("base", text: base).textFieldStyle(.plain).font(.system(size: 12)).monospacedDigit().frame(width: 56)
+			TextField("base", text: base).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).monospacedDigit().frame(width: 56)
 				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
 			Text("×").foregroundStyle(Ink.dim)
-			TextField("ratio", value: ratio, format: .number.precision(.fractionLength(0...3))).textFieldStyle(.plain).font(.system(size: 12)).monospacedDigit().frame(width: 48)
+			TextField("ratio", value: ratio, format: .number.precision(.fractionLength(0...3))).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).monospacedDigit().frame(width: 48)
 				.padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
 		}
 	}
@@ -259,14 +259,14 @@ struct DesignSection: View {
 				Text(studio.concepts.first { $0.chosen }.map { "From " + $0.name } ?? "Choose a concept first").font(.system(size: 12, weight: .semibold))
 				ForEach(Look.roles, id: \.self) { role in
 					HStack(spacing: 6) {
-						ColorPicker("", selection: color(role), supportsOpacity: false).labelsHidden().frame(width: 30)
+						ColorPicker("", selection: color(role), supportsOpacity: false).labelsHidden().frame(width: 30).cursor(.pointingHand)
 						Text(role).font(.system(size: 11)).frame(width: 70, alignment: .leading)
 						Text(look.colors[role] ?? "").font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim)
 					}
 				}
 				HStack(spacing: 6) {
 					Text("family").font(.system(size: 11)).foregroundStyle(Ink.dim).frame(width: 52, alignment: .leading)
-					TextField("family", text: $studio.look.family).textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
+					TextField("family", text: $studio.look.family).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).padding(.horizontal, 5).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
 				}
 				ratio("type", $studio.look.type, $studio.look.typeRatio)
 				ratio("radius", $studio.look.radius, $studio.look.radiusRatio)

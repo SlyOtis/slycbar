@@ -107,6 +107,33 @@ func tone(_ hertz: Float, _ seconds: Float, rate: Int = 8000, level: Float = 0.5
 	#expect(Scout.json(store, row, gains[rising] ?? 0)["week"] as? Int == 1135)
 }
 
+@Test func scoutKeepsWhatAFetchedRowAlreadyHolds() throws {
+	let store = try scratchStore()
+	let item: Json = ["key": "github:a/b", "source": "s", "kind": "repo", "title": "a/b", "url": "u", "link": "", "image": "https://opengraph.githubassets.com/20260101000000/a/b", "score": 10, "description": "d", "language": "Go", "topics": "x", "readme": "the readme"]
+	#expect(Scout.keep(store, item) == "fresh")
+	let id = try #require(store.rows("SELECT id FROM scout_items WHERE key = 'github:a/b'").first?.int(0))
+	store.exec("UPDATE scout_items SET note = 'Worth taking:\n1. a thing', mark = 'analysed', last_seen = '2026-06-01T00:00:00Z' WHERE id = ?", [id])
+	var later = item
+	later["score"] = 25
+	later["image"] = ""
+	later["readme"] = ""
+	#expect(Scout.keep(store, later) == "changed")
+	let row = try #require(store.rows("SELECT image, readme, note, mark, score FROM scout_items WHERE id = ?", [id]).first)
+	#expect(row.text(0) == "https://opengraph.githubassets.com/20260101000000/a/b")
+	#expect(row.text(1) == "the readme")
+	#expect(row.text(2) == "Worth taking:\n1. a thing")
+	#expect(row.text(3) == "analysed")
+	#expect(row.int(4) == 25)
+	#expect(Scout.keep(store, later) == "same")
+	var rewritten = later
+	rewritten["readme"] = "a newer readme"
+	#expect(Scout.keep(store, rewritten) == "same")
+	#expect(store.rows("SELECT readme FROM scout_items WHERE id = ?", [id]).first?.text(0) == "a newer readme")
+	let unmoved = Scout.repo(store, ["full_name": "a/b", "pushed_at": "2000-01-01T00:00:00Z", "stargazers_count": 25], "s", false)
+	#expect(unmoved["readme"] as? String == "a newer readme")
+	#expect((unmoved["image"] as? String)?.hasSuffix("/20000101000000/a/b") == true)
+}
+
 @Test func evaluateD2ReportsRangesWhenInstalled() throws {
 	let installed = Base.run("d2", ["--version"]).code == 0
 	let fm = FileManager.default
