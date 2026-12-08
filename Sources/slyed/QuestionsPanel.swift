@@ -336,7 +336,7 @@ struct QuestionsPanel: View {
 				VStack(spacing: 0) {
 					list.frame(minHeight: 120, maxHeight: .infinity)
 					Rectangle().fill(Ink.line).frame(height: 1)
-					detail.frame(maxHeight: box.size.height * 0.62)
+					detail.frame(maxHeight: box.size.height * 0.62, alignment: .bottom).fixedSize(horizontal: false, vertical: true)
 				}
 			}
 			.frame(height: max(window.height - 130, 380))
