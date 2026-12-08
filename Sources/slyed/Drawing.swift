@@ -18,7 +18,10 @@ struct Drawing: View {
 
 	struct Tier {
 		var slots: [String: CGFloat] = [:]
+		static let stack = 10
 		var rows: [String: Int] = [:]
+		var drops: [String: Int] = [:]
+		var deep: [Int] = []
 		var bands: [String] = []
 		var width: CGFloat = 0
 	}
@@ -157,19 +160,29 @@ struct Drawing: View {
 				tops.append(node)
 			}
 		}
+		let layers = Array(Set(nodes.map(\.layer))).sorted()
 		var out = Tier()
+		out.deep = Array(repeating: 1, count: layers.count)
 		func walk(_ node: Node) {
 			let held = kids[node.id] ?? []
-			guard let first = held.first, let last = held.last else {
+			guard !held.isEmpty else {
 				out.slots[node.id] = out.width + 0.5
 				out.width += 1
 				return
 			}
-			held.forEach(walk)
-			out.slots[node.id] = ((out.slots[first.id] ?? 0) + (out.slots[last.id] ?? 0)) / 2
+			let start = out.width
+			let leaves = held.filter { kids[$0.id] == nil }
+			for (at, leaf) in leaves.enumerated() {
+				out.slots[leaf.id] = start + CGFloat(at / Tier.stack) + 0.5
+				out.drops[leaf.id] = at % Tier.stack
+				let row = layers.firstIndex(of: leaf.layer) ?? 0
+				out.deep[row] = max(out.deep[row], min(leaves.count, Tier.stack))
+			}
+			out.width += CGFloat((leaves.count + Tier.stack - 1) / Tier.stack)
+			held.filter { kids[$0.id] != nil }.forEach(walk)
+			out.slots[node.id] = (start + out.width) / 2
 		}
 		tops.forEach(walk)
-		let layers = Array(Set(nodes.map(\.layer))).sorted()
 		for node in nodes {
 			out.rows[node.id] = layers.firstIndex(of: node.layer) ?? 0
 		}
@@ -247,26 +260,33 @@ struct Drawing: View {
 
 	var layered: some View {
 		let tier = Drawing.tier(nodes)
-		let level = min(3, max(0.3, zoom * pinch))
 		return GeometryReader { area in
 			let across = min(max(area.size.width / 6, 120), 190)
 			let down = min(max(area.size.height / 5, 56), 84)
+			let pitch = down * 0.72
 			let gutter = across * 0.7
 			let wide = gutter + tier.width * across
-			let high = CGFloat(max(tier.bands.count, 1)) * down
-			let spot = { (id: String) -> CGPoint in CGPoint(x: gutter + (tier.slots[id] ?? 0) * across, y: (CGFloat(tier.rows[id] ?? 0) + 0.5) * down) }
+			let tall = tier.deep.map { down + CGFloat($0 - 1) * pitch }
+			let tops = tall.indices.map { tall[..<$0].reduce(0, +) }
+			let high = max(tall.reduce(0, +), down)
+			let fit = min(1, max(0.5, area.size.width / max(wide, 1)))
+			let level = min(3, max(0.05, fit * zoom * pinch))
+			let spot = { (id: String) -> CGPoint in
+				let row = tier.rows[id] ?? 0
+				return CGPoint(x: gutter + (tier.slots[id] ?? 0) * across, y: (row < tops.count ? tops[row] : 0) + down / 2 + CGFloat(tier.drops[id] ?? 0) * pitch)
+			}
 			ScrollView([.horizontal, .vertical]) {
 				ZStack(alignment: .topLeading) {
 					ForEach(Array(tier.bands.enumerated()), id: \.offset) { at, name in
-						Rectangle().fill(at % 2 == 0 ? Color.white.opacity(0.025) : Color.clear).frame(width: wide, height: down).position(x: wide / 2, y: (CGFloat(at) + 0.5) * down)
+						Rectangle().fill(at % 2 == 0 ? Color.white.opacity(0.025) : Color.clear).frame(width: wide, height: tall[at]).position(x: wide / 2, y: tops[at] + tall[at] / 2)
 						Text(name.uppercased()).font(.system(size: 9, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).lineLimit(2)
-							.frame(width: gutter - 10, alignment: .leading).position(x: 5 + (gutter - 10) / 2, y: (CGFloat(at) + 0.5) * down)
+							.frame(width: gutter - 10, alignment: .leading).position(x: 5 + (gutter - 10) / 2, y: tops[at] + down / 2)
 					}
 					Canvas { context, _ in
 						let half = down * 0.32
-						for node in nodes where tier.slots[node.parent] != nil {
+						for node in nodes where tier.slots[node.parent] != nil && (tier.drops[node.id] ?? 0) == 0 {
 							let from = spot(node.parent), to = spot(node.id)
-							let mid = (from.y + to.y) / 2
+							let mid = to.y - down / 2
 							var line = Path()
 							line.move(to: CGPoint(x: from.x, y: from.y + half))
 							line.addLine(to: CGPoint(x: from.x, y: mid))
@@ -276,10 +296,11 @@ struct Drawing: View {
 						}
 						for tie in ties where ["imports", "calls", "uses"].contains(tie.rel) {
 							guard tier.slots[tie.from] != nil, tier.slots[tie.to] != nil else { continue }
+							let held = tie.from == over || tie.to == over
 							var line = Path()
 							line.move(to: spot(tie.from))
 							line.addLine(to: spot(tie.to))
-							context.stroke(line, with: .color(Color(nsColor: Drawing.tint(tie.rel == "imports" ? "dependency" : "symbol")).opacity(0.45)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+							context.stroke(line, with: .color(Color(nsColor: Drawing.tint(tie.rel == "imports" ? "dependency" : "symbol")).opacity(held ? 1 : over.isEmpty ? 0.45 : 0.12)), style: StrokeStyle(lineWidth: held ? 1.6 : 0.8, dash: [3, 3]))
 						}
 					}
 					.frame(width: wide, height: high)
@@ -293,7 +314,7 @@ struct Drawing: View {
 			}
 			.scrollIndicators(.visible)
 			.gesture(MagnifyGesture().onChanged { pinch = $0.magnification }.onEnded { done in
-				zoom = min(3, max(0.3, zoom * done.magnification))
+				zoom = min(20, max(0.3, zoom * done.magnification))
 				pinch = 1
 			})
 		}
@@ -304,7 +325,7 @@ struct Drawing: View {
 		let dir = model.atlas.isEmpty ? model.repo : model.atlas
 		loading = true
 		DispatchQueue.global().async {
-			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "400"], dir: dir.isEmpty ? nil : dir)
+			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "160"], dir: dir.isEmpty ? nil : dir)
 			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
 			let got = (found?["nodes"] as? [[String: Any]] ?? []).map { one in
 				Node(id: one["id"] as? String ?? "", kind: one["kind"] as? String ?? "", label: one["label"] as? String ?? "", parent: one["parent"] as? String ?? "", layer: one["layer"] as? Int ?? 0, form: one["form"] as? String ?? "", note: one["note"] as? String ?? "", path: one["path"] as? String ?? "", line: one["line"] as? Int, state: one["state"] as? String ?? "")
@@ -317,6 +338,7 @@ struct Drawing: View {
 			DispatchQueue.main.async {
 				guard scope == shown else { return }
 				nodes = got
+				zoom = 1
 				ties = tied
 				laid = spread
 				title = found?["title"] as? String ?? ""
@@ -432,7 +454,7 @@ struct Drawing: View {
 			Spacer(minLength: 8)
 			if model.layers {
 				Icon(name: "minus.magnifyingglass", tip: "Zoom out, or pinch") { zoom = max(0.3, zoom / 1.25) }
-				Icon(name: "plus.magnifyingglass", tip: "Zoom in, or pinch") { zoom = min(3, zoom * 1.25) }
+				Icon(name: "plus.magnifyingglass", tip: "Zoom in, or pinch") { zoom = min(20, zoom * 1.25) }
 			}
 			Icon(name: "doc.on.doc", tip: "Copy the D2 source of this graph") { source("--d2", "D2") }
 			Icon(name: "square.on.square", tip: "Copy the Mermaid source of this graph") { source("--mermaid", "Mermaid") }
@@ -506,7 +528,7 @@ struct Drawing: View {
 							}
 						}
 						Spacer(minLength: 8)
-						Text(model.layers ? "scroll pans, pinch zooms, click a folder or file re-roots the tree on it, a symbol opens the code, dashed lines are imports and calls" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
+						Text(model.layers ? "scroll pans, pinch zooms, click a folder or file re-roots the tree on it, a symbol opens the code, dashed lines are imports, calls and uses" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
 					}
 					.font(.system(size: 11)).foregroundStyle(Ink.dim)
 				}
