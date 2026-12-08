@@ -4,7 +4,7 @@ import WebKit
 import tray
 
 struct Shell: View {
-	static let titles = ["design": "Designer", "scout": "Inspiration"]
+	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -287,6 +287,7 @@ struct Shell: View {
 		switch model.screen {
 		case "design": DesignBar(model: model, studio: model.studio)
 		case "scout": ScoutBar(model: model, lookout: model.lookout)
+		case "git": GitBar(model: model, depot: model.depot, grove: model.grove)
 		default: EmptyView()
 		}
 		}
@@ -390,9 +391,7 @@ struct Shell: View {
 						Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.depot.base, action: model.flipSides)
 					}
 				}
-				if !model.top.isEmpty {
-					Icon(name: "arrow.triangle.branch", on: model.gitOpen, tip: "Git: stage, commit, branches, merge, cherry-pick, stash, ⌘9") { model.openGit() }
-				}
+				Icon(name: "arrow.triangle.branch", on: model.screen == "git", tip: "Git: the branches with their worktrees, the changes, stage, commit, merge, cherry-pick, stash and the history, ⌘9, ⌘3") { model.openGit() }
 				if !model.waiting.isEmpty {
 					Menu {
 						ForEach(model.waiting) { review in
@@ -415,7 +414,6 @@ struct Shell: View {
 					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
 				Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
-				Icon(name: "arrow.triangle.branch", on: model.screen == "worktrees", tip: "Worktrees: every linked worktree of every project with its branch, task, drift from the primary checkout and what is stale, ⌘3") { model.openWorktrees() }
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -519,6 +517,7 @@ struct Shell: View {
 								switch model.screen {
 								case "design": DesignSection(model: model, studio: model.studio)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
+								case "git": GitSection(model: model, depot: model.depot, grove: model.grove)
 								default: EmptyView()
 								}
 							}
@@ -622,18 +621,11 @@ struct Shell: View {
 							switch model.screen {
 							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
 							case "settings": Tuning(model: model, window: window.size)
-							case "worktrees": WorktreeSection(model: model, grove: model.grove, window: window.size)
 							default: ProjectSection(model: model, window: window.size)
 							}
 						}
 						.movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
 					}
-				}
-			}
-			if model.gitOpen {
-				ZStack(alignment: .top) {
-					Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { model.gitOpen = false }
-					GitPanel(model: model, depot: model.depot).movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
 				}
 			}
 			if !model.peeked.isEmpty {

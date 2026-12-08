@@ -110,7 +110,7 @@ enum Tools {
 				text += Base.read(Base.here + "/skills/" + skill + "/" + file)
 			}
 		}
-		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + "hooks: guard on SessionStart, SubagentStop, PreToolUse of writes, runs with the gate before git push and the declared pull request shape, Grep, SubagentHandback and ExitPlanMode, PostToolUse of writes with the project formatter, runs, Read and WebFetch; memory on SessionStart, UserPromptSubmit, Stop, AskUserQuestion; mcp: review_open, review_status, review_wait, plan, run").out
+		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + "hooks: guard on SessionStart, SubagentStop, PreToolUse of writes, runs with the gate before git push and the declared pull request shape, Grep, SubagentHandback and ExitPlanMode, PostToolUse of writes with the project formatter, runs, Read and WebFetch; memory on SessionStart, UserPromptSubmit, Stop, AskUserQuestion; mcp: review_open, review_status, review_wait, plan, run, ask, answer").out
 		return "v1.0-" + sum.prefix(12)
 	}
 

@@ -876,7 +876,7 @@ public enum Memory {
 	static func ask(_ text: String, _ system: String = judgment) -> String? {
 		var env = Base.tools()
 		env["MEMORY_JUDGE"] = "1"
-		let ran = Base.run("claude", ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--settings", "{\"disableAllHooks\":true}", "--system-prompt", system], input: text, env: env)
+		let ran = Base.run(Tasks.program, ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--settings", "{\"disableAllHooks\":true}", "--system-prompt", system], input: text, env: env)
 		return ran.code == 0 ? ran.out : nil
 	}
 

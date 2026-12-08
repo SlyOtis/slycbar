@@ -1388,7 +1388,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func worktreePanel(_ sender: Any?) {
-		openScreen("worktrees")
+		openScreen("git")
 	}
 
 	func loadStanding() {
@@ -1617,7 +1617,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		case "project":
 			loadStanding()
 			loadWorktrees()
-		case "worktrees": loadWorktrees()
+		case "git":
+			loadWorktrees()
+			reloadGit()
 		case "scout": loadScout()
 		case "design": loadDesign()
 		default: break
@@ -3114,17 +3116,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 	@objc func gitPanel(_ sender: Any?) {
-		model.gitOpen.toggle()
-		if model.gitOpen {
-			reloadGit()
-		}
+		openScreen("git")
 	}
 
-	func gitText(_ args: [String]) -> (code: Int32, text: String) {
+	func gitText(_ dir: String, _ args: [String]) -> (code: Int32, text: String) {
 		let task = Process()
 		let pipe = Pipe()
 		task.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-		task.arguments = ["-C", top] + args
+		task.arguments = ["-C", dir] + args
 		var env = tools()
 		env["GIT_TERMINAL_PROMPT"] = "0"
 		env["GIT_EDITOR"] = "true"
@@ -3147,8 +3146,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			return
 		}
 		let top = self.top
+		let chosen = model.depot.dir
+		let wanted = model.depot.focus
 		DispatchQueue.global().async {
-			let status = String(decoding: git(top, ["status", "--porcelain=v1", "-b", "-z"]).out, as: UTF8.self).split(separator: "\0").map(String.init)
+			let listed = String(decoding: git(top, ["worktree", "list", "--porcelain"]).out, as: UTF8.self).components(separatedBy: "\n\n").map { $0.split(separator: "\n").map(String.init) }.filter { $0.first?.hasPrefix("worktree ") == true }
+			let primary = listed.first.map { String($0[0].dropFirst(9)) } ?? top
+			let primaryBranch = listed.first?.first { $0.hasPrefix("branch ") }.map { String($0.dropFirst(7)).replacingOccurrences(of: "refs/heads/", with: "") } ?? ""
+			let dir = listed.contains { String($0[0].dropFirst(9)) == chosen } && FileManager.default.fileExists(atPath: chosen) ? chosen : primary
+			let status = String(decoding: git(dir, ["status", "--porcelain=v1", "-b", "-z"]).out, as: UTF8.self).split(separator: "\0").map(String.init)
 			var branch = ""
 			var tracking = ""
 			var changes: [Change] = []
@@ -3171,17 +3176,24 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				changes.append(Change(path: String(part.dropFirst(3)), staged: String(code[0]), work: String(code[1])))
 				skip = code[0] == "R" || code[0] == "C"
 			}
-			let branches = String(decoding: git(top, ["branch", "--format=%(refname:short)"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
-			let commits = String(decoding: git(top, ["log", "-n", "60", "--format=%h%x09%s%x09%an%x09%cr"]).out, as: UTF8.self).split(separator: "\n").compactMap { line -> Commit? in
+			let branches = String(decoding: git(dir, ["branch", "--format=%(refname:short)"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
+			let focus = branches.contains(wanted) ? wanted : ""
+			let commits = String(decoding: git(dir, ["log", "-n", "60", "--format=%h%x09%s%x09%an%x09%cr", focus.isEmpty ? "HEAD" : focus]).out, as: UTF8.self).split(separator: "\n").compactMap { line -> Commit? in
 				let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
 				return parts.count == 4 ? Commit(id: parts[0], subject: parts[1], who: parts[2], when: parts[3]) : nil
 			}
-			let stashes = String(decoding: git(top, ["stash", "list", "--format=%gd%x09%s"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
-			let dir = String(decoding: git(top, ["rev-parse", "--absolute-git-dir"]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			let stashes = String(decoding: git(dir, ["stash", "list", "--format=%gd%x09%s"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
+			let gitdir = String(decoding: git(dir, ["rev-parse", "--absolute-git-dir"]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			let fm = FileManager.default
-			let state = fm.fileExists(atPath: dir + "/MERGE_HEAD") ? "merging" : fm.fileExists(atPath: dir + "/CHERRY_PICK_HEAD") ? "cherry-picking"
-				: fm.fileExists(atPath: dir + "/rebase-merge") || fm.fileExists(atPath: dir + "/rebase-apply") ? "rebasing" : ""
+			let state = fm.fileExists(atPath: gitdir + "/MERGE_HEAD") ? "merging" : fm.fileExists(atPath: gitdir + "/CHERRY_PICK_HEAD") ? "cherry-picking"
+				: fm.fileExists(atPath: gitdir + "/rebase-merge") || fm.fileExists(atPath: gitdir + "/rebase-apply") ? "rebasing" : ""
+			let primaryDirty = dir == primary ? changes.count : git(primary, ["status", "--porcelain"]).out.split(separator: UInt8(ascii: "\n")).count
 			DispatchQueue.main.async {
+				self.model.depot.dir = dir
+				self.model.depot.focus = focus
+				self.model.depot.primary = primary
+				self.model.depot.primaryBranch = primaryBranch
+				self.model.depot.primaryDirty = primaryDirty
 				self.model.depot.branch = branch
 				self.model.depot.tracking = tracking
 				self.model.depot.changes = changes
@@ -3194,11 +3206,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func gitRun(_ args: [String]) {
-		guard !top.isEmpty else { return }
+		let dir = model.depot.dir
+		guard !top.isEmpty, !dir.isEmpty else { return }
 		model.depot.said = "git " + args.prefix(3).joined(separator: " ") + "…"
 		model.depot.failed = false
 		DispatchQueue.global().async {
-			let result = self.gitText(args)
+			let result = self.gitText(dir, args)
 			DispatchQueue.main.async {
 				let lines = result.text.split(separator: "\n").map(String.init)
 				self.model.depot.failed = result.code != 0
@@ -3524,6 +3537,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 						meta = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
 					}
 					var lines: [String] = []
+					var touches: [Touch?] = []
 					var asked: [String] = []
 					var trees: Set<String> = []
 					var used = ""
@@ -3534,6 +3548,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 						read = hit.0
 						used = hit.1.model
 						lines = hit.1.lines
+						touches = hit.1.touches
 						asked = hit.1.questions
 						trees = hit.1.trees
 						files = hit.1.files
@@ -3563,6 +3578,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 									let first = said.split(separator: "\n").map { trim(String($0)) }.first { !$0.isEmpty } ?? ""
 									if !first.isEmpty {
 										lines.append("› " + first.prefix(300))
+										touches.append(nil)
 									}
 									asked = said.matches(of: #/(?m)^(Q\d+)[,:.]?\s*(.*)$/#).map { String($0.1) + " " + String($0.2) }
 								}
@@ -3571,6 +3587,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 									let subject = ["file_path", "notebook_path", "command", "pattern", "description", "url", "query", "prompt", "skill"].lazy.compactMap { input[$0] as? String }.first ?? ""
 									let shown = subject.hasPrefix("/") && !subject.contains(" ") ? (subject as NSString).lastPathComponent : subject.split(separator: "\n").first.map(String.init) ?? ""
 									lines.append(tool + " " + shown.prefix(300))
+									touches.append(Touch.make(tool, input))
 									tools[tool == "Skill" ? "Skill " + subject : tool, default: 0] += 1
 									if ["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"].contains(tool), subject.hasPrefix("/") {
 										let act = tool == "Read" ? "reads" : tool == "Write" ? "writes" : "edits"
@@ -3582,10 +3599,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 							}
 						}
 						lines = Array(lines.suffix(40))
+						touches = Array(touches.suffix(40))
 						files = Array(files.suffix(60))
 					}
 					let feed = Feed(id: log, group: agent.sid, name: main ? agent.name : meta["agentType"] as? String ?? "agent", detail: main ? agent.status : meta["description"] as? String ?? "", model: used.isEmpty ? meta["model"] as? String ?? "" : used,
-						busy: main ? agent.status == "busy" : meta["finished"] as? Bool != true, lines: lines, questions: main ? agent.questions.map { $0.replacingOccurrences(of: "\t", with: " ") } : asked, trees: trees, files: files, tools: tools)
+						busy: main ? agent.status == "busy" : meta["finished"] as? Bool != true, lines: lines, touches: touches, questions: main ? agent.questions.map { $0.replacingOccurrences(of: "\t", with: " ") } : asked, trees: trees, files: files, tools: tools)
 					fresh[log] = (read, feed)
 					feeds.append(feed)
 				}
@@ -4153,7 +4171,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func windowDidBecomeKey(_ notification: Notification) {
 		repos = [:]
 		refresh()
-		if model.gitOpen {
+		if model.screen == "git" {
 			reloadGit()
 		}
 	}
@@ -4199,6 +4217,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.flipSides = { [unowned self] in self.flipSides(nil) }
 		model.format = { [unowned self] in self.format(nil) }
 		model.depot.act = { [unowned self] in self.gitRun($0) }
+		model.depot.load = { [unowned self] in self.reloadGit() }
 		model.openGit = { [unowned self] in self.gitPanel(nil) }
 		model.choose = { [unowned self] in self.pick(nil) }
 		model.changed = { [unowned self] in self.refresh() }
@@ -4248,7 +4267,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.model.depot.base = ref
 			self.model.diff = true
 			self.model.sides = false
-			self.model.gitOpen = false
+			self.model.screen = ""
 			if !self.model.file.isEmpty {
 				self.show(self.model.file, record: false)
 			}
@@ -4309,7 +4328,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				withAnimation(.easeOut(duration: 0.2)) { self.model.whole.toggle() }
 				return nil
 			}
-			if self.model.reviewing || self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen {
+			if self.model.reviewing || self.model.questioning, self.model.palette.isEmpty, self.model.screen != "git", !self.model.boardOpen {
 				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
 				if held == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.walk(event.keyCode == 125)
@@ -4334,7 +4353,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.pulse.draft = ""
 				return nil
 			}
-			if self.model.screen == "changelog", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+			if self.model.screen == "changelog", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepLine(event.keyCode == 125)
 					return nil
@@ -4348,11 +4367,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.memoryOpen = false
 				return nil
 			}
-			if !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.gitOpen, event.charactersIgnoringModifiers == "w", event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+			if !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, event.charactersIgnoringModifiers == "w", event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
 				self.model.screen = ""
 				return nil
 			}
-			if self.model.screen == "scout", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+			if self.model.screen == "scout", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepScout(event.keyCode == 125)
 					return nil
@@ -4362,7 +4381,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					return nil
 				}
 			}
-			if self.model.screen == "design", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.gitOpen, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
+			if self.model.screen == "design", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
 				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.stepDesign(event.keyCode == 125)
 					return nil
@@ -4377,11 +4396,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					return nil
 				}
 			}
-			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, !self.model.gitOpen, self.model.talk == nil, !self.model.requesting {
+			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, self.model.talk == nil, !self.model.requesting {
 				self.model.screen = ""
 				return nil
 			}
-			guard event.keyCode == 53, self.model.gitOpen || self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
+			guard event.keyCode == 53, self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.requesting {
 				self.model.requesting = false
 				return nil
@@ -4390,7 +4409,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.talk = nil
 				return nil
 			}
-			if self.model.boardOpen, !self.model.needle.isEmpty, !self.model.gitOpen, !self.model.kitOpen, self.model.palette.isEmpty {
+			if self.model.boardOpen, !self.model.needle.isEmpty, !self.model.kitOpen, self.model.palette.isEmpty {
 				self.model.needle = ""
 				return nil
 			}
@@ -4398,10 +4417,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.peeked = ""
 				return nil
 			}
-			if !self.model.gitOpen && !self.model.kitOpen && self.model.palette.isEmpty {
+			if !self.model.kitOpen && self.model.palette.isEmpty {
 				self.model.boardOpen = false
 			}
-			self.model.gitOpen = false
 			self.model.kitOpen = false
 			if !self.model.palette.isEmpty {
 				self.model.close()
@@ -4484,7 +4502,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.studio.remove = { [unowned self] in self.removeDesign() }
 		model.openScout = { [unowned self] in self.scoutPanel(nil) }
 		model.openProject = { [unowned self] in self.projectPanel(nil) }
-		model.openWorktrees = { [unowned self] in self.worktreePanel(nil) }
 		model.grove.load = { [unowned self] in self.loadWorktrees() }
 		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }
 		model.allow = { [unowned self] in self.allowSystem($0, $1) }

@@ -24,7 +24,7 @@ struct Ops: View {
 			Button(model.screen == "design" ? "Close Designer" : "Designer") { model.openDesign() }
 			Button(model.screen == "scout" ? "Close Inspiration" : "Inspiration") { model.openScout() }
 			Button(model.screen == "project" ? "Close Project Settings" : "Project Settings") { model.openProject() }
-			Button(model.screen == "worktrees" ? "Close Worktrees" : "Worktrees") { model.openWorktrees() }
+			Button(model.screen == "git" ? "Close Git" : "Git") { model.openGit() }
 			Switches(model: model)
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {

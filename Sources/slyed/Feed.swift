@@ -9,6 +9,7 @@ struct Feed: Identifiable, Equatable {
 	let model: String
 	let busy: Bool
 	let lines: [String]
+	let touches: [Touch?]
 	let questions: [String]
 	let trees: Set<String>
 	let files: [String]

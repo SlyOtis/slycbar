@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 
 final class Depot: ObservableObject {
+	@Published var dir = ""
+	@Published var focus = ""
+	@Published var primary = ""
+	@Published var primaryBranch = ""
+	@Published var primaryDirty = 0
 	@Published var branch = ""
 	@Published var tracking = ""
 	@Published var state = ""
@@ -16,6 +21,7 @@ final class Depot: ObservableObject {
 	@Published var base = "HEAD"
 	var act: ([String]) -> Void = { _ in }
 	var compare: (String) -> Void = { _ in }
+	var load: () -> Void = {}
 	var disarmGit: Timer?
 
 	func git(_ args: [String], _ sure: String) {

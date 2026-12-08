@@ -585,7 +585,11 @@ enum Guard {
 			if !remembers, let ended {
 				Tasks.heard(ended.reply, sid)
 			}
-			let recalled = remembers ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
+			var recalled = remembers ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
+			if event == "SessionStart", Consent.root(here) != nil, Consent.allows(here, "tasks") {
+				let held = ((recalled.flatMap { Base.parse($0) })?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String
+				recalled = Memory.context(event, [held, Tasks.flowing(sid)].compactMap { $0 }.joined(separator: "\n"))
+			}
 			if let ended, let loose = unheld(ended.reply) {
 				Base.say(Base.text(["decision": "block", "reason": loose] as Json))
 				return 0

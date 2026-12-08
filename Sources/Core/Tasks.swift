@@ -3,7 +3,9 @@ import Store
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id|session> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
+	static let kinds = ["feature", "bug", "check"]
+	static let askable = ["frontend": ["name", "component"], "data": ["name", "drop"], "access": ["holder", "level"], "backend": ["contract"]]
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" --about <topic> [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id|session> <Q<n>> <words>|questions [suggest|status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static func primary(_ dir: String? = nil) -> String {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: dir).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -16,6 +18,7 @@ enum Tasks {
 	static func branch(_ facts: Json) -> String { (facts["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "main" }
 	static var dev: String { branch(facts) }
 	static var serving: String { (facts["dev"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "just dev" }
+	static var local: Bool { facts["local"] as? Bool == true }
 
 	@discardableResult
 	static func git(_ args: [String], _ dir: String? = nil) -> (code: Int32, out: String) {
@@ -190,7 +193,7 @@ enum Tasks {
 	}
 
 	static func named(_ kind: String, _ domain: String) -> Int32? {
-		guard ["feature", "bug"].contains(kind) else { return Base.fail("kind: \(kind) is neither feature nor bug", 2) }
+		guard kinds.contains(kind) else { return Base.fail("kind: \(kind) is none of " + kinds.joined(separator: " "), 2) }
 		guard domains.contains(domain) else { return Base.fail("domain: \(domain) is none of " + domains.joined(separator: " "), 2) }
 		return nil
 	}
@@ -343,14 +346,14 @@ enum Tasks {
 		let iso = ISO8601DateFormatter()
 		for file in files() where get(file, "status") == "doing" {
 			let session = get(file, "session")
-			guard !session.isEmpty, !alive(session, live) else { continue }
+			guard !alive(session, live) else { continue }
 			let revised = store()?.rows("SELECT max(at) FROM task_revisions WHERE project_id = ? AND task_id = ?", [project, row(file)]).first?.text(0) ?? ""
-			let last = max(iso.date(from: revised)?.timeIntervalSince1970 ?? 0, logged(session).map(Base.modified) ?? 0)
+			let last = max(iso.date(from: revised)?.timeIntervalSince1970 ?? 0, session.isEmpty ? 0 : logged(session).map(Base.modified) ?? 0)
 			guard last > 0, Date().timeIntervalSince1970 - last > Double(days) * 86400 else { continue }
 			let branch = get(file, "tree")
 			put(file, "session", "")
 			put(file, "status", "draft")
-			Base.say("release: task \(get(file, "id")) was quiet \(Int((Date().timeIntervalSince1970 - last) / 86400)) days under \(session), draft again, \(branch) kept; slybar tasks tree \(get(file, "id")) takes it up")
+			Base.say("release: task \(get(file, "id")) was quiet \(Int((Date().timeIntervalSince1970 - last) / 86400)) days under \(session.isEmpty ? "no session" : session), draft again, \(branch) kept; slybar tasks tree \(get(file, "id")) takes it up")
 		}
 	}
 
@@ -360,19 +363,44 @@ enum Tasks {
 		return ISO8601DateFormatter().date(from: at)
 	}
 
+	static func picks(_ n: Int, _ entries: [(at: Int, file: String)]) -> (chosen: [(id: String, at: Int)], waiting: [String]) {
+		var chosen: [(id: String, at: Int)] = []
+		var waiting: [String] = []
+		var others = 0
+		var held: [(id: String, scope: [String])] = entries.filter { get($0.file, "status") == "doing" }.map { (get($0.file, "id"), items($0.file, "scope")) }
+		for entry in entries {
+			let file = entry.file
+			let domain = get(file, "domain")
+			let id = get(file, "id")
+			if domain != "documentation" {
+				others += 1
+			}
+			if get(file, "status") == "draft", chosen.count < n, domain != "documentation" || others == 0 {
+				let blocking = items(file, "depends").map { $0.filter(\.isNumber) }.filter { dep in find(dep).map { get($0, "status") != "done" } ?? true }
+				let scope = items(file, "scope")
+				if !blocking.isEmpty {
+					waiting.append("waits: \(id)\ton \(blocking.joined(separator: " "))")
+				} else if let other = held.first(where: { overlap($0.scope, scope) }) {
+					waiting.append("overlaps: \(id)\twith \(other.id)")
+				} else {
+					chosen.append((id, entry.at))
+					held.append((id, scope))
+				}
+			}
+		}
+		return (chosen, waiting)
+	}
+
 	static func next(_ n: Int = 1) -> Int32 {
 		due()
 		Base.say("focus: " + focused())
 		Base.say("queue")
-		var chosen: [String] = []
-		var front = 9
 		var others = 0
 		var papers = 0
 		var running: [(Int, String)] = []
-		var waiting: [String] = []
 		var resume: [String] = []
 		let entries = queue()
-		var held: [(id: String, scope: [String])] = entries.filter { get($0.file, "status") == "doing" }.map { (get($0.file, "id"), items($0.file, "scope")) }
+		let picked = picks(n, entries)
 		let live = Set(Agents.all().flatMap { [$0.id, $0.name] })
 		for entry in entries {
 			let file = entry.file
@@ -385,19 +413,6 @@ enum Tasks {
 			} else {
 				others += 1
 			}
-			if state == "draft", chosen.count < n, domain != "documentation" || others == 0 {
-				let blocking = items(file, "depends").map { $0.filter(\.isNumber) }.filter { dep in find(dep).map { get($0, "status") != "done" } ?? true }
-				let scope = items(file, "scope")
-				if !blocking.isEmpty {
-					waiting.append("waits: \(id)\ton \(blocking.joined(separator: " "))")
-				} else if let other = held.first(where: { overlap($0.scope, scope) }) {
-					waiting.append("overlaps: \(id)\twith \(other.id)")
-				} else {
-					if chosen.isEmpty { front = entry.at }
-					chosen.append(id)
-					held.append((id, scope))
-				}
-			}
 			if state == "doing" {
 				let session = get(file, "session")
 				let line = "\(id)\t\(domain.isEmpty ? "no domain" : domain)\t\(session.isEmpty ? "no session" : session)"
@@ -408,17 +423,17 @@ enum Tasks {
 		if others + papers == 0 {
 			Base.say("  none")
 		}
-		for id in chosen {
-			guard let file = find(id) else { continue }
-			Base.say("next: \(id)\t\(get(file, "type"))\t\(get(file, "domain"))")
+		for one in picked.chosen {
+			guard let file = find(one.id) else { continue }
+			Base.say("next: \(one.id)\t\(get(file, "type"))\t\(get(file, "domain"))")
 		}
-		if chosen.isEmpty {
+		if picked.chosen.isEmpty {
 			Base.say("next: none")
 		}
-		waiting.forEach(Base.say)
+		picked.waiting.forEach(Base.say)
 		resume.forEach(Base.say)
-		for entry in running where entry.0 > front {
-			Base.say("stop: \(entry.1)\tbehind \(chosen.first ?? "")")
+		for entry in running where entry.0 > picked.chosen.first?.at ?? 9 {
+			Base.say("stop: \(entry.1)\tbehind \(picked.chosen.first?.id ?? "")")
 		}
 		if papers > 0, others > 0 {
 			Base.say("held: \(papers) documentation, until the \(others) other open are done")
@@ -461,7 +476,7 @@ enum Tasks {
 			size = args[at + 1]
 			args.removeSubrange(at...(at + 1))
 		}
-		guard args.count >= 4 else { return Base.fail("usage: slybar tasks take \"<title>\" <slug> <feature|bug> <" + domains.joined(separator: "|") + "> [words] [--size s|m|l|xl] [--anyway]", 2) }
+		guard args.count >= 4 else { return Base.fail("usage: slybar tasks take \"<title>\" <slug> <feature|bug|check> <" + domains.joined(separator: "|") + "> [words] [--size s|m|l|xl] [--anyway]", 2) }
 		let (title, slug, kind, domain) = (args[0], args[1], args[2], args[3])
 		if let code = named(kind, domain) { return code }
 		if !size.isEmpty, sized(size) == nil { return Base.fail("size: \(size) is none of " + sizes.joined(separator: " "), 2) }
@@ -501,7 +516,7 @@ enum Tasks {
 		let name = "\(id)-\(slug).md"
 		let file = board + "/" + name
 		let now = stamp()
-		let values = ["depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
+		let values = ["depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)", "session": Review.session()["sessionId"] as? String ?? "",
 			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "updated_at": now, "images": "[]"]
 		let columns = fields.filter { $0 != "id" && $0 != "created_at" }
 		Base.write(file, (["# " + title] + (words.isEmpty ? [] : ["", words])).joined(separator: "\n") + "\n")
@@ -527,7 +542,7 @@ enum Tasks {
 
 	static let planning = """
 	You are in plan mode in the primary checkout of a repo and you plan the work of one order. Read the code the order touches, in full where it is decided, and write nothing: no file, no commit, and never call ExitPlanMode. Your last message is one JSON object and nothing around it:
-	{"title": "<the plan in one line>", "spec": "<what is to be built and why, plain text, the contract it must not break and the mechanism it reuses>", "tasks": [{"title": "<one line>", "slug": "<lowercase words joined by hyphens>", "kind": "feature" | "bug", "domain": "frontend" | "data" | "access" | "backend" | "documentation", "size": "s" | "m" | "l" | "xl", "words": "<what the task does, plain text>", "scope": ["<repo relative path or glob the task owns>"], "trace": "<what you read: path:line and what it does there, and the code the task builds on>", "depends": ["<slug of a task of this plan that is done first>"]}]}
+	{"title": "<the plan in one line>", "spec": "<what is to be built and why, plain text, the contract it must not break and the mechanism it reuses>", "tasks": [{"title": "<one line>", "slug": "<lowercase words joined by hyphens>", "kind": "feature" | "bug" | "check", "domain": "frontend" | "data" | "access" | "backend" | "documentation", "size": "s" | "m" | "l" | "xl", "words": "<what the task does, plain text>", "scope": ["<repo relative path or glob the task owns>"], "trace": "<what you read: path:line and what it does there, and the code the task builds on>", "depends": ["<slug of a task of this plan that is done first>"]}]}
 	One task is one unit of work on one surface, and no two tasks that run side by side own the same path. A task states every path it owns in scope and the slugs it needs done first in depends, an empty list for none. A name no part of the order or the code holds is said as new in the spec.
 	"""
 
@@ -637,7 +652,7 @@ enum Tasks {
 		try? FileManager.default.createDirectory(atPath: runs, withIntermediateDirectories: true)
 		for id in wave {
 			guard let file = find(id) else { continue }
-			guard tree([id]) == 0 else { continue }
+			guard tree([id], planned: true) == 0 else { continue }
 			let work = checkout(get(file, "tree"))
 			let said = Base.run(exe, ["tasks", "brief", id], dir: work)
 			guard said.code == 0, !said.out.isEmpty else {
@@ -660,7 +675,7 @@ enum Tasks {
 	}
 
 	static func label(_ args: [String]) -> Int32 {
-		guard args.count == 3 || args.count == 4 else { return Base.fail("usage: slybar tasks label <id> <feature|bug> <" + domains.joined(separator: "|") + "> [" + sizes.joined(separator: "|") + "]", 2) }
+		guard args.count == 3 || args.count == 4 else { return Base.fail("usage: slybar tasks label <id> <feature|bug|check> <" + domains.joined(separator: "|") + "> [" + sizes.joined(separator: "|") + "]", 2) }
 		if let code = named(args[1], args[2]) { return code }
 		if args.count == 4, sized(args[3]) == nil { return Base.fail("size: \(args[3]) is none of " + sizes.joined(separator: " "), 2) }
 		guard let file = find(args[0]) else { return missing(args[0]) }
@@ -783,13 +798,21 @@ enum Tasks {
 		return 0
 	}
 
-	static func tree(_ args: [String]) -> Int32 {
+	static func tree(_ args: [String], planned: Bool = false) -> Int32 {
 		guard let id = args.first else { return Base.fail(usage, 2) }
 		guard let file = find(id) else { return missing(id) }
 		let branch = get(file, "tree")
 		guard !branch.isEmpty else {
 			Base.say("task \(id): no branch in its tree line")
 			return 2
+		}
+		if !planned, get(file, "status") == "draft", let front = picks(1, queue()).chosen.first, front.id != id {
+			Base.say("task \(id): not next, task \(front.id) is; slybar tasks next names the order, slybar tasks tree \(front.id) takes it up")
+			return 3
+		}
+		let sid = Review.session()["sessionId"] as? String ?? ""
+		func hold(_ held: String) {
+			if !sid.isEmpty { put(held, "session", sid) }
 		}
 		let others = Array(args.dropFirst())
 		if let code = unready([id] + others) { return code }
@@ -801,10 +824,17 @@ enum Tasks {
 		}
 		if existed, others.isEmpty {
 			if get(file, "status") == "doing" {
-				Base.say("tree: \(tree) exists")
-				return 2
+				guard !sid.isEmpty, get(file, "session") != sid else {
+					Base.say("tree: \(tree) exists")
+					return 2
+				}
+				hold(file)
+				Base.say("task \(id): doing under session \(sid), taken up in \((tree as NSString).lastPathComponent) on \(branch)")
+				Base.say(tree)
+				return 0
 			}
 			put(file, "status", "doing")
+			hold(file)
 			Base.say("task \(id): doing again in \((tree as NSString).lastPathComponent) on \(branch)")
 			_ = align([id])
 			Base.say(tree)
@@ -848,6 +878,7 @@ enum Tasks {
 			}
 			baseline(file, get(file, "base"))
 			put(file, "status", "doing")
+			hold(file)
 			Base.say("task \(id): doing")
 		}
 		for other in others {
@@ -855,6 +886,7 @@ enum Tasks {
 			put(joined, "tree", branch)
 			put(joined, "base", git(["rev-parse", "HEAD"], tree).out)
 			put(joined, "status", "doing")
+			hold(joined)
 			Base.say("task \(other): doing in \((tree as NSString).lastPathComponent) on \(branch)")
 		}
 		_ = align([id])
@@ -1365,6 +1397,7 @@ enum Tasks {
 			return value
 		}
 		let why = flag("--why") ?? ""
+		let about = flag("--about") ?? ""
 		let shape = flag("--shape") ?? "text"
 		let choices = (flag("--choices") ?? "").split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 		let anyway = args.contains("--anyway")
@@ -1375,6 +1408,10 @@ enum Tasks {
 		if shape != "choice", !choices.isEmpty { return Base.fail("ask: --choices belongs to --shape choice, and the shape is \(shape)", 2) }
 		guard why.split(separator: " ").count >= 6 else { return Base.fail("ask: --why says in at least six words what cannot be decided without the answer", 2) }
 		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
+		let domain = get(file, "domain")
+		let topics = get(file, "type") == "bug" && domain != "documentation" ? ["behaviour"] : askable[domain] ?? []
+		guard !topics.isEmpty else { return Base.fail(domain.isEmpty ? "ask: task \(args[0]) has no domain, slybar tasks label \(args[0]) sets it" : "ask: \(domain) asks nothing, it is written from what was built", 2) }
+		guard topics.contains(about) else { return Base.fail("ask: task \(args[0]) is \(get(file, "type")) in \(domain), which asks only about " + topics.joined(separator: " or ") + "; --about names what the question is about, and the rest the code or an earlier ruling answers", 2) }
 		let task = row(file)
 		if !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, args[1]]).isEmpty {
 			Base.say("task \(args[0]): \(args[1]) is already open")
@@ -1390,7 +1427,7 @@ enum Tasks {
 			return 3
 		}
 		question(file, text, why, shape, choices, label: args[1])
-		Base.say("task \(args[0]): \(args[1]) open, blocked")
+		Base.say("task \(args[0]): \(args[1]) open, blocked, " + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slybar tasks questions opens it"))
 		if !near.isEmpty {
 			Base.say("answered before")
 			near.prefix(4).forEach { Base.say("  \($0.ref)  \(Memory.number($0.score))  Q \($0.q)\n    A \($0.a)") }
@@ -1408,15 +1445,20 @@ enum Tasks {
 	@discardableResult
 	static func reply(_ store: Store, _ task: Int?, _ session: String, _ label: String, _ words: String, by: String) -> Bool {
 		guard let task else {
-			guard let asked = store.rows("SELECT id FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND answer IS NULL", [project, session, label]).first else { return false }
+			guard let asked = store.rows("SELECT id FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, session, label]).first else { return false }
 			return store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
 		}
-		guard let asked = store.rows("SELECT id FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, label]).first, let file = find(String(task)) else { return false }
+		guard let asked = store.rows("SELECT id, answer IS NULL, session FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, task, label]).first, let file = find(String(task)) else { return false }
 		store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
 		revise(task, "answer", nil, label + ": " + words, by: by)
-		if store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND answer IS NULL", [project, task]).isEmpty {
+		if asked.int(1) == 1, store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND answer IS NULL", [project, task]).isEmpty {
 			put(file, "blocked_from", "")
 			put(file, "status", "draft")
+		}
+		if !asked.text(2).isEmpty {
+			for sibling in store.rows("SELECT task_id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND task_id IS NOT NULL AND task_id != ? AND answer IS NULL", [project, asked.text(2), label, task]) {
+				reply(store, sibling.int(0), session, label, words, by: by)
+			}
 		}
 		return true
 	}
@@ -1447,6 +1489,7 @@ enum Tasks {
 		guard !main.isEmpty, !session.isEmpty, let store = store() else { return }
 		let every = said.components(separatedBy: "\n")
 		let lines = every.lastIndex { $0.firstMatch(of: #/^\s*\**Questions\**\s*$/#) != nil }.map { Array(every[($0 + 1)...]) } ?? []
+		var added = 0
 		for line in lines {
 			guard let found = line.firstMatch(of: #/^\s*\**(Q\d+)\**[,:.]?\s*(?:on\s+([^:]{1,80}):)?\s*(.+)$/#) else { continue }
 			let label = String(found.1)
@@ -1454,12 +1497,19 @@ enum Tasks {
 			let text = String(found.3).trimmingCharacters(in: CharacterSet(charactersIn: " \t*"))
 			guard text.count >= 8, store.rows("SELECT 1 FROM questions WHERE project_id = ? AND session = ? AND label = ?", [project, session, label]).isEmpty else { continue }
 			guard (prior(store, text).first?.score ?? 0) < 0.85 else { continue }
-			if let number = (point + " " + text).firstMatch(of: #/#(\d+)/#).map({ String($0.1) }), let file = find(number), store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ?", [project, row(file), label]).isEmpty {
-				question(file, text, "asked in the chat of session " + session, "text", [], label: label)
-				store.exec("UPDATE questions SET session = ?, point = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [session, point, project, row(file), label])
+			let named = (point + " " + text).matches(of: #/#(\d+)/#).map { String($0.1) }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.compactMap(find).filter { store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ?", [project, row($0), label]).isEmpty }
+			if !named.isEmpty {
+				for file in named {
+					question(file, text, "asked in the chat of session " + session, "text", [], label: label)
+					store.exec("UPDATE questions SET session = ?, point = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [session, point, project, row(file), label])
+				}
 			} else {
 				store.exec("INSERT OR IGNORE INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, ?, ?, ?, ?, ?)", [project, session, label, point, text, stamp()])
 			}
+			added += 1
+		}
+		if added > 0, Consent.allows(main, "tasks") {
+			_ = questions([], quiet: true)
 		}
 		for held in store.rows("SELECT task_id, label FROM questions WHERE project_id = ? AND session = ? AND answer = 'you decide' AND answered_by = 'session'", [project, session]) {
 			let label = held.text(1)
@@ -1491,13 +1541,20 @@ enum Tasks {
 		}
 	}
 
+	static func flowing(_ session: String) -> String {
+		"""
+		Work moves through the slycbar mcp. An order for new work goes to the mcp tool plan: slycbar runs plan mode and puts the plan before the user in Slyed, and the approved plan is run by the mcp tool run. take, tree and serve are not driven by hand for new work.
+		A question to the user is written under a final **Questions** header as Q<n> lines; slycbar records it and puts it before the user in Slyed, and a question that blocks a task goes through the mcp tool ask. When the user says you decide, record what you decided with the mcp tool answer, with the id \(session.isEmpty ? "of this session" : session), the Q<n> label and the decision.
+		"""
+	}
+
 	static let suggesting = """
 	You suggest the answer to one open question a coding session put to its user. You never talk to the user. You print the suggested answer and nothing around it.
 
 	The input holds the QUESTION, why it was asked, its SHAPE, the CHOICES when the shape is choice, the TASK it belongs to and what memory holds that is near it. The answer is one or two plain sentences in the words the user would use. For the shape yes-no the first word is yes or no, for the shape choice it is one of the choices word for word. Memory answers the user gave before outrank a guess; a question memory and the task cannot settle gets the most likely answer the task points to. Print nothing at all when there is none.
 	"""
 
-	static func suggest(_ store: Store) {
+	static func suggest(_ store: Store) -> Int {
 		let open = store.rows("SELECT id, task_id, text, why, shape, choices FROM questions WHERE project_id = ? AND answer IS NULL AND suggestion IS NULL ORDER BY id", [project])
 		let inputs: [String] = open.map { held in
 			var input = "QUESTION: " + held.text(2) + "\nWHY: " + held.text(3) + "\nSHAPE: " + held.text(4) + "\nCHOICES: " + held.text(5)
@@ -1510,36 +1567,55 @@ enum Tasks {
 			let said = Memory.ask(inputs[at], suggesting)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 			store.exec("UPDATE questions SET suggestion = ? WHERE project_id = ? AND id = ? AND suggestion IS NULL", [said, project, open[at].int(0)])
 		}
+		return open.count
 	}
 
-	static func questions(_ args: [String]) -> Int32 {
+	static func questions(_ args: [String], quiet: Bool = false) -> Int32 {
 		let path = Base.cache + "/plans/questions-" + name + "/plan.json"
 		switch args.first ?? "" {
 		case "status", "wait":
 			if args.first == "wait", args.count > 1, !(1...longest).contains(Int(args[1]) ?? 0) { return Base.fail("questions wait: seconds is a whole number from 1 to \(longest), 600 by default", 2) }
 			return Review.review([path] + args)
-		case "":
-			if let store = store() { suggest(store) }
-			var asked: [Json] = []
-			let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
-			for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point, coalesce(suggestion, '') FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
-				guard let file = find(String(open.int(0))) else { continue }
-				asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6), "suggestion": open.text(8)])
+		case "", "suggest":
+			func listed() -> [Json] {
+				var asked: [Json] = []
+				let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
+				for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point, coalesce(suggestion, '') FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
+					guard let file = find(String(open.int(0))) else { continue }
+					asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6), "suggestion": open.text(8)])
+				}
+				for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(suggestion, '') FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
+					asked.append(["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": "text", "choices": [] as [String], "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4), "suggestion": open.text(6)])
+				}
+				asked.sort { ($0["status"] as? String == "answered" ? 1 : 0) < ($1["status"] as? String == "answered" ? 1 : 0) }
+				return asked
 			}
-			for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(suggestion, '') FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
-				asked.append(["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": "text", "choices": [] as [String], "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4), "suggestion": open.text(6)])
+			func filed(_ asked: [Json], _ round: Int, _ session: Any) {
+				try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+				Base.write(path, Base.text(["title": "Questions of \(name)", "dir": main, "session": session, "state": "open", "round": round, "questions": asked] as Json, pretty: true))
 			}
-			asked.sort { ($0["status"] as? String == "answered" ? 1 : 0) < ($1["status"] as? String == "answered" ? 1 : 0) }
+			let held = Base.json(path)
+			if args.first == "suggest" {
+				guard held["state"] != nil, let store = store(), suggest(store) > 0 else { return 0 }
+				let skipped = Set((held["questions"] as? [Json] ?? []).filter { $0["status"] as? String == "skipped" }.map { "\($0["task"] ?? "")\($0["label"] ?? "")" })
+				var fresh = listed()
+				for at in fresh.indices where fresh[at]["status"] as? String == "pending" && skipped.contains("\(fresh[at]["task"] ?? "")\(fresh[at]["label"] ?? "")") {
+					fresh[at]["status"] = "skipped"
+				}
+				filed(fresh, held["round"] as? Int ?? 1, held["session"] ?? "")
+				return 0
+			}
+			let asked = listed()
 			guard asked.contains(where: { $0["status"] as? String == "pending" }) else {
-				Base.say("no open questions on \(name)")
+				if !quiet { Base.say("no open questions on \(name)") }
 				return 3
 			}
-			let round = (Base.json(path)["round"] as? Int ?? 0) + 1
-			try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-			let found = Review.session()
-			Base.write(path, Base.text(["title": "Questions of \(name)", "dir": main, "session": found["sessionId"] ?? "", "state": "open", "round": round, "questions": asked] as Json, pretty: true))
-			guard Review.show(path) == 0 else { return Base.fail("Slyed did not open the questions") }
-			Base.say("\(asked.filter { $0["status"] as? String == "pending" }.count) open and \(asked.filter { $0["status"] as? String == "answered" }.count) answered questions on \(name), at \(path)")
+			filed(asked, (held["round"] as? Int ?? 0) + 1, Review.session()["sessionId"] ?? "")
+			guard Review.show(path) == 0 else { return quiet ? 1 : Base.fail("Slyed did not open the questions") }
+			if let store = store(), let exe = Bundle.main.executablePath, !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND answer IS NULL AND suggestion IS NULL LIMIT 1", [project]).isEmpty {
+				Base.run("/bin/sh", ["-c", "nohup \"$0\" tasks questions suggest > /dev/null 2>&1 < /dev/null &", exe], dir: main)
+			}
+			if !quiet { Base.say("\(asked.filter { $0["status"] as? String == "pending" }.count) open and \(asked.filter { $0["status"] as? String == "answered" }.count) answered questions on \(name), at \(path)") }
 			return 0
 		default:
 			return Base.fail(usage, 2)
@@ -1582,7 +1658,7 @@ enum Tasks {
 				Base.say("task \(id): no Result section in the store")
 				lacking = true
 			}
-			if !result.contains(where: { $0.components(separatedBy: "\n").contains { $0.hasPrefix("served: ") } }) {
+			if !local, !result.contains(where: { $0.components(separatedBy: "\n").contains { $0.hasPrefix("served: ") } }) {
 				Base.say("task \(id): no served: line from the tester in its Result section")
 				lacking = true
 			}
@@ -1592,10 +1668,10 @@ enum Tasks {
 				Base.say("task \(id): touches \(shown.joined(separator: " ")) and has no image under .claude/tasks/\(id)/")
 				lacking = true
 			}
-			if number.isEmpty {
+			if !local, number.isEmpty {
 				Base.say("task \(id): no issue, the sync has not run for it")
 				lacking = true
-			} else {
+			} else if !number.isEmpty {
 				closes.append("Closes #" + number)
 			}
 			Base.say("task \(id): \(get(file, "title"))")
@@ -1615,7 +1691,7 @@ enum Tasks {
 			Base.say("not ready")
 			return 3
 		}
-		Base.say("ready: \(dev), \(git(["rev-list", "--count", "origin/main.." + dev]).out) commits over origin/main")
+		Base.say("ready: \(dev)" + (local ? ", every done task merged" : ", \(git(["rev-list", "--count", "origin/main.." + dev]).out) commits over origin/main"))
 		closes.forEach(Base.say)
 		return 0
 	}
@@ -1742,7 +1818,8 @@ enum Tasks {
 			let number = get(file, "github").isEmpty ? "" : issue(file)
 			let pr = pull(file)
 			let domain = get(file, "domain")
-			Base.say("  \(get(file, "id"))\t\(get(file, "type"))\t\(domain.isEmpty ? "no domain" : domain)\t\(get(file, "status"))\t\(get(file, "title"))\t\(get(file, "tree"))\t\(number.isEmpty ? "not synced" : "issue " + number)\t\(pr.isEmpty ? "no PR" : "PR " + pr)")
+			let branch = get(file, "tree")
+			Base.say("  \(get(file, "id"))\t\(get(file, "type"))\t\(domain.isEmpty ? "no domain" : domain)\t\(get(file, "status"))\t\(get(file, "title"))\t\(exists(branch) || !get(file, "base").isEmpty ? branch : "")" + (local ? "" : "\t\(number.isEmpty ? "not synced" : "issue " + number)\t\(pr.isEmpty ? "no PR" : "PR " + pr)"))
 		}
 		let open = queue().map(\.file)
 		let merged = files().filter { get($0, "status") == "done" && !get($0, "tree").isEmpty }
@@ -1811,7 +1888,8 @@ enum Tasks {
 		func indent(_ text: String) -> String {
 			text.components(separatedBy: "\n").map { "    " + $0 }.joined(separator: "\n")
 		}
-		list("definition", store.rows("SELECT \(fields.map { "CAST(\($0) AS TEXT)" }.joined(separator: ", ")) FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first.map { held in fields.enumerated().map { "  \($0.element): \(held.text($0.offset))" } } ?? [])
+		let cut = exists(get(file, "tree")) || !get(file, "base").isEmpty
+		list("definition", store.rows("SELECT \(fields.map { "CAST(\($0) AS TEXT)" }.joined(separator: ", ")) FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first.map { held in fields.enumerated().map { "  \($0.element): \($0.element == "tree" && !cut ? "" : held.text($0.offset))" } } ?? [])
 		list("words, " + file, store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, task]).map { indent($0.text(0)) })
 		list("questions", store.rows("SELECT label, text, asked_by, asked_at, answer, answered_by, answered_at FROM questions WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { q in
 			"  \(q.text(0))\t\(q.text(2))\t\(q.text(3))\t\(q.text(1))" + (q.has(4) ? "\n    answered by \(q.text(5)) at \(q.text(6)): \(q.text(4))" : "\n    open")
@@ -1872,7 +1950,7 @@ enum Tasks {
 		let words = store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first?.text(0) ?? ""
 		let asked = store.rows("SELECT label, text, answer FROM questions WHERE project_id = ? AND task_id = ? ORDER BY answer IS NOT NULL, id", [project, task])
 		let sections = store.rows("SELECT heading, body, agent FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task])
-		let text = ([get(file, "title"), words] + asked.flatMap { [$0.text(1), $0.text(2)] }).joined(separator: "\n")
+		let text = ([get(file, "title"), words] + asked.filter { $0.has(2) }.flatMap { [$0.text(1), $0.text(2)] }).joined(separator: "\n")
 		var tokens: [String] = []
 		for raw in (text + "\n" + sections.filter { $0.text(0).hasPrefix("Scope") }.map { $0.text(1) }.joined(separator: "\n")).components(separatedBy: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-:").inverted) {
 			let token = (raw.split(separator: ":").first.map(String.init) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "./-"))
@@ -1928,7 +2006,7 @@ enum Tasks {
 			say("budget: " + (["\(budget.turns) turns", budget.model, budget.effort].filter { !$0.isEmpty }.joined(separator: ", ")))
 			say("partial: at \(budget.turns * 4 / 5) turns, stop and hand back partial: with what remains")
 		} else {
-			say("budget: no size, slybar tasks label \(id) <feature|bug> <domain> <" + sizes.joined(separator: "|") + ">")
+			say("budget: no size, slybar tasks label \(id) <feature|bug|check> <domain> <" + sizes.joined(separator: "|") + ">")
 		}
 		say("words")
 		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(12).forEach { say("  " + $0) }
@@ -2208,7 +2286,7 @@ enum Tasks {
 			}
 		}
 		Base.say("kind: \(renamed) tasks moved from fix to bug in the store")
-		Base.say("no domain: \(bare.count) open, each takes slybar tasks label <id> <feature|bug> <domain>")
+		Base.say("no domain: \(bare.count) open, each takes slybar tasks label <id> <feature|bug|check> <domain>")
 		bare.forEach(Base.say)
 		if store.rows("SELECT 1 FROM task_board_revisions WHERE project_id = ? AND key = 'focus' LIMIT 1", [project]).isEmpty, let held = Base.read(board + "/focus").split(separator: "\n").first.map(String.init), domains.contains(held) {
 			putFocus(held, by: "upgrade")

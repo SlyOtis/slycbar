@@ -88,7 +88,6 @@ final class Model: ObservableObject {
 	@Published var marks: [String: String] = [:]
 	@Published var diff = false
 	@Published var sides = false
-	@Published var gitOpen = false
 	@Published var boardOpen = false
 	@Published var seen = false
 	@Published var filter: Set<String> = []
@@ -308,7 +307,6 @@ final class Model: ObservableObject {
 	var allow: (String, Bool) -> Void = { _, _ in }
 	var unrule: (Int) -> Void = { _ in }
 	var openProject: () -> Void = {}
-	var openWorktrees: () -> Void = {}
 	let grove = Grove()
 	@Published var layers = true
 	let lookout = Lookout()
@@ -492,7 +490,7 @@ final class Model: ObservableObject {
 	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
 	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
 	var questioning: Bool { !plan.isEmpty && question >= 0 && question < questions.count }
-	static let dialogs = ["changelog", "project", "settings", "worktrees"]
+	static let dialogs = ["changelog", "project", "settings"]
 	var dialog: Bool { Model.dialogs.contains(screen) }
 	var paged: Bool { !screen.isEmpty && !dialog }
 
@@ -556,7 +554,7 @@ final class Model: ObservableObject {
 			busy = false
 			return
 		}
-		if palette == "search", ["memory", "scout", "worktrees"].contains(scope) {
+		if palette == "search", ["memory", "scout", "git"].contains(scope) {
 			if scope == "memory" {
 				recall.query = query
 				recall.seek()

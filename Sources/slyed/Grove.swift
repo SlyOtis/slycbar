@@ -5,10 +5,10 @@ final class Grove: ObservableObject {
 	static let states = ["work", "dirty", "merged", "stale", "prunable"]
 	static let names = ["work": "In work", "dirty": "Dirty", "merged": "Merged and clean", "stale": "Stale", "prunable": "Prunable"]
 	static let tones: [String: Int] = ["work": 0x56a8f5, "dirty": 0xe8bf6a, "merged": 0x6aab73, "stale": 0xb46331, "prunable": 0xa05a5a]
-	static let views = [("cards", "square.grid.2x2", "Cards: one card per repo, every worktree a branch off its trunk"), ("list", "list.bullet", "List: one sortable table over every project, click a column to sort by it"),
+	static let views = [("tree", "list.bullet.indent", "Tree: the branches with their worktrees, the changes of the selected one and its history"), ("cards", "square.grid.2x2", "Cards: one card per repo, every worktree a branch off its trunk"), ("list", "list.bullet", "List: one sortable table over every project, click a column to sort by it"),
 		("lanes", "rectangle.split.3x1", "Lanes: a column per state"), ("graph", "circle.hexagongrid", "Graph: the repos, their worktrees and tasks as a web, click a worktree to open its folder")]
 	static let columns: [(String, String, CGFloat)] = [("repo", "Repo", 1), ("branch", "Branch", 2), ("task", "Task", 1.2), ("state", "State", 1.1), ("drift", "Ahead / behind", 1), ("dirty", "Dirty", 0.7), ("age", "Age", 0.8)]
-	@Published var view = "list"
+	@Published var view = "tree"
 	@Published var filter = ""
 	@Published var query = ""
 	@Published var column = "repo"

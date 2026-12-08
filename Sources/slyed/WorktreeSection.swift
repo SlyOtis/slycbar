@@ -5,11 +5,8 @@ import SceneKit
 struct WorktreeSection: View {
 	@ObservedObject var model: Model
 	@ObservedObject var grove: Grove
-	let window: CGSize
 	@Namespace private var places
 	@State private var spotted = ""
-
-	var tall: CGFloat { window.height * 0.5 }
 
 	func enter(_ path: String) {
 		model.screen = ""
@@ -182,7 +179,6 @@ struct WorktreeSection: View {
 			.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map(\.id))
 		}
 		.scrollIndicators(.visible)
-		.frame(height: tall)
 	}
 
 	func line(_ tree: Worktree) -> some View {
@@ -251,8 +247,6 @@ struct WorktreeSection: View {
 				.animation(.spring(response: 0.45, dampingFraction: 0.82), value: sorted.map(\.id))
 			}
 			.scrollIndicators(.visible)
-			.frame(maxHeight: tall)
-			.fixedSize(horizontal: false, vertical: true)
 		}
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
@@ -313,11 +307,9 @@ struct WorktreeSection: View {
 				}
 				.padding(8)
 				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-				.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.tile))
-				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 			}
 		}
-		.frame(height: tall)
+		.frame(maxHeight: .infinity)
 		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map { $0.id + $0.state })
 	}
 
@@ -385,61 +377,30 @@ struct WorktreeSection: View {
 		}
 		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
-		.frame(maxWidth: .infinity).frame(height: tall)
-	}
-
-	var header: some View {
-		let stale = model.worktrees.filter(\.stale).map(\.path)
-		let red = Ink.bad
-		return HStack(spacing: 8) {
-			Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Ink.accent)
-			Text("Worktrees").font(.system(size: 13, weight: .semibold))
-			Spacer(minLength: 8)
-			Icon(name: "magnifyingglass", on: !grove.query.isEmpty, tip: "Search the branch, repo and task") { model.seek() }
-			Toggles {
-				ForEach(Grove.views, id: \.0) { one in
-					Icon(name: one.1, on: grove.view == one.0, tip: one.2) { grove.view = one.0 }
-				}
-			}
-			Button { model.untree(stale) } label: {
-				Label("Remove stale \(stale.count)", systemImage: "trash").font(.system(size: 11, weight: .medium)).foregroundStyle(stale.isEmpty ? Ink.dim : red).lineLimit(1)
-					.padding(.horizontal, 8).padding(.vertical, 2).overlay(Capsule().strokeBorder(stale.isEmpty ? Ink.line : red.opacity(0.6), lineWidth: 1))
-			}
-			.buttonStyle(.plain).focusable(false).disabled(stale.isEmpty).fixedSize()
-			.tip("Remove the \(stale.count) stale worktrees: merged, clean and their task done; git refuses a dirty or locked one")
-			Icon(name: "arrow.clockwise", tip: "Read the worktrees again") { grove.load() }
-			Icon(name: "xmark", tip: "Close, esc or ⌘W") { model.screen = "" }
-		}
-		.padding(.horizontal, 14).padding(.vertical, 10)
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
 	}
 
 	var body: some View {
 		let all = model.worktrees
 		let shown = grove.shown(all)
-		VStack(spacing: 0) {
-			header
-			Rectangle().fill(Ink.line).frame(height: 1)
-			VStack(alignment: .leading, spacing: 8) {
-				strip(all)
-				if all.isEmpty {
-					VStack(spacing: 6) {
-						Image(systemName: "arrow.triangle.branch").font(.system(size: 26)).foregroundStyle(Ink.dim)
-						Text(grove.busy ? "Reading the worktrees of every project." : "No linked worktrees in any project.").font(.system(size: 12)).foregroundStyle(Ink.dim)
-					}
-					.frame(maxWidth: .infinity).padding(.vertical, 20)
-				} else if shown.isEmpty {
-					Text("Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(.vertical, 20)
-				} else {
-					switch grove.view {
-					case "list": list(shown)
-					case "lanes": lanes(shown)
-					case "graph": chart(shown)
-					default: cards(shown)
-					}
+		VStack(alignment: .leading, spacing: 8) {
+			strip(all)
+			if all.isEmpty {
+				VStack(spacing: 6) {
+					Image(systemName: "arrow.triangle.branch").font(.system(size: 26)).foregroundStyle(Ink.dim)
+					Text(grove.busy ? "Reading the worktrees of every project." : "No linked worktrees in any project.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+				}
+				.frame(maxWidth: .infinity).padding(.vertical, 20)
+			} else if shown.isEmpty {
+				Text("Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(.vertical, 20)
+			} else {
+				switch grove.view {
+				case "list": list(shown)
+				case "lanes": lanes(shown)
+				case "graph": chart(shown)
+				default: cards(shown)
 				}
 			}
-			.padding(10)
 		}
-		.modifier(Dialog(model: model, window: window, share: grove.view == "list" ? 0.5 : 0.75, least: grove.view == "list" ? 640 : 760, most: grove.view == "list" ? 860 : 1200))
 	}
 }

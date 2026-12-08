@@ -180,10 +180,11 @@ enum Review {
 		let rows: [Json] = changes.enumerated().map { at, change in
 			["change": at + 1, "title": change["title"] ?? "", "path": change["path"] ?? "", "proposed": change["proposed"] ?? "", "status": change["status"] ?? "pending", "edited": change["edited"] ?? false, "comments": change["comments"] ?? []]
 		}
-		let decided = rows.filter { ($0["status"] as? String ?? "pending") != "pending" }.count
+		let asked = plan["questions"] as? [Json] ?? []
+		let decided = rows.filter { ($0["status"] as? String ?? "pending") != "pending" }.count + asked.filter { ($0["status"] as? String ?? "pending") != "pending" }.count
 		let hunks = (path as NSString).deletingLastPathComponent + "/hunks.jsonl"
 		let current = head(plan)
-		return ["plan": path, "title": plan["title"] ?? "", "state": plan["state"] ?? "open", "round": plan["round"] ?? 1, "session": plan["session"] ?? "", "decided": decided, "pending": rows.count - decided,
+		return ["plan": path, "title": plan["title"] ?? "", "state": plan["state"] ?? "open", "round": plan["round"] ?? 1, "session": plan["session"] ?? "", "decided": decided, "pending": rows.count + asked.count - decided,
 			"comments": plan["comments"] ?? [], "run": plan["run"] ?? NSNull(), "changes": rows, "focus": plan["focus"] ?? [], "groups": plan["groups"] ?? [], "view": plan["view"] ?? "sides", "questions": plan["questions"] ?? [], "watch": plan["watch"] ?? [:] as Json, "head": plan["head"] ?? "", "current": current, "stale": !(plan["head"] as? String ?? "").isEmpty && plan["head"] as? String != current, "hunks": FileManager.default.fileExists(atPath: hunks) ? hunks : NSNull()]
 	}
 
@@ -511,6 +512,21 @@ enum Review {
 			"inputSchema": ["type": "object", "properties": ["order": ["type": "string", "description": "The order in words."]] as Json, "required": ["order"]] as Json],
 		["name": "run", "description": "Distribute an approved plan: slycbar cuts the tree of each draft task whose dependencies are done and starts a Claude Code worker with the repo's task agent on its brief, at most three at a time. A task whose dependency is not done waits for a later run. With no id it takes every plan of the repo.",
 			"inputSchema": ["type": "object", "properties": ["id": ["type": "integer", "description": "The plan id; omit for every approved plan."]] as Json]],
+		["name": "ask", "description": "Put a question to the user through slycbar: it is recorded on a task as Q<n>, blocks the task and is put before the user in Slyed with its suggested answer. A question memory or an earlier answer already settles is not asked and the answer is returned. Returns the one line slybar tasks ask prints.",
+			"inputSchema": ["type": "object", "properties": [
+				"id": ["type": "integer", "description": "The task the question belongs to."],
+				"label": ["type": "string", "description": "The question's label, Q<n>, the next number of the task."],
+				"words": ["type": "string", "description": "The question."],
+				"why": ["type": "string", "description": "At least six words on what cannot be decided without the answer."],
+				"about": ["type": "string", "enum": ["name", "component", "drop", "holder", "level", "contract", "behaviour"], "description": "What the question is about; the task's domain asks only some of these: frontend name or component, data name or drop, access holder or level, backend contract, a bug behaviour, documentation nothing."],
+				"shape": ["type": "string", "enum": ["text", "yes-no", "choice"], "description": "text by default."],
+				"choices": ["type": "array", "items": ["type": "string"], "description": "At least two, with the shape choice."],
+				"anyway": ["type": "boolean", "description": "Ask it although an earlier answer is close."]] as Json, "required": ["id", "label", "words", "why", "about"]] as Json],
+		["name": "answer", "description": "Record an answer to an open question: the user's, or the session's own decision when the user said you decide. The id is a task id, or the session id for a question asked in the chat. Returns the one line slybar tasks answer prints.",
+			"inputSchema": ["type": "object", "properties": [
+				"id": ["type": "string", "description": "The task id, or the session id."],
+				"label": ["type": "string", "description": "The question's label, Q<n>."],
+				"words": ["type": "string", "description": "The answer."]] as Json, "required": ["id", "label", "words"]] as Json],
 	]
 
 	static func call(_ name: String, _ args: Json) -> (String, Bool) {
@@ -557,9 +573,20 @@ enum Review {
 			guard FileManager.default.fileExists(atPath: absolute(plan)) else { return ("no plan at \(plan)", true) }
 			guard let seconds = bound(args["seconds"]) else { return ("seconds is a number above 0, \(longest) at most", true) }
 			return (Base.text(wait(absolute(plan), seconds), pretty: true), false)
-		case "plan", "run":
+		case "plan", "run", "ask", "answer":
 			guard let exe = Bundle.main.executablePath else { return ("slybar is not at a path", true) }
-			let rest = name == "plan" ? [args["order"] as? String ?? ""] : (args["id"] as? Int).map { [String($0)] } ?? []
+			let id = (args["id"] as? Int).map(String.init) ?? args["id"] as? String ?? ""
+			var rest = [id]
+			switch name {
+			case "plan": rest = [args["order"] as? String ?? ""]
+			case "run": rest = id.isEmpty ? [] : [id]
+			case "ask":
+				rest += [args["label"] as? String ?? "", args["words"] as? String ?? "", "--why", args["why"] as? String ?? "", "--about", args["about"] as? String ?? ""]
+				if let shape = args["shape"] as? String { rest += ["--shape", shape] }
+				if let choices = args["choices"] as? [String], !choices.isEmpty { rest += ["--choices", choices.joined(separator: "|")] }
+				if args["anyway"] as? Bool == true { rest.append("--anyway") }
+			default: rest += [args["label"] as? String ?? "", args["words"] as? String ?? ""]
+			}
 			let ran = Base.run("/bin/sh", ["-c", "exec 2>&1; exec \"$@\"", "sh", exe, "tasks", name] + rest)
 			return (ran.out.trimmingCharacters(in: .whitespacesAndNewlines), ran.code != 0)
 		default:

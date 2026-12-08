@@ -64,7 +64,7 @@ public enum Consent {
 
 	static func question(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		return "slycbar has not been set up for \(root). Before any other work, ask the user one question under Questions, naming this repo: which parts of slycbar to turn on here, as choices: memory (the judge, drafts and recall of rulings), index (the code store, code graph and Grep context), tasks (the task board), improve (the daily improve pass), scout (the feed search for repos), guard (output compression and hints beyond the safety denies), changelog, design; or none, which leaves the repo excluded. Until the answer, slycbar creates nothing here. Write the answer with slybar project on <parts> --root \(root), or slybar project off --root \(root) for none."
+		return "slycbar has not been set up for \(root). Before any other work, your first question to the user, under a final **Questions** header as a Q<n> line naming this folder: is slycbar used in \(root), and if yes which parts, as choices: memory (the judge, drafts and recall of rulings), index (the code store, code graph and Grep context), tasks (the task board), improve (the daily improve pass), scout (the feed search for repos), guard (output compression and hints beyond the safety denies), changelog, design; or no. Until the answer, slycbar creates nothing here. On yes write the answer with slybar project on <parts> --root \(root). On no run slybar project off --root \(root), never edit .claude/settings.local.json yourself, and tell the user that slycbar is switched off for this folder and that it takes effect when the session is restarted."
 	}
 
 	static func show(_ root: String, _ piped: Bool) {
@@ -286,8 +286,17 @@ public enum Consent {
 			let picked = words.filter { systems.contains($0) }
 			guard picked.count == words.count else { return Base.fail("project: the systems are " + systems.joined(separator: ", "), 2) }
 			let was = held(root).state
+			let settings = root + "/.claude/settings.local.json"
+			let excluded = args[0] == "off" && picked.isEmpty
+			if excluded || (Base.json(settings)["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == false {
+				guard Tools.merge(settings, { all in
+					var plugins = all["enabledPlugins"] as? Json ?? [:]
+					plugins["slycbar@slycbar"] = excluded ? false : nil
+					all["enabledPlugins"] = plugins.isEmpty ? nil : plugins
+				}) else { return Base.fail("project: \(settings) is not json and is left as it is, nothing changed", 2) }
+			}
 			store.transaction {
-				if args[0] == "off", picked.isEmpty {
+				if excluded {
 					store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'off', ?) ON CONFLICT (root) DO UPDATE SET state = 'off', at = excluded.at", [root, stamp])
 					return
 				}
@@ -305,6 +314,9 @@ public enum Consent {
 			}
 			known[root] = nil
 			show(root, piped)
+			if excluded {
+				Base.say("project: slycbar is switched off for \(root), \(settings) holds enabledPlugins slycbar@slycbar false; it takes effect when the session is restarted")
+			}
 			return 0
 		case "rule":
 			if words.first == "add", words.count >= 3, kinds.contains(words[1]) {

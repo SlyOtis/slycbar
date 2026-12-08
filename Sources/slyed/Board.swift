@@ -10,6 +10,7 @@ struct Board: View {
 	@ObservedObject var tick: Tick
 	@Namespace private var places
 	@State private var grown: Set<String> = []
+	@State private var listing: [String: [Touch.Piece]] = [:]
 	static let order = ["draft", "open", "doing", "staged", "review", "blocked", "done"]
 	static let asked = Ink.warn
 	static let domains: [(String, Int)] = [("frontend", 0x56a8f5), ("data", 0x6aab73), ("access", 0xe8bf6a), ("backend", 0xc77dbb), ("documentation", 0x9aa0a8)]
@@ -47,14 +48,14 @@ struct Board: View {
 		"SubagentHandback": ("arrowshape.turn.up.left", 0xd5b778), "WebFetch": ("globe", 0x57c1c8), "WebSearch": ("globe", 0x57c1c8), "Skill": ("sparkles", 0xc9a26d), "ToolSearch": ("shippingbox", 0x9aa0a8),
 		"TodoWrite": ("checklist", 0x9aa0a8), "AskUserQuestion": ("questionmark.bubble", 0xe8bf6a), "ExitPlanMode": ("checkmark.seal", 0x6aab73), "EnterPlanMode": ("map", 0x9aa0a8), "Monitor": ("waveform.path.ecg", 0x2aacb8)]
 
-	func log(_ id: String, _ lines: [String], _ wide: Bool, _ files: [String]) -> some View {
-		var runs: [(at: Int, tool: String, lines: [String])] = []
+	func log(_ id: String, _ lines: [String], _ touches: [Touch?], _ wide: Bool, _ files: [String]) -> some View {
+		var runs: [(at: Int, tool: String, lines: [(text: String, touch: Touch?)])] = []
 		for (at, line) in lines.enumerated() {
 			let tool = line.hasPrefix("›") ? "" : String(line.prefix { $0 != " " })
 			if !tool.isEmpty, runs.last?.tool == tool {
-				runs[runs.count - 1].lines.append(line)
+				runs[runs.count - 1].lines.append((line, touches[at]))
 			} else {
-				runs.append((at, tool, [line]))
+				runs.append((at, tool, [(line, touches[at])]))
 			}
 		}
 		return VStack(alignment: .leading, spacing: 0) {
@@ -83,7 +84,7 @@ struct Board: View {
 				}
 				if run.lines.count == 1 || grown.contains(fold) {
 					ForEach(Array(run.lines.enumerated()), id: \.offset) { _, line in
-						entry(id, line, wide, files).padding(.leading, run.lines.count > 1 ? 12 : 0)
+						entry(id, line.text, line.touch, wide, files).padding(.leading, run.lines.count > 1 ? 12 : 0)
 					}
 				}
 			}
@@ -91,9 +92,10 @@ struct Board: View {
 		.frame(maxWidth: .infinity, alignment: .leading)
 	}
 
-	func entry(_ id: String, _ line: String, _ wide: Bool, _ files: [String]) -> some View {
-		let key = id + "\n" + line
-		let open = wide || grown.contains(key)
+	func entry(_ id: String, _ line: String, _ touch: Touch?, _ wide: Bool, _ files: [String]) -> some View {
+		let key = id + "\n" + line + (touch.map { "\n" + $0.range + " \($0.added) \($0.removed)" } ?? "")
+		let open = touch == nil ? wide || grown.contains(key) : grown.contains(key)
+		let lifted = open && (touch != nil || !wide)
 		let said = line.hasPrefix("›")
 		let tool = said ? "" : String(line.prefix { $0 != " " })
 		let rest = said ? String(line.dropFirst(2)) : String(line.dropFirst(tool.count).drop { $0 == " " })
@@ -101,26 +103,67 @@ struct Board: View {
 		let tint = said ? Ink.accent : Color(nsColor: Sheet.tone(known.1))
 		let lead = said ? "" : String(rest.prefix { $0 != " " })
 		let shown: AttributedString = said ? Markdown(text: rest).inline(rest) : { var head = AttributedString(lead); head.foregroundColor = tint; var tail = AttributedString(String(rest.dropFirst(lead.count))); tail.foregroundColor = Ink.dim; return head + tail }()
-		return Hover { over in
-			HStack(alignment: .firstTextBaseline, spacing: 5) {
-				Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
-				Text(shown).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.fg)
-					.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
-				if over, !wide {
-					Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+		return VStack(alignment: .leading, spacing: 0) {
+			Hover { over in
+				HStack(alignment: .firstTextBaseline, spacing: 5) {
+					Image(systemName: said ? "text.bubble" : known.0).font(.system(size: 9)).foregroundStyle(tint).frame(width: 12).tip(said ? "Said" : tool)
+					if let touch {
+						Text((touch.path as NSString).lastPathComponent).font(.system(size: 11, design: .monospaced)).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
+							.onTapGesture {
+								model.boardOpen = false
+								model.jump(touch.path, touch.line)
+							}
+							.tip("Open in the editor" + (touch.line.map { " at line \($0)" } ?? ""))
+						if touch.read {
+							Text(touch.range).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip("Lines read")
+						} else {
+							Counts(added: touch.added, removed: touch.removed)
+							if touch.cut > 0 {
+								Text("\(touch.cut) cut").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip("Only the first \(Touch.cap) old and new lines of the call are kept, \(touch.cut) were cut")
+							}
+						}
+						Spacer(minLength: 0)
+					} else {
+						Text(shown).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.fg)
+							.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
+					}
+					if over, touch != nil || !wide {
+						Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+					}
+				}
+				.padding(.horizontal, 4).padding(.vertical, 1)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : lifted ? Ink.tile : Color.clear))
+				.contentShape(Rectangle())
+				.onTapGesture {
+					if ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].contains((lead as NSString).pathExtension.lowercased()), let image = files.last(where: { ($0 as NSString).lastPathComponent == lead }) {
+						model.peeked = image
+						return
+					}
+					guard touch != nil || !wide else { return }
+					if open {
+						grown.remove(key)
+					} else {
+						grown.insert(key)
+						if let touch, touch.read { listing[key] = touch.listed() }
+					}
 				}
 			}
-			.padding(.horizontal, 4).padding(.vertical, 1)
-			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : open && !wide ? Ink.tile : Color.clear))
-			.contentShape(Rectangle())
-			.onTapGesture {
-				if ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].contains((lead as NSString).pathExtension.lowercased()), let image = files.last(where: { ($0 as NSString).lastPathComponent == lead }) {
-					model.peeked = image
-					return
+			if open, let touch {
+				VStack(alignment: .leading, spacing: 0) {
+					ForEach(Array((touch.read ? listing[key] ?? [] : touch.pieces).enumerated()), id: \.offset) { _, piece in
+						HStack(alignment: .firstTextBaseline, spacing: 6) {
+							Text(piece.mark).font(.system(size: 10, design: .monospaced)).foregroundStyle(piece.mark == "+" ? Ink.good : piece.mark == "-" ? Ink.bad : Ink.dim).frame(minWidth: touch.read ? 22 : 8, alignment: .trailing)
+							Text(piece.text.isEmpty ? " " : piece.text).font(.system(size: 11, design: .monospaced)).foregroundStyle(piece.mark == "+" ? Ink.good : piece.mark == "-" ? Ink.bad : piece.mark.isEmpty ? Ink.dim : Ink.fg)
+								.fixedSize(horizontal: false, vertical: true)
+							Spacer(minLength: 0)
+						}
+						.padding(.horizontal, 4)
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.background(piece.mark == "+" ? Ink.good.opacity(0.13) : piece.mark == "-" ? Ink.bad.opacity(0.12) : Color.clear)
+					}
 				}
-				guard !wide else { return }
-				if open { grown.remove(key) } else { grown.insert(key) }
+				.padding(.leading, 17).padding(.vertical, 2)
 			}
 		}
 	}
@@ -226,9 +269,9 @@ struct Board: View {
 				}
 			}
 			ViewThatFits(in: .vertical) {
-				log(feed.id, feed.lines, wide, feed.files)
+				log(feed.id, feed.lines, feed.touches, wide, feed.files)
 				ScrollView {
-					log(feed.id, feed.lines, wide, feed.files)
+					log(feed.id, feed.lines, feed.touches, wide, feed.files)
 				}
 				.defaultScrollAnchor(.bottom)
 				.scrollIndicators(.never)
