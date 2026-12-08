@@ -167,6 +167,9 @@ final class Mention: NSTextView {
 				attributes[.foregroundColor] = NSColor(Ink.warn)
 				attributes[.backgroundColor] = NSColor(Ink.well)
 			}
+			if let url = run.link, url.scheme?.hasPrefix("http") == true {
+				attributes[.toolTip] = url.absoluteString
+			}
 			if intent.contains(.code) || run.link != nil {
 				let aimed = run.link.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }.flatMap { $0.scheme == "slyed" ? $0.queryItems : nil }
 				let spot = aimed?.first { $0.name == "path" }?.value

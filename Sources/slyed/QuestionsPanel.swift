@@ -46,10 +46,7 @@ struct QuestionsPanel: View {
 				}
 			}
 			if !asked.link.isEmpty {
-				HStack(spacing: 4) {
-					Image(systemName: "link").font(.system(size: 10)).foregroundStyle(Ink.accent)
-					Text(asked.link).font(.system(size: 11.5)).foregroundStyle(Ink.accent).underline().lineLimit(1).truncationMode(.middle)
-				}
+				Text(URL(string: asked.link).flatMap { $0.path.split(separator: "/").last.map(String.init) ?? $0.host } ?? asked.link).font(.system(size: 11.5)).foregroundStyle(Ink.accent).underline().lineLimit(1)
 				.contentShape(Rectangle())
 				.cursor(.pointingHand).onTapGesture {
 					if let url = URL(string: asked.link) { NSWorkspace.shared.open(url) }

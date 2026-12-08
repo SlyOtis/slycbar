@@ -69,12 +69,17 @@ struct Markdown: View {
 			out[range].backgroundColor = Ink.well
 		}
 		let shown = String(out.characters)
-		for found in shown.matches(of: #/https?:\/\/[^\s<>)\]]+/#) {
+		for found in shown.matches(of: #/https?:\/\/[^\s<>)\]]+/#).reversed() {
 			let lower = out.index(out.startIndex, offsetByCharacters: shown.distance(from: shown.startIndex, to: found.range.lowerBound))
 			let upper = out.index(lower, offsetByCharacters: found.output.count)
-			out[lower..<upper].link = URL(string: String(found.output))
-			out[lower..<upper].foregroundColor = Ink.accent
-			out[lower..<upper].underlineStyle = .single
+			guard let url = URL(string: String(found.output)) else { continue }
+			let name = url.path.split(separator: "/").last.map(String.init) ?? url.host ?? String(found.output)
+			var short = AttributedString(name)
+			short.mergeAttributes(out[lower..<upper].runs.first?.attributes ?? AttributeContainer())
+			short.link = url
+			short.foregroundColor = Ink.accent
+			short.underlineStyle = .single
+			out.replaceSubrange(lower..<upper, with: short)
 		}
 		for found in shown.matches(of: #/(?:~|\.{1,2})?\/?[\w.@\-]+(?:\/[\w.@\-]+)+(?::\d+)?/#).reversed() {
 			let lower = out.index(out.startIndex, offsetByCharacters: shown.distance(from: shown.startIndex, to: found.range.lowerBound))
