@@ -21,6 +21,21 @@ struct Question: Identifiable {
 	var session = ""
 	var agent = ""
 	var at = ""
+	var command = ""
+	var link = ""
+	var delivered = ""
+
+	var todo: Bool {
+		shape == "todo"
+	}
+
+	var item: String {
+		todo ? "todo" : shape == "decision" ? "decision" : "question"
+	}
+
+	var badge: String {
+		todo ? "square" : shape == "decision" ? "signpost.right" : "questionmark.circle"
+	}
 
 	var picks: [String] {
 		shape == "yes-no" ? ["yes", "no"] : choices
@@ -31,7 +46,7 @@ struct Question: Identifiable {
 	}
 
 	var mark: String {
-		status == "answered" ? "checkmark.circle.fill" : status == "skipped" ? "forward.circle.fill" : "circle.dashed"
+		status == "answered" ? (todo ? "checkmark.square.fill" : "checkmark.circle.fill") : status == "skipped" ? "forward.circle.fill" : todo ? "square" : "circle.dashed"
 	}
 
 	var when: String {

@@ -16,7 +16,7 @@ struct Plate: View {
 	var body: some View {
 		ZStack {
 			if let image {
-				Image(nsImage: image).resizable().aspectRatio(contentMode: full ? .fit : .fill)
+				Image(nsImage: image).resizable().interpolation(.high).antialiased(true).aspectRatio(contentMode: full ? .fit : .fill)
 			} else {
 				Rectangle().fill(Ink.tile)
 			}

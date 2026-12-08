@@ -9,6 +9,25 @@ struct Composer: ViewModifier {
 			.frame(maxHeight: deep > 0 ? .infinity : nil)
 			.padding(8)
 			.background(RoundedRectangle(cornerRadius: Ink.float).fill(LinearGradient(colors: [Ink.hover, Ink.tile], startPoint: .top, endPoint: .bottom)))
-			.overlay(RoundedRectangle(cornerRadius: Ink.float).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Ink.accent.opacity(0.3), Ink.line], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+			.modifier(Glow(radius: Ink.float, on: true))
+	}
+}
+
+struct Glow: ViewModifier {
+	let radius: CGFloat
+	let on: Bool
+
+	func body(content: Content) -> some View {
+		content.overlay {
+			if on {
+				TimelineView(.animation(minimumInterval: 1.0 / 30, paused: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) { clock in
+					let turn = clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9) / 9 * 360
+					RoundedRectangle(cornerRadius: radius).strokeBorder(AngularGradient(colors: [Color.white.opacity(0.4), Ink.accent.opacity(0.75), Ink.line, Ink.accent.opacity(0.3), Color.white.opacity(0.4)], center: .center, angle: .degrees(turn)), lineWidth: 1)
+				}
+				.allowsHitTesting(false)
+			} else {
+				RoundedRectangle(cornerRadius: radius).strokeBorder(Ink.line, lineWidth: 1)
+			}
+		}
 	}
 }

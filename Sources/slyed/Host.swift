@@ -96,6 +96,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 	var driven: [Driven] = []
 	var planning = ""
+	var hush = false
+	var chime: DispatchWorkItem?
 	var searched = 0
 	var firstPair: (String, String)?
 	var drawn = false
@@ -124,15 +126,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				leave()
 			}
 			if !again || asked.count > model.questions.count {
-				if model.set["sounds"] as? Bool != false {
-					Pling.play("question")
+				if !hush, model.set["sounds"] as? Bool != false {
+					chime?.cancel()
+					let due = DispatchWorkItem { Pling.play("question") }
+					chime = due
+					DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: due)
 				}
 				model.screen = "questions"
 			}
+			hush = false
 			body = read
 			stamped = stamp(path)
 			model.questions = asked.enumerated().map { at, row in
-				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "")
+				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "", command: row["command"] as? String ?? "", link: row["link"] as? String ?? "", delivered: row["delivered"] as? String ?? "")
 			}
 			model.plan = path
 			model.heading = read["title"] as? String ?? (path as NSString).lastPathComponent
@@ -485,9 +491,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func loadQuestions() {
-		var found: [(root: String, open: Int)] = []
-		each("SELECT p.root, count(*) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
-			found.append((row[0], Int(row[1]) ?? 0))
+		hush = true
+		var found: [(root: String, open: Int, decided: Int)] = []
+		each("SELECT p.root, count(DISTINCT CASE WHEN q.shape != 'decision' THEN q.label || char(31) || lower(trim(q.text)) END), count(DISTINCT CASE WHEN q.shape = 'decision' THEN q.label || char(31) || lower(trim(q.text)) END) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
+			found.append((row[0], Int(row[1]) ?? 0, Int(row[2]) ?? 0))
 		}
 		model.askers = found
 		if model.inquiry.isEmpty || !found.contains(where: { $0.root == model.inquiry }) {
@@ -531,7 +538,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let asked = model.questions[at]
 		let next = {
 			self.persist()
-			guard let more = self.model.questions.indices.first(where: { $0 > at && self.model.questions[$0].status == "pending" }) ?? self.model.questions.indices.first(where: { self.model.questions[$0].status == "pending" }) else {
+			guard let more = self.model.questions.indices.first(where: { $0 > at && self.model.questions[$0].status == "pending" && self.model.questions[$0].shape != "decision" }) ?? self.model.questions.indices.first(where: { self.model.questions[$0].status == "pending" && self.model.questions[$0].shape != "decision" }) else {
 				let rest = self.model.askers.filter { $0.root != self.model.inquiry && $0.open > 0 }
 				if let other = rest.first {
 					self.finish()
@@ -554,22 +561,24 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			next()
 			return
 		}
-		guard !text.isEmpty else {
+		guard !text.isEmpty || asked.todo || asked.shape == "decision" || status == "deleted" else {
 			model.status = "write the answer to " + asked.label + " first"
 			return
 		}
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		let folder = model.folder
+		let given = status == "deleted" ? ["--deleted"] : asked.todo ? [status == "dismissed" ? "--dismissed" : "--done"] : text.isEmpty ? ["--done"] : [text]
 		DispatchQueue.global().async {
-			let ran = call(cli, ["tasks", "answer", asked.task, asked.label, text], dir: folder)
+			let ran = call(cli, ["tasks", "answer", asked.task, asked.label] + given, dir: folder)
 			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			DispatchQueue.main.async {
 				guard ran.code == 0, self.model.questions.indices.contains(at), self.model.questions[at].label == asked.label else {
 					self.model.status = said.isEmpty ? "slybar tasks answer failed for " + asked.label : said
 					return
 				}
-				self.model.questions[at].status = "answered"
-				self.model.questions[at].answer = text
+				self.model.questions[at].status = status == "deleted" ? "deleted" : "answered"
+				self.model.questions[at].answer = status == "deleted" ? "deleted" : asked.todo ? (status == "dismissed" ? "dismissed" : "done") : text.isEmpty ? "stands" : text
+				self.model.questions[at].delivered = said.components(separatedBy: ", ").dropFirst().joined(separator: ", ")
 				self.model.status = said
 				next()
 			}
@@ -594,7 +603,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func judge(_ at: Int, _ status: String) {
 		if model.questioning {
-			rule(at, status == "accepted" ? "answered" : "skipped")
+			rule(at, status == "accepted" ? "answered" : status == "dismissed" ? "dismissed" : "skipped")
 			return
 		}
 		guard at >= 0, at < model.hunks.count else { return }
@@ -796,7 +805,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func finish() {
-		let approved = model.hunks.allSatisfy { !$0.on || $0.status == "accepted" } && model.questions.allSatisfy { $0.status == "answered" }
+		let approved = model.hunks.allSatisfy { !$0.on || $0.status == "accepted" } && model.questions.allSatisfy { $0.status == "answered" || $0.status == "deleted" || $0.shape == "decision" }
 		for at in model.hunks.indices {
 			model.hunks[at].sent = true
 		}
@@ -2325,7 +2334,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		body["changes"] = raw
 		body["comments"] = model.remarks.map(entry)
 		if !model.questions.isEmpty {
-			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer, "why": $0.why, "shape": $0.shape, "choices": $0.choices, "options": $0.options, "summary": $0.summary, "unchecked": $0.unchecked, "project": $0.project, "session": $0.session, "agent": $0.agent, "at": $0.at] as [String: Any] }
+			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer, "why": $0.why, "shape": $0.shape, "choices": $0.choices, "options": $0.options, "summary": $0.summary, "unchecked": $0.unchecked, "project": $0.project, "session": $0.session, "agent": $0.agent, "at": $0.at, "command": $0.command, "link": $0.link, "delivered": $0.delivered] as [String: Any] }
 		}
 		also(&body)
 		let plan = model.plan
@@ -4554,6 +4563,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.openQuestions = { [unowned self] in self.questionsPanel(nil) }
 		model.loadQuestions = { [unowned self] in self.loadQuestions() }
 		model.verify = { [unowned self] in self.verify($0) }
+		model.erase = { [unowned self] in self.rule($0, "deleted") }
 		model.respond = { [unowned self] at, pick in
 			self.turn(at)
 			self.model.pulse.draft = pick

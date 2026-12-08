@@ -612,6 +612,9 @@ enum Guard {
 			guard event == "SessionStart" else { return 0 }
 		}
 		if event == "PostToolUseFailure" {
+			if Consent.allows(here, "tasks") {
+				Tasks.gated(tool, fields, input["error"] as? String ?? "", sid)
+			}
 			if extras, let hint = repeated(sid, input["agent_id"] as? String ?? "", tool, fields, true).warn {
 				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUseFailure", "additionalContext": hint]] as Json))
 			}

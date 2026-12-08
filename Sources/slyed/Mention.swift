@@ -114,6 +114,15 @@ extension Model {
 	}
 }
 
+final class Rounded: NSLayoutManager {
+	override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: NSColor) {
+		color.setFill()
+		for at in 0..<rectCount {
+			NSBezierPath(roundedRect: rectArray[at].insetBy(dx: -2.5, dy: -0.5), xRadius: 4, yRadius: 4).fill()
+		}
+	}
+}
+
 final class Mention: NSTextView {
 	weak var model: Model?
 	var base = ""
@@ -125,6 +134,7 @@ final class Mention: NSTextView {
 	var selecting: (Bool) -> Void = { _ in }
 	var area: NSTrackingArea?
 	static weak var over: Mention?
+	static var face = ""
 	static let watch = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
 		Mention.over?.pointer()
 		return event
@@ -140,7 +150,7 @@ final class Mention: NSTextView {
 			let intent = run.inlinePresentationIntent ?? []
 			var font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
 			if intent.contains(.code) {
-				font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+				font = NSFont(name: Mention.face, size: 11.5) ?? .monospacedSystemFont(ofSize: 11.5, weight: .regular)
 			} else if intent.contains(.stronglyEmphasized) {
 				font = mono ? .monospacedSystemFont(ofSize: size, weight: .bold) : .systemFont(ofSize: size, weight: .bold)
 			}
@@ -148,6 +158,10 @@ final class Mention: NSTextView {
 				font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
 			}
 			var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: run.foregroundColor.map { NSColor($0) } ?? color, .paragraphStyle: paragraph]
+			if intent.contains(.code) {
+				attributes[.foregroundColor] = NSColor(Ink.warn)
+				attributes[.backgroundColor] = NSColor(Ink.well)
+			}
 			if intent.contains(.code) || run.link != nil {
 				attributes[.mention] = piece
 			}
@@ -312,6 +326,7 @@ struct Mentioned: View {
 			view.isEditable = false
 			view.drawsBackground = false
 			view.textContainerInset = .zero
+			view.textContainer?.replaceLayoutManager(Rounded())
 			view.textContainer?.lineFragmentPadding = 0
 			view.textContainer?.widthTracksTextView = true
 			view.textContainer?.lineBreakMode = .byTruncatingTail
@@ -323,6 +338,7 @@ struct Mentioned: View {
 
 		func updateNSView(_ view: Mention, context: Context) {
 			view.model = model
+			Mention.face = model.set["font"] as? String ?? ""
 			view.base = base
 			view.through = through
 			view.isSelectable = !through

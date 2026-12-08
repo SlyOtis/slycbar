@@ -468,12 +468,14 @@ final class Model: ObservableObject {
 	var loadQuestions: () -> Void = {}
 	var respond: (Int, String) -> Void = { _, _ in }
 	@Published var settled = false
-	@Published var askers: [(root: String, open: Int)] = []
+	@Published var askers: [(root: String, open: Int, decided: Int)] = []
+	@Published var items = ""
+	var erase: (Int) -> Void = { _ in }
 	@Published var inquiry = ""
 	var verify: (Int) -> Void = { _ in }
 
 	var listed: [Question] {
-		questions.filter { ($0.status == "pending") != settled }
+		questions.filter { $0.status != "deleted" && ($0.status == "pending") != settled && (items.isEmpty || $0.item == items) }
 	}
 
 	func named(_ session: String) -> String {

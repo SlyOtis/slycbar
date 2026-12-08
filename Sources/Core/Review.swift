@@ -514,19 +514,22 @@ enum Review {
 			"inputSchema": ["type": "object", "properties": ["id": ["type": "integer", "description": "The plan id; omit for every approved plan."]] as Json]],
 		["name": "ask", "description": "Put a question to the user through slycbar: it is recorded on a task as Q<n>, blocks the task and is put before the user in Slyed with three suggested answers, a summary of them and what they rest on that was not checked, written in the background after it. A question memory or an earlier answer already settles is not asked and the answer is returned. Returns the one line slybar tasks ask prints.",
 			"inputSchema": ["type": "object", "properties": [
-				"id": ["type": "integer", "description": "The task the question belongs to."],
-				"label": ["type": "string", "description": "The question's label, Q<n>, the next number of the task."],
+				"id": ["type": ["integer", "string"], "description": "The task the question belongs to; for a todo the task, or the session id when no task holds it."],
+				"label": ["type": "string", "description": "The question's label, Q<n>, the next number of the task; T<n> for a todo."],
 				"words": ["type": "string", "description": "The question."],
-				"why": ["type": "string", "description": "At least six words on what cannot be decided without the answer."],
-				"about": ["type": "string", "enum": ["name", "component", "drop", "holder", "level", "contract", "behaviour"], "description": "What the question is about; the task's domain asks only some of these: frontend name or component, data name or drop, access holder or level, backend contract, a bug behaviour, documentation nothing."],
-				"shape": ["type": "string", "enum": ["text", "yes-no", "choice"], "description": "text by default."],
+				"why": ["type": "string", "description": "At least six words on what cannot be decided without the answer; a todo needs none."],
+				"about": ["type": "string", "enum": ["name", "component", "drop", "holder", "level", "contract", "behaviour"], "description": "What the question is about; the task's domain asks only some of these: frontend name or component, data name or drop, access holder or level, backend contract, a bug behaviour, documentation nothing; a todo needs none."],
+				"shape": ["type": "string", "enum": ["text", "yes-no", "choice", "todo", "decision"], "description": "text by default. todo is a step the user has to do by hand, because a hook or the permission check refused it: it is listed beside the questions with a tick, and needs command or link and the label T<n>. decision is something you decided on your own, for example on the user saying you decide: it is shown to the user to see and correct, never blocks you, and takes the label D<n>."],
+				"command": ["type": "string", "description": "With the shape todo, the exact command the user runs."],
+				"link": ["type": "string", "description": "With the shape todo, the link the user opens."],
 				"choices": ["type": "array", "items": ["type": "string"], "description": "At least two, with the shape choice."],
-				"anyway": ["type": "boolean", "description": "Ask it although an earlier answer is close."]] as Json, "required": ["id", "label", "words", "why", "about"]] as Json],
+				"anyway": ["type": "boolean", "description": "Ask it although an earlier answer is close."]] as Json, "required": ["id", "label", "words"]] as Json],
 		["name": "answer", "description": "Record an answer to an open question: the user's, or the session's own decision when the user said you decide. The id is a task id, or the session id for a question asked in the chat. Returns the one line slybar tasks answer prints.",
 			"inputSchema": ["type": "object", "properties": [
 				"id": ["type": "string", "description": "The task id, or the session id."],
 				"label": ["type": "string", "description": "The question's label, Q<n>."],
-				"words": ["type": "string", "description": "The answer."]] as Json, "required": ["id", "label", "words"]] as Json],
+				"words": ["type": "string", "description": "The answer."],
+				"outcome": ["type": "string", "enum": ["withdrawn", "done", "dismissed"], "description": "withdrawn closes a question that later work settled and needs no answer; done closes a todo the step of which is done; dismissed closes a todo that is not to be done."]] as Json, "required": ["id", "label"]] as Json],
 	]
 
 	static func call(_ name: String, _ args: Json) -> (String, Bool) {
@@ -585,7 +588,10 @@ enum Review {
 				if let shape = args["shape"] as? String { rest += ["--shape", shape] }
 				if let choices = args["choices"] as? [String], !choices.isEmpty { rest += ["--choices", choices.joined(separator: "|")] }
 				if args["anyway"] as? Bool == true { rest.append("--anyway") }
-			default: rest += [args["label"] as? String ?? "", args["words"] as? String ?? ""]
+				for key in ["command", "link"] where args[key] != nil { rest += ["--" + key, args[key] as? String ?? ""] }
+			default:
+				rest += [args["label"] as? String ?? "", args["words"] as? String ?? ""]
+				if let outcome = args["outcome"] as? String { rest.append("--" + outcome) }
 			}
 			let ran = Base.run("/bin/sh", ["-c", "exec 2>&1; exec \"$@\"", "sh", exe, "tasks", name] + rest)
 			return (ran.out.trimmingCharacters(in: .whitespacesAndNewlines), ran.code != 0)

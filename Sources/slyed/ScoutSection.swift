@@ -69,16 +69,27 @@ struct ScoutSection: View {
 							.tip(Lookout.meanings[item.mark] ?? "Marked " + item.mark)
 					}
 				}
-			Text(item.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-			HStack(spacing: 8) {
-				Label("\(item.score)", systemImage: item.kind == "repo" ? "star" : "arrow.up").monospacedDigit().tip(item.kind == "repo" ? "Stars of the repo" : "Points of the post")
-				Label(String(format: "%+.1f/d", item.growth), systemImage: "chart.line.uptrend.xyaxis").monospacedDigit().foregroundStyle(Ink.dim).tip("Growth per day since it was first seen")
+			HStack(spacing: 6) {
+				Label(item.score >= 1000 ? String(format: "%.1fk", Double(item.score) / 1000) : "\(item.score)", systemImage: item.kind == "repo" ? "star.fill" : "arrow.up")
+					.labelStyle(.titleAndIcon).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.warn)
+					.padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Ink.warn.opacity(0.16)))
+					.tip("\(item.score) " + (item.kind == "repo" ? "stars" : "points"))
+				if item.growth > 0 {
+					Label(String(format: "+%.1f/d", item.growth), systemImage: "arrow.up.right")
+						.labelStyle(.titleAndIcon).font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.good)
+						.padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Ink.good.opacity(0.16)))
+						.tip("Growth per day since it was first seen")
+				}
 				Spacer(minLength: 0)
 				if !item.points("worth taking").isEmpty {
-					Image(systemName: "sparkle").foregroundStyle(Ink.accent).tip("The analysis found \(item.points("worth taking").count) to take")
+					Label("\(item.points("worth taking").count)", systemImage: "sparkle")
+						.labelStyle(.titleAndIcon).font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.accent)
+						.padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Ink.accent.opacity(0.16)))
+						.tip("The analysis found \(item.points("worth taking").count) to take")
 				}
 			}
-			.font(.system(size: 10, weight: .medium)).lineLimit(1)
+			.lineLimit(1)
+			Text(item.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
 			Text(item.description.isEmpty ? " " : item.description).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2, reservesSpace: true)
 			HStack(spacing: 3) {
 				if !item.language.isEmpty {
@@ -95,7 +106,7 @@ struct ScoutSection: View {
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 		.aspectRatio(0.9, contentMode: .fit)
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(current ? Ink.hover : Ink.tile))
-		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+		.modifier(Glow(radius: Ink.card, on: current))
 		.contentShape(Rectangle())
 		.cursor(.pointingHand).onTapGesture { lookout.at = current ? -1 : at }
 		.tip(item.url + (current ? ", click to clear the selection" : ", click to open its panel"))
@@ -106,14 +117,14 @@ struct ScoutSection: View {
 	}
 
 	func grid(_ shown: [Find], _ width: CGFloat) -> some View {
-		let columns = max(1, Int((width + 2) / 208))
+		let columns = max(1, Int((width + 2) / 172))
 		return ScrollViewReader { proxy in
 			ScrollView {
 				VStack(alignment: .leading, spacing: 8) {
 					if shown.isEmpty {
 						Text(lookout.items.isEmpty ? "Nothing fetched yet. slybar scout fetch reads the sources once a day; slybar tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
 					}
-					LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 200, maximum: 300), spacing: 8, alignment: .top), count: columns), alignment: .leading, spacing: 8) {
+					LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 164, maximum: 240), spacing: 8, alignment: .top), count: columns), alignment: .leading, spacing: 8) {
 						ForEach(Array(shown.enumerated()), id: \.element.id) { at, one in
 							card(at, one).id(at)
 						}

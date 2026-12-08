@@ -1054,6 +1054,12 @@ public final class Store {
 			path TEXT PRIMARY KEY,
 			at TEXT NOT NULL
 		) WITHOUT ROWID;
+		""",
+		"""
+		ALTER TABLE questions ADD COLUMN command TEXT NOT NULL DEFAULT '';
+		ALTER TABLE questions ADD COLUMN link TEXT NOT NULL DEFAULT '';
+		ALTER TABLE questions ADD COLUMN outcome TEXT;
+		ALTER TABLE questions ADD COLUMN delivered TEXT;
 		"""
 	]
 

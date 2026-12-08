@@ -64,8 +64,8 @@ struct Markdown: View {
 		var out = (try? AttributedString(markdown: text, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
 		let code = out.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map { $0.range }
 		for range in code {
-			out[range].foregroundColor = Ink.info
-			out[range].font = .system(size: 11.5 * scale, design: .monospaced)
+			out[range].foregroundColor = Ink.warn
+			out[range].font = Mention.face.isEmpty ? .system(size: 11.5 * scale, design: .monospaced) : .custom(Mention.face, size: 11.5 * scale)
 			out[range].backgroundColor = Ink.well
 		}
 		let shown = String(out.characters)

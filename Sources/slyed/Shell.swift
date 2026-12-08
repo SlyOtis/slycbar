@@ -413,7 +413,7 @@ struct Shell: View {
 						Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
 						Icon(name: "questionmark.bubble", on: model.screen == "questions", tip: "Questions: every open question, answered in the panel on the right, ⌘2") { model.openQuestions() }
-							.overlay(alignment: .topTrailing) { Tally(count: model.questions.filter { $0.status == "pending" }.count) }
+							.overlay(alignment: .topTrailing) { Tally(count: model.questions.filter { $0.status == "pending" && $0.item != "decision" }.count) }
 					}
 			}
 			.padding(.trailing, 8)

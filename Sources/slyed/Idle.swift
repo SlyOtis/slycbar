@@ -2,53 +2,16 @@ import AppKit
 import SwiftUI
 
 struct Idle: View {
-	typealias Face = (face: [(Double, Double, Double)], hex: Int)
-
 	@ObservedObject var sight: Sight
 	@State private var aim = Aim()
 	@State private var rest = Aim()
 	@State private var start = Date()
+	@State private var hidden = false
 
 	static let art: (body: Path, brain: Path) = {
 		let text = (try? String(contentsOfFile: (Bundle.main.resourcePath ?? "") + "/tray.svg", encoding: .utf8)) ?? ""
 		let data = text.components(separatedBy: "<path d=\"").dropFirst().prefix(2).map { String($0.prefix { $0 != "\"" }) }
 		return (trace(data.first ?? "", [2, 3]), trace(data.last ?? "", []))
-	}()
-
-	static let saucer: [Face] = {
-		var faces: [Face] = []
-		func rim(_ r: Double, _ y: Double, _ i: Int) -> (Double, Double, Double) {
-			let a = Double(i) * Double.pi / 4
-			return (r * cos(a), y, r * sin(a))
-		}
-		for i in 0..<8 {
-			let even = i % 2 == 0
-			faces.append(([rim(1, 0, i), rim(1, 0, i + 1), rim(0.5, -0.2, i + 1), rim(0.5, -0.2, i)], even ? 0x8caaff : 0x6f8de0))
-			faces.append(([rim(1, 0, i), rim(1, 0, i + 1), (0, 0.24, 0)], even ? 0x57c1c8 : 0x3f9aa0))
-			faces.append(([rim(0.5, -0.2, i), rim(0.5, -0.2, i + 1), (0, -0.64, 0)], even ? 0x6aab73 : 0x57a068))
-		}
-		return faces
-	}()
-
-	static let head: [Face] = {
-		var faces: [Face] = []
-		func rim(_ r: Double, _ y: Double, _ i: Int) -> (Double, Double, Double) {
-			let a = (Double(i) * 60 + 30) * Double.pi / 180
-			return (r * cos(a), y, r * sin(a))
-		}
-		for i in 0..<6 {
-			let even = i % 2 == 0
-			faces.append(([rim(0.62, -0.25, i), rim(0.62, -0.25, i + 1), (0, -0.72, 0)], even ? 0x6aab73 : 0x57a068))
-			faces.append(([rim(0.62, -0.25, i), rim(0.62, -0.25, i + 1), rim(0.34, 0.2, i + 1), rim(0.34, 0.2, i)], even ? 0x7cbf86 : 0x6aab73))
-			faces.append(([rim(0.34, 0.2, i), rim(0.34, 0.2, i + 1), (0, 0.85, 0.05)], even ? 0x57a068 : 0x4a8d58))
-		}
-		func hull(_ x: Double, _ y: Double) -> (Double, Double, Double) {
-			(x, y, 0.62 - 0.28 * (y + 0.25) / 0.45 - 0.577 * abs(x) + 0.04)
-		}
-		for side in [-1.0, 1.0] {
-			faces.append(([hull(0.05 * side, -0.16), hull(0.32 * side, -0.04), hull(0.3 * side, 0.07), hull(0.08 * side, 0.04)], 0))
-		}
-		return faces
 	}()
 
 	static func shade(_ hex: Int, _ alpha: Double) -> GraphicsContext.Shading {
@@ -152,68 +115,161 @@ struct Idle: View {
 		}
 	}
 
-	static func floor(_ context: GraphicsContext, _ size: CGSize, _ t: Double) {
-		let tilt = 74.0 * Double.pi / 180
-		let deep = Double(size.height) * 0.52
-		let base = Double(size.height) * 1.08
-		let cx = Double(size.width) / 2
-		let cy = Double(size.height) / 2
-		let cell = 60.0
-		func at(_ x: Double, _ d: Double) -> CGPoint {
-			let k = 900 / (900 + d * sin(tilt))
-			return CGPoint(x: ((cx + (x - cx) * k) / 2).rounded() * 2, y: ((cy + (base - d * cos(tilt) - cy) * k) / 2).rounded() * 2)
-		}
-		func fade(_ d: Double) -> Double {
-			max(0, min(1, (0.85 - d / deep) / 0.75)) * 0.5 * 0.35
-		}
-		let columns = Int(Double(size.width) / cell)
-		let phase = t.truncatingRemainder(dividingBy: 4) / 4
-		let turn = Int(t / 4)
-		var m = -1
-		while true {
-			let near = cell * (1 - phase) + cell * Double(m)
-			let from = max(0, near)
-			let to = near + cell
-			if from >= deep { break }
-			var warm = Path()
-			var cold = Path()
-			for k in -columns..<columns {
-				var quad = Path()
-				let left = cx + Double(k) * cell
-				quad.move(to: at(left, from))
-				quad.addLine(to: at(left + cell, from))
-				quad.addLine(to: at(left + cell, to))
-				quad.addLine(to: at(left, to))
-				quad.closeSubpath()
-				if (k + m + turn) & 1 == 0 { warm.addPath(quad) } else { cold.addPath(quad) }
+	static func waves(_ context: GraphicsContext, _ size: CGSize, _ t: Double) {
+		let steps = 40
+		for n in 0..<3 {
+			let shift = Double(n)
+			let top = Double(size.height) * (0.26 + 0.2 * shift)
+			let thick = Double(size.height) * (0.14 + 0.03 * shift)
+			var band = Path()
+			for i in 0...steps {
+				let f = Double(i) / Double(steps)
+				let point = CGPoint(x: f * Double(size.width), y: top + Double(size.height) * 0.06 * sin(f * (2 + shift) * Double.pi - t * (0.12 + 0.04 * shift) + shift * 1.7))
+				if i == 0 { band.move(to: point) } else { band.addLine(to: point) }
 			}
-			let alpha = fade((from + to) / 2) * 0.8
-			context.fill(warm, with: shade(0xef8221, alpha))
-			context.fill(cold, with: shade(0x78a0ff, alpha))
-			m += 1
+			for i in stride(from: steps, through: 0, by: -1) {
+				let f = Double(i) / Double(steps)
+				let drop = thick * (1 + 0.35 * sin(f * 5 + t * 0.1 + shift))
+				band.addLine(to: CGPoint(x: f * Double(size.width), y: top + Double(size.height) * 0.06 * sin(f * (2 + shift) * Double.pi - t * (0.12 + 0.04 * shift) + shift * 1.7) + drop))
+			}
+			band.closeSubpath()
+			context.fill(band, with: .color(Ink.info.opacity(0.03)))
 		}
 	}
 
 	static func tunnel(_ context: GraphicsContext, _ size: CGSize, _ t: Double, _ aim: Aim) {
-		let side = min(size.width, size.height) * 0.18
-		for n in 0..<8 {
-			let p = (t + Double(n) * 1.5).truncatingRemainder(dividingBy: 12) / 12
-			let alpha = p < 0.15 ? p / 0.15 * 0.55 : 0.55 * (1 - (p - 0.15) / 0.85)
-			let scale = CGFloat(0.2 + 8.8 * p)
-			var g = context
-			g.translateBy(x: size.width / 2 + CGFloat(aim.x * 60), y: size.height * 0.44 + CGFloat(aim.y * 60))
-			g.rotate(by: .degrees(120 * p))
-			g.scaleBy(x: scale, y: scale)
-			let eight = n % 2 == 0
-			let sides = eight ? 8 : 4
-			var shape = Path()
-			for i in 0..<sides {
-				let a = (Double(i) + 0.5) * 2 * Double.pi / Double(sides)
-				let corner = CGPoint(x: side / 2 * 1.15 * CGFloat(cos(a)), y: side / 2 * 1.15 * CGFloat(sin(a)))
-				if i == 0 { shape.move(to: corner) } else { shape.addLine(to: corner) }
+		let reach = Double(hypot(size.width, size.height)) * 0.5
+		let centre = CGPoint(x: size.width / 2 + CGFloat(aim.x * 60), y: size.height * 0.44 + CGFloat(aim.y * 60))
+		let bands = 14
+		let sectors = 28
+		let cycle = 10.0
+		let run = t.truncatingRemainder(dividingBy: cycle) / cycle
+		let turn = Int(t / cycle)
+		func at(_ u: Double, _ i: Int) -> CGPoint {
+			let r = reach * u * u
+			let a = Double(i) * 2 * Double.pi / Double(sectors) + 1.1 * u + t * 0.03
+			return CGPoint(x: centre.x + CGFloat(r * cos(a)), y: centre.y + CGFloat(r * sin(a)))
+		}
+		for n in 0..<bands {
+			let near = (Double(n) + run) / Double(bands)
+			let far = (Double(n) + 1 + run) / Double(bands)
+			var yellow = Path()
+			var dark = Path()
+			for i in 0..<sectors {
+				var quad = Path()
+				quad.move(to: at(near, i))
+				quad.addLine(to: at(near, i + 1))
+				quad.addLine(to: at(far, i + 1))
+				quad.addLine(to: at(far, i))
+				quad.closeSubpath()
+				if (i + n + turn) & 1 == 0 { yellow.addPath(quad) } else { dark.addPath(quad) }
 			}
-			shape.closeSubpath()
-			g.stroke(shape, with: shade(eight ? 0xef8221 : 0x8caaff, alpha * 0.9), lineWidth: 1 / scale)
+			let fade = min(1, near * 4) * (1 - 0.7 * near)
+			context.fill(yellow, with: .color(Ink.warn.opacity(0.08 * fade)))
+			context.fill(dark, with: .color(Ink.slab.opacity(0.4 * fade)))
+		}
+		context.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(Gradient(colors: [Color(hue: 0.33, saturation: 0.8, brightness: 1, opacity: 0.28), Color(hue: 0.33, saturation: 0.8, brightness: 1, opacity: 0)]), center: centre, startRadius: 0, endRadius: CGFloat(reach * 0.45)))
+	}
+
+	static func mesh(_ context: GraphicsContext, _ size: CGSize, _ t: Double, _ aim: Aim) {
+		let rows = 14
+		let cols = 26
+		let hues = 24
+		let strength = [0.16, 0.32, 0.6, 0.95]
+		let s = Double(min(size.width, size.height)) * 0.36
+		let turn = t * 0.12
+		let lean = 0.35
+		var grid: [(point: CGPoint, k: Double, run: Double)] = []
+		grid.reserveCapacity((rows + 1) * cols)
+		for i in 0...rows {
+			let theta = Double(i) / Double(rows) * Double.pi
+			let ridge = sin(theta)
+			for j in 0..<cols {
+				let phi = Double(j) / Double(cols) * 2 * Double.pi
+				let r = s * (1 + 0.15 * ridge * sin(2 * phi + 3 * theta - 0.7 * t) + 0.11 * ridge * sin(3 * phi - 2 * theta + 0.5 * t) + 0.09 * sin(5 * theta - 0.9 * t) + 0.07 * ridge * sin(5 * phi + theta + 1.1 * t))
+				let x = r * ridge * cos(phi + turn)
+				let y = r * cos(theta)
+				let z = r * ridge * sin(phi + turn)
+				let (point, k) = place(size, aim, x, y * cos(lean) - z * sin(lean), y * sin(lean) + z * cos(lean))
+				grid.append((point, k, x / s * 0.5 + 0.5 + t * 0.03))
+			}
+		}
+		var lines = [Path](repeating: Path(), count: hues * 4)
+		func link(_ a: Int, _ b: Int) {
+			let from = grid[a]
+			let to = grid[b]
+			let run = (from.run + to.run) / 2
+			let sweep = 1 - abs(2 * (run - run.rounded(.down)) - 1)
+			let hue = min(hues - 1, Int(sweep * Double(hues)))
+			let depth = min(3, max(0, Int(((from.k + to.k) / 2 - 0.75) / 0.75 * 4)))
+			lines[hue * 4 + depth].move(to: from.point)
+			lines[hue * 4 + depth].addLine(to: to.point)
+		}
+		for i in 1..<rows {
+			for j in 0..<cols {
+				link(i * cols + j, i * cols + (j + 1) % cols)
+			}
+		}
+		for j in 0..<cols {
+			for i in 0..<rows {
+				link(i * cols + j, (i + 1) * cols + j)
+			}
+		}
+		var g = context
+		g.blendMode = .plusLighter
+		for (n, line) in lines.enumerated() where !line.isEmpty {
+			let depth = n % 4
+			let hue = 0.68 * (1 - (Double(n / 4) + 0.5) / Double(hues))
+			g.stroke(line, with: .color(Color(hue: hue, saturation: 0.85, brightness: 1, opacity: strength[depth])), lineWidth: 0.6 + 0.3 * CGFloat(depth))
+		}
+	}
+
+	static func ribbons(_ context: GraphicsContext, _ size: CGSize, _ t: Double, _ aim: Aim) {
+		let s = Double(min(size.width, size.height)) * 0.38
+		let along = 22
+		let across = 4
+		let strength = [0.9, 0.55, 0.25]
+		let sheets: [(x: Double, y: Double, width: Double, phase: Double, speed: Double)] = [(-0.9, 0.62, 0.8, 0, 0.7), (0.15, 0.95, 1, 2.1, 0.55), (1.1, 0.74, 0.7, 4.2, 0.8)]
+		var g = context
+		g.blendMode = .plusLighter
+		for sheet in sheets {
+			var grid: [CGPoint] = []
+			grid.reserveCapacity((along + 1) * (across + 1))
+			var spine = Path()
+			for a in 0...along {
+				let u = Double(a) / Double(along)
+				for b in 0...across {
+					let v = Double(b) / Double(across) - 0.5
+					let x = sheet.x * s + v * sheet.width * s * 1.8 + s * 0.3 * sin(u * 5 - t * sheet.speed + sheet.phase * 1.3)
+					let y = sheet.y * s + s * (0.6 + 0.9 * u) * (0.22 * sin(u * 7 - t * sheet.speed * 1.5 + sheet.phase + v * 2) + 0.1 * sin(u * 12 + t * sheet.speed * 2.3 + sheet.phase + v * 3))
+					let point = place(size, aim, x, y, 250 - 3800 * u).0
+					grid.append(point)
+					if b == across / 2 {
+						if a == 0 { spine.move(to: point) } else { spine.addLine(to: point) }
+					}
+				}
+			}
+			var nets = [Path](repeating: Path(), count: 3)
+			for a in 0...along {
+				let net = min(2, Int(Double(a) / Double(along) * 3))
+				for b in 0...across {
+					let at = a * (across + 1) + b
+					if a < along {
+						nets[net].move(to: grid[at])
+						nets[net].addLine(to: grid[at + across + 1])
+					}
+					if b < across {
+						nets[net].move(to: grid[at])
+						nets[net].addLine(to: grid[at + 1])
+					}
+				}
+			}
+			for (width, alpha) in [(30.0, 0.04), (16.0, 0.06), (7.0, 0.1)] {
+				g.stroke(spine, with: .color(Color(hue: 0.24, saturation: 0.9, brightness: 1, opacity: alpha)), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+			}
+			for (n, net) in nets.enumerated() {
+				g.stroke(net, with: .color(Color(hue: 0.24, saturation: 0.9, brightness: 1, opacity: strength[n])), lineWidth: 1)
+			}
 		}
 	}
 
@@ -243,112 +299,24 @@ struct Idle: View {
 		}
 	}
 
-	static func core(_ context: GraphicsContext, _ size: CGSize, _ t: Double, _ aim: Aim, _ eyes: Aim) {
-		let s = Double(min(size.width, size.height)) * 0.38
-		let cx = Double(size.width) / 2
-		let cy = Double(size.height) * 0.44
+
+	static func place(_ size: CGSize, _ aim: Aim, _ x: Double, _ y: Double, _ z: Double) -> (CGPoint, Double) {
 		let degree = Double.pi / 180
 		let yaw = aim.x * 34 * degree
 		let pitch = -aim.y * 34 * degree
-		func place(_ x: Double, _ y: Double, _ z: Double, _ grid: Double = 2) -> (CGPoint, Double) {
-			let x1 = x * cos(yaw) + z * sin(yaw)
-			let z1 = -x * sin(yaw) + z * cos(yaw)
-			let y2 = y * cos(pitch) - z1 * sin(pitch)
-			let z2 = y * sin(pitch) + z1 * cos(pitch)
-			let k = 900 / (900 - z2)
-			let px = cx + x1 * k
-			let py = cy + y2 * k
-			return (grid > 0 ? CGPoint(x: (px / grid).rounded() * grid, y: (py / grid).rounded() * grid) : CGPoint(x: px, y: py), k)
-		}
-		func plane(_ x: Double, _ y: Double, _ z: Double, _ spin: Double, _ tilt: Double) -> (Double, Double, Double) {
-			let xs = x * cos(spin) - y * sin(spin)
-			let ys = x * sin(spin) + y * cos(spin)
-			return (xs, ys * cos(tilt) - z * sin(tilt), ys * sin(tilt) + z * cos(tilt))
-		}
-		func ring(_ r: Double, _ spin: Double, _ tilt: Double, _ hex: Int, _ alpha: Double, _ dash: [CGFloat]) {
-			var path = Path()
-			for i in 0...18 {
-				let a = Double(i) / 18 * 2 * Double.pi
-				let q = plane(r * cos(a), r * sin(a), 0, spin, tilt)
-				let point = place(q.0, q.1, q.2).0
-				if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-			}
-			context.stroke(path, with: shade(hex, alpha), style: StrokeStyle(lineWidth: 1, dash: dash))
-		}
-		var parts: [(depth: Double, path: Path, shading: GraphicsContext.Shading)] = []
-		func solid(_ model: [Face], _ x: Double, _ y: Double, _ z: Double, _ scale: Double, _ turn: Double, _ roll: Double) {
-			let light = (-0.35, -0.6, 0.72)
-			let lean = -0.4
-			let reach = sqrt(light.0 * light.0 + light.1 * light.1 + light.2 * light.2)
-			for item in model {
-				let world: [(Double, Double, Double)] = item.face.map { p in
-					let xr = p.0 * cos(turn) + p.2 * sin(turn)
-					let zr = -p.0 * sin(turn) + p.2 * cos(turn)
-					let xs = xr * cos(roll) - p.1 * sin(roll)
-					let ys = xr * sin(roll) + p.1 * cos(roll)
-					return (x + xs * scale, y + (ys * cos(lean) - zr * sin(lean)) * scale, z + (ys * sin(lean) + zr * cos(lean)) * scale)
-				}
-				let ux = world[1].0 - world[0].0
-				let uy = world[1].1 - world[0].1
-				let uz = world[1].2 - world[0].2
-				let vx = world[2].0 - world[0].0
-				let vy = world[2].1 - world[0].1
-				let vz = world[2].2 - world[0].2
-				let nx = uy * vz - uz * vy
-				let ny = uz * vx - ux * vz
-				let nz = ux * vy - uy * vx
-				let length = max(sqrt(nx * nx + ny * ny + nz * nz), 0.001)
-				let facing = abs(nx * light.0 + ny * light.1 + nz * light.2) / length / reach
-				var path = Path()
-				var depth = 0.0
-				for (n, point) in world.enumerated() {
-					let (at, k) = place(point.0, point.1, point.2)
-					depth += k / Double(world.count)
-					if n == 0 { path.move(to: at) } else { path.addLine(to: at) }
-				}
-				path.closeSubpath()
-				if item.hex == 0 {
-					parts.append((depth, path, .color(Ink.slab)))
-					continue
-				}
-				let fog = ((0.55 + 0.45 * min(1, max(0, (depth - 0.7) / 0.7))) * 4).rounded() / 4
-				let strength = (0.35 + 0.75 * facing) * fog
-				let red = min(255, Int(Double((item.hex >> 16) & 255) * strength))
-				let green = min(255, Int(Double((item.hex >> 8) & 255) * strength))
-				let blue = min(255, Int(Double(item.hex & 255) * strength))
-				parts.append((depth, path, shade(red << 16 | green << 8 | blue, 1)))
-			}
-		}
-		ring(0.8 * s, t / 40 * 2 * Double.pi, 0, 0xef8221, 0.45, [4, 4])
-		ring(1.0 * s, t / 26 * 2 * Double.pi, 64 * degree, 0xfbb168, 0.3, [1, 3])
-		ring(1.25 * s, -t / 38 * 2 * Double.pi, 64 * degree, 0x8caaff, 0.28, [])
-		let rides: [(r: Double, spin: Double, tilt: Double, phase: Double)] = [(0.8, t / 40 * 2 * Double.pi, 0, 0), (1.0, t / 26 * 2 * Double.pi, 64 * degree, 2), (1.25, -t / 38 * 2 * Double.pi, 64 * degree, 4)]
-		for (n, ride) in rides.enumerated() {
-			let a = ride.phase + 4 * ride.spin
-			let q = plane(ride.r * s * cos(a), ride.r * s * sin(a), 0, ride.spin, ride.tilt)
-			solid(saucer, q.0, q.1, q.2, 0.28 * s, t * 0.9 + Double(n), 0.25 * sin(t * 0.7 + Double(n)))
-		}
-		for n in 0..<2 {
-			let a = t / 21 * 2 * Double.pi + Double(n) * Double.pi
-			solid(head, 1.55 * s * cos(a), -0.35 * s * sin(a * 2 + Double(n)), 1.1 * s * sin(a), 0.3 * s, sin(t * 0.7 + Double(n) * 2), 0.2 * sin(t + Double(n)))
-		}
-		parts.sort { $0.depth < $1.depth }
-		let (middle, depth) = place(0, 0, 40, 0)
-		for part in parts where part.depth < depth {
-			context.fill(part.path, with: part.shading)
-			context.stroke(part.path, with: part.shading, lineWidth: 1)
-		}
-		owl(context, size, t, eyes, middle, depth)
-		for part in parts where part.depth >= depth {
-			context.fill(part.path, with: part.shading)
-			context.stroke(part.path, with: part.shading, lineWidth: 1)
-		}
+		let x1 = x * cos(yaw) + z * sin(yaw)
+		let z1 = -x * sin(yaw) + z * cos(yaw)
+		let y2 = y * cos(pitch) - z1 * sin(pitch)
+		let z2 = y * sin(pitch) + z1 * cos(pitch)
+		let k = 900 / max(900 - z2, 120)
+		return (CGPoint(x: Double(size.width) / 2 + x1 * k, y: Double(size.height) * 0.44 + y2 * k), k)
 	}
 
 	var body: some View {
+		let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 		GeometryReader { box in
 			ZStack(alignment: .bottom) {
-				TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+				TimelineView(.animation(minimumInterval: calm ? 1.0 / 30 : nil, paused: hidden)) { timeline in
 					Canvas { context, size in
 						let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 						let step = timeline.date.timeIntervalSince(aim.last)
@@ -357,14 +325,17 @@ struct Idle: View {
 						aim.y += (aim.toY - aim.y) * ease
 						aim.look += ((aim.over ? 1 : 0) - aim.look) * ease
 						aim.last = timeline.date
-						let t = calm ? 0 : (timeline.date.timeIntervalSince(start) * 15).rounded(.down) / 15
+						let t = calm ? 0 : timeline.date.timeIntervalSince(start)
 						let scene = calm ? rest : aim
 						let reach = Double(hypot(max(size.width / 2, size.width / 2), max(size.height * 0.44, size.height * 0.56)))
 						context.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(Gradient(colors: [Color(nsColor: Sheet.tone(0x262a33)), Color(nsColor: Sheet.tone(0x15161a))]), center: CGPoint(x: size.width / 2, y: size.height * 0.44), startRadius: 0, endRadius: CGFloat(reach * 0.6)))
 						Idle.sky(context, size, t)
-						Idle.floor(context, size, t)
+						Idle.waves(context, size, t)
 						Idle.tunnel(context, size, t, scene)
-						Idle.core(context, size, t, scene, aim)
+						Idle.ribbons(context, size, t, scene)
+						Idle.mesh(context, size, t, scene)
+						let (middle, depth) = Idle.place(size, scene, 0, 0, 40)
+						Idle.owl(context, size, t, aim, middle, depth)
 					}
 				}
 				VStack(spacing: 4) {
@@ -387,6 +358,9 @@ struct Idle: View {
 					aim.toX = 0
 					aim.toY = 0
 				}
+			}
+			.onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { _ in
+				hidden = !NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
 			}
 		}
 	}

@@ -778,3 +778,207 @@ private func stored(_ x: Served) -> Store? {
 	#expect(store.rows("SELECT answer FROM questions ORDER BY task_id").map { $0.text(0) } == ["it is called label", "it is called label"])
 	#expect(x.slybar(["tasks", "get", "2", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "draft")
 }
+
+private func sessioned(_ x: Served, _ id: String, socket: String = "") {
+	let folder = x.root + "/claude/sessions"
+	try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+	Base.write(folder + "/\(getpid()).json", Base.text(["pid": Int(getpid()), "sessionId": id, "cwd": x.app, "name": "app", "status": "idle", "messagingSocketPath": socket] as Json))
+}
+
+@Test func anAnswerToAWorkerWhoseSessionEndedResumesThatSessionWithTheAnswerAsItsPrompt() throws {
+	let x = Served()
+	defer {
+		Base.write(x.root + "/release", "")
+		Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+		try? FileManager.default.removeItem(atPath: x.root)
+	}
+	try #require(x.prepare("{}"))
+	x.claude([x.entry("a")])
+	try #require(x.must(["tasks", "plan", "add", "one", "file"]) != nil)
+	Base.edit(x.root + "/cache/plans/plan-app-1/plan.json") { $0["state"] = "approved" }
+	#expect(x.slybar(["tasks", "run", "1"]).out.contains("task 1: worker "))
+	let store = try #require(stored(x))
+	let worker = try #require(store.rows("SELECT session FROM tasks WHERE id = 1").first?.text(0))
+	#expect(!worker.isEmpty)
+	Base.write(x.root + "/release", "")
+	for _ in 0..<50 where Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 {
+		Thread.sleep(forTimeInterval: 0.2)
+	}
+	try #require(x.must(["tasks", "ask", "1", "Q1", "should", "the", "file", "be", "called", "a.txt", "--why", "the name is not in the task or the code", "--about", "contract"]) != nil)
+	Base.write(x.root + "/fake-claude.sh", "#!/bin/sh\ncase \"$*\" in\n*--resume*) printf '%s\\n' \"$*\" > '\(x.root)/resumed.args'; cat > '\(x.root)/resumed.prompt' ;;\n*) cat > /dev/null ;;\nesac\n")
+	try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: x.root + "/fake-claude.sh")
+	let answered = x.slybar(["tasks", "answer", "1", "Q1", "yes", "call", "it", "a.txt"], from: "slyed")
+	#expect(answered.code == 0)
+	#expect(answered.out.contains("task 1: Q1 answered, worker resumed"))
+	for _ in 0..<50 where Base.read(x.root + "/resumed.prompt").isEmpty {
+		Thread.sleep(forTimeInterval: 0.2)
+	}
+	let args = Base.read(x.root + "/resumed.args")
+	#expect(args.contains("-p"))
+	#expect(args.contains("--resume " + worker))
+	#expect(!args.contains("--session-id"))
+	#expect(Base.read(x.root + "/resumed.prompt").contains("yes call it a.txt"))
+	#expect(store.rows("SELECT delivered FROM questions").first?.text(0).hasPrefix("worker resumed") == true)
+	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "doing")
+}
+
+@Test func anAnswerGoesToTheRunningSessionOnItsSocketAndIsKeptOnTheTaskWhenNoSessionRuns() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let socket = x.root + "/s"
+	let heard = x.root + "/heard.txt"
+	let listener = Process()
+	listener.executableURL = URL(fileURLWithPath: "/bin/sh")
+	listener.arguments = ["-c", "/usr/bin/nc -lU '\(socket)' > '\(heard)'"]
+	try listener.run()
+	defer { listener.terminate() }
+	for _ in 0..<50 where !FileManager.default.fileExists(atPath: socket) {
+		Thread.sleep(forTimeInterval: 0.1)
+	}
+	sessioned(x, "sess-1", socket: socket)
+	try #require(x.must(["tasks", "ask", "1", "Q1", "should", "the", "file", "be", "called", "a.txt", "--why", "the name is not in the task or the code", "--about", "contract"]) != nil)
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT session FROM questions").first?.text(0) == "sess-1")
+	let sent = x.slybar(["tasks", "answer", "1", "Q1", "call", "it", "a.txt"], from: "slyed")
+	#expect(sent.out.contains("task 1: Q1 answered, sent to the session"))
+	for _ in 0..<50 where Base.read(heard).isEmpty {
+		Thread.sleep(forTimeInterval: 0.1)
+	}
+	#expect(Base.read(heard).contains("call it a.txt"))
+	try? FileManager.default.removeItem(atPath: x.root + "/claude/sessions/\(getpid()).json")
+	try #require(x.must(["tasks", "ask", "1", "Q2", "should", "the", "file", "be", "empty", "--why", "the content is not in the task or the code", "--about", "contract"]) != nil)
+	let kept = x.slybar(["tasks", "answer", "1", "Q2", "empty"], from: "slyed")
+	#expect(kept.out.contains("task 1: Q2 answered, kept on the task"))
+	#expect(x.slybar(["tasks", "brief", "1"]).out.contains("A: empty"))
+	#expect(x.slybar(["tasks", "answer", "1", "Q1", "again"], from: "slyed").code == 3)
+}
+
+@Test func aGateTodoIsStoredListedBesideTheQuestionsAndClosedByTheAnswerCommand() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0)
+	let ran = x.slybar(["tasks", "ask", "s-77", "T1", "Push", "main", "by", "hand", "--shape", "todo", "--command", "git push origin main", "--link", "https://example.com/runbook"])
+	#expect(ran.code == 0)
+	#expect(ran.out.contains("session s-77: T1 open as a todo"))
+	#expect(x.slybar(["tasks", "ask", "s-77", "T2", "Push", "main", "by", "hand", "--shape", "todo", "--command", "git push origin main", "--link", "https://example.com/runbook"]).code == 3)
+	#expect(x.slybar(["tasks", "ask", "s-77", "T2", "Push", "main", "--shape", "todo"]).code == 2)
+	let asked = try #require(x.sheet["questions"] as? [Json])
+	#expect(asked.count == 1)
+	#expect(asked[0]["shape"] as? String == "todo")
+	#expect(asked[0]["label"] as? String == "T1")
+	#expect(asked[0]["command"] as? String == "git push origin main")
+	#expect(asked[0]["link"] as? String == "https://example.com/runbook")
+	#expect(asked[0]["status"] as? String == "pending")
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT options FROM questions").first?.has(0) == false)
+	let done = x.slybar(["tasks", "answer", "s-77", "T1", "--done"], from: "slyed")
+	#expect(done.code == 0)
+	#expect(done.out.contains("session s-77: T1 done, kept on the question"))
+	let row = try #require(store.rows("SELECT answer, outcome, answered_by, delivered FROM questions").first)
+	#expect(row.text(0) == "done" && row.text(1) == "done" && row.text(2) == "user" && row.text(3) == "kept on the question")
+	#expect(x.slybar(["tasks", "questions"]).code == 3)
+}
+
+@Test func aCommandRefusedAfterAnApprovalIsSeenByTheFailureHookAndListedAsATodoOnce() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0)
+	let refused: Json = ["hook_event_name": "PostToolUseFailure", "session_id": "s1", "cwd": x.app, "tool_name": "Bash", "tool_input": ["command": "git push origin main", "description": "Push main to origin"] as Json, "error": "Permission to use Bash with command git push origin main has been denied."]
+	#expect(x.hook(refused).code == 0)
+	#expect(x.hook(refused).code == 0)
+	var failed = refused
+	failed["tool_input"] = ["command": "false"] as Json
+	failed["error"] = "Exit code 1"
+	#expect(x.hook(failed).code == 0)
+	let store = try #require(stored(x))
+	let rows = store.rows("SELECT label, session, text, shape, command FROM questions")
+	#expect(rows.count == 1)
+	#expect(rows.first.map { "\($0.text(0)) \($0.text(1)) \($0.text(2)) \($0.text(3)) \($0.text(4))" } == "T1 s1 Push main to origin todo git push origin main")
+	let asked = try #require(x.sheet["questions"] as? [Json])
+	#expect(asked.first?["shape"] as? String == "todo")
+}
+
+@Test func theSameLabelAskedAgainBySessionLeavesOneOpenRowAndALegacyCopyIsListedOnce() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0)
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let first = x.transcript("Not decided.\n\n**Questions**\n\nQ1: should the new column be called label or name here?")
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": first]).code == 0)
+	let second = x.transcript("Still not decided.\n\n**Questions**\n\nQ1: should the new column rather be called title in the end?")
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": second]).code == 0)
+	let store = try #require(stored(x))
+	let rows = store.rows("SELECT label, text, session FROM questions WHERE answer IS NULL")
+	#expect(rows.count == 1)
+	#expect(rows.first?.text(1) == "should the new column rather be called title in the end?")
+	sessioned(x, "s2")
+	try #require(x.must(["tasks", "ask", "1", "Q4", "which", "name", "does", "the", "file", "take", "--why", "the name is not in the task or the code", "--about", "contract"]) != nil)
+	let replaced = x.slybar(["tasks", "ask", "1", "Q4", "which", "other", "name", "does", "the", "file", "take", "--why", "the name is not in the task or the code", "--about", "contract"])
+	#expect(replaced.out.contains("Q4 replaced"))
+	#expect(store.rows("SELECT text FROM questions WHERE label = 'Q4'").map { $0.text(0) } == ["which other name does the file take"])
+	#expect(x.slybar(["tasks", "ask", "1", "Q4", "which", "other", "name", "does", "the", "file", "take", "--why", "the name is not in the task or the code", "--about", "contract"]).code == 3)
+	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
+	for session in ["s3", "s4"] {
+		#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (?, ?, 'Q4', 'Which other name does the file take', 't')", [project, session]))
+	}
+	_ = x.slybar(["tasks", "questions"])
+	let asked = try #require(x.sheet["questions"] as? [Json])
+	#expect(asked.filter { $0["label"] as? String == "Q4" }.count == 1)
+	#expect(x.slybar(["tasks", "answer", "1", "Q4", "x.txt"]).code == 0)
+	#expect(store.rows("SELECT count(*) FROM questions WHERE label = 'Q4' AND answer IS NULL").first?.int(0) == 0)
+}
+
+@Test func aWithdrawnQuestionLeavesTheOpenListAndIsNotHandedToTheNextTaker() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0)
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	for (label, words) in [("Q1", "should the file be called a.txt"), ("Q2", "should the file be empty at first")] {
+		try #require(x.must(["tasks", "ask", "1", label] + words.split(separator: " ").map(String.init) + ["--why", "the name is not in the task or the code", "--about", "contract"]) != nil)
+	}
+	let withdrawn = x.slybar(["tasks", "answer", "1", "Q1", "--withdrawn"])
+	#expect(withdrawn.code == 0)
+	#expect(withdrawn.out.contains("task 1: Q1 withdrawn"))
+	let store = try #require(stored(x))
+	let row = try #require(store.rows("SELECT answer, outcome FROM questions WHERE label = 'Q1'").first)
+	#expect(row.text(0) == "withdrawn" && row.text(1) == "withdrawn")
+	_ = x.slybar(["tasks", "questions"])
+	let asked = try #require(x.sheet["questions"] as? [Json])
+	#expect(asked.map { $0["label"] as? String } == ["Q2"])
+	let brief = x.slybar(["tasks", "brief", "1"]).out
+	#expect(!brief.contains("  Q1: should the file be called"))
+	#expect(brief.contains("Q2: should the file be empty at first"))
+	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "blocked")
+}
+
+@Test func aDeletedItemLeavesTheOpenListIsKeptAndTheAskerIsToldAndADecisionIsListedWithoutBlocking() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0)
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let decided = x.slybar(["tasks", "ask", "1", "D1", "Called", "the", "file", "a.txt", "on", "you", "decide", "--shape", "decision"])
+	#expect(decided.code == 0)
+	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "draft")
+	try #require(x.must(["tasks", "ask", "1", "Q1", "should", "the", "file", "be", "empty", "at", "first", "--why", "the content is not in the task or the code", "--about", "contract"]) != nil)
+	let asked = try #require(x.sheet["questions"] as? [Json])
+	#expect(asked.map { $0["label"] as? String }.sorted { ($0 ?? "") < ($1 ?? "") } == ["D1", "Q1"])
+	#expect(asked.first { $0["label"] as? String == "D1" }?["shape"] as? String == "decision")
+	let gone = x.slybar(["tasks", "answer", "1", "Q1", "--deleted"], from: "slyed")
+	#expect(gone.code == 0)
+	#expect(gone.out.contains("task 1: Q1 deleted, kept on the task"))
+	let store = try #require(stored(x))
+	let row = try #require(store.rows("SELECT answer, outcome, answered_by, delivered FROM questions WHERE label = 'Q1'").first)
+	#expect(row.text(1) == "deleted" && row.text(2) == "user" && row.text(3) == "kept on the task")
+	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "blocked")
+	_ = x.slybar(["tasks", "questions"])
+	#expect((x.sheet["questions"] as? [Json])?.map { $0["label"] as? String } == ["D1"])
+	let stands = x.slybar(["tasks", "answer", "1", "D1", "--done"], from: "slyed")
+	#expect(stands.out.contains("task 1: D1 done"))
+}

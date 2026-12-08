@@ -5,7 +5,7 @@ enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
 	static let kinds = ["feature", "bug", "check"]
 	static let askable = ["frontend": ["name", "component"], "data": ["name", "drop"], "access": ["holder", "level"], "backend": ["contract"]]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" --about <topic> [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id|session> <Q<n>> <words>|questions [suggest|status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" --about <topic> [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [suggest|status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static func primary(_ dir: String? = nil) -> String {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: dir).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -669,6 +669,7 @@ enum Tasks {
 				continue
 			}
 			put(file, "session", session)
+			Base.write(runs + "/" + name + "-" + id + ".session", session)
 			Base.say("task \(id): worker \(pid) on session \(session) in \(work), log \(log)")
 		}
 		return 0
@@ -1377,14 +1378,24 @@ enum Tasks {
 	}
 
 	@discardableResult
-	static func question(_ file: String, _ text: String, _ why: String, _ shape: String, _ choices: [String], label: String? = nil) -> String {
+	static func question(_ file: String?, _ text: String, _ why: String, _ shape: String, _ choices: [String], label: String? = nil, session: String = "", point: String = "", command: String = "", link: String = "") -> String {
 		guard let store = store() else { return "" }
-		let task = row(file)
-		let label = label ?? "Q" + String((store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id = ?", [project, task]).compactMap { Int($0.text(0).dropFirst()) }.max() ?? 0) + 1)
-		store.exec("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at, why, shape, choices) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, task, label, text, agent, stamp(), why, shape, choices.joined(separator: "|")])
-		revise(task, "question", nil, label + ": " + text)
-		put(file, "status", "blocked")
-		put(file, "blocked_from", label)
+		let task = file.map(row)
+		let prefix = ["todo": "T", "decision": "D"][shape] ?? "Q"
+		let kept = task == nil ? store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ?", [project, session]) : store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id = ?", [project, task])
+		let label = label ?? prefix + String((kept.compactMap { $0.text(0).hasPrefix(prefix) ? Int($0.text(0).dropFirst()) : nil }.max() ?? 0) + 1)
+		if !session.isEmpty, let again = store.rows("SELECT id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND task_id IS ? AND answer IS NULL", [project, session, label, task]).first {
+			store.exec("UPDATE questions SET point = ?, text = ?, asked_by = ?, asked_at = ?, why = ?, shape = ?, choices = ?, command = ?, link = ?, options = NULL, summary = NULL, unchecked = NULL, delivered = NULL WHERE id = ?", [point, text, agent, stamp(), why, shape, choices.joined(separator: "|"), command, link, again.int(0)])
+		} else {
+			store.exec("INSERT INTO questions (project_id, task_id, session, label, point, text, asked_by, asked_at, why, shape, choices, command, link) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, task, session, label, point, text, agent, stamp(), why, shape, choices.joined(separator: "|"), command, link])
+		}
+		if let file, let task {
+			revise(task, "question", nil, label + ": " + text)
+			if !["todo", "decision"].contains(shape) {
+				put(file, "status", "blocked")
+				put(file, "blocked_from", label)
+			}
+		}
 		return label
 	}
 
@@ -1400,24 +1411,47 @@ enum Tasks {
 		let about = flag("--about") ?? ""
 		let shape = flag("--shape") ?? "text"
 		let choices = (flag("--choices") ?? "").split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+		let command = flag("--command") ?? ""
+		let link = flag("--link") ?? ""
 		let anyway = args.contains("--anyway")
 		args.removeAll { $0 == "--anyway" }
-		guard args.count >= 3 else { return Base.fail("usage: slybar tasks ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]", 2) }
-		guard ["text", "yes-no", "choice"].contains(shape) else { return Base.fail("ask: --shape \(shape) is not a shape, it is text, yes-no or choice", 2) }
+		guard args.count >= 3 else { return Base.fail("usage: slybar tasks ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]; a step the user does by hand: slybar tasks ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]", 2) }
+		guard ["text", "yes-no", "choice", "todo", "decision"].contains(shape) else { return Base.fail("ask: --shape \(shape) is not a shape, it is text, yes-no, choice, todo or decision", 2) }
 		if shape == "choice", choices.count < 2 { return Base.fail("ask: --shape choice needs --choices with at least two entries, \"a|b\"", 2) }
 		if shape != "choice", !choices.isEmpty { return Base.fail("ask: --choices belongs to --shape choice, and the shape is \(shape)", 2) }
+		if shape != "todo", !command.isEmpty || !link.isEmpty { return Base.fail("ask: --command and --link belong to --shape todo, and the shape is \(shape)", 2) }
+		guard let store = store() else { return missing(args[0]) }
+		let asker = Review.session()["sessionId"] as? String ?? ""
+		if shape == "todo" || shape == "decision" {
+			guard shape == "decision" || !command.isEmpty || !link.isEmpty else { return Base.fail("ask: --shape todo needs --command, the exact command the user runs, or --link, or both", 2) }
+			let mark = shape == "todo" ? "T" : "D"
+			guard args[1].hasPrefix(mark), Int(args[1].dropFirst()) != nil else { return Base.fail("ask: a \(shape) is labelled \(mark)<n>, and \(args[1]) is not", 2) }
+			let file = find(args[0])
+			let owner = file.map { asker.isEmpty ? get($0, "session") : asker } ?? args[0]
+			let text = args.dropFirst(2).joined(separator: " ")
+			if !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND shape = ? AND answer IS NULL AND session = ? AND command = ? AND link = ? AND text = ?", [project, shape, owner, command, link, text]).isEmpty {
+				Base.say("\(args[0]): that \(shape) is already open")
+				return 3
+			}
+			let label = question(file, text, "", shape, [], label: args[1], session: owner, command: command, link: link)
+			Base.say("\(file == nil ? "session " : "task ")\(args[0]): \(label) " + (shape == "todo" ? "open as a todo for the user" : "recorded as a decision for the user to see") + ", " + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slybar tasks questions opens it"))
+			return 0
+		}
 		guard why.split(separator: " ").count >= 6 else { return Base.fail("ask: --why says in at least six words what cannot be decided without the answer", 2) }
-		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
+		guard let file = find(args[0]) else { return missing(args[0]) }
 		let domain = get(file, "domain")
 		let topics = get(file, "type") == "bug" && domain != "documentation" ? ["behaviour"] : askable[domain] ?? []
 		guard !topics.isEmpty else { return Base.fail(domain.isEmpty ? "ask: task \(args[0]) has no domain, slybar tasks label \(args[0]) sets it" : "ask: \(domain) asks nothing, it is written from what was built", 2) }
 		guard topics.contains(about) else { return Base.fail("ask: task \(args[0]) is \(get(file, "type")) in \(domain), which asks only about " + topics.joined(separator: " or ") + "; --about names what the question is about, and the rest the code or an earlier ruling answers", 2) }
 		let task = row(file)
-		if !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, args[1]]).isEmpty {
+		let text = args.dropFirst(2).joined(separator: " ")
+		let owner = asker.isEmpty ? get(file, "session") : asker
+		let held = store.rows("SELECT text, session FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [project, task, args[1]]).first
+		let replaced = held.map { !owner.isEmpty && $0.text(1) == owner && $0.text(0) != text } ?? false
+		if held != nil, !replaced {
 			Base.say("task \(args[0]): \(args[1]) is already open")
 			return 3
 		}
-		let text = args.dropFirst(2).joined(separator: " ")
 		let near = prior(store, text)
 		if !anyway, let same = near.first, same.score >= 0.85 {
 			Base.say("answered before as \(same.ref), \(Memory.number(same.score)) alike, so it is not asked again:")
@@ -1426,8 +1460,8 @@ enum Tasks {
 			Base.say("slybar tasks ask ... --anyway asks it all the same")
 			return 3
 		}
-		question(file, text, why, shape, choices, label: args[1])
-		Base.say("task \(args[0]): \(args[1]) open, blocked, " + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slybar tasks questions opens it"))
+		question(file, text, why, shape, choices, label: args[1], session: owner)
+		Base.say("task \(args[0]): \(args[1]) " + (replaced ? "replaced" : "open") + ", blocked, " + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slybar tasks questions opens it"))
 		if !near.isEmpty {
 			Base.say("answered before")
 			near.prefix(4).forEach { Base.say("  \($0.ref)  \(Memory.number($0.score))  Q \($0.q)\n    A \($0.a)") }
@@ -1436,43 +1470,90 @@ enum Tasks {
 	}
 
 	static func prior(_ store: Store, _ text: String) -> [(ref: String, q: String, a: String, score: Double)] {
-		let answered = store.rows("SELECT task_id, label, text, answer FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND answer IS NOT NULL", [project]).map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
-		let spoken = store.rows("SELECT session, label, text, answer FROM questions WHERE project_id = ? AND task_id IS NULL AND answer IS NOT NULL", [project]).map { (ref: "session \($0.text(0).prefix(8)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
+		let answered = store.rows("SELECT task_id, label, text, answer FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND answer IS NOT NULL AND shape NOT IN ('todo', 'decision') AND outcome IS NULL", [project]).map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
+		let spoken = store.rows("SELECT session, label, text, answer FROM questions WHERE project_id = ? AND task_id IS NULL AND answer IS NOT NULL AND shape NOT IN ('todo', 'decision') AND outcome IS NULL", [project]).map { (ref: "session \($0.text(0).prefix(8)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2))) }.filter { $0.score >= 0.5 }
 		let held = Memory.rank(store, Memory.scope(store, [:], main), text, top: 3, strong: true).map { (ref: $0.ref, q: $0.row.q, a: $0.row.a, score: alike(text, $0.row.q)) }
 		return (answered + spoken + held).sorted { $0.score > $1.score }
 	}
 
 	@discardableResult
-	static func reply(_ store: Store, _ task: Int?, _ session: String, _ label: String, _ words: String, by: String) -> Bool {
+	static func reply(_ store: Store, _ task: Int?, _ session: String, _ label: String, _ words: String, by: String, outcome: String? = nil) -> Int? {
 		guard let task else {
-			guard let asked = store.rows("SELECT id FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, session, label]).first else { return false }
-			return store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
+			guard let asked = store.rows("SELECT id, text, shape FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, session, label]).first else { return nil }
+			store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, outcome = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), outcome ?? (asked.text(2) == "todo" ? "done" : nil), project, asked.int(0)])
+			for same in store.rows("SELECT task_id, session FROM questions WHERE project_id = ? AND label = ? AND answer IS NULL AND id != ? AND lower(trim(text)) = lower(trim(?))", [project, label, asked.int(0), asked.text(1)]) {
+				reply(store, same.has(0) ? same.int(0) : nil, same.text(1), label, words, by: by, outcome: outcome)
+			}
+			return asked.int(0)
 		}
-		guard let asked = store.rows("SELECT id, answer IS NULL, session FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, task, label]).first, let file = find(String(task)) else { return false }
-		store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), project, asked.int(0)])
+		guard let asked = store.rows("SELECT id, answer IS NULL, text, shape FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, task, label]).first, let file = find(String(task)) else { return nil }
+		store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, outcome = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), outcome ?? (asked.text(3) == "todo" ? "done" : nil), project, asked.int(0)])
 		revise(task, "answer", nil, label + ": " + words, by: by)
-		if asked.int(1) == 1, store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND answer IS NULL", [project, task]).isEmpty {
+		if asked.int(1) == 1, !["todo", "decision"].contains(asked.text(3)), outcome != "deleted", store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND answer IS NULL AND shape NOT IN ('todo', 'decision')", [project, task]).isEmpty {
 			put(file, "blocked_from", "")
 			put(file, "status", "draft")
 		}
-		if !asked.text(2).isEmpty {
-			for sibling in store.rows("SELECT task_id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND task_id IS NOT NULL AND task_id != ? AND answer IS NULL", [project, asked.text(2), label, task]) {
-				reply(store, sibling.int(0), session, label, words, by: by)
-			}
+		for same in store.rows("SELECT task_id, session FROM questions WHERE project_id = ? AND label = ? AND answer IS NULL AND id != ? AND lower(trim(text)) = lower(trim(?))", [project, label, asked.int(0), asked.text(2)]) {
+			reply(store, same.has(0) ? same.int(0) : nil, same.text(1), label, words, by: by, outcome: outcome)
 		}
-		return true
+		return asked.int(0)
 	}
 
-	static func answer(_ args: [String]) -> Int32 {
-		guard args.count >= 3 else { return Base.fail("usage: slybar tasks answer <id|session> <Q<n>> <words>", 2) }
+	static func deliver(_ store: Store, _ id: Int, _ words: String, _ outcome: String?) -> String {
+		guard let held = store.rows("SELECT task_id, session, text, shape, asked_by FROM questions WHERE project_id = ? AND id = ?", [project, id]).first else { return "" }
+		let task = held.has(0) ? held.int(0) : nil
+		let file = task.flatMap { find(String($0)) }
+		let owners = [held.text(1), file.map { get($0, "session") } ?? ""].filter { !$0.isEmpty }
+		let asked = "\"" + String(held.text(2).prefix(100)) + "\""
+		let by = ["", "session", "upgrade"].contains(held.text(4)) ? "" : held.text(4)
+		let kind = ["todo": "step", "decision": "decision"][held.text(3)] ?? "question"
+		var message = "The user answered the question \(asked): " + words
+		switch (outcome, kind) {
+		case ("deleted", _): message = "The user deleted the \(kind) \(asked). You decide whether the work on it stops; if the task should close, record that as a new item with slybar tasks ask, nothing closes by itself."
+		case ("dismissed", _): message = "The user dismissed the step \(asked), it is not to be done."
+		case ("done", "decision"): message = "The user let your decision \(asked) stand."
+		case (_, "step"): message = "The user did the step \(asked) by hand."
+		case (_, "decision"): message = "The user corrected your decision \(asked): " + words
+		default: break
+		}
+		if !by.isEmpty { message += " It was asked by your subagent \(by), pass it on to it." }
+		var found = ""
+		if let one = Agents.all().first(where: { owners.contains($0.id) }), !one.socket.isEmpty, Agents.post(one.socket, message) {
+			found = "sent to the session"
+		} else if let task, let file, let worker = owners.last, Base.read(runs + "/" + name + "-\(task).session").trimmingCharacters(in: .whitespacesAndNewlines) == worker {
+			let work = checkout(get(file, "tree"))
+			let prompt = runs + "/" + name + "-\(task).reply"
+			Base.write(prompt, message + "\n" + (outcome == "deleted" ? "Decide whether task \(task) goes on." : "Continue task \(task) from where you stopped."))
+			if Base.run("/usr/bin/pgrep", ["-f", worker]).code == 0 {
+				found = "kept on the task, the worker is still running"
+			} else if !work.isEmpty, let pid = Int(Base.run("/bin/sh", ["-c", "nohup \"$0\" -p --agent task --permission-mode acceptEdits --permission-prompts none --allowedTools Bash --resume \"$1\" < \"$2\" >> \"$3\" 2>&1 & echo $!", program, worker, prompt, runs + "/" + name + "-\(task).log"], dir: work).out.trimmingCharacters(in: .whitespacesAndNewlines)) {
+				put(file, "status", "doing")
+				found = "worker resumed, pid \(pid)"
+			}
+		}
+		found = found.isEmpty ? (task == nil ? "kept on the question" : "kept on the task") : found
+		store.exec("UPDATE questions SET delivered = ? WHERE project_id = ? AND id = ?", [found, project, id])
+		return found
+	}
+
+	static func answer(_ given: [String]) -> Int32 {
+		let ends = ["withdrawn", "done", "dismissed", "deleted"]
+		let outcome = ends.first { given.contains("--" + $0) }
+		let args = given.filter { !ends.map { "--" + $0 }.contains($0) }
+		guard args.count >= (outcome == nil ? 3 : 2) else { return Base.fail("usage: slybar tasks answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]; --withdrawn closes a question that no longer needs an answer, --done and --dismissed close a todo, --done lets a decision stand, --deleted is the user's delete", 2) }
 		guard let store = store() else { return missing(args[0]) }
 		let file = find(args[0])
 		guard file != nil || !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? LIMIT 1", [project, args[0]]).isEmpty else { return missing(args[0]) }
-		guard reply(store, file.map(row), args[0], args[1], args.dropFirst(2).joined(separator: " "), by: Base.env["SLYCBAR_FROM"] == "slyed" ? "user" : agent) else {
-			Base.say((file == nil ? "session " : "task ") + "\(args[0]): \(args[1]) is not open")
+		let said = args.dropFirst(2).joined(separator: " ")
+		let words = said.isEmpty ? outcome ?? "" : said
+		let by = Base.env["SLYCBAR_FROM"] == "slyed" ? "user" : agent
+		let kind = file == nil ? "session " : "task "
+		guard let id = reply(store, file.map(row), args[0], args[1], words, by: by, outcome: outcome) else {
+			Base.say(kind + "\(args[0]): \(args[1]) is not open")
 			return 3
 		}
-		Base.say((file == nil ? "session " : "task ") + "\(args[0]): \(args[1]) answered")
+		let went = by == "user" && outcome != "withdrawn" ? deliver(store, id, words, outcome) : ""
+		Base.say(kind + "\(args[0]): \(args[1]) " + (outcome ?? "answered") + (went.isEmpty ? "" : ", " + went))
 		return 0
 	}
 
@@ -1495,16 +1576,22 @@ enum Tasks {
 			let label = String(found.1)
 			let point = found.2.map(String.init) ?? ""
 			let text = String(found.3).trimmingCharacters(in: CharacterSet(charactersIn: " \t*"))
-			guard text.count >= 8, store.rows("SELECT 1 FROM questions WHERE project_id = ? AND session = ? AND label = ?", [project, session, label]).isEmpty else { continue }
+			guard text.count >= 8 else { continue }
+			let same = store.rows("SELECT text, answer IS NULL, task_id FROM questions WHERE project_id = ? AND session = ? AND label = ?", [project, session, label])
+			guard same.isEmpty || (same.allSatisfy { $0.int(1) == 1 } && !same.contains { $0.text(0) == text }) else { continue }
+			guard store.rows("SELECT 1 FROM questions WHERE project_id = ? AND label = ? AND answer IS NULL AND lower(trim(text)) = lower(trim(?))", [project, label, text]).isEmpty else { continue }
 			guard (prior(store, text).first?.score ?? 0) < 0.85 else { continue }
-			let named = (point + " " + text).matches(of: #/#(\d+)/#).map { String($0.1) }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.compactMap(find).filter { store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ?", [project, row($0), label]).isEmpty }
-			if !named.isEmpty {
+			let named = (point + " " + text).matches(of: #/#(\d+)/#).map { String($0.1) }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.compactMap(find).filter { store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND NOT (session = ? AND answer IS NULL)", [project, row($0), label, session]).isEmpty }
+			if !same.isEmpty {
+				for held in same {
+					question(held.has(2) ? find(String(held.int(2))) : nil, text, held.has(2) ? "asked in the chat of session " + session : "", "text", [], label: label, session: session, point: point)
+				}
+			} else if !named.isEmpty {
 				for file in named {
-					question(file, text, "asked in the chat of session " + session, "text", [], label: label)
-					store.exec("UPDATE questions SET session = ?, point = ? WHERE project_id = ? AND task_id = ? AND label = ? AND answer IS NULL", [session, point, project, row(file), label])
+					question(file, text, "asked in the chat of session " + session, "text", [], label: label, session: session, point: point)
 				}
 			} else {
-				store.exec("INSERT OR IGNORE INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, ?, ?, ?, ?, ?)", [project, session, label, point, text, stamp()])
+				question(nil, text, "", "text", [], label: label, session: session, point: point)
 			}
 			added += 1
 		}
@@ -1523,6 +1610,18 @@ enum Tasks {
 		}
 	}
 
+	static let refused = "permission to use .{0,300}denied|hook.{0,60}(blocking error|blocked|denied|refused)|blocked by .{0,60}hook|denied by .{0,60}(permission|classifier|hook|rule|policy)|classifier.{0,80}(denied|blocked|refused)"
+
+	static func gated(_ tool: String, _ fields: Json, _ error: String, _ session: String) {
+		guard !main.isEmpty, !session.isEmpty, tool == "Bash", let command = fields["command"] as? String, !command.isEmpty, error.range(of: refused, options: [.regularExpression, .caseInsensitive]) != nil, let store = store() else { return }
+		guard store.rows("SELECT 1 FROM questions WHERE project_id = ? AND shape = 'todo' AND answer IS NULL AND session = ? AND command = ?", [project, session, command]).isEmpty else { return }
+		let described = (fields["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		let text = String((described.isEmpty ? "Run by hand: " + (command.components(separatedBy: "\n").first ?? command) : described).prefix(120))
+		let link = error.firstMatch(of: #/https?:\/\/[^\s)>"']+/#).map { String($0.0) } ?? ""
+		question(nil, text, String((error.components(separatedBy: "\n").first ?? "").prefix(200)), "todo", [], session: session, command: command, link: link)
+		_ = questions([], quiet: true)
+	}
+
 	static func told(_ typed: String, _ session: String) {
 		let prompt = typed.replacing(#/(?s)<(agent-message|task-notification|cross-session-message|system-reminder)\b.*?<\/\1>/#, with: "")
 		guard !main.isEmpty, !session.isEmpty, let store = store() else { return }
@@ -1533,7 +1632,7 @@ enum Tasks {
 			let end = at + 1 < marks.count ? marks[at + 1].range.lowerBound : prompt.endIndex
 			let words = String(prompt[mark.range.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
 			guard !words.isEmpty, let found = open(store, session, label) else { continue }
-			if reply(store, found.task, found.session, label, words, by: "user") { named.insert(label) }
+			if reply(store, found.task, found.session, label, words, by: "user") != nil { named.insert(label) }
 		}
 		guard prompt.range(of: "\\byou decide\\b", options: [.regularExpression, .caseInsensitive]) != nil else { return }
 		for held in store.rows("SELECT task_id, label FROM questions WHERE project_id = ? AND session = ? AND answer IS NULL", [project, session]) where !named.contains(held.text(1)) {
@@ -1544,7 +1643,7 @@ enum Tasks {
 	static func flowing(_ session: String) -> String {
 		"""
 		Work moves through the slycbar mcp. An order for new work goes to the mcp tool plan: slycbar runs plan mode and puts the plan before the user in Slyed, and the approved plan is run by the mcp tool run. take, tree and serve are not driven by hand for new work.
-		A question to the user is written under a final **Questions** header as Q<n> lines; slycbar records it and puts it before the user in Slyed, and a question that blocks a task goes through the mcp tool ask. When the user says you decide, record what you decided with the mcp tool answer, with the id \(session.isEmpty ? "of this session" : session), the Q<n> label and the decision.
+		A question to the user is written under a final **Questions** header as Q<n> lines; slycbar records it and puts it before the user in Slyed, and a question that blocks a task goes through the mcp tool ask. When the user says you decide, record what you decided with the mcp tool answer, with the id \(session.isEmpty ? "of this session" : session), the Q<n> label and the decision. A question you asked that later work settled is closed with the mcp tool answer and outcome withdrawn, never left open. A step the user has to do by hand, because a hook or the permission check refused it, is recorded with the mcp tool ask, shape todo, a T<n> label, the exact command or the link, and what the step does in a few words; the user ticks it off in Slyed, or you close it with the mcp tool answer and outcome done. A choice you made on the user's you decide is recorded as a decision with the mcp tool ask, shape decision, a D<n> label and what you decided; it does not block you, and the user sees it in Slyed and may correct it.
 		"""
 	}
 
@@ -1555,7 +1654,7 @@ enum Tasks {
 	"""
 
 	static func suggest(_ store: Store) -> Int {
-		let open = store.rows("SELECT id, task_id, text, why, shape, choices FROM questions WHERE project_id = ? AND answer IS NULL AND options IS NULL ORDER BY id", [project])
+		let open = store.rows("SELECT id, task_id, text, why, shape, choices FROM questions WHERE project_id = ? AND answer IS NULL AND options IS NULL AND shape NOT IN ('todo', 'decision') ORDER BY id", [project])
 		let inputs: [String] = open.map { held in
 			var input = "QUESTION: " + held.text(2) + "\nWHY: " + held.text(3) + "\nSHAPE: " + held.text(4) + "\nCHOICES: " + held.text(5)
 			if held.has(1), let file = find(String(held.int(1))) {
@@ -1585,17 +1684,21 @@ enum Tasks {
 			return Review.review([path] + args)
 		case "", "suggest":
 			func listed() -> [Json] {
-				var asked: [Json] = []
+				var asked: [(key: String, row: Json)] = []
 				let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
-				for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, ''), session, asked_by, asked_at FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
+				func key(_ label: String, _ text: String) -> String {
+					label + "\u{1F}" + text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+				}
+				for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, ''), session, asked_by, asked_at, command, link, coalesce(outcome, ''), coalesce(delivered, '') FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR (answered_at >= ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
 					guard let file = find(String(open.int(0))) else { continue }
-					asked.append(["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6), "options": open.text(8).split(separator: "\n").map(String.init), "summary": open.text(9), "unchecked": open.text(10).split(separator: "\n").map(String.init), "project": name, "session": open.text(11).isEmpty ? get(file, "session") : open.text(11), "agent": open.text(12), "at": open.text(13)])
+					asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": (open.text(7).isEmpty ? "" : "on " + open.text(7) + ": ") + open.text(2), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6), "options": open.text(8).split(separator: "\n").map(String.init), "summary": open.text(9), "unchecked": open.text(10).split(separator: "\n").map(String.init), "project": name, "session": open.text(11).isEmpty ? get(file, "session") : open.text(11), "agent": open.text(12), "at": open.text(13), "command": open.text(14), "link": open.text(15), "outcome": open.text(16), "delivered": open.text(17)]))
 				}
-				for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, '') FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR answered_at >= ?) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
-					asked.append(["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": "text", "choices": [] as [String], "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4), "options": open.text(6).split(separator: "\n").map(String.init), "summary": open.text(7), "unchecked": open.text(8).split(separator: "\n").map(String.init), "project": name, "session": open.text(0), "agent": "", "at": open.text(5)])
+				for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, ''), shape, choices, command, link, coalesce(outcome, ''), coalesce(delivered, '') FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR (answered_at >= ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
+					asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": (open.text(3).isEmpty ? "" : "on " + open.text(3) + ": ") + open.text(2), "why": "", "shape": open.text(9), "choices": open.text(10).split(separator: "|").map(String.init), "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4), "options": open.text(6).split(separator: "\n").map(String.init), "summary": open.text(7), "unchecked": open.text(8).split(separator: "\n").map(String.init), "project": name, "session": open.text(0), "agent": "", "at": open.text(5), "command": open.text(11), "link": open.text(12), "outcome": open.text(13), "delivered": open.text(14)]))
 				}
-				asked.sort { ($0["status"] as? String == "answered" ? 1 : 0) < ($1["status"] as? String == "answered" ? 1 : 0) }
-				return asked
+				asked.sort { ($0.row["status"] as? String == "answered" ? 1 : 0) < ($1.row["status"] as? String == "answered" ? 1 : 0) }
+				var seen: Set<String> = []
+				return asked.filter { seen.insert($0.key).inserted }.map(\.row)
 			}
 			func filed(_ asked: [Json], _ round: Int, _ session: Any) {
 				try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -1619,7 +1722,7 @@ enum Tasks {
 			}
 			filed(asked, (held["round"] as? Int ?? 0) + 1, Review.session()["sessionId"] ?? "")
 			guard Review.show(path) == 0 else { return quiet ? 1 : Base.fail("Slyed did not open the questions") }
-			if let store = store(), let exe = Bundle.main.executablePath, !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND answer IS NULL AND options IS NULL LIMIT 1", [project]).isEmpty {
+			if let store = store(), let exe = Bundle.main.executablePath, !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND answer IS NULL AND options IS NULL AND shape NOT IN ('todo', 'decision') LIMIT 1", [project]).isEmpty {
 				Base.run("/bin/sh", ["-c", "nohup \"$0\" tasks questions suggest > /dev/null 2>&1 < /dev/null &", exe], dir: main)
 			}
 			if !quiet { Base.say("\(asked.filter { $0["status"] as? String == "pending" }.count) open and \(asked.filter { $0["status"] as? String == "answered" }.count) answered questions on \(name), at \(path)") }
@@ -1955,7 +2058,7 @@ enum Tasks {
 			count == 0 ? "NULL" : Array(repeating: "?", count: count).joined(separator: ", ")
 		}
 		let words = store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first?.text(0) ?? ""
-		let asked = store.rows("SELECT label, text, answer FROM questions WHERE project_id = ? AND task_id = ? ORDER BY answer IS NOT NULL, id", [project, task])
+		let asked = store.rows("SELECT label, text, answer FROM questions WHERE project_id = ? AND task_id = ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted') ORDER BY answer IS NOT NULL, id", [project, task])
 		let sections = store.rows("SELECT heading, body, agent FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task])
 		let text = ([get(file, "title"), words] + asked.filter { $0.has(2) }.flatMap { [$0.text(1), $0.text(2)] }).joined(separator: "\n")
 		var tokens: [String] = []

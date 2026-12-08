@@ -6,7 +6,15 @@ struct QuestionsPanel: View {
 	@ObservedObject var model: Model
 	@ObservedObject var pulse: Pulse
 	let window: CGSize
+	@ObservedObject var depot: Depot
 	@State private var unfolded: Set<String> = []
+
+	init(model: Model, pulse: Pulse, window: CGSize) {
+		self.model = model
+		self.pulse = pulse
+		self.window = window
+		_depot = ObservedObject(wrappedValue: model.depot)
+	}
 
 	func head(_ title: String) -> some View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
@@ -19,10 +27,57 @@ struct QuestionsPanel: View {
 		}
 	}
 
+	func step(_ asked: Question) -> some View {
+		VStack(alignment: .leading, spacing: 6) {
+			if !asked.command.isEmpty {
+				HStack(alignment: .top, spacing: 6) {
+					Text(asked.command).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.fg)
+						.padding(.horizontal, 6).padding(.vertical, 3)
+						.background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
+						.frame(maxWidth: .infinity, alignment: .leading)
+					Icon(name: "doc.on.doc", tip: "Copy the command") {
+						NSPasteboard.general.clearContents()
+						NSPasteboard.general.setString(asked.command, forType: .string)
+					}
+				}
+			}
+			if !asked.link.isEmpty {
+				HStack(spacing: 4) {
+					Image(systemName: "link").font(.system(size: 10)).foregroundStyle(Ink.accent)
+					Text(asked.link).font(.system(size: 11.5)).foregroundStyle(Ink.accent).underline().lineLimit(1).truncationMode(.middle)
+				}
+				.contentShape(Rectangle())
+				.cursor(.pointingHand).onTapGesture {
+					if let url = URL(string: asked.link) { NSWorkspace.shared.open(url) }
+				}
+				.tip("Open " + asked.link)
+			}
+		}
+	}
+
+	func erase(_ asked: Question) -> some View {
+		let sure = "delete " + asked.label + " of " + (asked.kind == "session" ? asked.session : "#" + asked.task)
+		return HStack(spacing: 4) {
+			if depot.armedGit == sure {
+				Text("click again to delete").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.bad).lineLimit(1).fixedSize()
+			}
+			Icon(name: "trash", on: depot.armedGit == sure, tint: Ink.bad, size: 10, tip: "Delete " + asked.label + ": it leaves the list, the session that asked is told and decides whether the work on it stops") {
+				if depot.ask(sure) { model.erase(asked.id) }
+			}
+		}
+	}
+
 	func line(_ asked: Question) -> some View {
 		HStack(spacing: 4) {
-			if asked.status != "pending" {
-				Image(systemName: asked.mark).foregroundStyle(asked.tint)
+			if asked.todo, asked.status == "pending" {
+				Icon(name: asked.badge, size: 11, tip: "Todo, a step you do by hand. Tick it off when done; the session that asked is told") { model.judge(asked.id, "accepted") }
+			} else if asked.todo {
+				Image(systemName: asked.mark).foregroundStyle(asked.tint).tip("Todo, done")
+			} else {
+				Image(systemName: asked.badge).foregroundStyle(Ink.dim).tip(asked.item == "decision" ? "Decision, made by a session or slycbar; answer it with other words to correct it" : "Question, it needs an answer")
+				if asked.status != "pending" {
+					Image(systemName: asked.mark).foregroundStyle(asked.tint)
+				}
 			}
 			Text(asked.label).fontWeight(.semibold).monospacedDigit().layoutPriority(1)
 			if !asked.project.isEmpty {
@@ -39,6 +94,9 @@ struct QuestionsPanel: View {
 			}
 			Spacer(minLength: 4)
 			Text(asked.when).foregroundStyle(Ink.dim).layoutPriority(1)
+			if asked.status != "answered" {
+				erase(asked)
+			}
 		}
 		.font(.system(size: 11)).lineLimit(1)
 		.tip([asked.project.isEmpty ? "" : "project " + asked.project, asked.session.isEmpty ? "" : "session " + model.named(asked.session), asked.agent.isEmpty ? "" : "agent " + asked.agent, asked.kind == "session" ? "" : "task #" + asked.task, "asked " + asked.when].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -47,18 +105,40 @@ struct QuestionsPanel: View {
 	var list: some View {
 		return VStack(alignment: .leading, spacing: 8) {
 			ScrollView(.horizontal) {
-				HStack(spacing: 6) {
+				HStack(spacing: 0) {
 					ForEach(model.askers, id: \.root) { one in
-						Pill(title: (one.root as NSString).lastPathComponent + " \(one.open)", on: one.root == model.inquiry) {
-							model.inquiry = one.root
-							model.loadQuestions()
+						let current = one.root == model.inquiry
+						Hover { over in
+							HStack(spacing: 5) {
+								Text((one.root as NSString).lastPathComponent).font(.system(size: 11.5, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : over ? Ink.fg : Ink.dim)
+								Text("\(one.open)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(current ? Ink.accent : Ink.dim)
+								if one.decided > 0 {
+									Text("\(one.decided) decided").font(.system(size: 10)).foregroundStyle(Ink.dim)
+								}
+							}
+							.lineLimit(1)
+							.padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 7)
+							.overlay(alignment: .bottom) { Rectangle().fill(current ? Ink.accent : Color.clear).frame(height: 2) }
+							.contentShape(Rectangle())
+							.cursor(.pointingHand).onTapGesture {
+								guard !current else { return }
+								model.inquiry = one.root
+								model.loadQuestions()
+							}
 						}
 						.tip("The open questions of " + model.short(one.root))
+					}
+					Rectangle().fill(Ink.line).frame(width: 1, height: 14).padding(.horizontal, 8)
+					HStack(spacing: 4) {
+						ForEach([("question", "Questions"), ("todo", "Todos"), ("decision", "Decisions")], id: \.0) { kind in
+							Pill(title: kind.1 + " \(model.questions.filter { $0.status == "pending" && $0.item == kind.0 }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
+								.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
+						}
 					}
 				}
 			}
 			.scrollIndicators(.never)
-			.padding(.horizontal, 10).padding(.top, 10)
+			.overlay(alignment: .bottom) { Rectangle().fill(Ink.line).frame(height: 1) }
 			ScrollViewReader { proxy in
 				ScrollView {
 					VStack(alignment: .leading, spacing: 4) {
@@ -70,11 +150,17 @@ struct QuestionsPanel: View {
 							VStack(alignment: .leading, spacing: 3) {
 								line(asked)
 								Mentioned(model: model, text: asked.text, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2, lazy: true)
+								if asked.todo {
+									step(asked)
+								}
+								if asked.status == "answered", !asked.delivered.isEmpty {
+									Text(asked.delivered).font(.system(size: 10)).foregroundStyle(Ink.dim)
+								}
 							}
 							.padding(.horizontal, 8).padding(.vertical, 6)
 							.frame(maxWidth: .infinity, alignment: .leading)
 							.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Color.clear))
-							.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+							.modifier(Glow(radius: Ink.row, on: current))
 							.contentShape(Rectangle())
 							.cursor(.pointingHand).onTapGesture { model.visit(asked.id) }
 							.id(asked.id)
@@ -139,9 +225,12 @@ struct QuestionsPanel: View {
 				Text(asked.title).font(.system(size: 12)).foregroundStyle(Ink.dim).lineLimit(2)
 			}
 			Mentioned(model: model, text: asked.text, base: model.folder, size: 13)
+			if asked.todo {
+				step(asked)
+			}
 			if !asked.why.isEmpty {
 				rule()
-				head("Why it was asked")
+				head(asked.todo ? "What refused it" : "Why it was asked")
 				Mentioned(model: model, text: asked.why, base: model.folder, color: Ink.dim)
 			}
 			if asked.status != "answered", !asked.picks.isEmpty {
@@ -155,6 +244,9 @@ struct QuestionsPanel: View {
 				rule()
 				head("Answer")
 				Mentioned(model: model, text: asked.answer, base: model.folder)
+				if !asked.delivered.isEmpty {
+					Text(asked.delivered).font(.system(size: 11)).foregroundStyle(Ink.dim)
+				}
 			} else {
 				if !asked.options.isEmpty {
 					rule()
@@ -187,14 +279,22 @@ struct QuestionsPanel: View {
 
 	func answering(_ asked: Question) -> some View {
 		VStack(spacing: 4) {
-			Draft(pulse: pulse, hint: "Answer \(asked.label), it is written with slybar tasks answer", deep: 0)
+			if !asked.todo {
+				Draft(pulse: pulse, hint: "Answer \(asked.label), it is written with slybar tasks answer", deep: 0)
+			}
 			HStack(spacing: 2) {
 				Icon(name: "chevron.up", tip: "Previous question, ⌥↑") { model.walk(false) }
 				Icon(name: "chevron.down", tip: "Next question, ⌥↓") { model.walk(true) }
 				Spacer(minLength: 6)
-				Verdict(accept: false, on: asked.status == "skipped", tip: "Skip \(asked.label), it stays open on the task, ⌥↩") { model.judge(asked.id, "rejected") }
-					.padding(.trailing, 6)
-				Verdict(accept: true, on: asked.status == "answered", tip: "Answer \(asked.label) with the text in the field, ⌘↩") { model.judge(asked.id, "accepted") }
+				if asked.todo {
+					Verdict(accept: false, on: false, tip: "Dismiss \(asked.label), the step is not to be done and the session that asked is told") { model.judge(asked.id, "dismissed") }
+						.padding(.trailing, 6)
+					Verdict(accept: true, on: false, tip: "Tick off \(asked.label), the step is done and the session that asked is told, ⌘↩") { model.judge(asked.id, "accepted") }
+				} else {
+					Verdict(accept: false, on: asked.status == "skipped", tip: "Skip \(asked.label), it stays open on the task, ⌥↩") { model.judge(asked.id, "rejected") }
+						.padding(.trailing, 6)
+					Verdict(accept: true, on: asked.status == "answered", tip: asked.item == "decision" ? "Let \(asked.label) stand, or answer with other words in the field to correct it; the session that made it is told, ⌘↩" : "Answer \(asked.label) with the text in the field, ⌘↩") { model.judge(asked.id, "accepted") }
+				}
 			}
 		}
 		.modifier(Composer(deep: 0))
@@ -204,22 +304,16 @@ struct QuestionsPanel: View {
 	var detail: some View {
 		let asked = model.listed.first { $0.id == model.question }
 		return VStack(spacing: 0) {
-			GeometryReader { box in
-				ScrollView {
-					Group {
-						if let asked {
-							reading(asked)
-						} else {
-							Text("Pick a question.").font(.system(size: 12)).foregroundStyle(Ink.dim).padding(10).frame(maxWidth: .infinity, alignment: .leading)
-						}
+			if let asked {
+				ViewThatFits(in: .vertical) {
+					reading(asked)
+					ScrollView {
+						reading(asked).background(Thin())
 					}
-					.frame(minHeight: box.size.height, alignment: .bottom)
-					.background(Thin())
+					.defaultScrollAnchor(.bottom)
+					.scrollIndicators(.visible)
 				}
-				.defaultScrollAnchor(.bottom)
-				.scrollIndicators(.visible)
 			}
-			.frame(maxHeight: .infinity)
 			if let asked, asked.status != "answered" {
 				Rectangle().fill(Ink.line).frame(height: 1)
 				answering(asked)
@@ -240,9 +334,9 @@ struct QuestionsPanel: View {
 			Rectangle().fill(Ink.line).frame(height: 1)
 			GeometryReader { box in
 				VStack(spacing: 0) {
-					list.frame(height: min(max(box.size.height * 0.32, 120), 280))
+					list.frame(minHeight: 120, maxHeight: .infinity)
 					Rectangle().fill(Ink.line).frame(height: 1)
-					detail
+					detail.frame(maxHeight: box.size.height * 0.62)
 				}
 			}
 			.frame(height: max(window.height - 130, 380))
