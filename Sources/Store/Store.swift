@@ -1150,6 +1150,10 @@ public final class Store {
 		""",
 		"""
 		UPDATE questions SET why = '' WHERE why LIKE 'asked in the chat of session %';
+		""",
+		"""
+		INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at)
+			SELECT project_id, 'question', id, 'asks', 'task', CAST(task_id AS TEXT), '', '', asked_at FROM questions WHERE task_id IS NOT NULL;
 		"""
 	]
 

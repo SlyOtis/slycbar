@@ -12,6 +12,7 @@ struct QuestionsPanel: View {
 	@State private var lit = ""
 	@State private var risen = false
 	@State private var shown = ""
+	@State private var outline = Outline()
 
 	init(model: Model, pulse: Pulse, window: CGSize) {
 		self.model = model
@@ -236,6 +237,23 @@ struct QuestionsPanel: View {
 		}
 	}
 
+	func outlined() -> some View {
+		VStack(alignment: .leading, spacing: 4) {
+			head("Outline")
+			ForEach(outline.files, id: \.self) { text in
+				Mentioned(model: model, text: text, base: model.folder, color: Ink.dim)
+			}
+			ForEach(outline.symbols, id: \.self) { text in
+				Mentioned(model: model, text: text, base: model.folder, color: Ink.dim)
+			}
+			if let earlier = outline.earlier {
+				Text("Follows " + earlier.label).font(.system(size: 11)).foregroundStyle(Ink.accent)
+				Mentioned(model: model, text: earlier.text, base: model.folder, color: Ink.dim)
+				Mentioned(model: model, text: earlier.answer, base: model.folder)
+			}
+		}
+	}
+
 	func reading(_ asked: Question) -> some View {
 		let reachable = model.tick.agents.contains { $0.sid == asked.session || $0.name == asked.session }
 		return VStack(alignment: .leading, spacing: 10) {
@@ -295,6 +313,10 @@ struct QuestionsPanel: View {
 				rule()
 				origin(asked)
 			}
+			if !outline.empty {
+				rule()
+				outlined()
+			}
 		}
 		.padding(10).frame(maxWidth: .infinity, alignment: .leading)
 	}
@@ -321,6 +343,20 @@ struct QuestionsPanel: View {
 		}
 		.modifier(Composer(deep: 0))
 		.padding(10)
+	}
+
+	var held: String {
+		guard let asked = model.listed.first(where: { $0.id == model.question }) else { return "" }
+		return [model.folder, asked.label, asked.task, asked.text].joined(separator: "\u{1f}")
+	}
+
+	func outlining() async {
+		guard let asked = model.listed.first(where: { $0.id == model.question }) else {
+			outline = Outline()
+			return
+		}
+		let root = model.folder
+		outline = await Task.detached { Outline.load(root, asked) }.value
 	}
 
 	var detail: some View {
@@ -369,6 +405,7 @@ struct QuestionsPanel: View {
 		}
 		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
 		.onAppear { pulse.focus += 1 }
+		.task(id: held) { await outlining() }
 		.onChange(of: model.question) { _, _ in pulse.focus += 1 }
 		.overlay(alignment: .top) {
 			if !shown.isEmpty {

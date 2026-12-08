@@ -549,6 +549,9 @@ private func stored(_ x: Served) -> Store? {
 	let said = Base.parse(x.hook(["hook_event_name": "SessionStart", "session_id": "s1", "cwd": x.checkout]).out)
 	let text = (said?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String ?? ""
 	#expect(text.contains("your first question to the user"))
+	#expect(text.contains("put through the mcp tool ask with its Q<n> label"))
+	#expect(text.contains("slybar tasks ask <session id> Q<n>"))
+	#expect(!text.contains("**Questions**"))
 	#expect(text.contains("is slycbar used in " + x.checkout))
 	#expect(text.contains("slybar project off --root " + x.checkout))
 	#expect(text.contains("never edit .claude/settings.local.json yourself"))
@@ -1047,11 +1050,11 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(store.rows("SELECT count(*) FROM questions").first?.int(0) == 2)
 }
 
-@Test func theLastStepEmptiesTheFillerWhyAndKeepsEveryOtherQuestionColumn() throws {
+@Test func theFillerWhyStepEmptiesTheFillerWhyAndKeepsEveryOtherQuestionColumn() throws {
 	let path = NSTemporaryDirectory() + "slycbar-why-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast())))
-	#expect(before.version == Store.migrations.count - 1)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(2))))
+	#expect(before.version == Store.migrations.count - 2)
 	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
 	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why, options, summary, unchecked) VALUES (1, 's1', 'Q1', 'a', 't', 'asked in the chat of session s1', 'a\nb\nc', 'two', 'one')"))
 	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why) VALUES (1, 's1', 'Q2', 'b', 't', 'the name is not in the task or the code')"))
@@ -1087,4 +1090,53 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(asked.map { $0["task"] as? String } == ["s-77", "s-77"])
 	#expect(x.slybar(["tasks", "answer", "s-77", "Q1", "label"]).code == 0)
 	#expect(store.rows("SELECT answer FROM questions WHERE label = 'Q1'").first?.text(0) == "label")
+}
+
+@Test func theLinksStepFillsTheAsksRowOfEveryStoredQuestionOnATaskAndNothingElse() throws {
+	let path = NSTemporaryDirectory() + "slycbar-links-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
+	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast())))
+	#expect(before.version == Store.migrations.count - 1)
+	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
+	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', '', 't')"))
+	#expect(before.exec("INSERT INTO questions (project_id, task_id, label, text, asked_at) VALUES (1, 7, 'Q1', 'a', '2026-01-02T03:04:05Z')"))
+	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (1, 's1', 'Q1', 'b', 't')"))
+	let after = try #require(Store(path))
+	#expect(after.version == Store.migrations.count)
+	let held = after.rows("SELECT source_kind, source_id, rel, target_kind, target, path, commit_sha, at FROM links").map { [$0.text(0), String($0.int(1)), $0.text(2), $0.text(3), $0.text(4), $0.text(5), $0.text(6), $0.text(7)] }
+	#expect(held == [["question", "1", "asks", "task", "7", "", "", "2026-01-02T03:04:05Z"]])
+}
+
+@Test func aStoredQuestionLinksItsTaskTheFilesAndSymbolsItNamesAndTheAnsweredOneItFollowsAndTheLinksWalkFillsThemTwiceTheSame() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try FileManager.default.createDirectory(atPath: x.app + "/Sources", withIntermediateDirectories: true)
+	Base.write(x.app + "/Sources/Gadget.swift", "struct Gadget {\n\tfunc turn() {}\n}\n")
+	x.git(x.app, ["add", "-A"])
+	x.git(x.app, ["commit", "-q", "-m", "gadget"])
+	try #require(x.must(["index"]) != nil)
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let why = ["--why", "the name is not in the task or the code", "--about", "contract"]
+	let words = "which name does the column of Sources/Gadget.swift:2 take, and does `Gadget` or `Gadget.turn()` agree, or a `Missing` one"
+	#expect(x.slybar(["tasks", "ask", "1", "Q1", words] + why + Served.given).code == 0)
+	let store = try #require(stored(x))
+	func linked() -> [String] {
+		store.rows("SELECT source_id, rel, target_kind, target, path FROM links WHERE source_kind = 'question' ORDER BY source_id, rel, target_kind, target, path").map { "\($0.int(0)) \($0.text(1)) \($0.text(2)) \($0.text(3)) \($0.text(4))" }
+	}
+	let first = ["1 asks task 1 ", "1 names file 2 Sources/Gadget.swift", "1 names symbol Gadget Sources/Gadget.swift", "1 names symbol Gadget.turn Sources/Gadget.swift"]
+	#expect(linked() == first)
+	#expect(x.slybar(["tasks", "answer", "1", "Q1", "label"]).code == 0)
+	#expect(x.slybar(["tasks", "ask", "1", "Q2", words] + why + Served.given + ["--anyway"]).code == 0)
+	let both = first + ["2 asks task 1 ", "2 follows question 1 ", "2 names file 2 Sources/Gadget.swift", "2 names symbol Gadget Sources/Gadget.swift", "2 names symbol Gadget.turn Sources/Gadget.swift"]
+	#expect(linked() == both)
+	#expect(store.rows("SELECT at FROM links WHERE source_kind = 'question' AND source_id = 1 AND rel = 'asks'").first?.text(0).isEmpty == false)
+	#expect(store.exec("DELETE FROM links WHERE source_kind = 'question'"))
+	let walked = x.slybar(["tasks", "links"])
+	#expect(walked.code == 0)
+	#expect(walked.out.trimmingCharacters(in: .whitespacesAndNewlines) == "links: 2 questions, 2 asks, 2 files, 4 symbols, 1 follows")
+	#expect(linked() == both)
+	let again = x.slybar(["tasks", "links"])
+	#expect(again.out == walked.out)
+	#expect(linked() == both)
 }

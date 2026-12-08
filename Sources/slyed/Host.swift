@@ -599,7 +599,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			return
 		}
 		let unchecked = asked.unchecked.enumerated().map { "\($0.offset + 1). " + $0.element }.joined(separator: " ")
-		let instruction = said.isEmpty ? "Check each against the code and the files now, then put what you found to me as a new question under **Questions**." : said
+		let instruction = said.isEmpty ? "Check each against the code and the files now, then put what you found to me as a new question through the mcp tool ask." : said
 		let message = "Verify before I answer your question \"" + String(asked.text.prefix(120)) + "\". Your suggested answers rest on what is not checked: " + unchecked + " " + instruction
 		model.status = post(agent.socket, message) ? "verification of " + asked.label + " sent to " + agent.name : "not sent to " + agent.name
 		model.pulse.draft = ""

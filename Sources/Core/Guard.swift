@@ -161,7 +161,7 @@ enum Guard {
 		let waits = #/(?i)waits on|waiting on|blocked|your (?:review|decision|verdict|answer|word)|Q\d+/#
 		let loose = points.filter { !named.contains($0.number) && $0.text.firstMatch(of: waits) == nil }
 		guard !loose.isEmpty else { return nil }
-		return "slybar guard: the reply stops with **Not done** points that nothing blocks: " + loose.map { "\($0.number). \($0.text)" }.joined(separator: "; ") + ". Carry on with these now, in parallel where they are independent. A point that truly cannot move is restated with what it waits on and a `Q<n>, on <number>:` line under **Questions**."
+		return "slybar guard: the reply stops with **Not done** points that nothing blocks: " + loose.map { "\($0.number). \($0.text)" }.joined(separator: "; ") + ". Carry on with these now, in parallel where they are independent. A point that truly cannot move is restated with what it waits on and the `Q<n>` of a question about it, put through the mcp tool `ask` and not written in the reply."
 	}
 
 	static func working(_ input: Json) -> Bool {

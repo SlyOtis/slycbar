@@ -258,5 +258,7 @@ private func repo(_ files: [String: String], facts: Json = [:]) -> String {
 	#expect(reason?.contains("1. The notifier is not changed.") == true)
 	#expect(reason?.contains("3. The docs are not written.") == true)
 	#expect(reason?.contains("2. The merge") == false)
+	#expect(reason?.contains("the mcp tool `ask`") == true)
+	#expect(reason?.contains("under **Questions**") == false)
 	#expect(Guard.unheld("**Done**\n\nAll of it.\n") == nil)
 }
