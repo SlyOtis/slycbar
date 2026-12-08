@@ -208,6 +208,9 @@ enum Index {
 	static func open() -> Store? {
 		if let opened, opened.path == database { return opened }
 		opened = Store(database)
+		if let opened {
+			Tools.take(opened)
+		}
 		return opened
 	}
 

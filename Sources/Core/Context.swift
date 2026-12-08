@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 enum Context {
 	static let far = 0.5
@@ -6,8 +7,8 @@ enum Context {
 	static var dir: String { Base.cache + "/context" }
 
 	static func limit(_ key: String) -> Double {
-		let stored = Base.json(Base.settings)[key]
-		return (stored as? Double) ?? (Tools.defaults[key] as? Double) ?? 0
+		let stored = Index.open()?.rows("SELECT value FROM settings WHERE key = ?", [key]).first.flatMap { Double($0.text(0)) }
+		return stored ?? (Tools.defaults[key] as? Double) ?? 0
 	}
 
 	static func size(_ log: String) -> Int {

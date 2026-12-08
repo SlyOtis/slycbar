@@ -439,6 +439,7 @@ final class Model: ObservableObject {
 	var getSymbols: (String, String, Int) -> [[String]] = { _, _, _ in [] }
 	var recent: [String] = []
 	var top = ""
+	var base: String { top.isEmpty ? root : top }
 	var line: (Int) -> Void = { _ in }
 	var done: () -> Void = {}
 	var jump: (String, Int?) -> Void = { _, _ in }
@@ -549,7 +550,7 @@ final class Model: ObservableObject {
 	}
 
 	func relative(_ path: String) -> String {
-		let base = top.isEmpty ? root : top
+		let base = self.base
 		return path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
 	}
 
@@ -583,7 +584,7 @@ final class Model: ObservableObject {
 		if palette == "search" {
 			asked += 1
 			let mine = asked
-			let base = top.isEmpty ? root : top
+			let base = self.base
 			let text = query
 			let q = text.lowercased()
 			let commands = actions.filter { q.isEmpty || $0.title.lowercased().contains(q) }
@@ -647,7 +648,7 @@ final class Model: ObservableObject {
 			asked += 1
 			let mine = asked
 			let get = self.get
-			let base = top.isEmpty ? root : top
+			let base = self.base
 			DispatchQueue.global(qos: .userInitiated).async {
 				let found = get(base, q, 14)
 				DispatchQueue.main.async {

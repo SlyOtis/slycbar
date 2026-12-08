@@ -17,9 +17,10 @@ struct Palette: View {
 						Text(model.short(agent.dir)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 					}
 					ScrollView {
-						Markdown(text: agent.last.isEmpty ? "No message read from this session." : agent.last)
+						Markdown(model: model, text: agent.last.isEmpty ? "No message read from this session." : agent.last, base: agent.dir)
 					}
-						.frame(maxHeight: 360)
+					.environment(\.openURL, OpenURLAction { model.follow($0) })
+					.frame(maxHeight: 360)
 					if !agent.questions.isEmpty {
 						ScrollView(.horizontal) {
 							HStack(spacing: 5) {

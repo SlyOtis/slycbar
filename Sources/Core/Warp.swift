@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 enum Warp {
 	static func lines(_ files: [String], _ budget: Int) -> [Json] {
@@ -104,6 +105,7 @@ enum Warp {
 	}
 
 	static func impact(_ display: String) -> Int32 {
+		guard let store = Index.open() else { return Base.fail("impact: no store at \(Index.database)") }
 		let fm = FileManager.default
 		let desktop = Base.tray + "/desktop.jpg"
 		let fill = display == "fill"
@@ -117,8 +119,11 @@ enum Warp {
 			try? fm.removeItem(atPath: desktop)
 			Base.run("/usr/sbin/screencapture", ["-x", "-D", display, "-t", "jpg", desktop])
 		}
-		let store = Base.cache + "/impact.json"
-		var known = Base.json(store)
+		var known: [String: Row] = [:]
+		var written: [[Any?]] = []
+		for row in store.rows("SELECT path, size, changed, input, cache_write, cache_read, output FROM transcript_tallies") {
+			known[row.text(0)] = row
+		}
 		let root = Base.claude + "/projects"
 		var files: [(changed: Double, size: Int, path: String)] = []
 		var since = Base.now
@@ -139,9 +144,8 @@ enum Warp {
 		var left = 0
 		var sum = [String: Double]()
 		for file in files {
-			let stamp = "\(file.size) \(Int(file.changed))"
-			var entry = known[file.path] as? Json ?? [:]
-			if entry["stamp"] as? String != stamp {
+			var entry = known[file.path] ?? []
+			if entry.isEmpty || entry.int(1) != file.size || entry.int(2) != Int(file.changed) {
 				guard Base.now < end, let data = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: .mappedIfSafe) else {
 					left += 1
 					continue
@@ -162,18 +166,19 @@ enum Warp {
 						found[String(raw[key]), default: 0] += Double(raw[value]) ?? 0
 					}
 				}
-				entry = ["stamp": stamp]
-				for key in keys {
-					entry[key] = found[key] ?? 0
-				}
+				entry = [file.path, Int64(file.size), Int64(file.changed)] + keys.map { (found[$0] ?? 0) as Any? }
 				known[file.path] = entry
+				written.append(entry)
 			}
-			for key in keys {
-				sum[key, default: 0] += (entry[key] as? NSNumber)?.doubleValue ?? 0
+			for (at, key) in keys.enumerated() {
+				sum[key, default: 0] += entry.real(3 + at)
 			}
 		}
 		let live = Set(files.map { $0.path })
-		Base.write(store, Base.text(known.filter { live.contains($0.key) }))
+		store.transaction {
+			store.many("INSERT INTO transcript_tallies (path, size, changed, input, cache_write, cache_read, output) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET size = excluded.size, changed = excluded.changed, input = excluded.input, cache_write = excluded.cache_write, cache_read = excluded.cache_read, output = excluded.output", written)
+			store.many("DELETE FROM transcript_tallies WHERE path = ?", known.keys.filter { !live.contains($0) }.map { [$0] })
+		}
 		if fill {
 			try? fm.removeItem(atPath: busy)
 			return 0

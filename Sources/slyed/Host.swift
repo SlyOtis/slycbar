@@ -37,7 +37,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var quiet = false
 	var ending = false
 	var seeking = false
-	var tuned = Date.distantFuture
+	var tuned = ""
 	var win: NSWindow!
 	var heed: NSKeyValueObservation?
 	var web: WKWebView!
@@ -2545,11 +2545,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func keep(_ key: String, _ value: Double) {
-		let path = NSHomeDirectory() + "/.slycbar/settings.json"
-		var stored = FileManager.default.contents(atPath: path).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-		stored[key] = NSDecimalNumber(string: String(format: "%.2f", min(3, max(0.5, value))))
-		try? FileManager.default.createDirectory(atPath: NSHomeDirectory() + "/.slycbar", withIntermediateDirectories: true)
-		try? JSONSerialization.data(withJSONObject: stored, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: path), options: .atomic)
+		let script = Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? ""
+		let kept = String(format: "%.2f", min(3, max(0.5, value)))
+		reader.async { _ = call(script, ["settings", key, kept]) }
 	}
 
 	func count() {
@@ -2704,11 +2702,20 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func tune() {
-		let path = NSHomeDirectory() + "/.slycbar/settings.json"
-		let changed = stamp(path)
-		guard ready, changed != tuned else { return }
+		guard ready, let held = library()?.rows("SELECT count(*), coalesce(max(at), '') FROM settings").first else { return }
+		let changed = "\(held.int(0)) \(held.text(1))"
+		guard changed != tuned else { return }
 		tuned = changed
-		let given = FileManager.default.contents(atPath: path).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+		var given: [String: Any] = [:]
+		for row in library()?.rows("SELECT key, value FROM settings") ?? [] {
+			if row.text(1) == "true" || row.text(1) == "false" {
+				given[row.text(0)] = row.text(1) == "true"
+			} else if let number = Double(row.text(1)) {
+				given[row.text(0)] = number
+			} else {
+				given[row.text(0)] = row.text(1)
+			}
+		}
 		pad.tracing = given["traces"] as? Bool != false
 		for (name, usual) in [("accept", "cmd+return"), ("reject", "opt+return"), ("ask", "ctrl+return")] {
 			chords[name] = chord(given[name] as? String ?? usual) ?? chord(usual)
@@ -3298,7 +3305,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func declaration(_ sender: Any?) {
-		pad.declare()
+		pad.declare(pad.selectedRange().location)
 	}
 
 	@objc func find(_ sender: Any?) {
@@ -4670,10 +4677,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		pad.resolve = { [unowned self] in self.resolve($0, $1) }
 		pad.tidied = { [unowned self] in self.format(nil) }
 		pad.ask = { [unowned self] method, text, line, character, options, answer in self.lsp(method, self.pad.path, text, line, character, options, answer) }
-		pad.go = { [unowned self] path, line in
-			self.pending = line
-			self.show(path)
-		}
+		pad.model = model
 		sheet.measure()
 		sheet.pick = { [unowned self] id in
 			if self.model.reviewing {

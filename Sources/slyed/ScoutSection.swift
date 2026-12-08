@@ -143,7 +143,7 @@ struct ScoutSection: View {
 			ForEach(Array(points.enumerated()), id: \.offset) { _, point in
 				Hover { over in
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
-						Text((try? AttributedString(markdown: point, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(point)).font(.system(size: 11)).foregroundStyle(part == "not for us" ? Ink.dim : Ink.fg).textSelection(.enabled).cursor(.iBeam)
+						Mentioned(model: model, text: point, base: model.base, size: 11, color: part == "not for us" ? Ink.dim : Ink.fg, lazy: true, select: true).textSelection(.enabled).cursor(.iBeam)
 							.frame(maxWidth: .infinity, alignment: .leading)
 						if part == "worth taking" {
 							if lookout.taken.contains(item.ticket(point)) {

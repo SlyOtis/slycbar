@@ -144,7 +144,7 @@ struct ChangelogSection: View {
 				if shown.body.isEmpty {
 					Text("No accepted line, nothing would be written.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 				} else {
-					Markdown(text: shown.body)
+					Markdown(model: model, text: shown.body)
 				}
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)

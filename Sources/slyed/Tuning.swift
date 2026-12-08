@@ -31,7 +31,7 @@ struct Tuning: View {
 			control()
 		}
 		.padding(.horizontal, 4).padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading)
-		.tip(key + " in ~/.slycbar/settings.json")
+		.tip(key + " in the settings of ~/.slycbar/slycbar.db")
 	}
 
 	func flag(_ key: String) -> some View {
@@ -72,7 +72,7 @@ struct Tuning: View {
 			HStack(spacing: 8) {
 				Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(Ink.accent)
 				Text("Settings").font(.system(size: 13, weight: .semibold))
-				Text("~/.slycbar/settings.json").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+				Text("~/.slycbar/slycbar.db").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				Spacer(minLength: 8)
 				Icon(name: "xmark", tip: "Close, esc or ⌘W") { model.screen = "" }
 			}

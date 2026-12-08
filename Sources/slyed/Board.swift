@@ -102,7 +102,6 @@ struct Board: View {
 		let known = Board.tools[tool] ?? ("wrench.and.screwdriver", 0x9aa0a8)
 		let tint = said ? Ink.accent : Color(nsColor: Sheet.tone(known.1))
 		let lead = said ? "" : String(rest.prefix { $0 != " " })
-		let shown: AttributedString = said ? Markdown(text: rest).inline(rest) : { var head = AttributedString(lead); head.foregroundColor = tint; var tail = AttributedString(String(rest.dropFirst(lead.count))); tail.foregroundColor = Ink.dim; return head + tail }()
 		return VStack(alignment: .leading, spacing: 0) {
 			Hover { over in
 				HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -124,8 +123,8 @@ struct Board: View {
 						}
 						Spacer(minLength: 0)
 					} else {
-						Text(shown).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.fg)
-							.lineLimit(open ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: open)
+						Mentioned(model: model, text: rest, base: model.base, size: 11, color: said ? Ink.fg : Ink.dim, lead: said ? nil : tint, mono: true, lines: open ? 0 : 1, markdown: said, spacing: 0, lazy: true)
+							.fixedSize(horizontal: false, vertical: open)
 					}
 					if over, touch != nil || !wide {
 						Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
@@ -204,7 +203,7 @@ struct Board: View {
 				}
 				Text(Board.age(card.updated)).font(.system(size: 9.5)).monospacedDigit().foregroundStyle(Ink.dim).tip("Last changed " + card.updated.formatted(date: .abbreviated, time: .shortened))
 			}
-			Text(card.title).font(.system(size: 12)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+			Mentioned(model: model, text: card.title, base: model.base, lines: 3, lazy: true).fixedSize(horizontal: false, vertical: true)
 			if let moved {
 				HStack(spacing: 4) {
 					Text(moved.from).foregroundStyle(Board.tone(moved.from))
@@ -249,7 +248,7 @@ struct Board: View {
 			HStack(spacing: 6) {
 				Circle().fill(feed.busy ? Ink.busy : Color.white.opacity(0.4)).frame(width: 6, height: 6)
 				Text(feed.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).layoutPriority(1)
-				Text(feed.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
+				Mentioned(model: model, text: feed.detail, base: model.base, size: 11, color: Ink.dim, lines: 1, lazy: true)
 				Spacer(minLength: 2)
 				if !feed.model.isEmpty {
 					Text(feed.model.replacingOccurrences(of: "claude-", with: "")).font(.system(size: 10)).foregroundStyle(Ink.accent).lineLimit(1).fixedSize()
@@ -279,7 +278,7 @@ struct Board: View {
 			.frame(maxHeight: wide ? 520 : 150)
 			if wide {
 				ForEach(feed.questions, id: \.self) { asked in
-					Text(asked).font(.system(size: 11)).foregroundStyle(Board.asked).fixedSize(horizontal: false, vertical: true)
+					Mentioned(model: model, text: asked, base: model.base, size: 11, color: Board.asked, lazy: true).fixedSize(horizontal: false, vertical: true)
 				}
 			}
 		}
@@ -378,6 +377,7 @@ struct Board: View {
 			}
 		}
 		.foregroundStyle(Ink.fg)
+		.environment(\.openURL, OpenURLAction { model.follow($0) })
 		.background(GeometryReader { area in Color.clear.onAppear { tall = area.size.height; across = area.size.width }.onChange(of: area.size) { _, next in tall = next.height; across = next.width } })
 		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: live.cards.map { $0.id + $0.status })
 	}

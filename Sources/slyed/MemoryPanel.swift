@@ -106,13 +106,13 @@ struct MemoryPanel: View {
 				HStack(alignment: .firstTextBaseline, spacing: 6) {
 					Label(memo.c.isEmpty ? "no domain" : memo.c, systemImage: "scope").font(.system(size: 9.5, weight: .medium)).foregroundStyle(memo.c.isEmpty ? Ink.dim : Ink.accent)
 						.padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill((memo.c.isEmpty ? Ink.dim : Ink.accent).opacity(0.16))).fixedSize()
-					Text(memo.q).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+					Mentioned(model: model, text: memo.q, base: memo.p, semibold: true, lines: 2, lazy: true)
 					Spacer(minLength: 4)
 					if let score = recall.scores[memo.id] {
 						Text(String(format: "%.1f", score)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Ink.dim)
 					}
 				}
-				Text(memo.a).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
+				Mentioned(model: model, text: memo.a, base: memo.p, size: 11, color: Ink.dim, lines: 2, lazy: true)
 				HStack(spacing: 10) {
 					Text(String(memo.t.prefix(10))).monospacedDigit()
 					if recall.store.isEmpty || recall.project == nil {
@@ -258,10 +258,10 @@ struct MemoryPanel: View {
 					Image(systemName: one.mark).font(.system(size: 11)).foregroundStyle(one.tint)
 					Text("d\(one.n)").font(.system(size: 11, weight: .bold)).monospacedDigit()
 					Text(one.status == "auto" ? "auto approved" : one.status).font(.system(size: 9.5, weight: .medium)).foregroundStyle(one.tint)
-					Text(one.q).font(.system(size: 12, weight: .semibold)).lineLimit(2)
+					Mentioned(model: model, text: one.q, base: model.base, semibold: true, lines: 2, lazy: true)
 					Spacer(minLength: 4)
 				}
-				Text(one.a).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
+				Mentioned(model: model, text: one.a, base: model.base, size: 11, color: Ink.dim, lines: 2, lazy: true)
 				HStack(spacing: 10) {
 					Text(String(one.at.prefix(10))).monospacedDigit()
 					Label(one.c.isEmpty ? "no domain" : one.c, systemImage: "scope")

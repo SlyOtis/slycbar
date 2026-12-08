@@ -66,7 +66,7 @@ struct QuestionsPanel: View {
 							let current = asked.id == model.question
 							VStack(alignment: .leading, spacing: 3) {
 								line(asked)
-								Text(Markdown(text: "", base: "").inline(asked.text)).font(.system(size: 12)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(2)
+								Mentioned(model: model, text: asked.text, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2, lazy: true)
 							}
 							.padding(.horizontal, 8).padding(.vertical, 6)
 							.frame(maxWidth: .infinity, alignment: .leading)
@@ -112,7 +112,7 @@ struct QuestionsPanel: View {
 			Mentioned(model: model, text: asked.text, base: model.folder, size: 13)
 			if !asked.why.isEmpty {
 				head("Why it was asked")
-				Mentioned(model: model, text: asked.why, base: model.folder, dim: true)
+				Mentioned(model: model, text: asked.why, base: model.folder, color: Ink.dim)
 			}
 			if asked.status != "answered", !asked.picks.isEmpty {
 				HStack(spacing: 6) {
@@ -128,7 +128,7 @@ struct QuestionsPanel: View {
 				if !asked.options.isEmpty {
 					head("Suggested")
 					if !asked.summary.isEmpty {
-						Mentioned(model: model, text: asked.summary, base: model.folder, dim: true)
+						Mentioned(model: model, text: asked.summary, base: model.folder, color: Ink.dim)
 					}
 					ForEach(Array(asked.options.enumerated()), id: \.offset) { at, text in option(at, text) }
 				}
@@ -140,9 +140,8 @@ struct QuestionsPanel: View {
 							Mentioned(model: model, text: text, base: model.folder)
 						}
 					}
-					Pill(title: "Go verify", on: false) { model.verify(asked.id) }
+					Icon(name: "checkmark.shield", tip: reachable ? "Go verify: hand this list back to " + model.named(asked.session) + " to check, as a new question; what you typed in the answer field goes with it as the instruction" : "No running session holds this question, so there is nobody to check it") { model.verify(asked.id) }
 						.disabled(!reachable).opacity(reachable ? 1 : 0.4)
-						.tip(reachable ? "Hand this list back to " + model.named(asked.session) + " to check, as a new question; what you typed in the answer field goes with it as the instruction" : "No running session holds this question, so there is nobody to check it")
 				}
 			}
 		}
@@ -195,15 +194,15 @@ struct QuestionsPanel: View {
 			.padding(.horizontal, 14).padding(.vertical, 10)
 			Rectangle().fill(Ink.line).frame(height: 1)
 			GeometryReader { box in
-				HStack(spacing: 0) {
-					detail.frame(width: box.size.width * 0.62)
-					Rectangle().fill(Ink.line).frame(width: 1)
-					list.frame(width: box.size.width * 0.38 - 1)
+				VStack(spacing: 0) {
+					list.frame(height: min(max(box.size.height * 0.32, 120), 280))
+					Rectangle().fill(Ink.line).frame(height: 1)
+					detail
 				}
 			}
-			.frame(height: min(max(window.height * 0.72, 380), 760))
+			.frame(height: max(window.height - 130, 380))
 		}
-		.modifier(Dialog(model: model, window: window, share: 0.72, least: 640, most: 1060))
+		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
 		.onAppear { pulse.focus += 1 }
 		.onChange(of: model.question) { _, _ in pulse.focus += 1 }
 	}

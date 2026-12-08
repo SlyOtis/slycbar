@@ -1023,6 +1023,37 @@ public final class Store {
 		ALTER TABLE questions ADD COLUMN options TEXT;
 		ALTER TABLE questions ADD COLUMN summary TEXT;
 		ALTER TABLE questions ADD COLUMN unchecked TEXT;
+		""",
+		"""
+		CREATE TABLE hosts (
+			host TEXT PRIMARY KEY,
+			version TEXT NOT NULL,
+			at TEXT NOT NULL
+		) WITHOUT ROWID;
+		""",
+		"""
+		CREATE TABLE settings (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL,
+			at TEXT NOT NULL
+		) WITHOUT ROWID;
+		""",
+		"""
+		CREATE TABLE transcript_tallies (
+			path TEXT PRIMARY KEY,
+			size INTEGER NOT NULL,
+			changed INTEGER NOT NULL,
+			input REAL NOT NULL,
+			cache_write REAL NOT NULL,
+			cache_read REAL NOT NULL,
+			output REAL NOT NULL
+		) WITHOUT ROWID;
+		""",
+		"""
+		CREATE TABLE legacy_files (
+			path TEXT PRIMARY KEY,
+			at TEXT NOT NULL
+		) WITHOUT ROWID;
 		"""
 	]
 

@@ -2,9 +2,11 @@ import AppKit
 import SwiftUI
 
 struct Markdown: View {
+	let model: Model
 	let text: String
 	var base = ""
 	var scale = 1.0
+	var color = Ink.fg
 
 	struct Block: Identifiable {
 		let id: Int
@@ -64,6 +66,21 @@ struct Markdown: View {
 		for range in code {
 			out[range].foregroundColor = Ink.info
 			out[range].font = .system(size: 11.5 * scale, design: .monospaced)
+			out[range].backgroundColor = Ink.well
+		}
+		let shown = String(out.characters)
+		for found in shown.matches(of: #/https?:\/\/[^\s<>)\]]+/#) {
+			let lower = out.index(out.startIndex, offsetByCharacters: shown.distance(from: shown.startIndex, to: found.range.lowerBound))
+			let upper = out.index(lower, offsetByCharacters: found.output.count)
+			out[lower..<upper].link = URL(string: String(found.output))
+			out[lower..<upper].foregroundColor = Ink.accent
+			out[lower..<upper].underlineStyle = .single
+		}
+		for found in shown.matches(of: #/(?:~|\.{1,2})?\/?[\w.@\-]+(?:\/[\w.@\-]+)+(?::\d+)?/#) {
+			let lower = out.index(out.startIndex, offsetByCharacters: shown.distance(from: shown.startIndex, to: found.range.lowerBound))
+			let upper = out.index(lower, offsetByCharacters: found.output.count)
+			guard out[lower..<upper].runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true }) else { continue }
+			out[lower..<upper].foregroundColor = Ink.info
 		}
 		let plain = String(out.characters)
 		for found in plain.matches(of: #/\b[Qq]\d+\b/#) {
@@ -92,7 +109,7 @@ struct Markdown: View {
 			ForEach(blocks) { block in
 				switch block.kind {
 				case "head":
-					Text(inline(block.text)).font(.system(size: 13 * scale, weight: .semibold)).padding(.top, 4)
+					Mentioned(model: model, text: block.text, base: base, size: 13 * scale, color: color, semibold: true, lazy: true, select: true).padding(.top, 4)
 				case "code":
 					Text(block.text).font(.system(size: 11 * scale, design: .monospaced)).foregroundStyle(Ink.info)
 						.padding(8).frame(maxWidth: .infinity, alignment: .leading)
@@ -101,24 +118,24 @@ struct Markdown: View {
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
 						Text(block.mark).font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Color.white).padding(.horizontal, 6).padding(.vertical, 1)
 							.background(Capsule().fill(Ink.accent))
-						Text(inline(block.text)).font(.system(size: 12 * scale))
+						Mentioned(model: model, text: block.text, base: base, size: 12 * scale, color: color, lazy: true, select: true)
 					}
 					.padding(7).frame(maxWidth: .infinity, alignment: .leading)
 					.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.accent.opacity(0.14)))
 				case "row":
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
 						ForEach(Array(block.text.components(separatedBy: "|").enumerated()), id: \.offset) { _, cell in
-							Text(inline(cell.trimmingCharacters(in: .whitespaces))).font(.system(size: 12 * scale)).frame(maxWidth: .infinity, alignment: .leading)
+							Mentioned(model: model, text: cell.trimmingCharacters(in: .whitespaces), base: base, size: 12 * scale, color: color, lazy: true, select: true).frame(maxWidth: .infinity, alignment: .leading)
 						}
 					}
 					.padding(.vertical, 2)
 				case "item":
 					HStack(alignment: .firstTextBaseline, spacing: 6) {
 						Text(block.mark).font(.system(size: 12 * scale)).monospacedDigit().foregroundStyle(Ink.dim).frame(minWidth: 20, alignment: .trailing)
-						Text(inline(block.text)).font(.system(size: 12 * scale))
+						Mentioned(model: model, text: block.text, base: base, size: 12 * scale, color: color, lazy: true, select: true)
 					}
 				default:
-					Text(inline(block.text)).font(.system(size: 12 * scale))
+					Mentioned(model: model, text: block.text, base: base, size: 12 * scale, color: color, lazy: true, select: true)
 				}
 			}
 		}

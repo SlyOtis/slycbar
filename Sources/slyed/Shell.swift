@@ -150,7 +150,7 @@ struct Shell: View {
 				HStack(spacing: 5) {
 					Image(systemName: step.mark).font(.system(size: 10 * model.scale)).foregroundStyle(step.tint)
 					Text("\(at + 1)").monospacedDigit().foregroundStyle(Ink.dim)
-					Text(step.title).foregroundStyle(at == model.step ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
+					Mentioned(model: model, text: step.title, base: model.base, size: 12 * model.scale, color: at == model.step ? Ink.fg : Ink.dim, lines: 1, lazy: true)
 					Spacer(minLength: 2)
 					if !step.notes.isEmpty {
 						Label("\(step.notes.count)", systemImage: step.notes.contains { $0.question } ? "questionmark.bubble" : "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.accent)
@@ -178,7 +178,7 @@ struct Shell: View {
 					ForEach(model.tick.agents) { agent in
 						HStack(spacing: 6) {
 							Circle().fill(agent.color).frame(width: 7, height: 7)
-							Text(agent.name).fontWeight(.semibold).lineLimit(1)
+							Mentioned(model: model, text: agent.name, base: model.base, size: 12 * model.scale, semibold: true, lines: 1, lazy: true)
 							Text(agent.status).foregroundStyle(Ink.dim)
 							Spacer(minLength: 0)
 							Act(name: "checklist", tip: "Review what " + agent.name + " wrote, in the order it wrote it") { model.audit(agent) }
@@ -385,9 +385,6 @@ struct Shell: View {
 								Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
 							}
 						}
-						if !model.repo.isEmpty {
-							Icon(name: "questionmark.bubble", on: model.screen == "questions", tip: "Questions: every open question of this repository, answered in a dialog, ⌘2") { model.openQuestions() }
-						}
 						if !model.plan.isEmpty, model.questions.isEmpty {
 							Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
 						}
@@ -415,6 +412,8 @@ struct Shell: View {
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
 						Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
+						Icon(name: "questionmark.bubble", on: model.screen == "questions", tip: "Questions: every open question, answered in the panel on the right, ⌘2") { model.openQuestions() }
+							.overlay(alignment: .topTrailing) { Tally(count: model.questions.filter { $0.status == "pending" }.count) }
 					}
 			}
 			.padding(.trailing, 8)
@@ -552,7 +551,12 @@ struct Shell: View {
 							}
 						}
 						if !model.status.isEmpty || !model.running.isEmpty {
-							Label(model.status.isEmpty ? model.running : model.status, systemImage: "info.circle").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .medium)).lineLimit(1)
+							Label {
+								Mentioned(model: model, text: model.status.isEmpty ? model.running : model.status, base: model.base, size: 11, lines: 1, markdown: false, spacing: 0, lazy: true)
+							} icon: {
+								Image(systemName: "info.circle")
+							}
+							.labelStyle(.titleAndIcon).font(.system(size: 11, weight: .medium))
 								.foregroundStyle(Ink.fg).padding(.horizontal, 8).padding(.vertical, 2)
 								.background(Capsule().fill(Ink.accent.opacity(0.35)))
 								.overlay(Capsule().strokeBorder(Ink.accent.opacity(0.6), lineWidth: 1))
@@ -621,7 +625,7 @@ struct Shell: View {
 							switch model.screen {
 							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
 							case "settings": Tuning(model: model, window: window.size)
-								case "questions": QuestionsPanel(model: model, pulse: model.pulse, window: window.size)
+								case "questions": QuestionsPanel(model: model, pulse: model.pulse, window: window.size).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 10)
 							default: ProjectSection(model: model, window: window.size)
 							}
 						}

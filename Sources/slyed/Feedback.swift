@@ -19,7 +19,7 @@ struct Feedback: View {
 					Image(systemName: hunk.mark).font(.system(size: 12)).foregroundStyle(hunk.tint)
 					Text(hunk.label).font(.system(size: 13, weight: .bold)).monospacedDigit()
 					Text("\(model.hunk + 1) of \(model.hunks.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
-					Text(step.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+					Mentioned(model: model, text: step.title, base: model.base, size: 13, semibold: true, lines: 1, lazy: true)
 					Text(model.short(step.path) + ":\(hunk.line)" + (hunk.end > hunk.line ? "-\(hunk.end)" : "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 						.textSelection(.enabled).cursor(.iBeam)
 					Spacer(minLength: 6)
@@ -49,14 +49,14 @@ struct Feedback: View {
 			if let hunk, !hunk.why.isEmpty {
 				HStack(alignment: .firstTextBaseline, spacing: 6) {
 					Image(systemName: "sparkles").font(.system(size: 10)).foregroundStyle(Ink.accent)
-					Markdown(text: hunk.why, base: model.folder)
+					Markdown(model: model, text: hunk.why, base: model.folder)
 				}
 			}
 			if let step, !step.notes.isEmpty || !model.remarks.isEmpty {
 				ScrollView {
 					VStack(alignment: .leading, spacing: 4) {
-						ForEach(step.notes) { Remark(note: $0, base: model.folder) }
-						ForEach(model.remarks) { Remark(note: $0, base: model.folder) }
+						ForEach(step.notes) { Remark(model: model, note: $0, base: model.folder) }
+						ForEach(model.remarks) { Remark(model: model, note: $0, base: model.folder) }
 					}
 					.frame(maxWidth: .infinity, alignment: .leading)
 				}

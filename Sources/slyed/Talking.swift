@@ -106,7 +106,7 @@ struct Talking: View {
 				if line.hasPrefix("· ") {
 					Text(line).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).textSelection(.enabled).cursor(.iBeam)
 				} else {
-					Markdown(text: line, base: talk.agent?.dir ?? "")
+					Markdown(model: model, text: line, base: talk.agent?.dir ?? "")
 				}
 			}
 		}
@@ -118,8 +118,8 @@ struct Talking: View {
 			VStack(spacing: 0) {
 				HStack(spacing: 8) {
 					Circle().fill(talk.agent?.color ?? Ink.dim).frame(width: 9, height: 9)
-					Text(talk.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-					Text(talk.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+					Mentioned(model: model, text: talk.title, base: model.base, size: 13, semibold: true, lines: 1, lazy: true)
+					Mentioned(model: model, text: talk.detail, base: model.base, size: 11, color: Ink.dim, lines: 1, lazy: true)
 					Spacer(minLength: 8)
 					if !talk.file.isEmpty {
 						Icon(name: "square.and.pencil", tip: "Open the task file in the editor") {

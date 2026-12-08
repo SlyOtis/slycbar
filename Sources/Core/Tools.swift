@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 enum Tools {
 	static func running() -> Bool {
@@ -28,13 +29,28 @@ enum Tools {
 	static let defaults: Json = ["font": "Liga Roboto Mono", "ligatures": true, "smoothing": true, "traces": true, "accent": "#b4632f", "read": "#56a8f5", "edited": "#ef8221", "wrote": "#6aab73",
 		"context.compact": 400000.0, "context.clear": 150000.0, "agents": true, "meters": true, "stats": true, "warp": true, "chat": true, "graph": false, "drawing": false, "hide.answered": true, "sounds": true, "width": 214.0, "scale": 1.1, "split.preview": 0.5, "split.sides": 0.5, "split.review": 0.5, "split.board": 0.5, "zoom": 1.2, "accept": "cmd+return", "reject": "opt+return", "ask": "ctrl+return"]
 
+	static func standard(_ key: String) -> Any? {
+		defaults[key] ?? (key.hasPrefix("zoom.code.") || key.hasPrefix("zoom.preview.") ? 1.0 as Any? : key.hasPrefix("split.") ? 0.5 as Any? : nil)
+	}
+
 	static func settings(_ args: [String]) -> Int32 {
-		var stored = Base.json(Base.settings)
+		guard let store = Index.open() else { return Base.fail("settings: no store at \(Index.database)") }
+		var stored: Json = [:]
+		for row in store.rows("SELECT key, value FROM settings") {
+			let kind = Tools.standard(row.text(0))
+			if kind is Bool {
+				stored[row.text(0)] = row.text(1) == "true"
+			} else if kind is Double {
+				stored[row.text(0)] = Double(row.text(1))
+			} else {
+				stored[row.text(0)] = row.text(1)
+			}
+		}
 		guard let key = args.first else {
 			Base.say(Base.text(defaults.merging(stored) { _, set in set }, pretty: true))
 			return 0
 		}
-		guard let standard = defaults[key] ?? (key.hasPrefix("zoom.code.") || key.hasPrefix("zoom.preview.") ? 1.0 as Any? : key.hasPrefix("split.") ? 0.5 as Any? : nil) else { return Base.fail("unknown setting \(key), one of " + defaults.keys.sorted().joined(separator: ", ")) }
+		guard let standard = Tools.standard(key) else { return Base.fail("unknown setting \(key), one of " + defaults.keys.sorted().joined(separator: ", ")) }
 		guard args.count > 1 else {
 			Base.say(Base.text(["value": stored[key] ?? standard]))
 			return 0
@@ -51,7 +67,10 @@ enum Tools {
 		} else {
 			stored[key] = args[1...].joined(separator: " ")
 		}
-		Base.write(Base.settings, Base.text(stored, pretty: true))
+		let at = ISO8601DateFormatter()
+		at.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+		let kept = "\(stored[key] ?? "")" != "\(standard)"
+		guard kept ? store.exec("INSERT INTO settings (key, value, at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at", [key, "\(stored[key] ?? "")", at.string(from: Date())]) : store.exec("DELETE FROM settings WHERE key = ?", [key]) else { return Base.fail("settings: \(key) was not stored, \(store.error)") }
 		Base.say(Base.text(defaults.merging(stored) { _, set in set }, pretty: true))
 		return 0
 	}
@@ -194,6 +213,63 @@ enum Tools {
 		return true
 	}
 
+	static func take(_ store: Store) {
+		let fm = FileManager.default
+		let stamp = Tasks.stamp()
+		let keys = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+		let folder = (store.path as NSString).deletingLastPathComponent
+		let apart = Base.env["SLYCBAR_DB"] != nil && Base.env["SLYCBAR_CACHE"] == nil
+		let marked = Set(store.rows("SELECT path FROM legacy_files").map { $0.text(0) })
+		var legacy: [(path: String, table: String, sql: String, rows: [[Any?]])] = []
+		for (path, table, sql) in [
+			(folder + "/hosts.json", "hosts", "INSERT OR IGNORE INTO hosts (host, version, at) VALUES (?, ?, ?)"),
+			(folder + "/settings.json", "settings", "INSERT OR IGNORE INTO settings (key, value, at) VALUES (?, ?, ?)"),
+			(Base.cache + "/impact.json", "transcript_tallies", "INSERT OR IGNORE INTO transcript_tallies (path, size, changed, input, cache_write, cache_read, output) VALUES (?, ?, ?, ?, ?, ?, ?)"),
+		] where fm.fileExists(atPath: path) && !marked.contains(path) && !(apart && table == "transcript_tallies") {
+			guard let read = Base.parse(Base.read(path)) else {
+				FileHandle.standardError.write(Data("store: \(path) is not json and is left as it is\n".utf8))
+				continue
+			}
+			var rows: [[Any?]] = []
+			for (key, value) in read.sorted(by: { $0.key < $1.key }) {
+				switch table {
+				case "hosts":
+					if let version = value as? String { rows.append([key, version, stamp]) }
+				case "settings":
+					guard let kind = Tools.standard(key) else { continue }
+					var typed: Any?
+					if kind is Bool {
+						typed = (value as? NSNumber)?.boolValue
+					} else if kind is Double {
+						typed = (value as? NSNumber)?.doubleValue
+					} else {
+						typed = value as? String
+					}
+					if let typed, "\(typed)" != "\(kind)" { rows.append([key, "\(typed)", stamp]) }
+				default:
+					let stamped = ((value as? Json)?["stamp"] as? String ?? "").split(separator: " ").compactMap { Int($0) }
+					guard stamped.count == 2 else { continue }
+					rows.append([key, stamped[0], stamped[1]] + keys.map { ((value as? Json)?[$0] as? NSNumber)?.doubleValue ?? 0 })
+				}
+			}
+			legacy.append((path, table, sql, rows))
+		}
+		var taken: [String: Int] = [:]
+		guard store.transaction({
+			for one in legacy where store.rows("SELECT 1 FROM legacy_files WHERE path = ?", [one.path]).isEmpty {
+				store.many(one.sql, one.rows)
+				store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [one.path, stamp])
+				taken[one.path] = one.rows.count
+			}
+		}) else {
+			FileHandle.standardError.write(Data("store: the legacy files failed, \(store.error)\n".utf8))
+			return
+		}
+		for one in legacy where taken[one.path] != nil {
+			FileHandle.standardError.write(Data("store: \(one.path) taken in, \(taken[one.path] ?? 0) rows into \(one.table)\n  rm \(one.path)\n".utf8))
+		}
+	}
+
 	static func install(_ host: String, _ carried: String) -> Int32 {
 		let fm = FileManager.default
 		let server: Json = ["command": Base.bin, "args": ["mcp"]]
@@ -281,7 +357,7 @@ enum Tools {
 		default:
 			return Base.fail("no host is \(host)", 2)
 		}
-		_ = merge(Base.home + "/.slycbar/hosts.json") { $0[host] = carried }
+		guard Index.open()?.exec("INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET version = excluded.version, at = excluded.at", [host, carried, Tasks.stamp()]) == true else { return Base.fail("plugin: no store at \(Index.database)") }
 		Base.say("installed slycbar \(carried) for \(host)")
 		return 0
 	}
@@ -317,13 +393,14 @@ enum Tools {
 			}
 			return 0
 		case "status":
-			var installed = Base.json(Base.home + "/.slycbar/hosts.json")
+			guard let store = Index.open() else { return Base.fail("plugin: no store at \(Index.database)") }
+			var installed = Dictionary(uniqueKeysWithValues: store.rows("SELECT host, version FROM hosts").map { ($0.text(0), $0.text(1)) })
 			if let version = Base.json(Base.plugin + "/.claude-plugin/plugin.json")["version"] as? String {
 				installed["claude"] = version
 			}
 			guard !installed.isEmpty else { return Base.fail("the slycbar plugin is not installed, run slybar plugin install") }
 			for host in hosts {
-				guard let version = installed[host] as? String else { continue }
+				guard let version = installed[host] else { continue }
 				guard version == carried else { return Base.fail("the plugin installed for \(host) is \(version), this checkout carries \(carried), run slybar plugin install --\(host)") }
 				Base.say("the slycbar plugin \(carried) is current for \(host)")
 			}
