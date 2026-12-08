@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 struct Tally {
 	static let first = ["\"output_tokens\"", "\"type\":\"permission-mode\"", "<task-notification>", "running in background with ID: ", "moved to the background (ID: ", "Successfully stopped task: "].map { Array($0.utf8) }
@@ -16,22 +17,21 @@ struct Tally {
 	var file = ""
 	var mode = ""
 	var carry: [UInt8] = []
+	var touched: Set<String> = []
 
-	init(_ base: String, _ main: String) {
+	init(_ store: Store?, _ session: String, _ main: String) {
 		self.main = main
-		for line in (Sys.read(base + ".ids") ?? []).split(10) where !line.isEmpty {
-			let c = line.split(9).map { $0.text }
-			ids.append(c[0])
-			tin[c[0]] = c.count > 1 ? strtod(c[1], nil) : 0
-			tout[c[0]] = c.count > 2 ? strtod(c[2], nil) : 0
+		for row in store?.rows("SELECT message, tokens_in, tokens_out FROM statusline_messages WHERE session = ? ORDER BY message", [session]) ?? [] {
+			ids.append(row.text(0))
+			tin[row.text(0)] = row.real(1)
+			tout[row.text(0)] = row.real(2)
 		}
-		for line in (Sys.read(base + ".tasks") ?? []).split(10) where !line.isEmpty {
-			let c = line.split(9).map { $0.text } + ["", "", "", ""]
-			order.append(c[0])
-			kind[c[0]] = c[1]
-			lts[c[0]] = c[2]
-			st[c[0]] = c[3]
-			sts[c[0]] = c[4]
+		for row in store?.rows("SELECT id, kind, launched_at, status, status_at FROM statusline_background WHERE session = ? ORDER BY place", [session]) ?? [] {
+			order.append(row.text(0))
+			kind[row.text(0)] = row.text(1)
+			lts[row.text(0)] = row.text(2)
+			st[row.text(0)] = row.text(3)
+			sts[row.text(0)] = row.text(4)
 		}
 	}
 
@@ -165,11 +165,13 @@ struct Tally {
 			if let was = tout[id] {
 				if all[3] > was {
 					tout[id] = all[3]
+					touched.insert(id)
 				}
 			} else {
 				ids.append(id)
 				tin[id] = all[0] + all[1] + all[2]
 				tout[id] = all[3]
+				touched.insert(id)
 			}
 			return
 		}
@@ -211,30 +213,32 @@ struct Tally {
 		}
 	}
 
-	func write(_ base: String, _ tag: String) -> String {
-		if !mode.isEmpty {
-			Sys.swap(base + ".mode", mode, tag)
-		}
+	var total: (tin: Double, tout: Double) {
 		var a = 0.0
 		var b = 0.0
 		for id in ids {
 			a += tin[id] ?? 0
 			b += tout[id] ?? 0
 		}
-		if !ids.isEmpty {
-			Sys.swap(base + ".ids", ids.map { "\($0)\t\(Jq.num(tin[$0] ?? 0))\t\(Jq.num(tout[$0] ?? 0))\n" }.joined(), tag)
+		return (a, b)
+	}
+
+	func write(_ store: Store, _ session: String) {
+		store.exec("INSERT OR IGNORE INTO statusline_sessions (session) VALUES (?)", [session])
+		if !mode.isEmpty {
+			store.exec("UPDATE statusline_sessions SET mode = ? WHERE session = ?", [mode, session])
 		}
-		if !order.isEmpty {
-			Sys.swap(base + ".tasks", order.map { "\($0)\t\(kind[$0] ?? "")\t\(lts[$0] ?? "")\t\(st[$0] ?? "")\t\(sts[$0] ?? "")\n" }.joined(), tag)
-		}
-		return String(format: "%.0f %.0f", a, b)
+		store.exec("UPDATE statusline_sessions SET tokens_in = ?, tokens_out = ? WHERE session = ?", [total.tin, total.tout, session])
+		store.many("INSERT INTO statusline_messages (session, message, tokens_in, tokens_out) VALUES (?, ?, ?, ?) ON CONFLICT (session, message) DO UPDATE SET tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out", touched.sorted().map { [session, $0, tin[$0] ?? 0, tout[$0] ?? 0] })
+		store.exec("DELETE FROM statusline_background WHERE session = ?", [session])
+		store.many("INSERT INTO statusline_background (session, id, kind, launched_at, status, status_at, place) VALUES (?, ?, ?, ?, ?, ?, ?)", order.enumerated().map { [session, $1, kind[$1] ?? "", lts[$1] ?? "", st[$1] ?? "", sts[$1] ?? "", $0] })
 	}
 }
 
 extension Bar {
-	func count(_ tp: String, _ base: String) {
-		_ = Sys.put(base + ".lock", Array(tag.utf8))
-		_ = scan(tp, base, 0)
+	func count(_ tp: String, _ session: String) {
+		store?.exec("INSERT INTO statusline_sessions (session, scanner) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET scanner = excluded.scanner", [session, Int(getpid())])
+		_ = scan(tp, session, 0)
 	}
 
 	func ended(_ path: String, _ size: Int) -> Bool {
@@ -247,16 +251,15 @@ extension Bar {
 		return pread(fd, &byte, 1, off_t(max(size - 1, 0))) != 1 || byte == 10 || byte == 0
 	}
 
-	func scan(_ tp: String, _ base: String, _ limit: Int) -> (code: Int32, sum: String) {
+	func scan(_ tp: String, _ session: String, _ limit: Int) -> (code: Int32, sum: String) {
 		let dir = (tp.hasSuffix(".jsonl") ? String(tp.dropLast(6)) : tp) + "/subagents/"
 		let files = [tp] + Sys.names(dir, "", ".jsonl").map { dir + $0 }.filter { Sys.file($0) }
 		var old: [String: Int] = [:]
-		for line in (Sys.read(base + ".tsv") ?? []).split(10) where !line.isEmpty {
-			let c = line.split(9).map { $0.text }
-			old[c[0]] = c.count > 1 ? Int(c[1]) ?? 0 : 0
+		for row in store?.rows("SELECT path, read_to FROM statusline_files WHERE session = ?", [session]) ?? [] {
+			old[row.text(0)] = row.int(1)
 		}
 		var todo: [(path: String, off: Int)] = []
-		var saved = ""
+		var saved: [[Any?]] = []
 		var pending = 0
 		for path in files {
 			guard var size = Sys.info(path)?.size else {
@@ -273,15 +276,15 @@ extension Bar {
 					size = off
 				}
 			}
-			saved += "\(path)\t\(size)\n"
+			saved.append([session, path, size])
 		}
-		if todo.isEmpty && Sys.file(base + ".sum") {
-			return (0, Sys.text(base + ".sum"))
+		if todo.isEmpty, let row = held(session), row.has(4) {
+			return (0, String(format: "%.0f %.0f", row.real(4), row.real(5)))
 		}
 		if limit > 0 && pending > limit {
 			return (2, "")
 		}
-		var tally = Tally(base, Sys.leaf(tp))
+		var tally = Tally(store, session, Sys.leaf(tp))
 		var buf = [UInt8](repeating: 0, count: 1 << 20)
 		for item in todo {
 			Array("{\"type\":\"permission-mode\",\"slycbar_file\":\"\(Sys.leaf(item.path))\"}\n".utf8).withUnsafeBytes { tally.feed($0) }
@@ -302,9 +305,19 @@ extension Bar {
 		if !tally.carry.isEmpty {
 			tally.flush()
 		}
-		let sum = tally.write(base, tag)
-		Sys.swap(base + ".sum", sum, tag)
-		Sys.swap(base + ".tsv", saved, tag)
+		let sum = String(format: "%.0f %.0f", tally.total.tin, tally.total.tout)
+		if let store {
+			store.transaction {
+				tally.write(store, session)
+				store.exec("DELETE FROM statusline_files WHERE session = ?", [session])
+				store.many("INSERT INTO statusline_files (session, path, read_to) VALUES (?, ?, ?)", saved)
+				store.exec("DELETE FROM statusline_sessions WHERE input_at < ?", [Date().timeIntervalSince1970 - 30 * 86400])
+			}
+		}
 		return (0, sum)
+	}
+
+	func held(_ session: String) -> Row? {
+		store?.rows("SELECT mode, scanner, agents_running, agents_at, tokens_in, tokens_out FROM statusline_sessions WHERE session = ?", [session]).first
 	}
 }

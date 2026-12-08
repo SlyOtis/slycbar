@@ -209,7 +209,7 @@ enum Index {
 		if let opened, opened.path == database { return opened }
 		opened = Store(database)
 		if let opened {
-			Tools.take(opened)
+			Tools.take(opened, [])
 		}
 		return opened
 	}

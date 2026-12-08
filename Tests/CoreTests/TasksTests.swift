@@ -228,10 +228,10 @@ private struct Served {
 		git(root, ["init", "-q", "--bare", "-b", "main", "origin"])
 		git(root, ["init", "-q", "-b", "main", "app"])
 		try? FileManager.default.createDirectory(atPath: app + "/.claude", withIntermediateDirectories: true)
-		Base.write(app + "/.claude/slyed.json", facts)
 		commit(app, "a.txt")
 		git(app, ["remote", "add", "origin", root + "/origin"])
 		git(app, ["push", "-q", "-u", "origin", "main"])
+		guard must(["project", "facts", "-"], input: facts) != nil else { return false }
 		return must(["project", "off", "scout"]) != nil
 	}
 
@@ -887,7 +887,7 @@ private func sessioned(_ x: Served, _ id: String, socket: String = "") {
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	try #require(x.prepare("{}"))
 	x.suggesting(after: 0)
-	let refused: Json = ["hook_event_name": "PostToolUseFailure", "session_id": "s1", "cwd": x.app, "tool_name": "Bash", "tool_input": ["command": "git push origin main", "description": "Push main to origin"] as Json, "error": "Permission to use Bash with command git push origin main has been denied."]
+	let refused: Json = ["hook_event_name": "PostToolUseFailure", "session_id": "s1", "cwd": x.checkout, "tool_name": "Bash", "tool_input": ["command": "git push origin main", "description": "Push main to origin"] as Json, "error": "Permission to use Bash with command git push origin main has been denied."]
 	#expect(x.hook(refused).code == 0)
 	#expect(x.hook(refused).code == 0)
 	var failed = refused

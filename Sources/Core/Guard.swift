@@ -102,7 +102,7 @@ enum Guard {
 		let log = input["transcript_path"] as? String ?? ""
 		guard !log.isEmpty else { return nil }
 		let live = Context.running(log)
-		let five = (((Base.json(Base.tray + "/usage.json")[Accounts.active()] as? Json)?["five"] as? Json)?["pct"] as? NSNumber)?.doubleValue ?? 0
+		let five = Index.open()?.rows("SELECT five_pct FROM account_usage WHERE email = ?", [Accounts.active()]).first?.real(0) ?? 0
 		guard live > 6 || five >= 85 else { return nil }
 		return "\(live) agents in flight, 5 h window at \(Int(five))%: wait for one to return"
 	}
@@ -506,7 +506,7 @@ enum Guard {
 	static func pushed(_ command: String, _ cwd: String) -> String? {
 		for words in tokens(command) where words.first == "git" && words.contains("push") && !words.contains("--dry-run") && !words.contains("--delete") {
 			let dir = words.firstIndex(of: "-C").flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil }.map { $0.hasPrefix("/") ? $0 : cwd + "/" + $0 } ?? cwd
-			guard let found = project(dir), let gate = Base.json(found.root + "/.claude/slyed.json")["gate"] as? String, !gate.isEmpty else { continue }
+			guard let found = project(dir), let gate = Tasks.facts(of: found.root)["gate"] as? String, !gate.isEmpty else { continue }
 			let state = Compress.fnv(Tasks.git(["rev-parse", "HEAD"], found.top).out + Tasks.git(["status", "--porcelain"], found.top).out)
 			let mark = Tasks.git(["rev-parse", "--absolute-git-dir"], found.top).out + "/slycbar-gate"
 			if Base.read(mark) == state { continue }
@@ -522,7 +522,7 @@ enum Guard {
 
 	static func format(_ path: String) -> String? {
 		guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path), let found = project((path as NSString).deletingLastPathComponent),
-			let command = (Base.json(found.root + "/.claude/slyed.json")["format"] as? Json)?[(path as NSString).pathExtension] as? String, !command.isEmpty else { return nil }
+			let command = (Tasks.facts(of: found.root)["format"] as? Json)?[(path as NSString).pathExtension] as? String, !command.isEmpty else { return nil }
 		let ran = Base.run("/bin/sh", ["-c", command + " \"$0\" 2>&1", path], dir: found.top)
 		return ran.code == 0 ? nil : "slybar guard: `\(command)` exited \(ran.code) on \(path):\n" + ran.out.split(separator: "\n").suffix(20).joined(separator: "\n")
 	}

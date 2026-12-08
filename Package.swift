@@ -24,7 +24,7 @@ let package = Package(
 		.package(url: "https://github.com/tree-sitter-grammars/tree-sitter-svelte", from: "1.0.2"),
 	],
 	targets: [
-		.target(name: "Statusline"),
+		.target(name: "Statusline", dependencies: ["Store"]),
 		.target(name: "Space"),
 		.target(name: "Store"),
 		.target(name: "Core", dependencies: ["Space", "Store"]),

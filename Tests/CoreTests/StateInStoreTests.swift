@@ -171,3 +171,87 @@ private func legacy(_ x: Scratch) -> (hosts: String, settings: String, impact: S
 	#expect(store.rows("SELECT path FROM legacy_files ORDER BY path").map { $0.text(0) } == [files.hosts, files.settings].sorted())
 	#expect(store.rows("SELECT count(*) FROM transcript_tallies").first?.int(0) == 0)
 }
+
+private func facted(_ x: Scratch) -> String {
+	let app = x.root + "/app"
+	try? FileManager.default.createDirectory(atPath: app + "/.claude", withIntermediateDirectories: true)
+	Base.run("/usr/bin/git", ["-C", app, "init", "-q", "-b", "main"], env: x.env)
+	return app
+}
+
+private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14, "fanout": true, "cut": [], "links": [".env", "web/node_modules"], "sizes": ["s": ["turns": 20, "model": "sonnet"] as Json] as Json,
+	"format": [] as [String], "after": [["paths": ["Sources", "Package.swift"], "say": "changed", "run": "just install", "restart": false] as Json, ["paths": ["editor"], "say": "again", "run": "just build"] as Json]]
+
+@Test func projectFactsAreRowsAndComeBackAsTheJsonThatWentIn() throws {
+	let x = Scratch()
+	defer { x.remove() }
+	let app = facted(x)
+	let store = try x.store()
+	#expect(store.rows("SELECT name FROM pragma_table_info('project_facts')").map { $0.text(0) } == ["project_id", "key", "name", "kind", "value"])
+	#expect(x.said(["project", "facts", "-", "--root", app], input: Base.text(sample)).code == 0)
+	let read = try #require(Base.parse(x.said(["project", "facts", "--root", app]).out))
+	#expect(NSDictionary(dictionary: read).isEqual(to: sample))
+	#expect(store.rows("SELECT kind FROM project_facts WHERE key = 'cut'").map { $0.text(0) } == ["array"])
+	#expect(store.rows("SELECT kind, value FROM project_facts WHERE key = 'expire'").map { [$0.text(0), $0.text(1)] } == [["number", "14"]])
+	#expect(store.rows("SELECT kind, value FROM project_facts WHERE key = 'fanout'").map { [$0.text(0), $0.text(1)] } == [["bool", "true"]])
+	#expect(x.said(["project", "facts", "gate", "\"just check\"", "--root", app]).code == 0)
+	#expect(x.said(["project", "facts", "gate", "--root", app]).out.contains("just check"))
+	#expect(x.said(["project", "facts", "links", "null", "--root", app]).code == 0)
+	#expect(store.rows("SELECT count(*) FROM project_facts WHERE key = 'links'").first?.int(0) == 0)
+	#expect(x.said(["project", "facts", "gate", "not json", "--root", app]).code != 0)
+	#expect(!FileManager.default.fileExists(atPath: app + "/.claude/slyed.json"))
+}
+
+@Test func aRepoFactsFileIsTakenInOnceAndNeverReadAgain() throws {
+	let x = Scratch()
+	defer { x.remove() }
+	let app = facted(x)
+	let file = app + "/.claude/slyed.json"
+	Base.write(file, Base.text(sample, pretty: true))
+	let first = x.complained(["project", "facts", "--root", app])
+	#expect(first.contains("  rm \(file)\n"))
+	let read = try #require(Base.parse(x.said(["project", "facts", "--root", app]).out))
+	#expect(NSDictionary(dictionary: read).isEqual(to: sample))
+	Base.write(file, Base.text(["gate": "changed later"] as Json))
+	#expect(x.complained(["project", "facts", "--root", app]).isEmpty)
+	#expect(try #require(Base.parse(x.said(["project", "facts", "--root", app]).out))["gate"] as? String == "just test")
+	let store = try x.store()
+	#expect(store.rows("SELECT count(*) FROM legacy_files WHERE path = ?", [file]).first?.int(0) == 1)
+	#expect(FileManager.default.fileExists(atPath: file))
+}
+
+@Test func accountsUsageAndTheActiveMarkAreTakenInAndReadBackAsTheirJson() throws {
+	let x = Scratch()
+	defer { x.remove() }
+	let tray = x.cache + "/tray"
+	try FileManager.default.createDirectory(atPath: tray, withIntermediateDirectories: true)
+	Base.write(tray + "/accounts.json", Base.text(["a@acme.test": ["name": "Work", "org": "Acme", "plan": "Max"] as Json, "b@acme.test": ["name": "Home", "org": "", "plan": "Pro"] as Json] as Json))
+	let usage: Json = ["five": ["pct": 37.5, "reset": 1800000000] as Json, "seven": ["pct": 41, "reset": 1800500000] as Json, "fable": NSNull(),
+		"credits": ["pct": 10, "used": 5.5, "limit": 50, "currency": "USD", "places": 2] as Json, "at": 1799999000, "error": NSNull(), "retry": NSNull(), "wait": NSNull(), "due": 1799990000]
+	Base.write(tray + "/usage.json", Base.text(["a@acme.test": usage, "gone@acme.test": ["due": 5] as Json, "b@acme.test": ["due": 7, "retry": 9, "wait": 300, "error": "login"] as Json] as Json))
+	Base.write(tray + "/active", "Work\na@acme.test\n")
+	let first = x.complained(["settings"])
+	for name in ["accounts.json", "usage.json", "active"] {
+		#expect(first.contains("  rm \(tray)/\(name)\n"))
+	}
+	let store = try x.store()
+	#expect(store.rows("SELECT email, name, org, plan, active FROM accounts ORDER BY email").map { [$0.text(0), $0.text(1), $0.text(2), $0.text(3), String($0.int(4))] } == [["a@acme.test", "Work", "Acme", "Max", "1"], ["b@acme.test", "Home", "", "Pro", "0"]])
+	#expect(store.rows("SELECT count(*) FROM account_usage").first?.int(0) == 2)
+	let held = Accounts.usages(store)
+	let one = try #require(held["a@acme.test"] as? Json)
+	#expect((one["five"] as? Json)?["pct"] as? Double == 37.5)
+	#expect((one["five"] as? Json)?["reset"] as? Int == 1800000000)
+	#expect(one["fable"] is NSNull)
+	#expect((one["credits"] as? Json)?["currency"] as? String == "USD")
+	#expect(one["at"] as? Int == 1799999000)
+	#expect(one["due"] as? Int == 1799990000)
+	let two = try #require(held["b@acme.test"] as? Json)
+	#expect(two["five"] == nil)
+	#expect(two["retry"] as? Double == 9)
+	#expect(two["error"] as? String == "login")
+	#expect(x.complained(["settings"]).isEmpty)
+	#expect(store.exec("DELETE FROM accounts WHERE email = 'b@acme.test'"))
+	#expect(store.rows("SELECT count(*) FROM account_usage").first?.int(0) == 1)
+	let values = Accounts.values("a@acme.test", one)
+	#expect(values.count == Accounts.usageColumns.components(separatedBy: ", ").count)
+}

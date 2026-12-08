@@ -134,9 +134,6 @@ enum Base {
 
 	static func prepare() {
 		try? FileManager.default.createDirectory(atPath: tray, withIntermediateDirectories: true)
-		for name in ["accounts.json", "usage.json"] where !FileManager.default.fileExists(atPath: tray + "/" + name) {
-			write(tray + "/" + name, "{}")
-		}
 		for name in ["resources.tsv", "space.tsv"] where !FileManager.default.fileExists(atPath: tray + "/" + name) {
 			write(tray + "/" + name, "")
 		}

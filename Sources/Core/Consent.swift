@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 public enum Consent {
-	static let usage = "usage: slybar project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
+	static let usage = "usage: slybar project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|facts [key [json]|-]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
 	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
 	static let kinds = ["path", "session", "task", "record", "draft", "agent", "node", "image", "board", "item", "source"]
 	private static var known: [String: (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])])] = [:]
@@ -33,7 +33,7 @@ public enum Consent {
 		guard let store = store() else { return ("on", [], []) }
 		if !store.reading, let found = known[root] { return found }
 		var state = store.rows("SELECT state FROM projects WHERE root = ?", [root]).first?.text(0) ?? ""
-		if state.isEmpty, store.rows("SELECT 1 FROM projects p WHERE p.root = ? AND (EXISTS (SELECT 1 FROM files WHERE project_id = p.id) OR EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id))", [root]).first != nil || FileManager.default.fileExists(atPath: root + "/.claude/slyed.json") {
+		if state.isEmpty, store.rows("SELECT 1 FROM projects p WHERE p.root = ? AND (EXISTS (SELECT 1 FROM files WHERE project_id = p.id) OR EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id))", [root]).first != nil || !Tasks.facts(of: root).isEmpty {
 			store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', ?) ON CONFLICT (root) DO UPDATE SET state = 'on', at = excluded.at", [root, Tasks.stamp()])
 			state = "on"
 		}
@@ -281,6 +281,23 @@ public enum Consent {
 			return 0
 		case "ask":
 			Base.say(question(root))
+			return 0
+		case "facts":
+			var given: Json?
+			if words == ["-"] {
+				guard let read = Base.parse(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)) else { return Base.fail("project: the facts on stdin are a json object", 2) }
+				given = read
+			} else if words.count > 1 {
+				guard let value = try? JSONSerialization.jsonObject(with: Data(words[1...].joined(separator: " ").utf8), options: .fragmentsAllowed) else { return Base.fail("project: \(words[0]) is given as json", 2) }
+				given = [words[0]: value]
+			}
+			guard let given else {
+				let held = Tasks.facts(of: root)
+				Base.say(words.first.map { Base.text(["value": held[$0] ?? NSNull()] as Json) } ?? Base.text(held, pretty: true))
+				return 0
+			}
+			guard Tasks.facts(put: given, of: root) else { return Base.fail("project: the facts were not stored, \(store.error)") }
+			Base.say(Base.text(Tasks.facts(of: root), pretty: true))
 			return 0
 		case "on", "off":
 			let picked = words.filter { systems.contains($0) }

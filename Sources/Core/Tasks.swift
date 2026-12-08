@@ -14,7 +14,79 @@ enum Tasks {
 	static let main: String = primary()
 	static var board: String { main + "/.claude/tasks" }
 	static var name: String { (main as NSString).lastPathComponent }
-	static let facts: Json = Base.json(main + "/.claude/slyed.json")
+	static let facts: Json = facts(of: main)
+
+	private struct Slots { var items: [Int: Any] = [:] }
+
+	static func flat(_ value: Any, _ path: [String]) -> [[Any?]] {
+		let name = path.joined(separator: "\u{1f}")
+		switch value {
+		case let map as Json: return map.isEmpty ? [[name, "map", ""]] : map.sorted { $0.key < $1.key }.flatMap { flat($0.value, path + [$0.key]) }
+		case let list as [Any]: return list.isEmpty ? [[name, "array", ""]] : list.enumerated().flatMap { flat($1, path + ["[\($0)]"]) }
+		case let number as NSNumber: return CFGetTypeID(number) == CFBooleanGetTypeID() ? [[name, "bool", number.boolValue ? "true" : "false"]] : [[name, "number", "\(number)"]]
+		case let text as String: return [[name, "string", text]]
+		default: return []
+		}
+	}
+
+	private static func place(_ node: inout Any?, _ path: ArraySlice<String>, _ leaf: Any) {
+		guard let step = path.first else {
+			node = leaf
+			return
+		}
+		if step.hasPrefix("["), let at = Int(step.dropFirst().dropLast()) {
+			var list = node as? Slots ?? Slots()
+			var child = list.items[at]
+			place(&child, path.dropFirst(), leaf)
+			list.items[at] = child
+			node = list
+		} else {
+			var map = node as? Json ?? [:]
+			var child = map[step]
+			place(&child, path.dropFirst(), leaf)
+			map[step] = child
+			node = map
+		}
+	}
+
+	private static func plain(_ node: Any) -> Any {
+		if let list = node as? Slots { return list.items.sorted { $0.key < $1.key }.map { plain($0.value) } }
+		if let map = node as? Json { return map.mapValues(plain) }
+		return node
+	}
+
+	static func facts(of root: String) -> Json {
+		guard !root.isEmpty, let store = Index.open() else { return [:] }
+		if !store.reading { Tools.take(store, [root]) }
+		guard let project = Index.project(store, root) else { return [:] }
+		var tree: Json = [:]
+		for row in store.rows("SELECT key, name, kind, value FROM project_facts WHERE project_id = ? ORDER BY key, name", [project]) {
+			let leaf: Any
+			switch row.text(2) {
+			case "bool": leaf = row.text(3) == "true"
+			case "number": leaf = Int(row.text(3)) ?? Double(row.text(3)) ?? 0
+			case "map": leaf = Json()
+			case "array": leaf = [Any]()
+			default: leaf = row.text(3)
+			}
+			var node = tree[row.text(0)]
+			place(&node, row.text(1).split(separator: "\u{1f}").map(String.init)[...], leaf)
+			tree[row.text(0)] = node
+		}
+		return tree.mapValues(plain)
+	}
+
+	static func facts(put values: Json, of root: String) -> Bool {
+		guard let store = Index.open(), !store.reading else { return false }
+		Tools.take(store, [root])
+		guard let project = Index.project(store, root, create: true) else { return false }
+		return store.transaction {
+			for (key, value) in values {
+				store.exec("DELETE FROM project_facts WHERE project_id = ? AND key = ?", [project, key])
+				store.many("INSERT INTO project_facts (project_id, key, name, kind, value) VALUES (?, ?, ?, ?, ?)", flat(value, []).map { [project, key] + $0 })
+			}
+		}
+	}
 	static func branch(_ facts: Json) -> String { (facts["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "main" }
 	static var dev: String { branch(facts) }
 	static var serving: String { (facts["dev"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "just dev" }
@@ -2648,7 +2720,7 @@ enum Tasks {
 			left.append("  .claude/\(name)\t" + (name.hasSuffix(".tmp") ? "temporary file" : "file of the old system"))
 		}
 		for path in disk() where find(path) == nil { left.append("  .claude/tasks/\((path as NSString).lastPathComponent)\ttask file not in the store, slybar tasks upgrade takes it in") }
-		if !fm.fileExists(atPath: main + "/.claude/slyed.json") { left.append("  .claude/slyed.json\tmissing, the slyed-init skill writes it") }
+		if facts.isEmpty { left.append("  .claude/slyed.json\tmissing, the slyed-init skill writes it") }
 		(left.isEmpty ? ["  nothing"] : left).forEach(Base.say)
 		return 0
 	}

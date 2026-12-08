@@ -147,7 +147,7 @@ enum Improve {
 	}
 
 	static func due(_ root: String) -> Bool {
-		guard Consent.allows(root, "improve"), Base.json(root + "/.claude/slyed.json")["improve"] as? Bool == true else { return false }
+		guard Consent.allows(root, "improve"), Tasks.facts(of: root)["improve"] as? Bool == true else { return false }
 		let folder = state(root)
 		let last = max(runs(root).last?["at"] as? Double ?? 0, Base.modified(folder + "/started"))
 		return Base.now - last >= day

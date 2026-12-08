@@ -154,7 +154,9 @@ struct Idle: View {
 
 	static func tunnel(_ context: GraphicsContext, _ size: CGSize, _ t: Double, _ aim: Aim) {
 		let reach = Double(hypot(size.width, size.height)) * 0.5
-		let centre = CGPoint(x: size.width / 2 + CGFloat(aim.x * 60), y: size.height * 0.44 + CGFloat(aim.y * 60))
+		let centre = CGPoint(x: size.width / 2, y: size.height * 0.44)
+		let wide = 1 + 0.35 * abs(aim.x) * aim.look
+		let tall = 1 + 0.35 * abs(aim.y) * aim.look
 		let bands = 14
 		let sectors = 28
 		let cycle = 10.0
@@ -163,7 +165,7 @@ struct Idle: View {
 		func at(_ u: Double, _ i: Int) -> CGPoint {
 			let r = reach * u * u
 			let a = Double(i) * 2 * Double.pi / Double(sectors) + 1.1 * u + t * 0.03
-			return CGPoint(x: centre.x + CGFloat(r * cos(a)), y: centre.y + CGFloat(r * sin(a)))
+			return CGPoint(x: centre.x + CGFloat(r * cos(a) * wide), y: centre.y + CGFloat(r * sin(a) * tall))
 		}
 		for n in 0..<bands {
 			let near = (Double(n) + run) / Double(bands)
@@ -253,6 +255,9 @@ struct Idle: View {
 		let across = 4
 		let strength = [0.9, 0.55, 0.25]
 		let sheets: [(x: Double, y: Double, width: Double, phase: Double, speed: Double)] = [(-0.9, 0.62, 0.8, 0, 0.7), (0.15, 0.95, 1, 2.1, 0.55), (1.1, 0.74, 0.7, 4.2, 0.8)]
+		let still = Aim()
+		let wide = 1 + 0.35 * abs(aim.x) * aim.look
+		let tall = 1 + 0.35 * abs(aim.y) * aim.look
 		var g = context
 		g.blendMode = .plusLighter
 		for sheet in sheets {
@@ -265,7 +270,7 @@ struct Idle: View {
 					let v = Double(b) / Double(across) - 0.5
 					let x = sheet.x * s + v * sheet.width * s * 1.8 + s * 0.3 * sin(u * 5 - t * sheet.speed + sheet.phase * 1.3)
 					let y = sheet.y * s + s * (0.6 + 0.9 * u) * (0.22 * sin(u * 7 - t * sheet.speed * 1.5 + sheet.phase + v * 2) + 0.1 * sin(u * 12 + t * sheet.speed * 2.3 + sheet.phase + v * 3))
-					let point = place(size, aim, x, y, 250 - 3800 * u).0
+					let point = place(size, still, x * wide, y * tall, 250 - 3800 * u).0
 					grid.append(point)
 					if b == across / 2 {
 						if a == 0 { spine.move(to: point) } else { spine.addLine(to: point) }
@@ -502,7 +507,7 @@ struct Idle: View {
 						Idle.tunnel(context, size, t, scene)
 						Idle.ribbons(context, size, t, scene)
 						Idle.mesh(context, size, t, scene)
-						let (middle, depth) = Idle.place(size, scene, 0, 0, 40)
+						let (middle, depth) = Idle.place(size, rest, 0, 0, 40)
 						Idle.pieces(context, size, t, scene, aim, calm, tales, lettering, middle)
 						Idle.owl(context, size, t, aim, middle, depth)
 					}

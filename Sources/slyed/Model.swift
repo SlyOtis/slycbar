@@ -264,6 +264,7 @@ final class Model: ObservableObject {
 		var agents: [String] = []
 		var skills: [String] = []
 		var memory: [(line: Int, kind: String, asked: String, answer: String)] = []
+		var facts = 0
 	}
 
 	@Published var talk: Talk?

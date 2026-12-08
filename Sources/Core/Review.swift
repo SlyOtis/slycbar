@@ -212,7 +212,7 @@ enum Review {
 	static func mirror(_ path: String) {
 		var plan = Base.json(path)
 		let dir = repo(plan)
-		guard !dir.isEmpty, let root = Consent.root(dir), let set = labels(Base.json(root + "/.claude/slyed.json")["labels"], plan["state"] as? String ?? "open"), plan["label"] as? String != set.add else { return }
+		guard !dir.isEmpty, let root = Consent.root(dir), let set = labels(Tasks.facts(of: root)["labels"], plan["state"] as? String ?? "open"), plan["label"] as? String != set.add else { return }
 		let branch = Base.run("/usr/bin/git", ["-C", dir, "branch", "--show-current"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !branch.isEmpty else { return }
 		Base.run("gh", ["label", "create", set.add], dir: dir)

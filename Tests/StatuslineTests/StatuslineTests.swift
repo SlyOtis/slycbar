@@ -1,4 +1,5 @@
 import Foundation
+import Store
 import Testing
 @testable import Statusline
 
@@ -44,9 +45,15 @@ final class Fixture {
 	var tp: String { fx + "/proj/s1.jsonl" }
 	var sub: String { fx + "/proj/s1/subagents" }
 	var cache: String { fx + "/cache" }
+	var database: String { fx + "/store/slycbar.db" }
+
+	func store() throws -> Store {
+		try #require(Store(database))
+	}
 
 	init() {
 		env["SLYCBAR_CACHE"] = cache
+		env["SLYCBAR_DB"] = database
 		env["SLYCBAR_SESSIONS"] = fx + "/sessions"
 		env["COLUMNS"] = "204"
 		for key in ["CLAUDE_PID", "SLYCBAR_MARGIN", "SLYCBAR_SCAN_LIMIT", "SLYCBAR_NOW"] {
@@ -182,8 +189,10 @@ final class Fixture {
 	check("acct links to the tray", raw, "\u{1b}]8;;slycbar://open\u{1b}\\")
 	try FileManager.default.createDirectory(atPath: x.cache + "/tray", withIntermediateDirectories: true)
 	x.put(x.cache + "/tray/pid", "\(me)")
-	x.put(x.cache + "/tray/active", "Work Account\n")
+	#expect(try x.store().exec("INSERT INTO accounts (email, name, org, plan, active) VALUES ('work@acme.test', 'Work Account', '', '', 1)"))
 	check("acct shows the active account while the tray runs", strip(x.run(repo, "s1", tp)), "│ acct Work Account ")
+	#expect(try x.store().exec("INSERT INTO account_usage (email, fable_pct, fable_reset) VALUES ('work@acme.test', 12.5, ?)", [now + 90000]))
+	check("fable limit of the active account joins the limits cell", strip(x.run(repo, "s1", tp)), "limits 23%/41%/12% 76h")
 	try FileManager.default.removeItem(atPath: x.cache + "/tray")
 	try FileManager.default.createDirectory(atPath: x.cache + "/context", withIntermediateDirectories: true)
 	x.put(x.cache + "/context/s1", "compact")
@@ -261,7 +270,7 @@ final class Fixture {
 	check("panel rows fit the panel width", widths((content["t1"] ?? "") + "\n" + (content["t2"] ?? "")), "41 70 ")
 	out = strip(x.run(repo, "s1", tp))
 	check("agents count from the panel feed", out, "│ agents 1 ")
-	x.touch(x.cache + "/sessions/s1.agents.json", now - 120)
+	#expect(try x.store().exec("UPDATE statusline_sessions SET agents_at = ? WHERE session = 's1'", [now - 120]))
 	out = strip(x.run(repo, "s1", tp))
 	check("stale panel feed falls back to transcripts", out, "│ agents 2 ")
 
@@ -289,12 +298,23 @@ final class Fixture {
 	x.put(big, (1...8).map { x.asst("msg_big\($0)", 1000, 0, 0, 10) }.joined())
 	out = strip(x.run(repo, "s3", big, with: ["SLYCBAR_SCAN_LIMIT": "100"]))
 	check("large backlog is counted in the background", out, "│ tokens counting… │")
-	for _ in 1...10 where !FileManager.default.fileExists(atPath: x.cache + "/sessions/s3.sum") {
+	for _ in 1...10 where try x.store().rows("SELECT tokens_in FROM statusline_sessions WHERE session = 's3'").first?.has(0) != true {
 		Thread.sleep(forTimeInterval: 0.2)
 	}
 	out = strip(x.run(repo, "s3", big, with: ["SLYCBAR_SCAN_LIMIT": "100"]))
 	check("background count shown when done", out, "│ tokens ↓8.0k ↑80 │")
 
+	let kept = try x.store()
+	let held = try #require(kept.rows("SELECT dir, model, cost, mode FROM statusline_sessions WHERE session = 's1'").first)
+	#expect(held.text(0) == repo)
+	#expect(held.text(1) == "Opus 5.5")
+	#expect(held.real(2) == 1.234)
+	#expect(held.text(3) == "plan")
+	#expect(kept.rows("SELECT count(*) FROM statusline_messages WHERE session = 's1'").first?.int(0) ?? 0 >= 4)
+	#expect(kept.rows("SELECT count(*) FROM statusline_background WHERE session = 's1' AND id = 'bsh1'").first?.int(0) == 1)
+	#expect(kept.rows("SELECT count(*) FROM statusline_files WHERE session = 's1'").first?.int(0) ?? 0 >= 2)
+	#expect(!FileManager.default.fileExists(atPath: x.cache + "/sessions"))
+	#expect(!FileManager.default.fileExists(atPath: x.cache + "/last-stdin.json"))
 	x.git("-C", repo, "checkout", "-q", "-b", "main")
 	out = strip(x.run(repo, "s1", tp))
 	check("plain branch", out, "│ branch main │")

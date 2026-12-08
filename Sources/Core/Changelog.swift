@@ -47,7 +47,7 @@ public enum Changelog {
 	}
 
 	static func context(_ root: String, _ project: Int, _ given: String, _ wanted: String, _ store: Store) -> Json {
-		let head = Tasks.branch(Base.json(root + "/.claude/slyed.json"))
+		let head = Tasks.branch(Tasks.facts(of: root))
 		let newest = given.isEmpty ? tag(head, root) : ""
 		let range = given.isEmpty ? (newest.isEmpty ? head : newest + ".." + head) : given
 		let latest = given.isEmpty ? newest : (range.contains("..") ? range.components(separatedBy: "..")[0] : "")

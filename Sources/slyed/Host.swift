@@ -1192,6 +1192,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			each("SELECT r.id, r.c, r.q, r.a FROM memory_records r WHERE r.project_id = (SELECT id FROM projects WHERE root = ?) AND r.replaced_by IS NULL ORDER BY r.id", [base]) { row in
 				kit.memory.append((Int(row[0]) ?? 0, row[1], row[2], row[3]))
 			}
+			each("SELECT count(DISTINCT key) FROM project_facts WHERE project_id = (SELECT id FROM projects WHERE root = ?)", [base]) { row in
+				kit.facts = Int(row[0]) ?? 0
+			}
 			DispatchQueue.main.async { self.model.kit = kit }
 		}
 	}

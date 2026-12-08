@@ -71,11 +71,19 @@ extension Bar {
 		let root = Jq.parse(input)
 		let map = root as? NSDictionary
 		let sid = Jq.truthy(map?["session_id"]) ? Jq.text(map?["session_id"]) : ""
-		if !sid.isEmpty && (try? FileManager.default.createDirectory(atPath: cache + "/sessions", withIntermediateDirectories: true)) != nil {
-			let path = cache + "/sessions/" + sid + ".agents.json"
-			if Sys.put(path + "." + tag, input + [10]) {
-				rename(path + "." + tag, path)
+		if !sid.isEmpty {
+			var running = 0
+			let tasks = map?["tasks"]
+			for item in (tasks as? [Any]) ?? (tasks as? NSDictionary)?.allValues ?? [] where !(item is NSNull) {
+				guard let task = item as? NSDictionary else {
+					running = 0
+					break
+				}
+				if task["status"] as? String == "running" {
+					running += 1
+				}
 			}
+			store?.exec("INSERT INTO statusline_sessions (session, agents_running, agents_at) VALUES (?, ?, ?) ON CONFLICT (session) DO UPDATE SET agents_running = excluded.agents_running, agents_at = excluded.agents_at", [sid, running, Int(time(nil))])
 		}
 		guard let map else {
 			return []

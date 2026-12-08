@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 public enum Statusline {
 	public static func run(_ args: [String]) -> Int32 {
@@ -20,6 +21,7 @@ final class Bar {
 	static let fields: [(String, [[String]])] = [
 		("cwd", [["workspace", "current_dir"], ["cwd"]]),
 		("sid", [["session_id"]]),
+		("model", [["model", "display_name"]]),
 		("tp", [["transcript_path"]]),
 		("owner", [["workspace", "repo", "owner"]]),
 		("name", [["workspace", "repo", "name"]]),
@@ -48,6 +50,7 @@ final class Bar {
 	let width: Int
 	let limit: Int
 	let tag = "\(getpid())"
+	lazy var store: Store? = Store(get("SLYCBAR_DB", home + "/.slycbar/slycbar.db"), wait: 250)
 	var rows = ""
 	var launch: ((String, String) -> Void)?
 
@@ -235,44 +238,23 @@ final class Bar {
 	}
 
 	func fable(_ mail: String) -> (pct: String, reset: String) {
-		guard !mail.isEmpty, let body = Sys.read(cache + "/tray/usage.json"), let root = Jq.parse(body),
-			let v = try? Jq.at(root, [mail, "fable"]), Jq.truthy(v), let map = v as? NSDictionary else {
+		guard !mail.isEmpty, let row = store?.rows("SELECT fable_pct, fable_reset FROM account_usage WHERE email = ?", [mail]).first, row.has(0) || row.has(1) else {
 			return ("", "")
 		}
-		let out = Array("\(Jq.text(map["pct"])) \(Jq.truthy(map["reset"]) ? Jq.text(map["reset"]) : "")".utf8)
-		var at = 0
-		let line = Sys.line(out, &at).text
-		guard let cut = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else {
-			return (line, "")
-		}
-		return (String(line[..<cut]), String(line[cut...].drop { $0 == " " || $0 == "\t" }))
+		return (row.has(0) ? Jq.num(row.real(0)) : "", row.has(1) ? String(row.int(1)) : "")
 	}
 
-	func background(_ tp: String, _ base: String) {
+	func background(_ tp: String, _ session: String) {
 		if let launch {
-			launch(tp, base)
+			launch(tp, session)
 		} else {
-			_ = Sys.spawn(Bundle.main.executablePath ?? CommandLine.arguments[0], ["slybar", "statusline", "--scan", tp, base], env, nil)
+			_ = Sys.spawn(Bundle.main.executablePath ?? CommandLine.arguments[0], ["slybar", "statusline", "--scan", tp, session], env, nil)
 		}
 	}
 
-	func running(_ dir: String, _ base: String, _ since: Int, _ notes: [String: Double]) -> Int {
-		let panel = base + ".agents.json"
-		if let st = Sys.info(panel), st.file, time(nil) - st.time < 30 {
-			guard let root = Jq.parse(Sys.read(panel) ?? []) as? NSDictionary else {
-				return 0
-			}
-			let tasks = root["tasks"]
-			var n = 0
-			for item in (tasks as? [Any]) ?? (tasks as? NSDictionary)?.allValues ?? [] where !(item is NSNull) {
-				guard let task = item as? NSDictionary else {
-					return 0
-				}
-				if task["status"] as? String == "running" {
-					n += 1
-				}
-			}
-			return n
+	func running(_ dir: String, _ session: String, _ since: Int, _ notes: [String: Double]) -> Int {
+		if let row = held(session), row.has(3), time(nil) - row.int(3) < 30 {
+			return row.int(2)
 		}
 		var n = 0
 		let sub = dir + "/subagents/"
@@ -304,10 +286,6 @@ final class Bar {
 	}
 
 	func table() -> [UInt8] {
-		if Sys.info(cache + "/sessions") == nil {
-			try? FileManager.default.createDirectory(atPath: cache + "/sessions", withIntermediateDirectories: true)
-		}
-		_ = Sys.put(cache + "/last-stdin.json", input + [10])
 		let load = Sys.start("ps", ["-A", "-o", "%cpu="], env)
 		let f = fresh()
 		func v(_ key: String) -> String {
@@ -318,8 +296,15 @@ final class Bar {
 		let tp = v("tp")
 		var owner = v("owner")
 		var name = v("name")
-		let base = cache + "/sessions/" + (sid.isEmpty ? "none" : sid)
+		let session = sid.isEmpty ? "none" : sid
 		let dir = tp.hasSuffix(".jsonl") ? String(tp.dropLast(6)) : tp
+		if !f.isEmpty {
+			func number(_ key: String) -> Double? {
+				v(key).isEmpty ? nil : strtod(v(key), nil)
+			}
+			store?.exec("INSERT INTO statusline_sessions (session, dir, model, cost, duration_ms, context_pct, five_pct, five_reset, seven_pct, seven_reset, input_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session) DO UPDATE SET dir = excluded.dir, model = excluded.model, cost = excluded.cost, duration_ms = excluded.duration_ms, context_pct = excluded.context_pct, five_pct = excluded.five_pct, five_reset = excluded.five_reset, seven_pct = excluded.seven_pct, seven_reset = excluded.seven_reset, input_at = excluded.input_at",
+				[session, v("cwd").isEmpty ? nil : v("cwd"), v("model").isEmpty ? nil : v("model"), number("cost"), number("dur"), number("pct"), number("rl5"), number("rs5"), number("rl7"), number("rs7"), Date().timeIntervalSince1970])
+		}
 
 		let git = ["-C", cwd, "--no-optional-locks"]
 		let head = Sys.start("git", git + ["symbolic-ref", "--short", "-q", "HEAD"], env)
@@ -374,12 +359,9 @@ final class Bar {
 		var acct = "start"
 		var mail = ""
 		if Sys.file(cache + "/tray/pid") && Sys.alive(Sys.text(cache + "/tray/pid")) {
-			if let body = Sys.read(cache + "/tray/active") {
-				var at = 0
-				let one = Sys.line(body, &at)
-				let two = Sys.line(body, &at)
-				acct = one.whole ? one.text : "on"
-				mail = two.whole ? two.text : ""
+			if let one = store?.rows("SELECT name, email FROM accounts WHERE active = 1").first {
+				acct = one.text(0)
+				mail = one.text(1)
 			} else {
 				acct = "on"
 			}
@@ -406,21 +388,20 @@ final class Bar {
 		var scanned = ""
 		let live = Sys.file(tp)
 		if live {
-			let got = scan(tp, base, limit)
+			let got = scan(tp, session, limit)
 			scanned = got.sum
 			if got.code == 2 {
-				let scanner = Sys.file(base + ".lock") ? Sys.text(base + ".lock") : ""
+				let scanner = held(session).flatMap { $0.has(1) ? String($0.int(1)) : nil } ?? ""
 				if scanner.isEmpty || !Sys.alive(scanner) {
-					background(tp, base)
+					background(tp, session)
 				}
-				scanned = Sys.file(base + ".sum") ? Sys.text(base + ".sum") + " …" : ""
+				scanned = held(session).flatMap { $0.has(4) ? String(format: "%.0f %.0f", $0.real(4), $0.real(5)) + " …" : nil } ?? ""
 			}
 		}
 
 		var mode = ""
-		if Sys.file(base + ".mode") {
-			var at = 0
-			mode = Sys.line(Sys.read(base + ".mode") ?? [], &at).text
+		if let row = held(session), row.has(0) {
+			mode = row.text(0)
 		}
 
 		row()
@@ -499,13 +480,12 @@ final class Bar {
 			let since = started(body)
 			var shells = 0
 			var notes: [String: Double] = [:]
-			for line in (Sys.read(base + ".tasks") ?? []).split(10) where !line.isEmpty {
-				let c = line.split(9) + [[], [], [], []]
-				if c[1].text == "shell" && c[3].isEmpty && epoch(c[2]) >= Double(since) {
+			for row in store?.rows("SELECT id, kind, launched_at, status, status_at FROM statusline_background WHERE session = ? ORDER BY place", [session]) ?? [] {
+				if row.text(1) == "shell" && row.text(3).isEmpty && epoch(Array(row.text(2).utf8)) >= Double(since) {
 					shells += 1
 				}
-				if !c[3].isEmpty {
-					notes[c[0].text] = epoch(c[4])
+				if !row.text(3).isEmpty {
+					notes[row.text(0)] = epoch(Array(row.text(4).utf8))
 				}
 			}
 			if shells > 0 {
@@ -520,7 +500,7 @@ final class Bar {
 				shells = min(shells, open)
 			}
 			cell("shells", "\(shells)", 37, "R", "sh")
-			cell("agents", "\(running(dir, base, since, notes))", 37, "R", "ag")
+			cell("agents", "\(running(dir, session, since, notes))", 37, "R", "ag")
 		}
 		return Table.render(Array(rows.utf8), width)
 	}

@@ -1064,6 +1064,89 @@ public final class Store {
 		"""
 		ALTER TABLE questions ADD COLUMN context TEXT NOT NULL DEFAULT '';
 		ALTER TABLE questions ADD COLUMN turn TEXT NOT NULL DEFAULT '';
+		""",
+		"""
+		CREATE TABLE project_facts (
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			key TEXT NOT NULL,
+			name TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			value TEXT NOT NULL,
+			PRIMARY KEY (project_id, key, name)
+		) WITHOUT ROWID;
+		""",
+		"""
+		CREATE TABLE accounts (
+			email TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			org TEXT NOT NULL,
+			plan TEXT NOT NULL,
+			active INTEGER NOT NULL DEFAULT 0
+		) WITHOUT ROWID;
+		CREATE TABLE account_usage (
+			email TEXT PRIMARY KEY REFERENCES accounts(email) ON DELETE CASCADE,
+			five_pct REAL,
+			five_reset INTEGER,
+			seven_pct REAL,
+			seven_reset INTEGER,
+			fable_pct REAL,
+			fable_reset INTEGER,
+			credits_pct REAL,
+			credits_used REAL,
+			credits_limit REAL,
+			credits_currency TEXT,
+			credits_places INTEGER,
+			polled_at INTEGER,
+			due INTEGER,
+			retry INTEGER,
+			wait INTEGER,
+			error TEXT
+		) WITHOUT ROWID;
+		""",
+		"""
+		CREATE TABLE statusline_sessions (
+			session TEXT PRIMARY KEY,
+			dir TEXT,
+			model TEXT,
+			cost REAL,
+			duration_ms REAL,
+			context_pct REAL,
+			five_pct REAL,
+			five_reset INTEGER,
+			seven_pct REAL,
+			seven_reset INTEGER,
+			input_at REAL,
+			mode TEXT,
+			tokens_in REAL,
+			tokens_out REAL,
+			scanner INTEGER,
+			agents_running INTEGER,
+			agents_at INTEGER
+		) WITHOUT ROWID;
+		CREATE INDEX statusline_sessions_input ON statusline_sessions(input_at);
+		CREATE TABLE statusline_files (
+			session TEXT NOT NULL REFERENCES statusline_sessions(session) ON DELETE CASCADE,
+			path TEXT NOT NULL,
+			read_to INTEGER NOT NULL,
+			PRIMARY KEY (session, path)
+		) WITHOUT ROWID;
+		CREATE TABLE statusline_messages (
+			session TEXT NOT NULL REFERENCES statusline_sessions(session) ON DELETE CASCADE,
+			message TEXT NOT NULL,
+			tokens_in REAL NOT NULL,
+			tokens_out REAL NOT NULL,
+			PRIMARY KEY (session, message)
+		) WITHOUT ROWID;
+		CREATE TABLE statusline_background (
+			session TEXT NOT NULL REFERENCES statusline_sessions(session) ON DELETE CASCADE,
+			id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			launched_at TEXT NOT NULL,
+			status TEXT NOT NULL,
+			status_at TEXT NOT NULL,
+			place INTEGER NOT NULL,
+			PRIMARY KEY (session, id)
+		) WITHOUT ROWID;
 		"""
 	]
 
@@ -1073,12 +1156,12 @@ public final class Store {
 	private var failed = false
 	private let lock = NSRecursiveLock()
 
-	public init?(_ path: String, migrations: [String] = Store.migrations) {
+	public init?(_ path: String, wait: Int32 = 10000, migrations: [String] = Store.migrations) {
 		self.path = path
 		self.reading = false
 		try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
-		sqlite3_busy_timeout(db, 10000)
+		sqlite3_busy_timeout(db, wait)
 		_ = run("PRAGMA journal_mode = WAL")
 		_ = run("PRAGMA synchronous = NORMAL")
 		_ = run("PRAGMA foreign_keys = ON")

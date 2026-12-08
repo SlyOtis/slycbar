@@ -34,21 +34,25 @@ enum State {
 				live[f[0]] = ["cpu": (Double(f[1]) ?? 0).rounded(), "kb": Double(f[2]) ?? 0]
 			}
 		}
-		let stdin = Base.cache + "/last-stdin.json"
+		let store = Index.open()
 		var bar: Any = NSNull()
-		if let input = Base.parse(Base.read(stdin)) {
-			let limits = input["rate_limits"] as? Json ?? [:]
-			let cost = input["cost"] as? Json ?? [:]
-			bar = ["dir": (input["workspace"] as? Json)?["current_dir"] ?? input["cwd"] ?? NSNull(), "model": (input["model"] as? Json)?["display_name"] ?? NSNull(),
-				"cost": cost["total_cost_usd"] ?? NSNull(), "ms": cost["total_duration_ms"] ?? NSNull(), "ctx": (input["context_window"] as? Json)?["used_percentage"] ?? NSNull(),
-				"five": limits["five_hour"] ?? NSNull(), "seven": limits["seven_day"] ?? NSNull()] as Json
+		var barAt = 0.0
+		if let found = store?.rows("SELECT dir, model, cost, duration_ms, context_pct, five_pct, five_reset, seven_pct, seven_reset, input_at FROM statusline_sessions WHERE input_at IS NOT NULL ORDER BY input_at DESC LIMIT 1").first {
+			func number(_ at: Int) -> Any {
+				(found[at] as? Int64).map { NSNumber(value: $0) } ?? (found[at] as? Double).map { NSNumber(value: $0) } ?? NSNull()
+			}
+			func limit(_ at: Int) -> Any {
+				found.has(at) || found.has(at + 1) ? ["used_percentage": number(at), "resets_at": number(at + 1)] as Json : NSNull()
+			}
+			bar = ["dir": found.has(0) ? found.text(0) : NSNull(), "model": found.has(1) ? found.text(1) : NSNull(), "cost": number(2), "ms": number(3), "ctx": number(4), "five": limit(5), "seven": limit(7)] as Json
+			barAt = found.real(9)
 		}
-		let barAt = Base.modified(stdin)
 		let active = Accounts.active()
-		let known = Base.json(Base.tray + "/accounts.json")
-		let usage = Base.json(Base.tray + "/usage.json")
-		let accounts: [Json] = known.keys.sorted().map { email in
-			var all = known[email] as? Json ?? [:]
+		let known = store?.rows("SELECT email, name, org, plan FROM accounts ORDER BY email") ?? []
+		let usage = store.map { Accounts.usages($0) } ?? [:]
+		let accounts: [Json] = known.map { found in
+			let email = found.text(0)
+			var all: Json = ["name": found.text(1), "org": found.text(2), "plan": found.text(3)]
 			all["email"] = email
 			all["active"] = email == active
 			for (key, value) in usage[email] as? Json ?? [:] {

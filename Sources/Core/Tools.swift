@@ -216,7 +216,7 @@ enum Tools {
 		return true
 	}
 
-	static func take(_ store: Store) {
+	static func take(_ store: Store, _ roots: [String]) {
 		let fm = FileManager.default
 		let stamp = Tasks.stamp()
 		let keys = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
@@ -224,12 +224,22 @@ enum Tools {
 		let apart = Base.env["SLYCBAR_DB"] != nil && Base.env["SLYCBAR_CACHE"] == nil
 		let marked = Set(store.rows("SELECT path FROM legacy_files").map { $0.text(0) })
 		var legacy: [(path: String, table: String, sql: String, rows: [[Any?]])] = []
-		for (path, table, sql) in [
+		let usage = "INSERT OR IGNORE INTO account_usage (\(Accounts.usageColumns)) SELECT " + (1...17).map { "?\($0)" }.joined(separator: ", ") + " WHERE EXISTS (SELECT 1 FROM accounts WHERE email = ?1)"
+		let facts = "INSERT OR IGNORE INTO project_facts (project_id, key, name, kind, value) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?, ?)"
+		var sources: [(String, String, String)] = [
 			(folder + "/hosts.json", "hosts", "INSERT OR IGNORE INTO hosts (host, version, at) VALUES (?, ?, ?)"),
 			(folder + "/settings.json", "settings", "INSERT OR IGNORE INTO settings (key, value, at) VALUES (?, ?, ?)"),
 			(Base.cache + "/impact.json", "transcript_tallies", "INSERT OR IGNORE INTO transcript_tallies (path, size, changed, input, cache_write, cache_read, output) VALUES (?, ?, ?, ?, ?, ?, ?)"),
-		] where fm.fileExists(atPath: path) && !marked.contains(path) && !(apart && table == "transcript_tallies") {
-			guard let read = Base.parse(Base.read(path)) else {
+			(Base.tray + "/accounts.json", "accounts", "INSERT OR IGNORE INTO accounts (email, name, org, plan) VALUES (?, ?, ?, ?)"),
+			(Base.tray + "/usage.json", "account_usage", usage),
+			(Base.tray + "/active", "accounts.active", "UPDATE accounts SET active = 1 WHERE email = ? AND NOT EXISTS (SELECT 1 FROM accounts WHERE active = 1)"),
+		]
+		for root in roots {
+			sources.append((root + "/.claude/slyed.json", "project_facts", facts))
+		}
+		for (path, table, sql) in sources where fm.fileExists(atPath: path) && !marked.contains(path) && !(apart && path.hasPrefix(Base.cache)) {
+			let lines = table == "accounts.active" ? Base.read(path).split(separator: "\n").map(String.init) : []
+			guard let read = table == "accounts.active" ? (lines.count > 1 ? [lines[1]: lines[0]] : [:]) : Base.parse(Base.read(path)) else {
 				FileHandle.standardError.write(Data("store: \(path) is not json and is left as it is\n".utf8))
 				continue
 			}
@@ -238,6 +248,16 @@ enum Tools {
 				switch table {
 				case "hosts":
 					if let version = value as? String { rows.append([key, version, stamp]) }
+				case "accounts":
+					guard let one = value as? Json else { continue }
+					rows.append([key, one["name"] as? String ?? key, one["org"] as? String ?? "", one["plan"] as? String ?? ""])
+				case "account_usage":
+					guard let one = value as? Json else { continue }
+					rows.append(Accounts.values(key, one))
+				case "accounts.active":
+					rows.append([key])
+				case "project_facts":
+					rows += Tasks.flat(value, []).map { [((path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent, key] + $0 }
 				case "settings":
 					guard let kind = Tools.standard(key) else { continue }
 					var typed: Any?
@@ -249,10 +269,12 @@ enum Tools {
 						typed = value as? String
 					}
 					if let typed, "\(typed)" != "\(kind)" { rows.append([key, "\(typed)", stamp]) }
-				default:
+				case "transcript_tallies":
 					let stamped = ((value as? Json)?["stamp"] as? String ?? "").split(separator: " ").compactMap { Int($0) }
 					guard stamped.count == 2 else { continue }
 					rows.append([key, stamped[0], stamped[1]] + keys.map { ((value as? Json)?[$0] as? NSNumber)?.doubleValue ?? 0 })
+				default:
+					continue
 				}
 			}
 			legacy.append((path, table, sql, rows))
@@ -260,6 +282,9 @@ enum Tools {
 		var taken: [String: Int] = [:]
 		guard store.transaction({
 			for one in legacy where store.rows("SELECT 1 FROM legacy_files WHERE path = ?", [one.path]).isEmpty {
+				if one.table == "project_facts" {
+					store.exec("INSERT OR IGNORE INTO projects (root, state, at) VALUES (?, '', ?)", [((one.path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent, stamp])
+				}
 				store.many(one.sql, one.rows)
 				store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [one.path, stamp])
 				taken[one.path] = one.rows.count

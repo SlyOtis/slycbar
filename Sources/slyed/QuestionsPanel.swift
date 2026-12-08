@@ -217,19 +217,10 @@ struct QuestionsPanel: View {
 
 	func owner(_ asked: Question) -> some View {
 		HStack(alignment: .firstTextBaseline, spacing: 5) {
-			Image(systemName: "checklist").font(.system(size: 10)).foregroundStyle(Ink.accent)
-			Text("#" + asked.task + " " + asked.title).font(.system(size: 12)).foregroundStyle(Ink.accent).lineLimit(2)
+			Image(systemName: "checklist").font(.system(size: 10)).foregroundStyle(Ink.dim)
+			Text("#" + asked.task + " " + asked.title).font(.system(size: 12)).foregroundStyle(Ink.fg).lineLimit(2)
 		}
-		.contentShape(Rectangle())
-		.cursor(.pointingHand).onTapGesture {
-			guard let row = taskRows(model.folder).first(where: { $0["id"] == asked.task }) else {
-				model.status = "task #" + asked.task + " is not in the store of " + (model.folder as NSString).lastPathComponent
-				return
-			}
-			let agent = model.tick.agents.first { $0.name == (row["session"] ?? "") }
-			model.converse(agent, "#" + asked.task + " " + asked.title, agent?.logs.first ?? "", row["path"] ?? "")
-		}
-		.tip("Open task #" + asked.task + ", " + asked.title)
+		.tip("Task #" + asked.task + ", " + asked.title)
 	}
 
 	func refers(_ asked: Question) -> some View {
@@ -252,25 +243,24 @@ struct QuestionsPanel: View {
 
 	func origin(_ asked: Question) -> some View {
 		let key = asked.session + "\u{1f}" + asked.turn
-		let open = unfolded.contains("Reply")
+		let open = unfolded.contains("Came from")
 		return VStack(alignment: .leading, spacing: 6) {
-			head("Came from")
-			HStack(spacing: 5) {
-				Image(systemName: "bubble.left").font(.system(size: 10)).foregroundStyle(Ink.accent)
-				Text(model.named(asked.session)).font(.system(size: 12)).foregroundStyle(Ink.accent).lineLimit(1)
-			}
-			.contentShape(Rectangle())
-			.cursor(.pointingHand).onTapGesture {
-				guard let agent = model.tick.agents.first(where: { $0.sid == asked.session || $0.name == asked.session }) else {
-					model.status = "session " + model.named(asked.session) + " is not running, there is nothing to open"
-					return
+			fold("Came from", model.named(asked.session))
+			if open {
+				HStack(spacing: 5) {
+					Image(systemName: "bubble.left").font(.system(size: 10)).foregroundStyle(Ink.accent)
+					Text(model.named(asked.session)).font(.system(size: 12)).foregroundStyle(Ink.accent).lineLimit(1)
 				}
-				model.converse(agent, agent.name, agent.logs.first ?? "", "")
-			}
-			.tip("Open the session " + model.named(asked.session) + " that asked this")
-			if !asked.turn.isEmpty {
-				fold("Reply", "it came from")
-				if open {
+				.contentShape(Rectangle())
+				.cursor(.pointingHand).onTapGesture {
+					guard let agent = model.tick.agents.first(where: { $0.sid == asked.session || $0.name == asked.session }) else {
+						model.status = "session " + model.named(asked.session) + " is not running, there is nothing to open"
+						return
+					}
+					model.converse(agent, agent.name, agent.logs.first ?? "", "")
+				}
+				.tip("Open the session " + model.named(asked.session) + " that asked this")
+				if !asked.turn.isEmpty {
 					Mentioned(model: model, text: replies[key] ?? "Reading the reply from the transcript", base: model.folder, color: Ink.dim)
 				}
 			}

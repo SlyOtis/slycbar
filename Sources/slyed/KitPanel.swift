@@ -62,7 +62,12 @@ struct KitPanel: View {
 					}
 					.scrollIndicators(.never)
 					head("Facts")
-					row("slyed.json", FileManager.default.fileExists(atPath: kit.top + "/.claude/slyed.json") ? "" : "not written, run slyed-init", kit.top + "/.claude/slyed.json")
+					HStack(spacing: 6) {
+						Text("slyed facts").font(.system(size: 12)).lineLimit(1)
+						Spacer(minLength: 2)
+						Text(kit.facts == 0 ? "not written, run slyed-init" : "\(kit.facts)").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+					}
+					.padding(.horizontal, 4).padding(.vertical, 3)
 				}
 				.padding(10).frame(width: 250)
 				Rectangle().fill(Ink.line).frame(width: 1)

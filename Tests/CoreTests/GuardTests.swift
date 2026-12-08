@@ -100,7 +100,7 @@ import Testing
 	#expect(Guard.deadline(1, "late") { "fast" } == "fast")
 }
 
-private func repo(_ files: [String: String]) -> String {
+private func repo(_ files: [String: String], facts: Json = [:]) -> String {
 	let dir = NSTemporaryDirectory() + "slycbar-guard-\(getpid())-\(UInt32.random(in: 0..<100000))"
 	let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
 	try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -111,6 +111,7 @@ private func repo(_ files: [String: String]) -> String {
 	}
 	_ = Base.run("/usr/bin/git", ["-C", dir, "add", "-A"], env: Base.tools().merging(identity) { $1 })
 	_ = Base.run("/usr/bin/git", ["-C", dir, "commit", "-q", "-m", "first"], env: Base.tools().merging(identity) { $1 })
+	if !facts.isEmpty, let found = Guard.project(dir) { _ = Tasks.facts(put: facts, of: found.root) }
 	return dir
 }
 
@@ -199,8 +200,8 @@ private func repo(_ files: [String: String]) -> String {
 }
 
 @Test func aPushWaitsForTheGateOfTheProject() {
-	let failing = repo([".claude/slyed.json": "{\"gate\": \"echo broken; exit 3\"}"])
-	let passing = repo([".claude/slyed.json": "{\"gate\": \"true\"}"])
+	let failing = repo(["a.txt": "a"], facts: ["gate": "echo broken; exit 3"])
+	let passing = repo(["a.txt": "a"], facts: ["gate": "true"])
 	let none = repo(["a.txt": "a"])
 	defer { [failing, passing, none].forEach { try? FileManager.default.removeItem(atPath: $0) } }
 	let reason = Guard.pushed("git push origin main", failing)
@@ -213,12 +214,13 @@ private func repo(_ files: [String: String]) -> String {
 	#expect(Guard.pushed("git push", none) == nil)
 	#expect(Guard.pushed("git -C \(failing) push", none) != nil)
 	#expect(!Base.read(passing + "/.git/slycbar-gate").isEmpty)
-	Base.write(passing + "/.claude/slyed.json", "{\"gate\": \"exit 9\"}")
+	#expect(Tasks.facts(put: ["gate": "exit 9"], of: Guard.project(passing)!.root))
+	Base.write(passing + "/changed.txt", "x")
 	#expect(Guard.pushed("git push", passing)?.contains("exited 9") == true)
 }
 
 @Test func aFormatterRunsOnTheEditedFileOnlyWhereOneIsConfigured() {
-	let dir = repo([".claude/slyed.json": "{\"format\": {\"txt\": \"perl -pi -e 's/hello/HELLO/'\", \"bad\": \"exit 4;\"}}"])
+	let dir = repo(["a.txt": "a"], facts: ["format": ["txt": "perl -pi -e 's/hello/HELLO/'", "bad": "exit 4;"]])
 	let bare = repo(["a.txt": "a"])
 	defer {
 		try? FileManager.default.removeItem(atPath: dir)
