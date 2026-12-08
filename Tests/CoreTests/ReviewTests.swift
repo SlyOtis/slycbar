@@ -45,7 +45,10 @@ private func git(_ dir: String, _ args: [String]) -> String {
 	Base.write(dir + "/build.log", "one")
 	Base.write(dir + "/still.log", "one")
 	Base.write(dir + "/plan.json", "{\"state\": \"open\", \"dir\": \"\(dir)\", \"changes\": [], \"watch\": {\"build\": \"build.log\", \"still\": \"\(dir)/still.log\"}}")
-	DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { Base.write(dir + "/build.log", "two") }
+	Thread.detachNewThread {
+		Thread.sleep(forTimeInterval: 0.4)
+		Base.write(dir + "/build.log", "two")
+	}
 	let started = Base.now
 	let found = Review.wait(dir + "/plan.json", 10)
 	#expect(found["woke"] as? [String] == ["build"])

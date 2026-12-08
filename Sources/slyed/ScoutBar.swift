@@ -10,7 +10,6 @@ struct ScoutBar: View {
 			if lookout.at >= 0, lookout.at < lookout.shown.count {
 				Text("\(lookout.at + 1) of \(lookout.shown.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
 			}
-			Icon(name: "magnifyingglass", on: !lookout.query.isEmpty, tip: "Search the posts and repos, words or /regexp/") { model.seek() }
 			Menu {
 				Button("every source") { lookout.source = "" }
 				ForEach(lookout.sources, id: \.self) { name in

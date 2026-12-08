@@ -24,7 +24,6 @@ struct GitBar: View {
 				Icon(name: "arrow.down", tip: "Pull, fast forward only") { depot.git(["pull", "--ff-only"], "") }
 				Icon(name: "arrow.up", tip: "Push the current branch") { depot.git(["push"], "") }
 			}
-			Icon(name: "magnifyingglass", on: !grove.query.isEmpty, tip: "Search the branch, repo and task") { model.seek() }
 			Toggles {
 				ForEach(Grove.views, id: \.0) { one in
 					Icon(name: one.1, on: grove.view == one.0, tip: one.2) { grove.view = one.0 }

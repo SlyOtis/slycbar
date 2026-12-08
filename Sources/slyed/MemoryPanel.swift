@@ -467,7 +467,7 @@ struct MemoryPanel: View {
 		}
 		.foregroundStyle(Ink.fg)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-		.background(Ink.pane)
+		.background(Ink.pane, ignoresSafeAreaEdges: [])
 		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 	}

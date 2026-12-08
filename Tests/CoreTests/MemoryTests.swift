@@ -68,6 +68,14 @@ func scratchStore() throws -> Store {
 	try #require(Store(NSTemporaryDirectory() + "slycbar-scratch-\(UUID().uuidString)/slycbar.db"))
 }
 
+private final class Anchor {}
+
+private func said(_ args: [String], in dir: String, store: String) -> (code: Int32, out: String) {
+	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
+	let scratch = ["SLYCBAR_DB": store, "HOME": dir + "/home", "SLYCBAR_CACHE": dir + "/cache", "CLAUDE_CONFIG_DIR": dir + "/claude"]
+	return Base.run(products + "/slybar", ["memory"] + args, dir: dir, env: Base.tools().merging(scratch) { $1 })
+}
+
 @Test func memorySynonymsJoinTheKeywordsAndFindTheRecord() throws {
 	let store = try scratchStore()
 	let bank = Memory.Bank(nil)
@@ -104,28 +112,17 @@ func scratchStore() throws -> Store {
 	defer { try? fm.removeItem(atPath: made) }
 	try fm.createDirectory(atPath: made, withIntermediateDirectories: true)
 	Base.run("/usr/bin/git", ["init", "-q", made])
-	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
-	let store = try #require(Index.open())
+	let database = made + "/store/slycbar.db"
+	let store = try #require(Store(database))
 	let top = try #require(Memory.root(made))
 	_ = try #require(Index.project(store, top, create: true))
-	func said(_ call: () -> Int32) -> (code: Int32, out: String) {
-		let file = made + "/out.txt"
-		let saved = dup(1)
-		let target = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-		dup2(target, 1)
-		let code = call()
-		dup2(saved, 1)
-		close(saved)
-		close(target)
-		return (code, (try? String(contentsOfFile: file, encoding: .utf8)) ?? "")
-	}
-	let found = said { Memory.search(["zzqxnomatch"], made) }
+	let found = said(["search", "zzqxnomatch"], in: made, store: database)
 	#expect(found.code == 0)
 	#expect(found.out.contains("memory: no match, searched ") && found.out.contains("0 rows"))
-	let words = said { Memory.glossary([], made) }
+	let words = said(["glossary"], in: made, store: database)
 	#expect(words.code == 0)
 	#expect(words.out.contains("memory: no glossary row, searched ") && words.out.contains("0 rows"))
-	#expect(said { Memory.search(["zzqxnomatch", "--json"], made) }.out.isEmpty)
+	#expect(said(["search", "zzqxnomatch", "--json"], in: made, store: database).out.isEmpty)
 }
 
 @Test func memoryPrivateStoreRefusesLinksToAnotherStore() throws {
@@ -213,33 +210,22 @@ func scratchStore() throws -> Store {
 	git(["add", "-A"])
 	git(["commit", "-q", "-m", "memory moved"])
 	let root = try #require(Memory.root(made))
-	Index.database = NSTemporaryDirectory() + "slycbar-restore-\(UUID().uuidString)/slycbar.db"
-	let store = try #require(Index.open())
+	let database = made + "/store/slycbar.db"
+	let store = try #require(Store(database))
 	let project = try #require(Index.project(store, root, create: true))
 	store.exec("UPDATE projects SET state = 'on' WHERE id = ?", [project])
-	func said(_ call: () -> Int32) -> String {
-		let file = made + "/out.txt"
-		let saved = dup(1)
-		let target = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-		dup2(target, 1)
-		_ = call()
-		dup2(saved, 1)
-		close(saved)
-		close(target)
-		return (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
-	}
 	func held() -> [String] {
 		store.rows("SELECT q FROM memory_records WHERE project_id = ? ORDER BY t", [project]).map { $0.text(0) }
 	}
-	let dry = said { Memory.restore([root, "--dry"], made) }
+	let dry = said(["restore", root, "--dry"], in: made, store: database).out
 	#expect(dry.contains("read 5, kept 2, dropped 2 (1 superseded, 1 naming nothing that exists), already held 0, unusable 1"))
 	#expect(held().isEmpty)
 	#expect(store.rows("SELECT count(*) FROM search WHERE kind = 'record'").first?.int(0) == 0)
-	let first = said { Memory.restore([root], made) }
+	let first = said(["restore", root], in: made, store: database).out
 	#expect(first.contains("read 5, kept 2, dropped 2"))
 	#expect(held() == ["Where does the Kept function live?", "How are replies written?"])
 	#expect(store.rows("SELECT count(*) FROM search WHERE kind = 'record'").first?.int(0) == 2)
-	let second = said { Memory.restore([root], made) }
+	let second = said(["restore", root], in: made, store: database).out
 	#expect(second.contains("read 5, kept 0, dropped 2 (1 superseded, 1 naming nothing that exists), already held 2, unusable 1"))
 	#expect(held().count == 2)
 }

@@ -155,22 +155,6 @@ struct ScoutSection: View {
 				}
 			}
 			.frame(maxHeight: .infinity)
-			HStack(spacing: 2) {
-				Icon(name: "chevron.up", tip: "Previous, ⌥↑") { model.stepScout(false) }
-				Icon(name: "chevron.down", tip: "Next, ⌥↓") { model.stepScout(true) }
-				if let item {
-					Text(item.title).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).padding(.leading, 6)
-				}
-				Spacer(minLength: 6)
-				if let item {
-					Verdict(accept: false, on: item.mark == "seen", tip: "Seen, nothing to take", symbol: "eye") { model.judgeScout("seen") }
-						.padding(.trailing, 6)
-					Verdict(accept: false, on: item.mark == "dropped", tip: "Drop it, ⌥↩") { model.judgeScout("dropped") }
-						.padding(.trailing, 6)
-					Verdict(accept: true, on: item.mark == "look", tip: "Look at it: marked for analysis, ⌘↩") { model.judgeScout("look") }
-				}
-			}
-			.modifier(Dock())
 		}
 		.modifier(Screen(model: model))
 	}

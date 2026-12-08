@@ -7,7 +7,6 @@ struct MemoryBar: View {
 
 	var body: some View {
 		HStack(spacing: 7) {
-			Icon(name: "magnifyingglass", on: !recall.query.isEmpty, tip: "Search every record, words or /regexp/") { model.seek() }
 			Menu {
 				Button("every domain") { recall.domain = "" }
 				ForEach(Recall.domains, id: \.self) { name in

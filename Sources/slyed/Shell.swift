@@ -348,8 +348,8 @@ struct Shell: View {
 				if easel {
 					CanvasBar(lectern: model.lectern)
 				}
-				if model.paged {
-					Icon(name: "xmark", tip: "Close " + (Shell.titles[model.screen] ?? "") + ", esc or ⌘W") { model.screen = "" }
+				if model.paged || model.memoryOpen {
+					Icon(name: "magnifyingglass", tip: "Search this page, words or /regexp/") { model.seek() }
 				}
 				if !model.comparing.isEmpty {
 					Text(model.comparing + (model.region.isEmpty ? "" : " · " + model.region)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
@@ -422,7 +422,7 @@ struct Shell: View {
 					VStack(spacing: 0) {
 						let open = (model.roots.contains(model.root) ? model.roots : model.roots + [model.root]).split(separator: model.root, omittingEmptySubsequences: false)
 						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
-							if index > 0 {
+							if index > 0, !model.tucked {
 								files.frame(minHeight: 120, maxHeight: .infinity)
 									.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.pane))
 									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(LinearGradient(colors: [Color.white.opacity(0.3), Ink.tile, Color.white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))

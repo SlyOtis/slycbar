@@ -11,7 +11,7 @@ struct Screen: ViewModifier {
 			.padding(10)
 			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 			.cursor(.arrow)
-			.background(Ink.pane)
+			.background(Ink.pane, ignoresSafeAreaEdges: [])
 			.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 			.environment(\.openURL, OpenURLAction { model.follow($0) })

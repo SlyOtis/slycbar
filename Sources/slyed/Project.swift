@@ -20,6 +20,7 @@ struct Project: View {
 			}
 			Spacer(minLength: 2)
 			if on {
+				Icon(name: model.tucked ? "chevron.down" : "chevron.up", tip: model.tucked ? "Expand: show the files of this project" : "Collapse: hide the files of this project") { model.tucked.toggle() }
 				More(model: model, path: path, dir: true, top: true)
 			} else {
 				Icon(name: "xmark", tip: "Close this project") { model.drop(path) }.opacity(over ? 1 : 0).allowsHitTesting(over)
