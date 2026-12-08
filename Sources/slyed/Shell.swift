@@ -450,9 +450,13 @@ struct Shell: View {
 						if !model.hidden.contains("agents") {
 							Crew(tick: model.tick) { crew in
 								if !crew.isEmpty {
-									Color.clear.frame(height: 4)
+									Color.clear.frame(height: 9)
+										.overlay(Capsule().fill(Color.white.opacity(0.3)).frame(width: 40, height: 3))
 										.contentShape(Rectangle())
 										.cursor(.resizeUpDown)
+										.onHover { over in
+											if over { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+										}
 										.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
 											model.high = max(40, (model.high > 0 ? model.high : model.grown) - drag.translation.height + model.dragged)
 											model.dragged = drag.translation.height
