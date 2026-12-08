@@ -110,7 +110,7 @@ enum Tools {
 				text += Base.read(Base.here + "/skills/" + skill + "/" + file)
 			}
 		}
-		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + "hooks: guard on SessionStart, SubagentStop, PreToolUse of writes, runs with the gate before git push and the declared pull request shape, Grep, SubagentHandback and ExitPlanMode, PostToolUse of writes with the project formatter, runs, Read and WebFetch; memory on SessionStart, UserPromptSubmit, Stop, AskUserQuestion; mcp: review_open, review_status, review_wait, plan, run, ask, answer").out
+		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + "hooks: guard on SessionStart, SubagentStop, PreToolUse of writes, runs with the gate before git push and the declared pull request shape, Grep, SubagentHandback and ExitPlanMode, PostToolUse of writes with the project formatter, runs, Read and WebFetch, PostToolUseFailure of the same call three times in a row; memory on SessionStart, UserPromptSubmit, Stop, AskUserQuestion; mcp: review_open, review_status, review_wait, plan, run, ask, answer").out
 		return "v1.0-" + sum.prefix(12)
 	}
 
@@ -135,7 +135,8 @@ enum Tools {
 			return ["SessionStart": [["hooks": [hook]]], "UserPromptSubmit": [["hooks": [memory]]], "Stop": [["hooks": [memory]]],
 				"SubagentStop": [["hooks": [hook]]],
 				"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [hook]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [gated]], ["matcher": "Grep|SubagentHandback", "hooks": [hook]], ["matcher": "ExitPlanMode", "hooks": [hook]], ["matcher": "AskUserQuestion", "hooks": [memory]]],
-				"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [edit]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [hook]], ["matcher": "Read|WebFetch", "hooks": [hook]]]]
+				"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [edit]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [hook]], ["matcher": "Read|WebFetch", "hooks": [hook]]],
+				"PostToolUseFailure": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task|Grep", "hooks": [hook]]]]
 		}
 		let gemini = host == "gemini"
 		let hook: Json = ["type": "command", "command": Base.bin + " guard", "timeout": gemini ? 5000 : 5]

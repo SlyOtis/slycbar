@@ -34,15 +34,27 @@ enum Guard {
 		return held.value
 	}
 
-	static func repeated(_ sid: String, _ agent: String, _ tool: String, _ fields: Json) -> (deny: String?, warn: String?) {
+	static func repeated(_ sid: String, _ agent: String, _ tool: String, _ fields: Json, _ failed: Bool) -> (deny: String?, warn: String?) {
 		guard !sid.isEmpty, !tool.isEmpty, let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return (nil, nil) }
 		let key = Compress.fnv(tool + " " + String(decoding: data, as: UTF8.self))
 		let folder = Base.cache + "/guard"
 		let file = folder + "/" + sid + (agent.isEmpty ? "" : "." + agent) + ".calls"
 		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-		let held = Array((Base.read(file).split(separator: "\n").map(String.init) + [key]).suffix(20))
+		var held = Base.read(file).split(separator: "\n").map(String.init)
+		if failed {
+			guard let at = held.lastIndex(of: key) else { return (nil, nil) }
+			held[at] += "!"
+		} else {
+			held = Array((held + [key]).suffix(20))
+		}
 		Base.write(file, held.joined(separator: "\n"))
-		let same = held.reversed().prefix { $0 == key }.count
+		let run = held.reversed().prefix { $0.hasSuffix("!") ? $0.dropLast() == key : $0 == key }
+		if failed {
+			guard run.prefix(while: { $0.hasSuffix("!") }).count == 3 else { return (nil, nil) }
+			let given = ["command", "file_path", "notebook_path", "pattern", "path", "description", "prompt"].compactMap { fields[$0] as? String }.first ?? ""
+			return (nil, "slybar guard: \(tool)\(given.isEmpty ? "" : " " + String(given.prefix(120))) has failed 3 times in a row with the same input. Stop repeating it and change the approach.")
+		}
+		let same = run.count
 		if same >= 5 { return ("slybar guard: \(tool) has run \(same) times in a row with the same input and the loop is stuck. Change the approach, or hand back with partial: and what remains.", nil) }
 		if same >= 3 { return (nil, "slybar guard: \(tool) has run \(same) times in a row with the same input; the same call gives the same answer.") }
 		return (nil, nil)
@@ -599,6 +611,12 @@ enum Guard {
 			}
 			guard event == "SessionStart" else { return 0 }
 		}
+		if event == "PostToolUseFailure" {
+			if extras, let hint = repeated(sid, input["agent_id"] as? String ?? "", tool, fields, true).warn {
+				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUseFailure", "additionalContext": hint]] as Json))
+			}
+			return 0
+		}
 		if event == "PreToolUse", tool == "ExitPlanMode", let reason = Review.gate(sid) {
 			Base.say(deny(reason))
 			return 0
@@ -613,7 +631,7 @@ enum Guard {
 				return 0
 			}
 			var notes: [String] = []
-			let again = repeated(sid, input["agent_id"] as? String ?? "", tool, fields)
+			let again = repeated(sid, input["agent_id"] as? String ?? "", tool, fields, false)
 			if let reason = again.deny {
 				Base.say(deny(reason))
 				return 0

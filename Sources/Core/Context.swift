@@ -1,6 +1,8 @@
 import Foundation
 
 enum Context {
+	static let far = 0.5
+	static let every = 10
 	static var dir: String { Base.cache + "/context" }
 
 	static func limit(_ key: String) -> Double {
@@ -38,8 +40,11 @@ enum Context {
 
 	static func signal(_ log: String) -> (state: String, tokens: Int) {
 		let tokens = size(log)
+		let compact = Int(limit("context.compact"))
+		let clear = Int(limit("context.clear"))
+		guard Double(tokens) >= far * Double(min(compact, clear)) else { return ("", tokens) }
 		let held = !Tasks.main.isEmpty && !Tasks.files().isEmpty
-		return (decide(tokens, Int(limit("context.compact")), Int(limit("context.clear")), held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
+		return (decide(tokens, compact, clear, held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
 	}
 
 	static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?) -> String? {
@@ -47,19 +52,28 @@ enum Context {
 		guard !sid.isEmpty, let log = input["transcript_path"] as? String, !log.isEmpty else { return said }
 		guard ["UserPromptSubmit", "Stop"].contains(event) || (event == "PostToolUse" && ["Agent", "Task"].contains(tool)) else { return said }
 		let file = dir + "/" + sid
-		let was = Base.read(file).trimmingCharacters(in: .whitespacesAndNewlines)
+		let held = Base.read(file).trimmingCharacters(in: .newlines).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+		let was = held.first ?? ""
+		let told = held.count > 1 ? held[1] : ""
+		let quiet = held.count > 2 ? Int(held[2]) ?? 0 : 0
 		let now = signal(log)
-		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-		Base.write(file, now.state)
-		guard !now.state.isEmpty, event == "UserPromptSubmit" || (event == "Stop" && was != now.state) else { return said }
+		let speak = event == "UserPromptSubmit" && !now.state.isEmpty && (told != now.state || quiet + 1 >= every)
+		let kept = now.state.isEmpty || speak ? 0 : quiet + (event == "UserPromptSubmit" ? 1 : 0)
+		let record = [now.state, speak ? now.state : now.state.isEmpty ? "" : told, String(kept)].joined(separator: "\t")
+		if record != [was, told, String(quiet)].joined(separator: "\t") {
+			try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+			Base.write(file, record)
+		}
+		guard !now.state.isEmpty, speak || (event == "Stop" && was != now.state) else { return said }
 		let k = now.tokens / 1000
-		let line = now.state == "clear"
-			? "slybar context: \(k)k tokens and no task in flight, clear now. Hand the user /clear alone in a code block once what no file holds is written down (the tasks skill, Hand over)."
-			: "slybar context: \(k)k tokens, compact now. Hand the user /compact alone in a code block; the board and the reports hold the work, the conversation must not be relied on to distribute tasks."
 		let title = now.state == "clear" ? "clear now (\(k)k)" : "compact now (\(k)k)"
 		if event == "Stop" {
 			return said ?? Base.text(["systemMessage": title] as Json)
 		}
+		let line = (now.state == "clear"
+			? "slybar context: \(k)k tokens and no task in flight, clear now. Hand the user /clear alone in a code block."
+			: "slybar context: \(k)k tokens, compact now. The board and the reports hold the work, the conversation must not be relied on to distribute tasks. Hand the user /compact alone in a code block.")
+			+ "\nBefore it, write the hand over in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). Put it on the task this session holds with slybar tasks section <id> \"Hand over\" (the text on stdin), or under a final **Hand over** header in the reply when it holds no task."
 		var out = said.flatMap { Base.parse($0) } ?? [:]
 		var special = out["hookSpecificOutput"] as? Json ?? ["hookEventName": event]
 		let before = special["additionalContext"] as? String ?? ""
