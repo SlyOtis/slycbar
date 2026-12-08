@@ -40,7 +40,7 @@ struct Palette: View {
 				Rectangle().fill(Ink.line).frame(height: 1)
 			}
 			HStack(spacing: 8) {
-				Image(systemName: model.palette == "answer" ? "arrowshape.turn.up.left" : model.palette == "comment" ? "text.bubble" : model.palette == "line" ? "number" : "magnifyingglass").font(.system(size: 13)).foregroundStyle(Ink.dim)
+				Image(systemName: model.palette == "answer" ? "arrowshape.turn.up.left" : model.palette == "comment" ? "text.bubble" : model.palette == "order" ? "list.bullet.clipboard" : model.palette == "line" ? "number" : "magnifyingglass").font(.system(size: 13)).foregroundStyle(Ink.dim)
 				if model.scope == "board" {
 					HStack(spacing: 3) {
 						Text("@board").font(.system(size: 11, weight: .semibold))
@@ -54,7 +54,7 @@ struct Palette: View {
 					}
 					.tip("Scoped to the board; click searches everywhere")
 				}
-			TextField(model.palette == "line" ? "Go to line" : model.palette == "answer" ? "Answer the agent" : model.palette == "comment" ? (model.step >= 0 ? "Comment on this change, it goes with accept or reject" : "Comment to the agent on this spot") : model.palette == "recent" ? "Recent files" : model.scope == "board" ? "Search the tasks: number, title, kind, status, branch, session" : model.palette == "search" ? "Search actions, files and text" : "Go to file, or type / or ~ to browse", text: $model.query)
+			TextField(model.palette == "line" ? "Go to line" : model.palette == "answer" ? "Answer the agent" : model.palette == "order" ? "The order to plan, Claude Code reads the repo and drafts the tasks" : model.palette == "comment" ? (model.step >= 0 ? "Comment on this change, it goes with accept or reject" : "Comment to the agent on this spot") : model.palette == "recent" ? "Recent files" : model.scope == "board" ? "Search the tasks: number, title, kind, status, branch, session" : model.palette == "search" ? "Search actions, files and text" : "Go to file, or type / or ~ to browse", text: $model.query)
 				.textFieldStyle(.plain).font(.system(size: 14)).padding(.vertical, 10)
 				.focused($focus)
 				.onSubmit { model.pick() }

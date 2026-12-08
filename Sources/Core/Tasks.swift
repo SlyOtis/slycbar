@@ -589,7 +589,7 @@ enum Tasks {
 			let body = ["# " + said(one, "title"), "", "\(said(one, "kind")), \(said(one, "domain")), size \(said(one, "size")), after " + (needs.isEmpty ? "nothing" : needs.joined(separator: " ")), "scope: " + (one["scope"] as? [String] ?? []).joined(separator: " "), "", said(one, "words"), "", "## Trace", said(one, "trace")].joined(separator: "\n") + "\n"
 			changes.append(["title": "Task \(id): " + said(one, "title"), "why": "1. The task as it is drafted.", "path": (path as NSString).deletingLastPathComponent + "/tasks/\(id)-\(slugs[at]).md", "contents": body])
 		}
-		let (found, failed) = Review.open(["title": "Plan \(plan): " + said(drawn, "title"), "dir": main, "changes": changes], path)
+		let (found, failed) = Review.open(["title": "Plan \(plan): " + said(drawn, "title"), "dir": main, "plan_id": plan, "changes": changes], path)
 		Base.say("plan \(plan): \(said(drawn, "title"))")
 		for (at, slug) in slugs.enumerated() {
 			Base.say("task \(ids[slug] ?? 0)\t\(slug)\t" + said(given[at], "title"))

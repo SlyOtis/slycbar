@@ -205,6 +205,7 @@ final class Model: ObservableObject {
 		}
 	}
 	var shown = 0
+	@Published var running = ""
 	@Published var server = ""
 	@Published var preview = false
 	@Published var media = ""
@@ -247,6 +248,7 @@ final class Model: ObservableObject {
 	}
 	var dragged = 0.0
 	var comment: (String) -> Void = { _ in }
+	var order: (String) -> Void = { _ in }
 	var audit: (Agent) -> Void = { _ in }
 	struct Talk {
 		let agent: Agent?
@@ -544,7 +546,7 @@ final class Model: ObservableObject {
 	func search() {
 		let q = query.lowercased()
 		at = 0
-		if palette == "line" || palette == "comment" || palette == "answer" {
+		if palette == "line" || palette == "comment" || palette == "answer" || palette == "order" {
 			results = []
 			return
 		}
@@ -704,6 +706,14 @@ final class Model: ObservableObject {
 			close()
 			if !text.trimmingCharacters(in: .whitespaces).isEmpty {
 				comment(text)
+			}
+			return
+		}
+		if palette == "order" {
+			let text = query
+			close()
+			if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+				order(text)
 			}
 			return
 		}

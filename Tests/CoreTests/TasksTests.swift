@@ -333,6 +333,7 @@ private func stored(_ x: Served) -> Store? {
 	let sheet = Base.json(x.root + "/cache/plans/plan-app-1/plan.json")
 	#expect((sheet["changes"] as? [Json])?.count == 4)
 	#expect(sheet["state"] as? String == "open")
+	#expect(sheet["plan_id"] as? Int == 1)
 	#expect(x.slybar(["tasks", "plan"]).code == 2)
 }
 

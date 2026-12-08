@@ -88,6 +88,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var body: [String: Any] = [:]
 	var stamped = Date.distantPast
 	var firstPlan = ""
+	struct Driven {
+		let dir: String
+		let plan: Int
+		var pids: [Int32]
+		var busy: Bool
+	}
+	var driven: [Driven] = []
+	var planning = ""
 	var searched = 0
 	var firstPair: (String, String)?
 	var drawn = false
@@ -767,6 +775,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			$0["state"] = state
 			$0["sent"] = stamp
 		}
+		if approved, let plan = body["plan_id"] as? Int, let dir = body["dir"] as? String {
+			writer.async { DispatchQueue.main.async { self.run(dir, plan) } }
+		}
 		annotate()
 		let said = body["live"] as? Bool == true ? relay() : approved ? (model.questions.isEmpty ? "every change is accepted, the review is back with Claude Code" : "every question is answered, the review is back with Claude Code") : "the review is back with Claude Code"
 		note("comments.log", "review " + state + " " + model.plan)
@@ -1035,6 +1046,65 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.status = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "slybar tasks did not run"
 				self.stream()
 			}
+		}
+	}
+
+	func plan(_ words: String) {
+		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+		let dir = top.isEmpty ? model.root : top
+		guard !text.isEmpty, !dir.isEmpty else { return }
+		guard planning.isEmpty else {
+			model.status = "a plan is being made, its review opens when it returns"
+			return
+		}
+		planning = text
+		announce()
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks plan \"$3\" 2>&1", "plan", dir, cli, text])
+			let lines = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").map(String.init)
+			DispatchQueue.main.async {
+				self.planning = ""
+				self.announce()
+				self.model.status = ran.code == 0 ? lines.first ?? "slybar tasks plan printed nothing" : lines.last ?? "slybar tasks plan did not run"
+			}
+		}
+	}
+
+	func announce() {
+		model.running = ((planning.isEmpty ? [] : ["planning: " + String(planning.prefix(60))]) + driven.map { "plan \($0.plan): " + ($0.pids.isEmpty ? "starting" : "\($0.pids.count) running") }).joined(separator: " · ")
+	}
+
+	func run(_ dir: String, _ plan: Int) {
+		if let at = driven.firstIndex(where: { $0.dir == dir && $0.plan == plan }) {
+			driven[at].busy = true
+		} else {
+			driven.append(Driven(dir: dir, plan: plan, pids: [], busy: true))
+		}
+		announce()
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global().async {
+			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks run \"$3\" 2>&1", "run", dir, cli, String(plan)])
+			let lines = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").map(String.init)
+			let started = lines.compactMap { $0.firstMatch(of: #/^task \d+: worker (\d+) /#).flatMap { Int32($0.1) } }
+			DispatchQueue.main.async {
+				guard let at = self.driven.firstIndex(where: { $0.dir == dir && $0.plan == plan }) else { return }
+				let alive = self.driven[at].pids.filter { kill($0, 0) == 0 } + started
+				if alive.isEmpty {
+					self.driven.remove(at: at)
+				} else {
+					self.driven[at].pids = alive
+					self.driven[at].busy = false
+				}
+				self.announce()
+				self.model.status = ran.code != 0 ? lines.last ?? "slybar tasks run did not run" : alive.isEmpty ? "plan \(plan): " + (lines.last ?? "nothing left to start") : "plan \(plan): \(alive.count) running"
+			}
+		}
+	}
+
+	func drive() {
+		for one in driven where !one.busy && one.pids.contains(where: { kill($0, 0) != 0 }) {
+			run(one.dir, one.plan)
 		}
 	}
 
@@ -3362,6 +3432,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		note("comments.log", agent.name + " " + path + ":" + spot)
 	}
 
+	@objc func goOrder(_ sender: Any?) {
+		model.palette = "order"
+		model.query = ""
+	}
+
 	@objc func goLine(_ sender: Any?) {
 		model.palette = "line"
 		model.query = ""
@@ -4185,7 +4260,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Side by Side Diff", "", "square.split.2x1", #selector(flipSides(_:))), ("Comment to Agent…", "⇧⌘M", "text.bubble", #selector(goComment(_:))), ("Mention to Claude Code", "⌥⌘K", "at", #selector(mention(_:))), ("Copy Path", "", "doc.on.doc", #selector(copyPath(_:))),
 			("Copy Path and Line", "", "doc.on.doc", #selector(copySpot(_:))), ("Reveal in Finder", "", "folder", #selector(reveal(_:))), ("Zoom In", "⌘=", "plus.magnifyingglass", #selector(zoomIn(_:))),
 			("Zoom Out", "⌘−", "minus.magnifyingglass", #selector(zoomOut(_:))), ("Actual Size", "⌘0", "1.magnifyingglass", #selector(zoomReset(_:))), ("Find a Language Server", "", "shippingbox", #selector(findServer(_:))),
-			("Open Review", "⇧⌘R", "checklist", #selector(openReview(_:))), ("Next Change", "⌥⌘]", "chevron.down", #selector(nextStep(_:))),
+			("Plan an Order…", "", "list.bullet.clipboard", #selector(goOrder(_:))), ("Open Review", "⇧⌘R", "checklist", #selector(openReview(_:))), ("Next Change", "⌥⌘]", "chevron.down", #selector(nextStep(_:))),
 			("Previous Change", "⌥⌘[", "chevron.up", #selector(previousStep(_:))), ("Accept Change", "⌥⌘Y", "checkmark.circle", #selector(acceptStep(_:))), ("Reject Change", "⌥⌘N", "xmark.circle", #selector(rejectStep(_:))), ("Close Review", "", "xmark", #selector(closeReview(_:)))]
 		model.actions = commands.map { title, hint, icon, action in
 			Hit(id: "action " + title, section: "Actions", icon: icon, title: title, detail: "", hint: hint) { [unowned self] in _ = self.perform(action, with: nil) }
@@ -4200,6 +4275,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.show(path)
 		}
 		model.comment = { [unowned self] in self.comment($0) }
+		model.order = { [unowned self] in self.plan($0) }
 		model.store = { [unowned self] in self.store($0, $1) }
 		model.answer = { [unowned self] agent, text in
 			self.model.status = self.post(agent.socket, text) ? "answer sent to " + agent.name : "not sent to " + agent.name
@@ -4604,6 +4680,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [unowned self] _ in
 			self.watch()
 			self.recheck()
+			self.drive()
 			self.retalk()
 			self.tune()
 		}

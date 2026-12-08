@@ -62,27 +62,25 @@ struct Shell: View {
 						Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8 * model.scale, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
 						VStack(alignment: .leading, spacing: 1) {
 							Text(set.title).font(.system(size: 12 * model.scale, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
-							Text([set.repo, set.agent].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1)
+							HStack(spacing: 6) {
+								Text([set.repo, set.agent].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1).truncationMode(.middle)
 							if current {
 								let accepted = model.questions.isEmpty ? model.steps.filter { $0.status == "accepted" }.count : model.questions.filter { $0.status == "answered" }.count
 								let rejected = model.questions.isEmpty ? model.steps.filter { $0.status == "rejected" }.count : model.questions.filter { $0.status == "skipped" }.count
 								let total = model.questions.isEmpty ? model.steps.count : model.questions.count
 								let notes = model.steps.reduce(0) { $0 + $1.notes.count } + model.remarks.count
-								HStack(spacing: 6) {
 									Text(model.phase + (model.round > 1 ? " \(model.round)" : ""))
 									if model.questions.isEmpty {
 										Counts(added: model.steps.reduce(0) { $0 + $1.added }, removed: model.steps.reduce(0) { $0 + $1.removed })
 									}
 									Text("\(accepted)").foregroundStyle(Ink.good)
 									Text("\(rejected)").foregroundStyle(Ink.bad)
-									Text("\(total - accepted - rejected) pending")
 									if notes > 0 {
 										Label("\(notes)", systemImage: "text.bubble").labelStyle(.titleAndIcon).foregroundStyle(Ink.accent)
 									}
 								}
-								.font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
-								.tip(model.questions.isEmpty ? "\(model.steps.count) changes in \(Set(model.steps.map { $0.path }).count) files, \(accepted) accepted, \(rejected) rejected, \(notes) comments" : "\(total) questions, \(accepted) answered, \(rejected) skipped")
 							}
+							.font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 						}
 						Spacer(minLength: 2)
 						Text("\(set.pending)").font(.system(size: 10 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(set.pending > 0 ? Board.asked : Ink.dim)
@@ -322,6 +320,9 @@ struct Shell: View {
 							Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.file)]) }
 						}
 				}
+				if model.reviewing, let from = model.waiting.first(where: { $0.id == model.plan })?.agent, !from.isEmpty {
+					Text(from).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent).lineLimit(1).fixedSize().padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Ink.accent.opacity(0.16))).tip("The session that put this review up")
+				}
 				bar
 				Spacer(minLength: 8)
 				Crew(tick: model.tick) { crew in
@@ -551,8 +552,8 @@ struct Shell: View {
 								Icon(name: "point.3.connected.trianglepath.dotted", on: chat && model.drawing, size: 11, tip: "Drawing: the folders, files, symbols, dependencies, plans and records of the repo, drawn from slybar graph") { model.lower(false, true) }
 							}
 						}
-						if !model.status.isEmpty {
-							Label(model.status, systemImage: "info.circle").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .medium)).lineLimit(1)
+						if !model.status.isEmpty || !model.running.isEmpty {
+							Label(model.status.isEmpty ? model.running : model.status, systemImage: "info.circle").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .medium)).lineLimit(1)
 								.foregroundStyle(Ink.fg).padding(.horizontal, 8).padding(.vertical, 2)
 								.background(Capsule().fill(Ink.accent.opacity(0.35)))
 								.overlay(Capsule().strokeBorder(Ink.accent.opacity(0.6), lineWidth: 1))

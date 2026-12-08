@@ -1,0 +1,1 @@
+Run the bash command sleep 25 and then reply with the word ok.

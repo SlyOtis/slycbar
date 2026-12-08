@@ -255,6 +255,7 @@ enum Review {
 	}
 
 	static func show(_ path: String) -> Int32 {
+		guard Base.env["SLYCBAR_CACHE"] == nil else { return 0 }
 		guard FileManager.default.fileExists(atPath: Base.editApp) else { return Base.fail("Slyed is not installed, run slybar install") }
 		var allowed = CharacterSet.alphanumerics
 		allowed.insert(charactersIn: "-_.~")
