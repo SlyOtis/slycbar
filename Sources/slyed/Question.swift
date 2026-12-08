@@ -29,9 +29,8 @@ struct Question: Identifiable {
 	var turn = ""
 
 	var said: String {
-		let lead = "#" + task
-		guard !task.isEmpty, text.hasPrefix(lead), let next = text.dropFirst(lead.count).first, ",: ".contains(next) else { return text }
-		let rest = text.dropFirst(lead.count).drop { ",: ".contains($0) }
+		guard !task.isEmpty, let lead = text.range(of: #"^(\[#"# + task + #"\]\([^)]*\)|#"# + task + #")[,:]?\s+"#, options: .regularExpression) else { return text }
+		let rest = text[lead.upperBound...]
 		return rest.prefix(1).uppercased() + rest.dropFirst()
 	}
 
