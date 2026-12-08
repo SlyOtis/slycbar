@@ -118,7 +118,7 @@ final class Rounded: NSLayoutManager {
 	override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: NSColor) {
 		color.setFill()
 		for at in 0..<rectCount {
-			let box = NSBezierPath(roundedRect: rectArray[at].insetBy(dx: -2.5, dy: -0.5), xRadius: 4, yRadius: 4)
+			let box = NSBezierPath(roundedRect: rectArray[at].insetBy(dx: -0.5, dy: -0.5), xRadius: 4, yRadius: 4)
 			box.fill()
 			NSColor(Ink.line).setStroke()
 			box.lineWidth = 0.75
@@ -172,7 +172,7 @@ final class Mention: NSTextView {
 				let spot = aimed?.first { $0.name == "path" }?.value
 				attributes[.mention] = spot.map { $0 + (aimed?.first { $0.name == "line" }?.value.map { ":" + $0 } ?? "") } ?? piece
 			}
-			out.append(NSAttributedString(string: piece, attributes: attributes))
+			out.append(NSAttributedString(string: intent.contains(.code) ? "\u{2009}" + piece + "\u{2009}" : piece, attributes: attributes))
 		}
 		let plain = out.string
 		for found in plain.matches(of: #/(?:~|\.{1,2})?/?[\w.@\-]+(?:/[\w.@\-]+)+(?::\d+)?|[\w\-]+\.[A-Za-z]\w{0,5}(?::\d+)?/#) {

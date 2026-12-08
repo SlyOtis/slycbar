@@ -147,7 +147,7 @@ struct QuestionsPanel: View {
 							let current = asked.id == model.question
 							VStack(alignment: .leading, spacing: 3) {
 								line(asked)
-								Mentioned(model: model, text: asked.text, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2, lazy: true)
+								Mentioned(model: model, text: asked.text, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2)
 								if asked.todo {
 									step(asked)
 								}
