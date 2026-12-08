@@ -269,6 +269,7 @@ final class Model: ObservableObject {
 	@Published var reply = ""
 	@Published var kitOpen = false
 	@Published var peeked = ""
+	@Published var outline = false
 	@Published var kit = Kit()
 	var converse: (Agent?, String, String, String) -> Void = { _, _, _, _ in }
 	@Published var requesting = false

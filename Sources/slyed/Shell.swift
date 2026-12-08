@@ -275,6 +275,14 @@ struct Shell: View {
 	@ViewBuilder var bar: some View {
 		if model.memoryOpen {
 			MemoryBar(model: model, recall: model.recall)
+		} else if !model.inspected.isEmpty, !model.boardOpen {
+			Text(model.short(model.inspected)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+			Toggles {
+				Icon(name: "point.3.connected.trianglepath.dotted", on: !model.outline, tip: "Graph: this level drawn with what it holds, calls and uses") { model.outline = false }
+				Icon(name: "list.bullet", on: model.outline, tip: "Functions: the functions, types, constants and dependencies of this file as a list") { model.outline = true }
+			}
+			Icon(name: "arrow.clockwise", tip: "Index Now") { model.indexNow(model.inspected) }
+			Icon(name: "xmark", tip: "Close Architecture, esc") { model.inspected = "" }
 		} else if model.kitOpen {
 			Text(model.short(model.kit.top) + "/.claude").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 		} else {
@@ -295,11 +303,11 @@ struct Shell: View {
 				Spacer().frame(width: 70)
 				Icon(name: "chevron.left", tip: "Back, ⌘[") { model.back() }.disabled(!model.earlier).opacity(model.earlier ? 1 : 0.3)
 				Icon(name: "chevron.right", tip: "Forward, ⌘]") { model.forward() }.disabled(!model.later).opacity(model.later ? 1 : 0.3)
-				Text(model.memoryOpen ? "Memory" : model.kitOpen ? "Project" : model.paged ? Shell.titles[model.screen] ?? "" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
+				Text(model.memoryOpen ? "Memory" : model.kitOpen ? "Project" : model.paged ? Shell.titles[model.screen] ?? "" : !model.inspected.isEmpty ? (model.inspected as NSString).lastPathComponent + " - Architecture" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
 				if !model.paged, !model.memoryOpen, !model.kitOpen, model.dirty.contains(model.file) {
 					Circle().fill(Ink.dim).frame(width: 6, height: 6)
 				}
-				if !model.paged, !model.memoryOpen, !model.kitOpen, !model.file.isEmpty {
+				if !model.paged, !model.memoryOpen, !model.kitOpen, model.inspected.isEmpty, !model.file.isEmpty {
 					Text(model.short(model.file)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 						.textSelection(.enabled)
 						.tip("Click to copy the path")
@@ -672,5 +680,6 @@ struct Shell: View {
 		.ignoresSafeArea()
 		.preferredColorScheme(.dark)
 		.transaction { if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { $0.animation = nil } }
+		.focusEffectDisabled()
 	}
 }

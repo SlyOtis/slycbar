@@ -36,7 +36,6 @@ struct Ops: View {
 				Button("Open as a Project") { model.ask(path) }
 			} else {
 				Button("Index Now") { model.indexNow(path) }
-				Button(model.inspected == path ? "Hide Function Graph" : "Inspect Function Graph") { model.inspect(path) }
 				Divider()
 			}
 			Button("Rename…") { model.rename(path) }
@@ -44,6 +43,7 @@ struct Ops: View {
 			Button("Move to Trash") { model.trash(path) }
 			Gate(model: model, kind: "path", target: model.relative(path), title: dir ? "this folder" : "this file")
 		}
+		Button(model.inspected == path ? "Hide Architecture" : "Show Architecture") { model.inspect(path) }
 		Divider()
 		Button("Copy Path") { copy(path) }
 		Button("Copy Relative Path") { copy(model.relative(path)) }

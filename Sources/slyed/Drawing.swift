@@ -39,6 +39,7 @@ struct Drawing: View {
 	static let lift: [String: CGFloat] = ["task": 1.4, "record": -1.4, "plan": 0.8]
 	@ObservedObject var model: Model
 	let scope: String
+	var within = ""
 	@State private var chosen = ""
 	@State private var term = ""
 	@State private var nodes: [Node] = []
@@ -357,7 +358,7 @@ struct Drawing: View {
 
 	func load() {
 		let scope = shown
-		let dir = model.atlas.isEmpty ? model.repo : model.atlas
+		let dir = !within.isEmpty ? within : model.atlas.isEmpty ? model.repo : model.atlas
 		loading = true
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "160"], dir: dir.isEmpty ? nil : dir)
@@ -387,7 +388,7 @@ struct Drawing: View {
 	}
 
 	func listPlans() {
-		let dir = model.repo
+		let dir = within.isEmpty ? model.repo : within
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, ["graph", "plan", "list", "--json"], dir: dir.isEmpty ? nil : dir)
 			let found = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").compactMap { line in
@@ -401,7 +402,7 @@ struct Drawing: View {
 
 	func source(_ flag: String, _ name: String) {
 		let scope = shown
-		let dir = model.repo
+		let dir = within.isEmpty ? model.repo : within
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + [flag, "--limit", "400"], dir: dir.isEmpty ? nil : dir)
 			let text = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -418,7 +419,8 @@ struct Drawing: View {
 
 	func pick(_ id: String) {
 		guard let node = nodes.first(where: { $0.id == id }) else { return }
-		let places = node.path.hasPrefix("/") ? [node.path] : [model.repo + "/" + node.path, model.repo + "/.claude/tasks/" + node.path]
+		let inside = within.isEmpty ? model.repo : within
+		let places = node.path.hasPrefix("/") ? [node.path] : [inside + "/" + node.path, inside + "/.claude/tasks/" + node.path]
 		let file = node.path.isEmpty ? nil : places.first { place in
 			var folder: ObjCBool = false
 			return FileManager.default.fileExists(atPath: place, isDirectory: &folder) && !folder.boolValue
@@ -453,7 +455,6 @@ struct Drawing: View {
 
 	var strip: some View {
 		HStack(spacing: 8) {
-			Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.accent)
 			Toggles {
 				choice("Work", "work", "The worktrees, tasks and sessions of this repo: which tools each model called, what it ran and which files it read and edited, with when")
 				choice("Code", "repo", "The folders, files and functions of this repo and what each calls, uses and imports")

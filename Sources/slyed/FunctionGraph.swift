@@ -8,7 +8,6 @@ struct FunctionGraph: View {
 	@State private var seen = Inspection()
 	@State private var open: Set<Int> = []
 	@State private var loading = true
-	@State private var drawn = false
 
 	func load() {
 		loading = true
@@ -89,19 +88,8 @@ struct FunctionGraph: View {
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 8) {
-			HStack(spacing: 8) {
-				Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Ink.accent)
-				Text(seen.relative.isEmpty ? (path as NSString).lastPathComponent : seen.relative).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.head)
-				Text(loading ? "reading the index" : seen.problem.isEmpty ? String(format: "%d functions and types · %d constants · %d shared values · %d dependencies · %.0f ms", seen.symbols.count, seen.constants.count, seen.values.count, seen.dependencies.count, seen.millis) : seen.problem)
-					.font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
-				Spacer(minLength: 8)
-				Button("Index Now") { model.indexNow(path) }.controlSize(.small)
-				Button("Code Graph") { model.aim(seen.root, seen.relative, 0) }.controlSize(.small)
-				Button(drawn ? "Functions" : "Drawing") { drawn.toggle() }.controlSize(.small).tip(drawn ? "Back to the functions and types of this file" : "Draw this file with its symbols, callers, dependencies, tasks and records as a node graph")
-				Button { model.inspected = "" } label: { Image(systemName: "xmark").font(.system(size: 11)) }.buttonStyle(.plain).tip("Close the function graph")
-			}
-			if drawn {
-				Drawing(model: model, scope: "box " + path)
+			if !model.outline {
+				Drawing(model: model, scope: model.roots.contains(path) ? "repo" : "box " + path, within: model.roots.filter { path == $0 || path.hasPrefix($0 + "/") }.max { $0.count < $1.count } ?? "")
 			} else {
 				HStack(spacing: 18) {
 					Spark(title: "commits per week", values: seen.commits)
@@ -161,10 +149,10 @@ struct FunctionGraph: View {
 				}
 			}
 		}
-		.padding(12)
+		.padding(model.outline ? 12 : 0)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Color(nsColor: .windowBackgroundColor)))
-		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.slab))
+		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1).opacity(model.outline ? 1 : 0))
 		.onAppear { load() }
 		.onChange(of: path) { load() }
 		.onChange(of: model.indexed) { load() }
