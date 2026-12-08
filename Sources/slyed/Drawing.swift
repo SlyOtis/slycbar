@@ -361,7 +361,7 @@ struct Drawing: View {
 
 	func load() {
 		let scope = shown
-		let dir = !within.isEmpty ? within : model.atlas.isEmpty ? model.repo : model.atlas
+		let dir = !within.isEmpty ? within : model.atlas.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : model.atlas
 		loading = true
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "160"], dir: dir.isEmpty ? nil : dir)
@@ -391,7 +391,7 @@ struct Drawing: View {
 	}
 
 	func listPlans() {
-		let dir = within.isEmpty ? model.repo : within
+		let dir = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, ["graph", "plan", "list", "--json"], dir: dir.isEmpty ? nil : dir)
 			let found = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").compactMap { line in
@@ -405,7 +405,7 @@ struct Drawing: View {
 
 	func source(_ flag: String, _ name: String) {
 		let scope = shown
-		let dir = within.isEmpty ? model.repo : within
+		let dir = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + [flag, "--limit", "400"], dir: dir.isEmpty ? nil : dir)
 			let text = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -422,7 +422,7 @@ struct Drawing: View {
 
 	func pick(_ id: String) {
 		guard let node = nodes.first(where: { $0.id == id }) else { return }
-		let inside = within.isEmpty ? model.repo : within
+		let inside = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
 		let places = node.path.hasPrefix("/") ? [node.path] : [inside + "/" + node.path, inside + "/.claude/tasks/" + node.path]
 		let file = node.path.isEmpty ? nil : places.first { place in
 			var folder: ObjCBool = false
