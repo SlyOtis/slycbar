@@ -417,7 +417,7 @@ struct Shell: View {
 					}
 			}
 			.padding(.trailing, 8)
-			.frame(height: 26)
+			.frame(height: 38)
 			HStack(spacing: 0) {
 				Group {
 					VStack(spacing: 0) {

@@ -4855,6 +4855,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		win.appearance = NSAppearance(named: .darkAqua)
 		win.titlebarAppearsTransparent = true
 		win.titleVisibility = .hidden
+		win.toolbar = NSToolbar()
+		win.toolbarStyle = .unifiedCompact
 		win.isOpaque = false
 		win.backgroundColor = .clear
 		win.delegate = self
