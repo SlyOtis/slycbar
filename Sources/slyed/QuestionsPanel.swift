@@ -320,7 +320,11 @@ struct QuestionsPanel: View {
 				}
 				if !asked.unchecked.isEmpty {
 					rule()
-					fold("Not checked", "\(asked.unchecked.count)")
+					HStack(spacing: 6) {
+						fold("Not checked", "\(asked.unchecked.count)")
+						Icon(name: "checkmark.shield", tip: reachable ? "Go verify: hand this list back to " + model.named(asked.session) + " to check, as a new question; what you typed in the answer field goes with it as the instruction" : "No running session holds this question, so there is nobody to check it") { model.verify(asked.id) }
+							.disabled(!reachable).opacity(reachable ? 1 : 0.4)
+					}
 					if unfolded.contains("Not checked") {
 						ForEach(asked.unchecked, id: \.self) { text in
 							HStack(alignment: .top, spacing: 8) {
@@ -328,8 +332,6 @@ struct QuestionsPanel: View {
 								Mentioned(model: model, text: text, base: model.folder)
 							}
 						}
-						Icon(name: "checkmark.shield", tip: reachable ? "Go verify: hand this list back to " + model.named(asked.session) + " to check, as a new question; what you typed in the answer field goes with it as the instruction" : "No running session holds this question, so there is nobody to check it") { model.verify(asked.id) }
-							.disabled(!reachable).opacity(reachable ? 1 : 0.4)
 					}
 				}
 			}
