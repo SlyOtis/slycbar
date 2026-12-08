@@ -12,6 +12,7 @@ struct Orbit: View {
 	@State private var code = Code()
 	@State private var lens = ""
 	@State private var home: (String, SCNVector3, CGFloat)?
+	@State private var laid: ([Galaxy.Spot], [(String, String)], [String: String]) = ([], [], [:])
 	static let kinds: [(String, String, Int)] = [("session", "sessions", 0xf2a66b), ("agent", "agents", 0xd5b778), ("task", "tasks", 0x56a8f5), ("commit", "commits", 0x57c1c8), ("file", "files", 0x6aab73), ("tool", "tools", 0x2aacb8), ("skill", "skills", 0xc9a26d), ("search", "searches", 0xff7eb6), ("module", "modules", 0xe06c75), ("package", "packages", 0xb48ead), ("symbol", "symbols", 0xe5c07b)]
 	static let code: Set<String> = ["module", "package", "symbol"]
 
@@ -241,8 +242,7 @@ struct Orbit: View {
 				model.converse(model.tick.agents.first { $0.sid == feed.group }, feed.name + (feed.detail.isEmpty ? "" : " · " + feed.detail), feed.id, "")
 			}
 		default:
-			let laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid).0
-			if let path = laid.first(where: { $0.id == id })?.target, FileManager.default.fileExists(atPath: path) {
+			if let path = laid.0.first(where: { $0.id == id })?.target, FileManager.default.fileExists(atPath: path) {
 				model.boardOpen = false
 				model.jump(path, nil)
 			}
@@ -287,14 +287,20 @@ struct Orbit: View {
 		}
 	}
 
+	func arrange() {
+		laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid)
+	}
+
 	func chart() {
 		code.open(model.atlas)
 		lens = code.shown
-		guard !model.atlas.isEmpty else { return }
-		code.lay(code.far, code.center)
-		lens = code.shown
-		home = ("atlas\t" + model.atlas + "\t\(Date().timeIntervalSince1970)", code.center, code.far)
-		aim()
+		if !model.atlas.isEmpty {
+			code.lay(code.far, code.center)
+			lens = code.shown
+			home = ("atlas\t" + model.atlas + "\t\(Date().timeIntervalSince1970)", code.center, code.far)
+			aim()
+		}
+		arrange()
 	}
 
 	func aim() {
@@ -312,11 +318,11 @@ struct Orbit: View {
 			guard code.key(far, aim) != code.key else { return }
 			code.lay(far, aim)
 			lens = code.shown
+			arrange()
 		}
 	}
 
 	var body: some View {
-		let laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid)
 		let counted = Dictionary(grouping: laid.0, by: \.kind).mapValues(\.count)
 		let spot = laid.0.first { $0.id == over }
 		ZStack(alignment: .topLeading) {
@@ -368,7 +374,17 @@ struct Orbit: View {
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear { chart() }
 		.onChange(of: model.atlas) { chart() }
-		.onChange(of: model.graphAim) { aim() }
+		.onChange(of: model.graphAim) {
+			aim()
+			arrange()
+		}
+		.onChange(of: live.feeds) { arrange() }
+		.onChange(of: live.commits) { arrange() }
+		.onChange(of: live.trees) { arrange() }
+		.onChange(of: live.repos) { arrange() }
+		.onChange(of: live.moves) { arrange() }
+		.onChange(of: tick.agents) { arrange() }
+		.onChange(of: cards) { arrange() }
 	}
 }
 

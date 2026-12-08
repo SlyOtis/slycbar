@@ -118,13 +118,12 @@ func each(_ sql: String, _ args: [String] = [], _ body: ([String]) -> Void) {
 	}
 }
 
-func taskRows(_ main: String) -> [[String: String]] {
+func taskRows(_ main: String, _ keys: [String] = ["parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images"]) -> [[String: String]] {
 	var known = false
 	each("SELECT id FROM projects WHERE root = ?", [main]) { _ in known = true }
 	guard known else { return [] }
 	var order: [String] = []
 	var found: [String: [String: String]] = [:]
-	let keys = ["parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images"]
 	each("SELECT t.id, t.file, " + keys.map { "t." + $0 }.joined(separator: ", ") + " FROM tasks t WHERE t.project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY t.id", [main]) { row in
 		order.append(row[0])
 		found[row[0]] = ["id": row[0], "path": main + "/.claude/tasks/" + row[1], "asked": "0"].merging(zip(keys, row.dropFirst(2)).map { ($0, $1) }) { _, new in new }

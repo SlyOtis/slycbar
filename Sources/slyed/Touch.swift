@@ -9,7 +9,9 @@ struct Touch: Equatable {
 
 	static let cap = 40
 	let path: String
-	let line: Int?
+	let base: Int?
+	let anchor: String
+	let head: Int
 	let read: Bool
 	let range: String
 	let first: Int
@@ -26,7 +28,7 @@ struct Touch: Equatable {
 			let limit = input["limit"] as? Int ?? 0
 			let first = max(offset, 1)
 			let range = offset == 0 && limit == 0 ? "all" : limit > 0 ? "\(first)–\(first + limit - 1)" : "\(first)–end"
-			return Touch(path: path, line: first, read: true, range: range, first: first, count: limit, pieces: [], added: 0, removed: 0, cut: 0)
+			return Touch(path: path, base: first, anchor: "", head: 0, read: true, range: range, first: first, count: limit, pieces: [], added: 0, removed: 0, cut: 0)
 		}
 		let edits: [(String, String)]
 		switch tool {
@@ -44,7 +46,8 @@ struct Touch: Equatable {
 		var added = 0
 		var removed = 0
 		var kept = (old: 0, new: 0)
-		var line: Int? = tool == "Write" ? 1 : nil
+		var anchor = ""
+		var lead = 0
 		for (at, edit) in edits.enumerated() {
 			var old = rows(edit.0)
 			var new = rows(edit.1)
@@ -54,8 +57,9 @@ struct Touch: Equatable {
 			while tail < min(old.count, new.count) - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
 			old = Array(old[head..<old.count - tail])
 			new = Array(new[head..<new.count - tail])
-			if at == 0, tool != "Write", !edit.1.isEmpty, let text = try? String(contentsOfFile: path, encoding: .utf8), let found = text.range(of: edit.1) {
-				line = text[..<found.lowerBound].filter { $0 == "\n" }.count + 1 + head
+			if at == 0, tool != "Write" {
+				anchor = edit.1
+				lead = head
 			}
 			removed += old.count
 			added += new.count
@@ -68,7 +72,12 @@ struct Touch: Equatable {
 				kept.new += 1
 			}
 		}
-		return Touch(path: path, line: line, read: false, range: "", first: 0, count: 0, pieces: pieces, added: added, removed: removed, cut: removed - kept.old + added - kept.new)
+		return Touch(path: path, base: tool == "Write" ? 1 : nil, anchor: anchor, head: lead, read: false, range: "", first: 0, count: 0, pieces: pieces, added: added, removed: removed, cut: removed - kept.old + added - kept.new)
+	}
+
+	var line: Int? {
+		guard !anchor.isEmpty, let text = try? String(contentsOfFile: path, encoding: .utf8), let found = text.range(of: anchor) else { return base }
+		return text[..<found.lowerBound].filter { $0 == "\n" }.count + 1 + head
 	}
 
 	func listed() -> [Piece] {

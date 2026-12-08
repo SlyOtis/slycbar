@@ -122,7 +122,7 @@ struct Board: View {
 								model.boardOpen = false
 								model.jump(touch.path, touch.line)
 							}
-							.tip("Open in the editor" + (touch.line.map { " at line \($0)" } ?? ""))
+							.tip("Open in the editor" + (over ? touch.line.map { " at line \($0)" } ?? "" : ""))
 						if touch.read {
 							Text(touch.range).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip("Lines read")
 						} else {
@@ -304,11 +304,7 @@ struct Board: View {
 		let lanes = Dictionary(grouping: picked, by: \.status)
 		let present = Set(live.cards.map(\.status))
 		let repos = Set(live.cards.map(\.repo)).count
-		let cells = Dictionary(grouping: live.feeds, by: \.group)
-		let working = live.feeds.reduce(into: [String: [Feed]]()) { found, feed in feed.trees.forEach { found[$0, default: []].append(feed) } }
 		let shown = Board.order.filter { ["draft", "doing", "review", "blocked", "done"].contains($0) || present.contains($0) } + present.subtracting(Board.order).sorted()
-		let found = live.feeds.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-		let groups = found.filter { id in model.tick.agents.first { $0.sid == id }?.state == "blocked" } + found.filter { id in model.tick.agents.first { $0.sid == id }?.state != "blocked" }
 		let chat = !model.hidden.contains("chat")
 		let whole = chat && model.graph && model.whole
 		let usual = 1 / Double(max(shown.count, 1))
@@ -326,7 +322,7 @@ struct Board: View {
 						VStack(alignment: .leading, spacing: 6) {
 							head(status, cards.count)
 							ScrollView {
-								LazyVStack(spacing: 6) { ForEach(cards) { card($0, working[$0.tree] ?? [], repos) } }
+								LazyVStack(spacing: 6) { ForEach(cards) { item in card(item, live.feeds.filter { $0.trees.contains(item.tree) }, repos) } }
 							}
 							.scrollIndicators(.never)
 						}
@@ -347,8 +343,11 @@ struct Board: View {
 			} else if chat, model.graph {
 				Orbit(model: model, live: live, tick: tick, cards: picked).transition(.opacity)
 			} else if chat {
+				let cells = Dictionary(grouping: live.feeds, by: \.group)
+				let found = live.feeds.map(\.group).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+				let groups = found.filter { id in model.tick.agents.first { $0.sid == id }?.state == "blocked" } + found.filter { id in model.tick.agents.first { $0.sid == id }?.state != "blocked" }
 				ScrollView(.horizontal) {
-					HStack(alignment: .top, spacing: 8) {
+					LazyHStack(alignment: .top, spacing: 8) {
 						ForEach(groups, id: \.self) { group in
 							let agent = model.tick.agents.first { $0.sid == group }
 							VStack(alignment: .leading, spacing: 6) {
@@ -368,7 +367,7 @@ struct Board: View {
 									}
 								}
 								ScrollView {
-									VStack(spacing: 8) {
+									LazyVStack(spacing: 8) {
 										ForEach(cells[group] ?? []) { cell($0) }
 									}
 									.background(Thin())

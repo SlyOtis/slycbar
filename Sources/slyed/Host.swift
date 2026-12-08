@@ -64,8 +64,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var worktrees: [String: String] = [:]
 	var listed = Date.distantPast
 	let reader = DispatchQueue(label: "no.slytech.slyed.stream", qos: .utility)
-	var carded: [String: (Date, Card)] = [:]
-	var boarded: (version: Int, repos: [String]) = (-1, [])
+	var boarded: [String: String] = [:]
+	var lensed = ""
 	var primaries: [String: String] = [:]
 	var traced = Date.distantPast
 	var swiped = 0.0
@@ -3585,14 +3585,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		guard !streaming, model.boardOpen, win == nil || model.seen else { return }
 		streaming = true
 		let agents = model.tick.agents
-		let known = streamed
+		let lens = model.hidden.contains("chat") || model.drawing ? "" : model.graph ? "orbit" : "row"
+		let known = lens == lensed ? streamed : [:]
 		let start = primaries
 		let wired = worktrees
 		let due = Date().timeIntervalSince(listed) > 30
-		let tracing = model.graph && !model.hidden.contains("chat") && Date().timeIntervalSince(traced) > 4
+		let tracing = lens == "orbit" && Date().timeIntervalSince(traced) > 4
 		let root = model.root
 		let seen = boarded
-		let shown = (cards: model.live.cards, focus: model.live.focus, kept: carded)
+		let shown = (cards: model.live.cards, focus: model.live.focus)
 		reader.async {
 			let fm = FileManager.default
 			func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -3669,7 +3670,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 							for block in ((entry["message"] as? [String: Any])?["content"] as? [[String: Any]]) ?? [] {
 								if block["type"] as? String == "text", let said = block["text"] as? String {
 									let first = said.split(separator: "\n").map { trim(String($0)) }.first { !$0.isEmpty } ?? ""
-									if !first.isEmpty {
+									if lens != "", !first.isEmpty {
 										lines.append("› " + first.prefix(300))
 										touches.append(nil)
 									}
@@ -3679,10 +3680,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 									let input = block["input"] as? [String: Any] ?? [:]
 									let subject = ["file_path", "notebook_path", "command", "pattern", "description", "url", "query", "prompt", "skill"].lazy.compactMap { input[$0] as? String }.first ?? ""
 									let shown = subject.hasPrefix("/") && !subject.contains(" ") ? (subject as NSString).lastPathComponent : subject.split(separator: "\n").first.map(String.init) ?? ""
-									lines.append(tool + " " + shown.prefix(300))
-									touches.append(Touch.make(tool, input))
-									tools[tool == "Skill" ? "Skill " + subject : tool, default: 0] += 1
-									if ["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"].contains(tool), subject.hasPrefix("/") {
+									if lens != "" {
+										lines.append(tool + " " + shown.prefix(300))
+										touches.append(lens == "row" ? Touch.make(tool, input) : nil)
+									}
+									if lens == "orbit" {
+										tools[tool == "Skill" ? "Skill " + subject : tool, default: 0] += 1
+									}
+									if lens != "", ["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"].contains(tool), subject.hasPrefix("/") {
 										let act = tool == "Read" ? "reads" : tool == "Write" ? "writes" : "edits"
 										let held = files.first { $0.hasSuffix("\t" + subject) }?.components(separatedBy: "\t")[0] ?? "reads"
 										files.removeAll { $0.hasSuffix("\t" + subject) }
@@ -3701,26 +3706,27 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					feeds.append(feed)
 				}
 			}
-			let version = library()?.rows("PRAGMA data_version").first?.int(0) ?? -1
-			let same = version >= 0 && version == seen.version && repos == seen.repos
-			var cards = same ? shown.cards : []
-			var kept = same ? shown.kept : [:]
+			var cards: [Card] = []
+			var focus: [String: String] = [:]
+			var signs: [String: String] = [:]
 			let stamp = ISO8601DateFormatter()
-			for repo in same ? [] : repos {
-				for task in taskRows(repo) {
+			for repo in repos {
+				signs[repo] = ""
+				each("SELECT (SELECT count(*) FROM tasks WHERE project_id = p.id), (SELECT coalesce(max(updated_at), '') FROM tasks WHERE project_id = p.id), (SELECT coalesce(max(id), 0) FROM task_revisions WHERE project_id = p.id), (SELECT count(*) FROM questions WHERE project_id = p.id AND task_id IS NOT NULL AND answer IS NULL), (SELECT coalesce(max(id), 0) FROM task_board_revisions WHERE project_id = p.id AND key = 'focus') FROM projects p WHERE p.root = ?", [repo]) { signs[repo] = $0.joined(separator: "\t") }
+				if signs[repo] == seen[repo] {
+					cards += shown.cards.filter { $0.repo == repo }
+					focus[repo] = shown.focus[repo]
+					continue
+				}
+				for task in taskRows(repo, ["title", "type", "domain", "status", "tree", "session", "updated_at"]) {
 					let path = task["path"] ?? ""
 					let updated = stamp.date(from: task["updated_at"] ?? "") ?? .distantPast
-					let card = Card(id: path, repo: repo, number: task["id"] ?? "", title: task["title"] ?? (path as NSString).lastPathComponent, kind: task["type"] ?? "", domain: task["domain"] ?? "", status: task["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
-						tree: task["tree"] ?? "", session: task["session"] ?? "", updated: updated, questions: Int(task["asked"] ?? "") ?? 0)
-					kept[path] = (updated, card)
-					cards.append(card)
+					cards.append(Card(id: path, repo: repo, number: task["id"] ?? "", title: task["title"] ?? (path as NSString).lastPathComponent, kind: task["type"] ?? "", domain: task["domain"] ?? "", status: task["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
+						tree: task["tree"] ?? "", session: task["session"] ?? "", updated: updated, questions: Int(task["asked"] ?? "") ?? 0))
 				}
-			}
-			cards.sort { $0.updated > $1.updated }
-			var focus = same ? shown.focus : [:]
-			for repo in same ? [] : repos {
 				focus[repo] = taskFocus(repo)
 			}
+			cards.sort { $0.updated > $1.updated }
 			var commits: [Commit] = []
 			let ago = RelativeDateTimeFormatter()
 			ago.unitsStyle = .abbreviated
@@ -3741,8 +3747,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.streaming = false
 				guard self.model.boardOpen else { return }
 				self.streamed = fresh
-				self.carded = kept
-				self.boarded = (version, repos)
+				self.lensed = lens
+				self.boarded = signs
 				self.primaries = tops
 				if due {
 					self.worktrees = worktrees
@@ -4778,8 +4784,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			if !board {
 				self.streamed = [:]
-				self.carded = [:]
-				self.boarded = (-1, [])
+				self.boarded = [:]
+				self.lensed = ""
 				self.model.live.feeds = []
 				self.model.live.commits = []
 				self.model.live.cards = []
