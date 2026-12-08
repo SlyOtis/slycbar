@@ -465,8 +465,11 @@ final class Model: ObservableObject {
 	}
 	@Published var question = -1
 	var openQuestions: () -> Void = {}
+	var loadQuestions: () -> Void = {}
 	var respond: (Int, String) -> Void = { _, _ in }
 	@Published var settled = false
+	@Published var askers: [(root: String, open: Int)] = []
+	@Published var inquiry = ""
 	var verify: (Int) -> Void = { _ in }
 
 	var listed: [Question] {

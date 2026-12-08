@@ -485,7 +485,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func loadQuestions() {
-		let repo = model.repo
+		var found: [(root: String, open: Int)] = []
+		each("SELECT p.root, count(*) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL GROUP BY p.root ORDER BY p.root") { row in
+			found.append((row[0], Int(row[1]) ?? 0))
+		}
+		model.askers = found
+		if model.inquiry.isEmpty || !found.contains(where: { $0.root == model.inquiry }) {
+			model.inquiry = found.contains(where: { $0.root == model.repo }) ? model.repo : found.first?.root ?? model.repo
+		}
+		let repo = model.inquiry
 		guard !repo.isEmpty else {
 			model.status = "no repository is open, its board holds the questions"
 			return
@@ -524,6 +532,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let next = {
 			self.persist()
 			guard let more = self.model.questions.indices.first(where: { $0 > at && self.model.questions[$0].status == "pending" }) ?? self.model.questions.indices.first(where: { self.model.questions[$0].status == "pending" }) else {
+				let rest = self.model.askers.filter { $0.root != self.model.inquiry && $0.open > 0 }
+				if let other = rest.first {
+					self.finish()
+					self.model.inquiry = other.root
+					self.loadQuestions()
+					return
+				}
 				self.model.screen = ""
 				self.finish()
 				return
@@ -4537,6 +4552,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.openKit = { [unowned self] in self.kitPanel(nil) }
 		model.openMemory = { [unowned self] in self.memoryPanel(nil) }
 		model.openQuestions = { [unowned self] in self.questionsPanel(nil) }
+		model.loadQuestions = { [unowned self] in self.loadQuestions() }
 		model.verify = { [unowned self] in self.verify($0) }
 		model.respond = { [unowned self] at, pick in
 			self.turn(at)

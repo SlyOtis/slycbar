@@ -617,7 +617,7 @@ struct Shell: View {
 					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
 			}
-			if model.dialog {
+			if model.dialog, model.screen != "questions" {
 				GeometryReader { window in
 					ZStack(alignment: .top) {
 						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }
@@ -625,7 +625,6 @@ struct Shell: View {
 							switch model.screen {
 							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
 							case "settings": Tuning(model: model, window: window.size)
-								case "questions": QuestionsPanel(model: model, pulse: model.pulse, window: window.size).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 10)
 							default: ProjectSection(model: model, window: window.size)
 							}
 						}
@@ -633,6 +632,19 @@ struct Shell: View {
 					}
 				}
 			}
+			GeometryReader { window in
+				ZStack(alignment: .topTrailing) {
+					if model.screen == "questions" {
+						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }.transition(.opacity)
+						QuestionsPanel(model: model, pulse: model.pulse, window: window.size)
+							.padding(.top, 44).padding(.trailing, 10)
+							.transition(.move(edge: .trailing).combined(with: .opacity))
+					}
+				}
+				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+				.animation(.spring(response: 0.34, dampingFraction: 0.84), value: model.screen == "questions")
+			}
+			.allowsHitTesting(model.screen == "questions")
 			if !model.peeked.isEmpty {
 				ZStack {
 					Color.black.opacity(0.45).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.peeked = "" }
