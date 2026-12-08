@@ -50,6 +50,7 @@ struct Drawing: View {
 	@State private var zoom: CGFloat = 1
 	@State private var pinch: CGFloat = 1
 	@State private var whole = false
+	@State private var pointer = CGPoint.zero
 	@State private var problem = ""
 	@State private var loading = false
 	@State private var plans: [(Int, String)] = []
@@ -199,7 +200,7 @@ struct Drawing: View {
 	}
 
 	func layerPick(_ node: Node) {
-		if ["dir", "package", "file"].contains(node.kind), let aim = Drawing.aim(node) {
+		if let aim = Drawing.aim(node) {
 			chosen = aim
 		} else {
 			pick(node.id)
@@ -270,6 +271,7 @@ struct Drawing: View {
 			over = inside ? node.id : ""
 			if inside { kept = node.id }
 		}
+		.onTapGesture(count: 2) { pick(node.id) }
 		.onTapGesture { layerPick(node) }
 	}
 
@@ -536,7 +538,7 @@ struct Drawing: View {
 		let counted = Dictionary(grouping: nodes, by: \.kind).mapValues(\.count)
 		let known = Drawing.kinds.map(\.0)
 		let present = known.filter { counted[$0] != nil } + counted.keys.filter { !known.contains($0) }.sorted()
-		let node = nodes.first { $0.id == (over.isEmpty ? kept : over) }
+		let node = nodes.first { $0.id == (model.layers || !over.isEmpty ? over : kept) }
 		VStack(spacing: 0) {
 			strip
 			Rectangle().fill(Ink.line).frame(height: 1)
@@ -557,7 +559,7 @@ struct Drawing: View {
 						.allowsHitTesting(false)
 				}
 				if let node {
-					header(node).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+					header(node).fixedSize(horizontal: false, vertical: true).offset(x: model.layers ? pointer.x + 16 : 10, y: model.layers ? pointer.y + 18 : 10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(!model.layers)
 				}
 				VStack(alignment: .leading, spacing: 0) {
 					Spacer(minLength: 0)
@@ -569,13 +571,16 @@ struct Drawing: View {
 							}
 						}
 						Spacer(minLength: 8)
-						Text(model.layers ? "scroll pans, pinch zooms, click a folder re-roots the tree, a file or symbol opens the code, dashed lines are calls, uses, reads and edits" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
+						Text(model.layers ? "scroll pans, pinch zooms, click zooms in on a part, double click opens its code, dashed lines are calls, uses, reads and edits" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
 					}
 					.font(.system(size: 11)).foregroundStyle(Ink.dim)
 					.padding(.horizontal, 6).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.pane.opacity(model.layers ? 0.92 : 0)))
 				}
 				.padding(10)
 				.allowsHitTesting(false)
+			}
+			.onContinuousHover { phase in
+				if case .active(let at) = phase { pointer = at }
 			}
 		}
 		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
