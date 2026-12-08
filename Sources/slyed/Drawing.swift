@@ -531,6 +531,7 @@ struct Drawing: View {
 						Text(model.layers ? "scroll pans, pinch zooms, click a folder or file re-roots the tree on it, a symbol opens the code, dashed lines are imports, calls and uses" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
 					}
 					.font(.system(size: 11)).foregroundStyle(Ink.dim)
+					.padding(.horizontal, 6).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.pane.opacity(model.layers ? 0.92 : 0)))
 				}
 				.padding(10)
 				.allowsHitTesting(false)
