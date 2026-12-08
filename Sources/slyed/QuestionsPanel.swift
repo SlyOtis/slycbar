@@ -147,7 +147,7 @@ struct QuestionsPanel: View {
 							let current = asked.id == model.question
 							VStack(alignment: .leading, spacing: 3) {
 								line(asked)
-								Mentioned(model: model, text: asked.text, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2)
+								Mentioned(model: model, text: asked.said, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2)
 								if asked.todo {
 									step(asked)
 								}
@@ -281,10 +281,7 @@ struct QuestionsPanel: View {
 			if asked.kind != "session" {
 				owner(asked)
 			}
-			Mentioned(model: model, text: asked.text, base: model.folder, size: 13)
-			if !asked.summary.isEmpty {
-				Mentioned(model: model, text: asked.summary, base: model.folder, color: Ink.dim)
-			}
+			Mentioned(model: model, text: asked.said, base: model.folder, size: 13)
 			if asked.todo {
 				step(asked)
 			}
@@ -315,6 +312,9 @@ struct QuestionsPanel: View {
 					rule()
 					fold("Suggested", "\(asked.options.count) options")
 					if unfolded.contains("Suggested") {
+						if !asked.summary.isEmpty {
+							Mentioned(model: model, text: asked.summary, base: model.folder, color: Ink.dim)
+						}
 						ForEach(Array(asked.options.enumerated()), id: \.offset) { at, text in option(asked, at, text) }
 					}
 				}
