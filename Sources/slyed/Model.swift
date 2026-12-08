@@ -237,6 +237,7 @@ final class Model: ObservableObject {
 	@Published var high = UserDefaults.standard.double(forKey: "high")
 	@Published var span = UserDefaults.standard.double(forKey: "span")
 	@Published var scoped: [String] = []
+	@Published var lofty = 300.0
 	var grown = 160.0
 	@Published var fitted = 160.0
 	var resting = true

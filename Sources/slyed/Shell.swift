@@ -459,11 +459,14 @@ struct Shell: View {
 							}
 							.padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
 							ScrollView {
-								review.fixedSize(horizontal: false, vertical: true).background(Thin())
+								review.fixedSize(horizontal: false, vertical: true)
+									.background(GeometryReader { box in
+										Color.clear.onAppear { model.lofty = box.size.height }.onChange(of: box.size.height) { _, tall in model.lofty = tall }
+									})
+									.background(Thin())
 							}
 							.scrollIndicators(.visible)
-							.frame(maxHeight: model.span > 0 ? model.span : 300)
-							.fixedSize(horizontal: false, vertical: true)
+							.frame(height: min(model.span > 0 ? model.span : 300, max(model.lofty, 24)))
 							.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.accent.opacity(0.1)))
 							.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
 							.padding(.bottom, 4)
