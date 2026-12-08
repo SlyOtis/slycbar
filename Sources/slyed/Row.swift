@@ -6,6 +6,34 @@ struct Row: View {
 	let node: Node
 	@State private var over = false
 
+	static let signs: [String: [String]] = [
+		"swift": ["swift"],
+		"chevron.left.forwardslash.chevron.right": ["go", "js", "mjs", "cjs", "ts", "tsx", "jsx", "rs", "c", "h", "cpp", "hpp", "m", "mm", "java", "kt", "lua", "php", "zig", "vue", "svelte", "tengo"],
+		"globe": ["html", "htm", "xml", "nimpress"],
+		"paintbrush": ["css", "scss", "sass", "less"],
+		"curlybraces": ["json", "jsonl", "yaml", "yml", "toml", "plist", "resolved", "lock", "mod", "sum"],
+		"text.alignleft": ["md", "mdx", "txt", "rst", "license"],
+		"photo": ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "ico", "favicon"],
+		"scribble.variable": ["svg"],
+		"film": ["mp4", "mov", "webm", "mkv"],
+		"waveform": ["m4a", "mp3", "wav", "aac", "flac"],
+		"terminal": ["sh", "zsh", "bash", "fish", "justfile", "makefile", "dockerfile"],
+		"cylinder": ["sql", "db", "sqlite"],
+		"key": ["env", "pem", "key", "crt"],
+		"arrow.triangle.branch": ["gitignore", "gitattributes", "gitmodules"],
+		"doc.zipper": ["zip", "tar", "gz", "tgz", "dmg"],
+		"doc.richtext": ["pdf"],
+		"textformat": ["ttf", "otf", "woff", "woff2"],
+		"tablecells": ["csv", "tsv", "xlsx"]
+	]
+
+	static let kinds: [String: String] = signs.reduce(into: [:]) { found, sign in sign.value.forEach { found[$0] = sign.key } }
+
+	static func sign(_ name: String) -> String {
+		let parts = name.lowercased().split(separator: ".").map(String.init)
+		return parts.reversed().lazy.compactMap { kinds[$0] }.first ?? "doc"
+	}
+
 	var body: some View {
 		let name = (node.path as NSString).lastPathComponent
 		let hidden = model.under(node.path, model.ignored)
@@ -13,7 +41,7 @@ struct Row: View {
 		let tint = mark == "?" ? Ink.good : mark.isEmpty ? Color.white.opacity(0.88) : Ink.warn
 		HStack(spacing: 5) {
 			Text(node.dir ? (model.open.contains(node.path) ? "▾" : "▸") : "").font(.system(size: 9)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 10)
-			Image(systemName: node.dir ? "folder" : "doc").font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 14)
+			Image(systemName: node.dir ? "folder" : Row.sign(name)).font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 14)
 			Text(name).foregroundStyle(tint).italic(hidden).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
 			if let count = model.counts[node.path] {
 				Counts(added: count.0, removed: count.1)

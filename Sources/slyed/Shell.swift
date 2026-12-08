@@ -621,15 +621,14 @@ struct Shell: View {
 					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
 			}
-			if model.dialog, model.screen != "questions" {
+			if model.dialog, model.screen != "questions", model.screen != "project" {
 				GeometryReader { window in
 					ZStack(alignment: .top) {
 						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }
 						Group {
 							switch model.screen {
 							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
-							case "settings": Tuning(model: model, window: window.size)
-							default: ProjectSection(model: model, window: window.size)
+							default: Tuning(model: model, window: window.size)
 							}
 						}
 						.movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
@@ -641,14 +640,20 @@ struct Shell: View {
 					if model.screen == "questions" {
 						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }.transition(.opacity)
 						QuestionsPanel(model: model, pulse: model.pulse, window: window.size)
-							.padding(.top, 44).padding(.trailing, 10)
+							.padding(.top, 50).padding(.trailing, 10)
+							.transition(.move(edge: .trailing).combined(with: .opacity))
+					}
+					if model.screen == "project" {
+						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }.transition(.opacity)
+						ProjectSection(model: model, window: window.size)
+							.padding(.top, 50).padding(.trailing, 10)
 							.transition(.move(edge: .trailing).combined(with: .opacity))
 					}
 				}
 				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-				.animation(.spring(response: 0.34, dampingFraction: 0.84), value: model.screen == "questions")
+				.animation(.spring(response: 0.34, dampingFraction: 0.84), value: model.screen)
 			}
-			.allowsHitTesting(model.screen == "questions")
+			.allowsHitTesting(model.screen == "questions" || model.screen == "project")
 			if !model.peeked.isEmpty {
 				ZStack {
 					Color.black.opacity(0.45).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.peeked = "" }
