@@ -177,7 +177,11 @@ struct Idle: View {
 		let hues = 24
 		let strength = [0.16, 0.32, 0.6, 0.95]
 		let s = Double(min(size.width, size.height)) * 0.36
-		let turn = t * 0.12
+		let turn = 0.6
+		let still = Aim()
+		let pull = hypot(aim.x, aim.y)
+		let wide = 1 + 0.9 * abs(aim.x) * aim.look
+		let tall = 1 + 0.9 * abs(aim.y) * aim.look
 		let lean = 0.35
 		var grid: [(point: CGPoint, k: Double, run: Double)] = []
 		grid.reserveCapacity((rows + 1) * cols)
@@ -187,10 +191,14 @@ struct Idle: View {
 			for j in 0..<cols {
 				let phi = Double(j) / Double(cols) * 2 * Double.pi
 				let r = s * (1 + 0.15 * ridge * sin(2 * phi + 3 * theta - 0.7 * t) + 0.11 * ridge * sin(3 * phi - 2 * theta + 0.5 * t) + 0.09 * sin(5 * theta - 0.9 * t) + 0.07 * ridge * sin(5 * phi + theta + 1.1 * t))
-				let x = r * ridge * cos(phi + turn)
-				let y = r * cos(theta)
+				let flat = r * ridge * cos(phi + turn)
+				let rise = r * cos(theta)
+				let toward = pull > 0.001 ? max(0, (flat * aim.x + rise * aim.y) / (max(hypot(flat, rise), 0.001) * pull)) : 0
+				let reach = 1 + 0.7 * toward * min(1, pull * 2) * aim.look
+				let x = flat * wide * reach
+				let y = rise * tall * reach
 				let z = r * ridge * sin(phi + turn)
-				let (point, k) = place(size, aim, x, y * cos(lean) - z * sin(lean), y * sin(lean) + z * cos(lean))
+				let (point, k) = place(size, still, x, y * cos(lean) - z * sin(lean), y * sin(lean) + z * cos(lean))
 				grid.append((point, k, x / s * 0.5 + 0.5 + t * 0.03))
 			}
 		}
@@ -275,7 +283,7 @@ struct Idle: View {
 
 	static func owl(_ context: GraphicsContext, _ size: CGSize, _ t: Double, _ aim: Aim, _ middle: CGPoint, _ k: Double) {
 		let span = Double(min(size.width, size.height))
-		let unit = span * 0.42 / 351 * k * (1 + 0.05 * (0.5 - 0.5 * cos(t / 6 * 2 * Double.pi)))
+		let unit = span * 0.42 / 351 * k
 		let pointer = CGPoint(x: (aim.x + 0.5) * Double(size.width), y: (aim.y + 0.5) * Double(size.height))
 		var g = context
 		g.translateBy(x: middle.x, y: middle.y)

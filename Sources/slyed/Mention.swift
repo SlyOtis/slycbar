@@ -163,7 +163,9 @@ final class Mention: NSTextView {
 				attributes[.backgroundColor] = NSColor(Ink.well)
 			}
 			if intent.contains(.code) || run.link != nil {
-				attributes[.mention] = piece
+				let aimed = run.link.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }.flatMap { $0.scheme == "slyed" ? $0.queryItems : nil }
+				let spot = aimed?.first { $0.name == "path" }?.value
+				attributes[.mention] = spot.map { $0 + (aimed?.first { $0.name == "line" }?.value.map { ":" + $0 } ?? "") } ?? piece
 			}
 			out.append(NSAttributedString(string: piece, attributes: attributes))
 		}

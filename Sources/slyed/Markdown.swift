@@ -76,11 +76,22 @@ struct Markdown: View {
 			out[lower..<upper].foregroundColor = Ink.accent
 			out[lower..<upper].underlineStyle = .single
 		}
-		for found in shown.matches(of: #/(?:~|\.{1,2})?\/?[\w.@\-]+(?:\/[\w.@\-]+)+(?::\d+)?/#) {
+		for found in shown.matches(of: #/(?:~|\.{1,2})?\/?[\w.@\-]+(?:\/[\w.@\-]+)+(?::\d+)?/#).reversed() {
 			let lower = out.index(out.startIndex, offsetByCharacters: shown.distance(from: shown.startIndex, to: found.range.lowerBound))
 			let upper = out.index(lower, offsetByCharacters: found.output.count)
 			guard out[lower..<upper].runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true }) else { continue }
-			out[lower..<upper].foregroundColor = Ink.info
+			let parts = String(found.output).split(separator: ":", maxSplits: 1).map(String.init)
+			let written = parts[0].hasPrefix("~") ? NSHomeDirectory() + parts[0].dropFirst() : parts[0]
+			let whole = written.hasPrefix("/") || base.isEmpty ? written : base + "/" + written
+			var link = URLComponents()
+			link.scheme = "slyed"
+			link.host = "open"
+			link.queryItems = [URLQueryItem(name: "path", value: whole)] + (parts.count > 1 ? [URLQueryItem(name: "line", value: parts[1])] : [])
+			var short = AttributedString((parts[0] as NSString).lastPathComponent + (parts.count > 1 ? ":" + parts[1] : ""))
+			short.mergeAttributes(out[lower..<upper].runs.first?.attributes ?? AttributeContainer())
+			short.foregroundColor = Ink.info
+			short.link = link.url
+			out.replaceSubrange(lower..<upper, with: short)
 		}
 		let plain = String(out.characters)
 		for found in plain.matches(of: #/\b[Qq]\d+\b/#) {

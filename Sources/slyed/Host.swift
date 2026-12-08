@@ -145,6 +145,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.phase = read["state"] as? String ?? "open"
 			model.round = read["round"] as? Int ?? 1
 			model.folder = read["dir"] as? String ?? ""
+			model.inquiry = model.folder
 			model.boardOpen = false
 			model.kitOpen = false
 			model.memoryOpen = false
