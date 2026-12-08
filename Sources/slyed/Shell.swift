@@ -250,7 +250,7 @@ struct Shell: View {
 				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(model.pane == "code" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				.opacity(coding && !(model.preview && model.mode == "preview") ? 1 : 0)
 				.overlay(alignment: .bottomTrailing) {
-					if coding, !(model.preview && model.mode == "preview") {
+					if coding, !model.file.isEmpty, !(model.preview && model.mode == "preview") {
 						Zoomer(pulse: model.pulse, model: model)
 					}
 				}
@@ -532,7 +532,7 @@ struct Shell: View {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
 							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || framed || !model.inspected.isEmpty ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !framed && model.inspected.isEmpty)
-							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted, !model.paged {
+							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted, !model.paged, !model.file.isEmpty {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
 							if model.sheeted, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
