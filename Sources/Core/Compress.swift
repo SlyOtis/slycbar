@@ -74,15 +74,15 @@ enum Compress {
 	static let interactive = re(#"(^|[;&|(]\s*)(vi|vim|nvim|nano|emacs|less|more|top|htop|ssh|tmux|screen|watch|man|fzf)\b|\bgit\s+(add|rebase|checkout|reset|stash|commit)\b[^;&|]*\s(-i|-p|--interactive|--patch)\b"#)
 	static let ansi = re("\u{1b}\\[[0-9;?]*[A-Za-z]")
 
-	static func segment(_ command: String) -> String {
-		let first = command.components(separatedBy: "&&").flatMap { $0.split(separator: ";").map(String.init) }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-			.first { !$0.isEmpty && !["cd ", "export ", "source ", "set "].contains(where: $0.hasPrefix) } ?? ""
-		return swap(envs, (first.split(separator: "|").first.map(String.init) ?? "").trimmingCharacters(in: .whitespaces), "")
+	static func segments(_ command: String) -> [String] {
+		command.components(separatedBy: "&&").flatMap { $0.split(whereSeparator: { $0 == ";" || $0.isNewline }).map(String.init) }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+			.filter { !$0.isEmpty && !["cd ", "export ", "source ", "set "].contains(where: $0.hasPrefix) }
+			.map { swap(envs, ($0.split(separator: "|").first.map(String.init) ?? "").trimmingCharacters(in: .whitespaces), "") }
 	}
 
 	static func family(_ command: String) -> String? {
-		let seg = segment(command)
-		return chains.first { $0.match.map { hit($0, seg) } ?? false }?.name
+		let names = Set(segments(command).map { seg in chains.first { $0.match.map { hit($0, seg) } ?? false }?.name })
+		return names.count == 1 ? names.first ?? nil : nil
 	}
 
 	static func wanted(_ fields: Json) -> Bool {

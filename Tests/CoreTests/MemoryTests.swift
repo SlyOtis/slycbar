@@ -98,6 +98,36 @@ func scratchStore() throws -> Store {
 	#expect(Memory.domains.contains("glossary"))
 }
 
+@Test func memorySearchAndGlossarySayWhenTheyHaveNothingToShow() throws {
+	let fm = FileManager.default
+	let made = NSTemporaryDirectory() + "slycbar-empty-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: made) }
+	try fm.createDirectory(atPath: made, withIntermediateDirectories: true)
+	Base.run("/usr/bin/git", ["init", "-q", made])
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
+	let store = try #require(Index.open())
+	let top = try #require(Memory.root(made))
+	_ = try #require(Index.project(store, top, create: true))
+	func said(_ call: () -> Int32) -> (code: Int32, out: String) {
+		let file = made + "/out.txt"
+		let saved = dup(1)
+		let target = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+		dup2(target, 1)
+		let code = call()
+		dup2(saved, 1)
+		close(saved)
+		close(target)
+		return (code, (try? String(contentsOfFile: file, encoding: .utf8)) ?? "")
+	}
+	let found = said { Memory.search(["zzqxnomatch"], made) }
+	#expect(found.code == 0)
+	#expect(found.out.contains("memory: no match, searched ") && found.out.contains("0 rows"))
+	let words = said { Memory.glossary([], made) }
+	#expect(words.code == 0)
+	#expect(words.out.contains("memory: no glossary row, searched ") && words.out.contains("0 rows"))
+	#expect(said { Memory.search(["zzqxnomatch", "--json"], made) }.out.isEmpty)
+}
+
 @Test func memoryPrivateStoreRefusesLinksToAnotherStore() throws {
 	let fm = FileManager.default
 	let made = NSTemporaryDirectory() + "slycbar-private-\(getpid())-\(UInt32.random(in: 0..<100000))"

@@ -202,9 +202,9 @@ private struct Served {
 		Base.run("/usr/bin/git", ["-C", dir] + args, env: env).out.trimmingCharacters(in: .whitespacesAndNewlines)
 	}
 
-	func slybar(_ args: [String], input: String? = nil) -> (code: Int32, out: String) {
+	func slybar(_ args: [String], input: String? = nil, from: String = "") -> (code: Int32, out: String) {
 		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-		return Base.run(products + "/slybar", args, input: input, dir: app, env: env)
+		return Base.run(products + "/slybar", args, input: input, dir: app, env: env.merging(["SLYCBAR_FROM": from]) { $1 })
 	}
 
 	func must(_ args: [String], input: String? = nil) -> String? {
@@ -267,4 +267,30 @@ private struct Served {
 	#expect(Base.read(x.app + "/first.txt") == "first.txt\n")
 	#expect(Base.read(x.app + "/unrelated.txt") == "unrelated.txt\n")
 	#expect(result.shown.contains("doing -> testing"))
+}
+
+@Test func aSessionQuestionIsAnsweredByTheSessionOrTheUser() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try FileManager.default.createDirectory(atPath: x.root + "/home", withIntermediateDirectories: true)
+	x.git(x.root, ["init", "-q", "-b", "main", "app"])
+	x.commit(x.app, "a.txt")
+	try #require(x.must(["project", "off", "scout"]) != nil)
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let store = try #require(Store(x.root + "/store/slycbar.db"))
+	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
+	for label in ["Q1", "Q2"] {
+		#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (?, 'abc-123', ?, 'which name does the column take', 't')", [project, label]))
+	}
+	let session = x.slybar(["tasks", "answer", "abc-123", "Q1", "the", "name", "is", "held"])
+	#expect(session.code == 0)
+	#expect(session.out.contains("session abc-123: Q1 answered"))
+	let held = store.rows("SELECT answer, answered_by FROM questions WHERE project_id = ? AND label = 'Q1'", [project]).first
+	#expect(held?.text(0) == "the name is held")
+	#expect(held?.text(1) == "session")
+	let user = x.slybar(["tasks", "answer", "abc-123", "Q2", "taken", "from", "slyed"], from: "slyed")
+	#expect(user.code == 0)
+	#expect(store.rows("SELECT answered_by FROM questions WHERE project_id = ? AND label = 'Q2'", [project]).first?.text(0) == "user")
+	#expect(x.slybar(["tasks", "answer", "abc-123", "Q1", "again"]).code == 3)
+	#expect(x.slybar(["tasks", "answer", "other", "Q2", "again"]).code == 2)
 }

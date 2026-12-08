@@ -13,6 +13,15 @@ import Testing
 	#expect(Compress.family("echo hi") == nil)
 }
 
+@Test func aCommandHasAFamilyOnlyWhenEveryStepIsInIt() {
+	#expect(Compress.family("grep -n x a.css; cat b.svelte c.svelte") == nil)
+	#expect(Compress.family("grep -n x a.css && sed -n 1,40p b.svelte") == nil)
+	#expect(Compress.family("grep -n x a.css\ncat b.svelte") == nil)
+	#expect(Compress.family("cd web && grep -n x a.css; rg -n y src | head") == "grep")
+	#expect(Compress.family("export A=1; git status && git -C x status -s") == "status")
+	#expect(Compress.family("cd web") == nil)
+}
+
 @Test func onlyTheOutputOfAFamilyCommandThatPrintsIsCut() {
 	let long: Json = ["stdout": (0..<400).map { "src/a.go:\($0): match \($0)" }.joined(separator: "\n"), "stderr": "", "interrupted": false]
 	#expect((Compress.cut(["command": "grep -rn match src"], long)?["stdout"] as? String)?.contains("slybar compress get") == true)
@@ -21,6 +30,9 @@ import Testing
 	#expect(Compress.cut(["command": "go test ./...", "run_in_background": true], long) == nil)
 	#expect(Compress.cut(["command": "git add -p"], long) == nil)
 	#expect(Compress.cut(["command": "ls -la"], long) == nil)
+	#expect(Compress.cut(["command": "grep -rn match src; cat src/a.svelte"], long) == nil)
+	#expect(Compress.cut(["command": "grep -n match a.css && sed -n 1,9p b.svelte"], long) == nil)
+	#expect((Compress.cut(["command": "cd src && grep -rn match . ; rg -n match ."], long)?["stdout"] as? String)?.contains("slybar compress get") == true)
 	#expect(Compress.cut(["command": "git log -5"], ["stdout": "short", "stderr": ""]) == nil)
 	#expect(Compress.cut(["command": "rg -n match src"], long)?["interrupted"] as? Bool == false)
 }

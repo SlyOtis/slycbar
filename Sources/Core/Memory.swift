@@ -527,7 +527,10 @@ public enum Memory {
 			hits.forEach { Base.say(json(store, $0)) }
 			return 0
 		}
-		guard !hits.isEmpty else { return 0 }
+		guard !hits.isEmpty else {
+			Base.say("memory: no match, searched " + banks.map { counts(store, $0).trimmingCharacters(in: .whitespaces) }.joined(separator: "; "))
+			return 0
+		}
 		Base.say(hits.map { "[\(number($0.score))]" + ($0.via.map { " ~" + $0 } ?? "") + " \($0.ref)  \($0.row.c ?? "-")  \($0.row.t.prefix(10))\n  Q  \($0.row.q)\n  A  \($0.row.a)\n" }.joined(separator: "\n"))
 		return 0
 	}
@@ -1497,6 +1500,9 @@ public enum Memory {
 		guard !banks.isEmpty else { return Base.fail("memory: no store in this repo") }
 		let words = rest.joined(separator: " ")
 		let found = words.isEmpty ? banks.flatMap { rows(store, $0).filter { $0.c == "glossary" } }.sorted { term($0).lowercased() < term($1).lowercased() } : rank(store, banks, words, c: "glossary", depth: 1).map(\.row)
+		if found.isEmpty, named["json"] == nil {
+			Base.say("memory: no glossary row, searched " + banks.map { counts(store, $0).trimmingCharacters(in: .whitespaces) }.joined(separator: "; "))
+		}
 		for row in found {
 			Base.say(named["json"] != nil ? "{\"term\":" + enc(term(row)) + ",\"meaning\":" + enc(row.a) + ",\"ref\":" + enc(row.ref) + ",\"store\":" + enc(place(store, row.project)) + "}" : "\(term(row))  \(row.ref)\n  \(row.a)")
 		}
