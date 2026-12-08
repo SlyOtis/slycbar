@@ -13,7 +13,7 @@ struct More: View {
 		} label: {
 			Text("⋮").font(.system(size: 13 * model.scale, weight: .bold)).foregroundStyle(Ink.dim).frame(width: 14 * model.scale, height: 13 * model.scale)
 		}
-		.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 14 * model.scale, height: 13 * model.scale).fixedSize().cursor(.pointingHand)
+		.menuStyle(.borderlessButton).menuIndicator(.hidden).focusable(false).focusEffectDisabled().frame(width: 14 * model.scale, height: 13 * model.scale).fixedSize().cursor(.pointingHand)
 		.tip("File and folder actions")
 	}
 }
