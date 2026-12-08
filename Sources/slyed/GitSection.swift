@@ -299,7 +299,37 @@ struct GitSection: View {
 		let staged = depot.changes.filter { $0.staged != " " && $0.staged != "?" && !$0.conflict }
 		let work = depot.changes.filter { $0.work != " " || $0.conflict }
 		return VStack(alignment: .leading, spacing: 3) {
-			Text((depot.branch.isEmpty ? "detached" : depot.branch) + " · " + model.short(depot.dir)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head).padding(.top, 4)
+			head("Worktrees · \(depot.checkouts.count)")
+			ForEach(depot.checkouts, id: \.path) { one in
+				Hover { over in
+					HStack(spacing: 6) {
+						Image(systemName: one.path == depot.primary ? "folder" : "arrow.triangle.branch").font(.system(size: 10)).foregroundStyle(one.path == depot.dir ? Ink.accent : Ink.dim).frame(width: 12)
+						VStack(alignment: .leading, spacing: 0) {
+							Text(one.branch.isEmpty ? "detached" : one.branch).font(.system(size: 12, weight: one.path == depot.dir ? .semibold : .regular)).lineLimit(1).truncationMode(.middle)
+							Text(model.short(one.path)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+						}
+						Spacer(minLength: 2)
+						if one.dirty > 0 {
+							Text("\(one.dirty) changed").font(.system(size: 10, weight: .medium)).monospacedDigit().foregroundStyle(Ink.warn)
+						}
+					}
+					.padding(.horizontal, 4).padding(.vertical, 3)
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(one.path == depot.dir ? Ink.accent.opacity(0.18) : over ? Ink.hover : Color.clear))
+					.contentShape(Rectangle())
+					.onTapGesture {
+						depot.dir = one.path
+						depot.load()
+					}
+				}
+				.tip("Show the changes of " + one.path)
+			}
+			TextField("new branch from here", text: $name).textFieldStyle(.plain).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
+				.onSubmit {
+					if !name.isEmpty {
+						depot.git(["switch", "-c", name], "")
+						name = ""
+					}
+				}
 			HStack {
 				head("Staged · \(staged.count)")
 				Act(name: "minus.circle", tip: "Unstage everything") { depot.git(["reset", "-q"], "") }
@@ -319,7 +349,8 @@ struct GitSection: View {
 				Spacer(minLength: 0)
 				Pill(title: "stash", on: false) { depot.git(["stash", "push", "-u"], "") }
 			}
-			head("Stashes · \(depot.stashes.count)")
+			if !depot.stashes.isEmpty {
+				head("Stashes · \(depot.stashes.count)")
 			ScrollView {
 				VStack(spacing: 0) {
 					ForEach(depot.stashes, id: \.self) { entry in
@@ -335,13 +366,7 @@ struct GitSection: View {
 				}
 			}
 			.scrollIndicators(.never).frame(maxHeight: 90)
-			TextField("new branch", text: $name).textFieldStyle(.plain).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
-				.onSubmit {
-					if !name.isEmpty {
-						depot.git(["switch", "-c", name], "")
-						name = ""
-					}
-				}
+			}
 		}
 		.padding(.horizontal, 6)
 	}
@@ -388,5 +413,7 @@ struct GitSection: View {
 		}
 		.modifier(Screen(model: model))
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.slab))
+		.contentShape(Rectangle())
+		.clipped()
 	}
 }
