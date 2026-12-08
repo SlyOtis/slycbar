@@ -6,6 +6,7 @@ struct QuestionsPanel: View {
 	@ObservedObject var model: Model
 	@ObservedObject var pulse: Pulse
 	let window: CGSize
+	@State private var unfolded: Set<String> = []
 
 	func head(_ title: String) -> some View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
@@ -111,6 +112,21 @@ struct QuestionsPanel: View {
 		.tip("Click answers " + asked.label + " with this; the button on the right puts it in the answer field instead")
 	}
 
+	func fold(_ title: String, _ count: String) -> some View {
+		let open = unfolded.contains(title)
+		return HStack(spacing: 6) {
+			Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
+			head(title)
+			Text(count).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+			Spacer(minLength: 0)
+		}
+		.contentShape(Rectangle())
+		.cursor(.pointingHand).onTapGesture {
+			if open { unfolded.remove(title) } else { unfolded.insert(title) }
+		}
+		.tip(open ? "Fold " + title.lowercased() : "Show " + title.lowercased())
+	}
+
 	func rule() -> some View {
 		Rectangle().fill(Ink.line).frame(height: 1).padding(.vertical, 2)
 	}
@@ -142,23 +158,27 @@ struct QuestionsPanel: View {
 			} else {
 				if !asked.options.isEmpty {
 					rule()
-					head("Suggested")
-					if !asked.summary.isEmpty {
-						Mentioned(model: model, text: asked.summary, base: model.folder, color: Ink.dim)
+					fold("Suggested", "\(asked.options.count) options")
+					if unfolded.contains("Suggested") {
+						if !asked.summary.isEmpty {
+							Mentioned(model: model, text: asked.summary, base: model.folder, color: Ink.dim)
+						}
+						ForEach(Array(asked.options.enumerated()), id: \.offset) { at, text in option(asked, at, text) }
 					}
-					ForEach(Array(asked.options.enumerated()), id: \.offset) { at, text in option(asked, at, text) }
 				}
 				if !asked.unchecked.isEmpty {
 					rule()
-					head("Not checked")
-					ForEach(asked.unchecked, id: \.self) { text in
-						HStack(alignment: .top, spacing: 8) {
-							Text("•").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(minWidth: 10, alignment: .trailing)
-							Mentioned(model: model, text: text, base: model.folder)
+					fold("Not checked", "\(asked.unchecked.count)")
+					if unfolded.contains("Not checked") {
+						ForEach(asked.unchecked, id: \.self) { text in
+							HStack(alignment: .top, spacing: 8) {
+								Text("•").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(minWidth: 10, alignment: .trailing)
+								Mentioned(model: model, text: text, base: model.folder)
+							}
 						}
+						Icon(name: "checkmark.shield", tip: reachable ? "Go verify: hand this list back to " + model.named(asked.session) + " to check, as a new question; what you typed in the answer field goes with it as the instruction" : "No running session holds this question, so there is nobody to check it") { model.verify(asked.id) }
+							.disabled(!reachable).opacity(reachable ? 1 : 0.4)
 					}
-					Icon(name: "checkmark.shield", tip: reachable ? "Go verify: hand this list back to " + model.named(asked.session) + " to check, as a new question; what you typed in the answer field goes with it as the instruction" : "No running session holds this question, so there is nobody to check it") { model.verify(asked.id) }
-						.disabled(!reachable).opacity(reachable ? 1 : 0.4)
 				}
 			}
 		}
@@ -167,7 +187,7 @@ struct QuestionsPanel: View {
 
 	func answering(_ asked: Question) -> some View {
 		VStack(spacing: 4) {
-			Draft(pulse: pulse, hint: "Answer \(asked.label), it is written with slybar tasks answer", deep: model.deep)
+			Draft(pulse: pulse, hint: "Answer \(asked.label), it is written with slybar tasks answer", deep: 0)
 			HStack(spacing: 2) {
 				Icon(name: "chevron.up", tip: "Previous question, ⌥↑") { model.walk(false) }
 				Icon(name: "chevron.down", tip: "Next question, ⌥↓") { model.walk(true) }
@@ -177,7 +197,7 @@ struct QuestionsPanel: View {
 				Verdict(accept: true, on: asked.status == "answered", tip: "Answer \(asked.label) with the text in the field, ⌘↩") { model.judge(asked.id, "accepted") }
 			}
 		}
-		.modifier(Composer(deep: model.deep))
+		.modifier(Composer(deep: 0))
 		.padding(10)
 	}
 
