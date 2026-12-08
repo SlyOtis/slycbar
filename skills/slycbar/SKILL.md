@@ -192,6 +192,7 @@ Run `slybar index` before `find`, `deps` or `uses` when files changed since the 
 slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]   the memory records, files, symbols, tasks and plans matching, and what they tie to one step out
 slybar graph box <file|dir|symbol>   one box with its neighbours
 slybar graph repo                    the packages, folders, files, symbols and the dependencies used
+slybar graph work [--top n]         the worktrees, tasks and last n sessions, 6 by default, with their model, the tools each called, the commands run and the files read and edited
 slybar graph external                the integrations only
 slybar graph all                     every project in the store
 slybar graph plan new <title> [--task id]   prints the plan id

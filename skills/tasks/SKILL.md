@@ -123,7 +123,7 @@ An agent's own definition states how it works (reads before acting, no `.md` wri
 11.2. A failed gate of cause `code` counts a retry, at most `retries` of the facts, 3 by default. A task whose last two failures printed the same output, or that spent its retries, is blocked on a question `slybar tasks` asks itself; its answer returns it to draft. A failure that also fails at the baseline is told as `env` and counts no retry.
 12. What the finished task changed for the layers behind it is written into their tasks before the next is picked up: a task that exists is updated in place, a need no task holds is taken in with its domain. A `backend` task that needs something from a layer in front of it takes that in the same way, and `slybar tasks next` then puts it first.
 13. A finished task that changed what a reader is told has a `documentation` task, taken in or updated, and left in the queue.
-14. `slybar tasks serve` and `slybar tasks board` print the removal command of each worktree no longer needed. That line is handed to the user as it is and never run.
+14. `slybar tasks serve` removes the worktree of each branch it merged, once every task on that branch is done and the tree is clean. `slybar tasks serve` and `slybar tasks board` print the removal command of any other worktree no longer needed; that line is handed to the user as it is and never run.
 15. A rejection in the `Review` section is the next thing built for that task: only the rejected spots, each answered in a `Review` section.
 16. `slybar tasks ready` before a push, and the push itself runs the `gate` of `.claude/slyed.json` first through `slybar guard` and is refused when it fails, `slybar tasks land <id>` once the branch is on `origin/main`.
 
