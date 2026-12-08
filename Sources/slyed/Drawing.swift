@@ -105,7 +105,7 @@ struct Drawing: View {
 		let taken = Set(anchors.values.map(\.id) + outer.map(\.id) + groups.flatMap { $0.value.map(\.id) })
 		let middle = nodes.filter { !taken.contains($0.id) }
 		let wide = groups.map { reach($0.value.count) }.max() ?? 0
-		let heart = middle.isEmpty ? 0 : reach(middle.count)
+		let heart = middle.isEmpty ? 0 : 0.7 + 0.6 * sqrt(CGFloat(middle.count))
 		let girth = groups.reduce(CGFloat(0)) { $0 + 2 * reach($1.value.count) + 0.6 }
 		var ring = groups.count > 1 ? max(girth / (2 * .pi), wide * 1.2) : 0
 		if heart > 0, !groups.isEmpty {
@@ -140,7 +140,7 @@ struct Drawing: View {
 			let base = tint(node.kind)
 			let tone = node.state == "planned" ? base.blended(withFraction: 0.55, of: NSColor(white: 0.3, alpha: 1)) ?? base : base
 			let site = node.path.isEmpty ? "" : node.path + (node.line.map { ":\($0)" } ?? "")
-			return Galaxy.Spot(id: node.id, kind: node.kind, title: node.label, detail: [site, node.note].filter { !$0.isEmpty }.joined(separator: "\n"), color: tone, size: min(0.45, 0.08 + 0.06 * log2(1 + CGFloat(degree[node.id] ?? 0))),
+			return Galaxy.Spot(id: node.id, kind: node.kind, title: node.label, detail: [site, node.note].filter { !$0.isEmpty }.joined(separator: "\n"), color: tone, size: min(0.24, 0.03 + 0.032 * log2(1 + CGFloat(degree[node.id] ?? 0))),
 				at: place, live: false, label: named.contains(node.id) ? String(node.label.prefix(28)) : "", target: node.path)
 		}
 		var once: Set<String> = []
@@ -292,7 +292,7 @@ struct Drawing: View {
 			let tops = tall.indices.map { tall[..<$0].reduce(0, +) }
 			let high = max(tall.reduce(0, +), down)
 			let fit = whole ? min(1, area.size.width / max(wide, 1), area.size.height / max(high, 1)) : min(1, max(0.75, area.size.width / max(wide, 1)))
-			let level = min(3, max(0.05, fit * zoom * pinch))
+			let level = min(8, max(0.05, fit * zoom * pinch))
 			let spot = { (id: String) -> CGPoint in
 				let row = tier.rows[id] ?? 0
 				return CGPoint(x: gutter + (tier.slots[id] ?? 0) * across, y: (row < tops.count ? tops[row] : 0) + down / 2 + CGFloat(tier.drops[id] ?? 0) * pitch)
@@ -302,7 +302,7 @@ struct Drawing: View {
 					ForEach(Array(tier.bands.enumerated()), id: \.offset) { at, name in
 						Rectangle().fill(at % 2 == 0 ? Color.white.opacity(0.025) : Color.clear).frame(width: wide, height: tall[at]).position(x: wide / 2, y: tops[at] + tall[at] / 2)
 						Text(name.uppercased()).font(.system(size: 9, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).lineLimit(2)
-							.frame(width: gutter - 10, alignment: .leading).position(x: 5 + (gutter - 10) / 2, y: tops[at] + down / 2)
+							.frame(width: gutter - 10, alignment: .leading).contentShape(Rectangle()).tip(name).position(x: 5 + (gutter - 10) / 2, y: tops[at] + down / 2)
 					}
 					Canvas { context, _ in
 						let half = down * 0.32
@@ -327,7 +327,7 @@ struct Drawing: View {
 							context.stroke(line, with: .color(Color(nsColor: Drawing.tint(tie.rel == "imports" ? "dependency" : known[tie.to]?.kind ?? "symbol")).opacity(held ? 1 : over.isEmpty ? 0.45 : 0.12)), style: StrokeStyle(lineWidth: held ? 1.6 : 0.8, dash: [3, 3]))
 						}
 					}
-					.frame(width: wide, height: high)
+					.frame(width: wide, height: high).allowsHitTesting(false)
 					ForEach(nodes, id: \.id) { node in
 						box(node, across * 0.88, down * 0.64, degree[node.id] ?? 0).position(spot(node.id))
 					}
@@ -567,14 +567,14 @@ struct Drawing: View {
 						ForEach(present, id: \.self) { kind in
 							HStack(spacing: 5) {
 								Circle().fill(Color(nsColor: Drawing.tint(kind))).frame(width: 6, height: 6).shadow(color: Color(nsColor: Drawing.tint(kind)), radius: 3)
-								Text("\(counted[kind] ?? 0) " + (Drawing.kinds.first { $0.0 == kind }?.1 ?? kind)).monospacedDigit()
+								Text("\(counted[kind] ?? 0) " + (Drawing.kinds.first { $0.0 == kind }?.1 ?? kind)).monospacedDigit().lineLimit(1).fixedSize()
 							}
 						}
 						Spacer(minLength: 8)
-						Text(model.layers ? "scroll pans, pinch zooms, click zooms in on a part, double click opens its code, dashed lines are calls, uses, reads and edits" : "drag orbits, shift or right drag pans, scroll or pinch zooms, click opens the code, a folder re-scopes").foregroundStyle(Ink.dim.opacity(0.7))
+						Text(model.layers ? "scroll pans · pinch zooms · click zooms in · double click opens" : "drag orbits · pinch zooms · click opens").lineLimit(1).foregroundStyle(Ink.dim)
 					}
-					.font(.system(size: 11)).foregroundStyle(Ink.dim)
-					.padding(.horizontal, 6).padding(.vertical, 3).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.pane.opacity(model.layers ? 0.92 : 0)))
+					.font(.system(size: 11)).foregroundStyle(Ink.fg)
+					.padding(.horizontal, 8).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.slab)).overlay(RoundedRectangle(cornerRadius: Ink.chip).strokeBorder(Ink.line, lineWidth: 1))
 				}
 				.padding(10)
 				.allowsHitTesting(false)

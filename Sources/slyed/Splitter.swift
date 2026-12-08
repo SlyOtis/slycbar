@@ -15,7 +15,10 @@ struct Splitter: View {
 		Rectangle().fill(held || from != nil ? Ink.accent.opacity(0.22) : Color.clear).frame(width: down ? nil : 11, height: down ? 11 : nil).frame(maxWidth: down ? .infinity : nil, maxHeight: down ? nil : .infinity).contentShape(Rectangle())
 			.overlay(Capsule().fill(held || from != nil ? Ink.accent : Color.white.opacity(0.3)).frame(width: down ? 40 : 3, height: down ? 3 : 40))
 			.cursor(down ? .resizeUpDown : .resizeLeftRight)
-			.onHover { held = $0 }
+			.onHover { over in
+				held = over
+				if over { (down ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).push() } else { NSCursor.pop() }
+			}
 			.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
 				let start = from ?? (model.splits[key] ?? usual, model.splits[next] ?? usual)
 				from = start
