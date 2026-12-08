@@ -512,17 +512,20 @@ enum Review {
 			"inputSchema": ["type": "object", "properties": ["order": ["type": "string", "description": "The order in words."]] as Json, "required": ["order"]] as Json],
 		["name": "run", "description": "Distribute an approved plan: slycbar cuts the tree of each draft task whose dependencies are done and starts a Claude Code worker with the repo's task agent on its brief, at most three at a time. A task whose dependency is not done waits for a later run. With no id it takes every plan of the repo.",
 			"inputSchema": ["type": "object", "properties": ["id": ["type": "integer", "description": "The plan id; omit for every approved plan."]] as Json]],
-		["name": "ask", "description": "Put a question to the user through slycbar: it is recorded on a task as Q<n>, blocks the task and is put before the user in Slyed with three suggested answers, a summary of them and what they rest on that was not checked, written in the background after it. A question memory or an earlier answer already settles is not asked and the answer is returned. Returns the one line slybar tasks ask prints.",
+		["name": "ask", "description": "Put a question to the user through slycbar: it is recorded on a task as Q<n>, blocks the task and is put before the user in Slyed; with the id of a session where no task holds the question it is recorded on the session and blocks nothing. It is put with the three options, the summary and the list of what was not checked that you give with it. A question memory or an earlier answer already settles is not asked and the answer is returned. Returns the one line slybar tasks ask prints.",
 			"inputSchema": ["type": "object", "properties": [
-				"id": ["type": ["integer", "string"], "description": "The task the question belongs to; for a todo the task, or the session id when no task holds it."],
+				"id": ["type": ["integer", "string"], "description": "The task the question belongs to, or the session id when no task holds it; a question of any shape takes a session id as a todo does."],
 				"label": ["type": "string", "description": "The question's label, Q<n>, the next number of the task; T<n> for a todo."],
 				"words": ["type": "string", "description": "The question, one sentence that stands on its own: what it is about, with the names, values or files it concerns, so someone who has not read the chat can answer it; the task as #<id> when it has one."],
 				"why": ["type": "string", "description": "At least six words on what cannot be decided without the answer; a todo needs none."],
-				"about": ["type": "string", "enum": ["name", "component", "drop", "holder", "level", "contract", "behaviour"], "description": "What the question is about; the task's domain asks only some of these: frontend name or component, data name or drop, access holder or level, backend contract, a bug behaviour, documentation nothing; a todo needs none."],
+				"about": ["type": "string", "enum": ["name", "component", "drop", "holder", "level", "contract", "behaviour"], "description": "What the question is about; the task's domain asks only some of these: frontend name or component, data name or drop, access holder or level, backend contract, a bug behaviour, documentation nothing; a todo and a question on a session id need none."],
 				"shape": ["type": "string", "enum": ["text", "yes-no", "choice", "todo", "decision"], "description": "text by default. todo is a step the user has to do by hand, because a hook or the permission check refused it: it is listed beside the questions with a tick, and needs command or link and the label T<n>. decision is something you decided on your own, for example on the user saying you decide: it is shown to the user to see and correct, never blocks you, and takes the label D<n>."],
 				"command": ["type": "string", "description": "With the shape todo, the exact command the user runs."],
 				"link": ["type": "string", "description": "With the shape todo, the link the user opens."],
 				"choices": ["type": "array", "items": ["type": "string"], "description": "At least two, with the shape choice."],
+				"options": ["type": "array", "items": ["type": "string"], "minItems": 3, "maxItems": 3, "description": "The three answers the user could give, each one or two plain sentences in the words the user would use, the most likely first; for the shape yes-no each starts with yes or no, for the shape choice with one of the choices. A question needs them; a todo and a decision take none."],
+				"summary": ["type": "string", "description": "One short line that says what the three options come to and how they differ. A question needs it; a todo and a decision take none."],
+				"unchecked": ["type": "array", "items": ["type": "string"], "description": "One short line for each thing the options rest on that you did not check: a file not read, a behaviour assumed, a fact from memory that may be stale; empty when there is none."],
 				"anyway": ["type": "boolean", "description": "Ask it although an earlier answer is close."]] as Json, "required": ["id", "label", "words"]] as Json],
 		["name": "answer", "description": "Record an answer to an open question: the user's, or the session's own decision when the user said you decide. The id is a task id, or the session id for a question asked in the chat. Returns the one line slybar tasks answer prints.",
 			"inputSchema": ["type": "object", "properties": [
@@ -587,6 +590,9 @@ enum Review {
 				rest += [args["label"] as? String ?? "", args["words"] as? String ?? "", "--why", args["why"] as? String ?? "", "--about", args["about"] as? String ?? ""]
 				if let shape = args["shape"] as? String { rest += ["--shape", shape] }
 				if let choices = args["choices"] as? [String], !choices.isEmpty { rest += ["--choices", choices.joined(separator: "|")] }
+				for option in args["options"] as? [String] ?? [] { rest += ["--option", option] }
+				if let summary = args["summary"] as? String { rest += ["--summary", summary] }
+				for line in args["unchecked"] as? [String] ?? [] { rest += ["--unchecked", line] }
 				if args["anyway"] as? Bool == true { rest.append("--anyway") }
 				for key in ["command", "link"] where args[key] != nil { rest += ["--" + key, args[key] as? String ?? ""] }
 			default:

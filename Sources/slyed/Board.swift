@@ -21,8 +21,18 @@ struct Board: View {
 		return (domains.firstIndex { $0.0 == card.domain } ?? 5) + 1
 	}
 
+	static let signs: [String: String] = ["bug": "ladybug.fill", "feature": "sparkles", "frontend": "macwindow", "data": "cylinder.split.1x2", "access": "key.fill", "backend": "server.rack", "documentation": "doc.text"]
+
 	func label(_ text: String, _ tint: Color) -> some View {
-		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill(tint.opacity(0.16)))
+		let sign = Image(systemName: Board.signs[text] ?? "tag").font(.system(size: 9, weight: .medium))
+		return ViewThatFits(in: .horizontal) {
+			HStack(spacing: 3) {
+				sign
+				Text(text).font(.system(size: 9.5, weight: .medium)).lineLimit(1).fixedSize()
+			}
+			sign
+		}
+		.foregroundStyle(tint).padding(.horizontal, 5).padding(.vertical, 1.5).background(Capsule().fill(tint.opacity(0.16))).tip(text)
 	}
 
 	static let tones: [String: Int] = ["draft": 0x9aa0a8, "open": 0x9aa0a8, "doing": 0xf2a66b, "staged": 0x57c1c8, "review": 0x56a8f5, "testing": 0xc77dbb, "blocked": 0xe8bf6a, "done": 0x6aab73]
@@ -304,7 +314,7 @@ struct Board: View {
 		let usual = 1 / Double(max(shown.count, 1))
 		let shares = shown.map { model.splits["split.lane." + $0] ?? usual }
 		let sum = CGFloat(max(shares.reduce(0, +), 0.01))
-		let room = max(across - 6 * CGFloat(max(shown.count - 1, 0)), 1)
+		let room = max(across - 11 * CGFloat(max(shown.count - 1, 0)), 1)
 		VStack(spacing: 0) {
 			if !whole {
 				HStack(alignment: .top, spacing: 0) {
@@ -346,7 +356,7 @@ struct Board: View {
 									Circle().fill(agent?.color ?? Ink.dim).frame(width: 7, height: 7)
 									Text(agent?.name ?? group).font(.system(size: 12, weight: .semibold)).lineLimit(1).layoutPriority(1)
 									if let agent {
-										label(agent.state, agent.color).tip(agent.why)
+										label(agent.state, agent.color)
 									}
 									Text(model.short(agent?.dir ?? "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 									Spacer(minLength: 0)

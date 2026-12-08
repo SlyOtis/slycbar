@@ -1147,6 +1147,9 @@ public final class Store {
 			place INTEGER NOT NULL,
 			PRIMARY KEY (session, id)
 		) WITHOUT ROWID;
+		""",
+		"""
+		UPDATE questions SET why = '' WHERE why LIKE 'asked in the chat of session %';
 		"""
 	]
 

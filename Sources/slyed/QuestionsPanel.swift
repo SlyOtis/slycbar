@@ -282,6 +282,9 @@ struct QuestionsPanel: View {
 				owner(asked)
 			}
 			Mentioned(model: model, text: asked.text, base: model.folder, size: 13)
+			if !asked.summary.isEmpty {
+				Mentioned(model: model, text: asked.summary, base: model.folder, color: Ink.dim)
+			}
 			if asked.todo {
 				step(asked)
 			}
@@ -312,9 +315,6 @@ struct QuestionsPanel: View {
 					rule()
 					fold("Suggested", "\(asked.options.count) options")
 					if unfolded.contains("Suggested") {
-						if !asked.summary.isEmpty {
-							Mentioned(model: model, text: asked.summary, base: model.folder, color: Ink.dim)
-						}
 						ForEach(Array(asked.options.enumerated()), id: \.offset) { at, text in option(asked, at, text) }
 					}
 				}
