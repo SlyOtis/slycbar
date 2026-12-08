@@ -486,7 +486,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func loadQuestions() {
 		var found: [(root: String, open: Int)] = []
-		each("SELECT p.root, count(*) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL GROUP BY p.root ORDER BY p.root") { row in
+		each("SELECT p.root, count(*) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
 			found.append((row[0], Int(row[1]) ?? 0))
 		}
 		model.askers = found
