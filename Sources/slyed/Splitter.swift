@@ -9,11 +9,13 @@ struct Splitter: View {
 	var next = ""
 	var usual = 0.5
 	@State private var from: (Double, Double)?
+	@State private var held = false
 
 	var body: some View {
-		Rectangle().fill(Color.clear).frame(width: down ? nil : 6, height: down ? 8 : nil).frame(maxWidth: down ? .infinity : nil, maxHeight: down ? nil : .infinity).contentShape(Rectangle())
-			.overlay(Capsule().fill(Color.white.opacity(0.18)).frame(width: down ? 28 : 2, height: down ? 2 : 28))
+		Rectangle().fill(held || from != nil ? Ink.accent.opacity(0.22) : Color.clear).frame(width: down ? nil : 11, height: down ? 11 : nil).frame(maxWidth: down ? .infinity : nil, maxHeight: down ? nil : .infinity).contentShape(Rectangle())
+			.overlay(Capsule().fill(held || from != nil ? Ink.accent : Color.white.opacity(0.3)).frame(width: down ? 40 : 3, height: down ? 3 : 40))
 			.onHover { over in
+				held = over
 				if over { (down ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).push() } else { NSCursor.pop() }
 			}
 			.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
