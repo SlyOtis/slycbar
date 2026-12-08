@@ -506,6 +506,10 @@ enum Review {
 		["name": "review_wait", "description": "Wait until the user has decided every hunk in Slyed, state sent or approved, then return the review: each change with its status and one comment entry per hunk carrying side, line, end, status and text. A change with edited true had its proposed lines changed by the user in Slyed: the file at its proposed path is what was accepted, so read it and write exactly that, never the contents sent. Returns after seconds with waited set when the user is not done; call it again.",
 			"inputSchema": ["type": "object", "properties": ["plan": ["type": "string", "description": "Absolute path of the plan file."], "seconds": ["type": "integer", "description": "How long to wait, 600 by default, at most 3600."]] as Json, "required": ["plan"]] as Json,
 			"annotations": ["readOnlyHint": true]],
+		["name": "plan", "description": "Plan an order through slycbar: it runs Claude Code in plan mode in the primary checkout, stores the plan, its spec and its draft tasks with their dependencies, and puts the plan up in Slyed for approval. Returns the plan id, the task ids and the review path. Nothing is started before the user has approved every hunk.",
+			"inputSchema": ["type": "object", "properties": ["order": ["type": "string", "description": "The order in words."]] as Json, "required": ["order"]] as Json],
+		["name": "run", "description": "Distribute an approved plan: slycbar cuts the tree of each draft task whose dependencies are done and starts a Claude Code worker with the repo's task agent on its brief, at most three at a time. A task whose dependency is not done waits for a later run. With no id it takes every plan of the repo.",
+			"inputSchema": ["type": "object", "properties": ["id": ["type": "integer", "description": "The plan id; omit for every approved plan."]] as Json]],
 	]
 
 	static func call(_ name: String, _ args: Json) -> (String, Bool) {
@@ -552,6 +556,11 @@ enum Review {
 			guard FileManager.default.fileExists(atPath: absolute(plan)) else { return ("no plan at \(plan)", true) }
 			guard let seconds = bound(args["seconds"]) else { return ("seconds is a number above 0, \(longest) at most", true) }
 			return (Base.text(wait(absolute(plan), seconds), pretty: true), false)
+		case "plan", "run":
+			guard let exe = Bundle.main.executablePath else { return ("slybar is not at a path", true) }
+			let rest = name == "plan" ? [args["order"] as? String ?? ""] : (args["id"] as? Int).map { [String($0)] } ?? []
+			let ran = Base.run("/bin/sh", ["-c", "exec 2>&1; exec \"$@\"", "sh", exe, "tasks", name] + rest)
+			return (ran.out.trimmingCharacters(in: .whitespacesAndNewlines), ran.code != 0)
 		default:
 			return ("unknown tool \(name)", true)
 		}

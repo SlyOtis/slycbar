@@ -193,7 +193,7 @@ private struct Served {
 	var app: String { root + "/app" }
 	var env: [String: String] {
 		let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
-		let scratch = ["HOME": root + "/home", "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude"]
+		let scratch = ["HOME": root + "/home", "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude", "SLYCBAR_CLAUDE": root + "/fake-claude.sh"]
 		return Base.tools().merging(identity) { $1 }.merging(scratch) { $1 }
 	}
 
@@ -222,16 +222,31 @@ private struct Served {
 		git(dir, ["commit", "-q", "-m", file])
 	}
 
-	func serve(movedBy file: String) -> (code: Int32, out: String, before: String, after: String, status: String, shown: String)? {
+	func prepare(_ facts: String) -> Bool {
 		try? FileManager.default.createDirectory(atPath: root + "/home", withIntermediateDirectories: true)
 		git(root, ["init", "-q", "--bare", "-b", "main", "origin"])
 		git(root, ["init", "-q", "-b", "main", "app"])
 		try? FileManager.default.createDirectory(atPath: app + "/.claude", withIntermediateDirectories: true)
-		Base.write(app + "/.claude/slyed.json", "{\"gate\": \"[ ! -e first.txt ] || [ ! -e second.txt ]\"}")
+		Base.write(app + "/.claude/slyed.json", facts)
 		commit(app, "a.txt")
 		git(app, ["remote", "add", "origin", root + "/origin"])
 		git(app, ["push", "-q", "-u", "origin", "main"])
-		guard must(["project", "off", "scout"]) != nil,
+		return must(["project", "off", "scout"]) != nil
+	}
+
+	func claude(_ tasks: [Json]) {
+		let object = Base.text(["title": "Five files", "spec": "Add the five files so that each one stands alone.", "tasks": tasks] as Json)
+		Base.write(root + "/reply.json", Base.text(["result": "Here is the plan.\n" + object + "\nDone."] as Json))
+		Base.write(root + "/fake-claude.sh", "#!/bin/sh\ncase \"$*\" in\n*\"--permission-mode plan\"*) cat > /dev/null; cat '\(root)/reply.json' ;;\n*) while [ ! -e '\(root)/release' ]; do sleep 0.2; done ;;\nesac\n")
+		try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root + "/fake-claude.sh")
+	}
+
+	func entry(_ slug: String, after: [String] = []) -> Json {
+		["title": "Make " + slug, "slug": slug, "kind": "feature", "domain": "backend", "size": "s", "words": "Add \(slug).txt", "scope": [slug + ".txt"], "trace": "Sources/Core/Tasks.swift:456 holds take", "depends": after]
+	}
+
+	func serve(movedBy file: String) -> (code: Int32, out: String, before: String, after: String, status: String, shown: String)? {
+		guard prepare("{\"gate\": \"[ ! -e first.txt ] || [ ! -e second.txt ]\"}"),
 			must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil,
 			must(["tasks", "scope", "1", "first.txt"]) != nil,
 			must(["tasks", "section", "1", "Trace"], input: "the first file is added\n") != nil,
@@ -293,4 +308,101 @@ private struct Served {
 	#expect(store.rows("SELECT answered_by FROM questions WHERE project_id = ? AND label = 'Q2'", [project]).first?.text(0) == "user")
 	#expect(x.slybar(["tasks", "answer", "abc-123", "Q1", "again"]).code == 3)
 	#expect(x.slybar(["tasks", "answer", "other", "Q2", "again"]).code == 2)
+}
+
+private func stored(_ x: Served) -> Store? {
+	Store(x.root + "/store/slycbar.db")
+}
+
+@Test func aPlanRunBecomesThePlanItsSpecItsTasksAndTheirDependencies() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.claude([x.entry("a"), x.entry("b", after: ["a"]), x.entry("c")])
+	let made = x.slybar(["tasks", "plan", "add", "three", "files"])
+	#expect(made.code == 0)
+	#expect(made.out.contains("plan 1: Five files"))
+	#expect(made.out.contains("task 2\tb\tMake b"))
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT title FROM plans").map { $0.text(0) } == ["Five files"])
+	#expect(store.rows("SELECT note FROM plan_nodes WHERE kind = 'spec'").first?.text(0) == "Add the five files so that each one stands alone.")
+	#expect(store.rows("SELECT name, target FROM plan_nodes WHERE target_kind = 'task' ORDER BY id").map { "\($0.text(0)) \($0.text(1))" } == ["a 1", "b 2", "c 3"])
+	#expect(store.rows("SELECT count(*) FROM links WHERE source_kind = 'plan_node' AND rel = 'depends on'").first?.int(0) == 1)
+	#expect(store.rows("SELECT id, status, depends, scope FROM tasks ORDER BY id").map { "\($0.int(0)) \($0.text(1)) \($0.text(2)) \($0.text(3))" } == ["1 draft [] [a.txt]", "2 draft [1] [b.txt]", "3 draft [] [c.txt]"])
+	#expect(store.rows("SELECT agent FROM task_sections WHERE heading = 'Trace' AND task_id = 2").first?.text(0) == "plan")
+	let sheet = Base.json(x.root + "/cache/plans/plan-app-1/plan.json")
+	#expect((sheet["changes"] as? [Json])?.count == 4)
+	#expect(sheet["state"] as? String == "open")
+	#expect(x.slybar(["tasks", "plan"]).code == 2)
+}
+
+@Test func aPlanThatNamesAMissingDependencyIsRefusedWholeAndStoresNothing() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.claude([x.entry("a"), x.entry("b", after: ["ghost"])])
+	let made = x.slybar(["tasks", "plan", "two files"])
+	#expect(made.code == 2)
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT count(*) FROM plans").first?.int(0) == 0)
+	#expect(store.rows("SELECT count(*) FROM tasks").first?.int(0) == 0)
+}
+
+@Test func runStartsOnlyTasksWhoseDependenciesAreDoneAndNeverMoreThanThree() throws {
+	let x = Served()
+	defer {
+		Base.write(x.root + "/release", "")
+		Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+		try? FileManager.default.removeItem(atPath: x.root)
+	}
+	try #require(x.prepare("{}"))
+	x.claude([x.entry("a"), x.entry("b", after: ["a"]), x.entry("c"), x.entry("d"), x.entry("e")])
+	try #require(x.must(["tasks", "plan", "add", "five", "files"]) != nil)
+	let before = x.slybar(["tasks", "run", "1"])
+	#expect(before.out.contains("plan 1: not approved in Slyed"))
+	#expect(!before.out.contains(": worker "))
+	Base.edit(x.root + "/cache/plans/plan-app-1/plan.json") { $0["state"] = "approved" }
+	let first = x.slybar(["tasks", "run", "1"])
+	#expect(first.code == 0)
+	#expect(first.out.components(separatedBy: "\n").filter { $0.contains(": worker ") }.count == 3)
+	let store = try #require(stored(x))
+	func states() -> [String] { store.rows("SELECT status FROM tasks ORDER BY id").map { $0.text(0) } }
+	#expect(states() == ["doing", "draft", "doing", "doing", "draft"])
+	#expect(store.rows("SELECT count(*) FROM tasks WHERE session != ''").first?.int(0) == 3)
+	let held = x.slybar(["tasks", "run"])
+	#expect(held.out.contains("run: nothing to start, 3 of 3 workers running"))
+	#expect(held.out.contains("waits: 2\ton 1"))
+	#expect(states() == ["doing", "draft", "doing", "doing", "draft"])
+	Base.write(x.root + "/release", "")
+	for _ in 0..<50 where Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 {
+		Thread.sleep(forTimeInterval: 0.2)
+	}
+	let blocked = x.slybar(["tasks", "run"])
+	#expect(blocked.out.contains(": worker "))
+	#expect(states() == ["doing", "draft", "doing", "doing", "doing"])
+	#expect(blocked.out.contains("waits: 2\ton 1"))
+	#expect(x.slybar(["tasks", "put", "1", "status", "done"]).code == 0)
+	let after = x.slybar(["tasks", "run"])
+	#expect(after.out.contains("task 2: worker "))
+	#expect(states() == ["done", "doing", "doing", "doing", "doing"])
+}
+
+@Test func theMcpListsPlanAndRunAndPlanRunsThroughTheSameCommand() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.claude([x.entry("a"), x.entry("b", after: ["a"])])
+	let lines = [
+		#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+		#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"plan","arguments":{"order":"add two files"}}}"#,
+	]
+	let ran = x.slybar(["mcp"], input: lines.joined(separator: "\n") + "\n")
+	let answers = ran.out.split(separator: "\n").compactMap { Base.parse(String($0)) }
+	let listed = ((answers.first { $0["id"] as? Int == 1 }?["result"] as? Json)?["tools"] as? [Json])?.compactMap { $0["name"] as? String } ?? []
+	#expect(listed.contains("plan") && listed.contains("run"))
+	let result = answers.first { $0["id"] as? Int == 2 }?["result"] as? Json
+	#expect(result?["isError"] as? Bool == false)
+	#expect(((result?["content"] as? [Json])?.first?["text"] as? String)?.contains("plan 1: Five files") == true)
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT count(*) FROM tasks").first?.int(0) == 2)
 }

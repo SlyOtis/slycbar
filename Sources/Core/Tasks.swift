@@ -3,7 +3,7 @@ import Store
 
 enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id|session> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id> <Q<n>> <words> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] [--anyway]|answer <id|session> <Q<n>> <words>|questions [status|wait [seconds]]|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static func primary(_ dir: String? = nil) -> String {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: dir).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -204,6 +204,8 @@ enum Tasks {
 		case "next": return next(max(Int(rest.first ?? "") ?? 1, 1))
 		case "focus": return focus(rest.first ?? "")
 		case "take": return take(rest)
+		case "plan": return plan(rest)
+		case "run": return distribute(rest)
 		case "scope": return scope(rest)
 		case "steps": return steps(rest)
 		case "align": return align(rest)
@@ -464,24 +466,33 @@ enum Tasks {
 		if let code = named(kind, domain) { return code }
 		if !size.isEmpty, sized(size) == nil { return Base.fail("size: \(size) is none of " + sizes.joined(separator: " "), 2) }
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
+		guard let made = create(store, title, slug, kind, domain, size, args.dropFirst(4).joined(separator: " "), anyway: anyway) else { return 3 }
+		Base.say("task \(made.id): \(kind), \(domain), \(title)")
+		Base.say(made.file)
+		made.follows.forEach(Base.say)
+		release()
+		return next()
+	}
+
+	static func create(_ store: Store, _ title: String, _ slug: String, _ kind: String, _ domain: String, _ size: String, _ words: String, anyway: Bool) -> (id: Int, file: String, follows: [String])? {
 		try? FileManager.default.createDirectory(atPath: board, withIntermediateDirectories: true)
 		if let held = (files() + disk()).first(where: { Tasks.slug($0) == slug }) {
 			Base.say("task: \((held as NSString).lastPathComponent) already holds \(slug)")
-			return 3
+			return nil
 		}
 		if !anyway {
 			let lower = title.lowercased()
 			if let same = files().first(where: { get($0, "title").lowercased() == lower }) {
 				Base.say("task \(get(same, "id")) already carries the title \"\(title)\"; edit that task, or take --anyway")
-				return 3
+				return nil
 			}
 			if let landed = git(["log", "--format=%h %s", "-F", "-i", "--grep", title]).out.split(separator: "\n").first(where: { $0.lowercased().contains(lower) }) {
 				Base.say("\"\(title)\" is already in the history: \(landed); a title that says what is new, or take --anyway")
-				return 3
+				return nil
 			}
 			if let near = files().first(where: { get($0, "status") != "done" && alike(title, get($0, "title")) >= 0.6 }) {
 				Base.say("looks like task \(get(near, "id")): \(get(near, "title")); take --anyway boards it beside it")
-				return 3
+				return nil
 			}
 		}
 		let week = Date().addingTimeInterval(-7 * 86400)
@@ -489,7 +500,6 @@ enum Tasks {
 		let id = max(store.rows("SELECT coalesce(max(id), 0) FROM tasks WHERE project_id = ?", [project]).first?.int(0) ?? 0, disk().last.map(row) ?? 0) + 1
 		let name = "\(id)-\(slug).md"
 		let file = board + "/" + name
-		let words = args.dropFirst(4).joined(separator: " ")
 		let now = stamp()
 		let values = ["depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)",
 			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "updated_at": now, "images": "[]"]
@@ -497,11 +507,156 @@ enum Tasks {
 		Base.write(file, (["# " + title] + (words.isEmpty ? [] : ["", words])).joined(separator: "\n") + "\n")
 		store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, name, words, now] + columns.map { (values[$0] ?? "") as Any? })
 		revise(id, "take", nil, title)
-		Base.say("task \(id): \(kind), \(domain), \(title)")
-		Base.say(file)
-		follows.forEach(Base.say)
-		release()
-		return next()
+		return (id, file, follows)
+	}
+
+	static var program: String { Base.env["SLYCBAR_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude" }
+	static let workers = 3
+
+	static var runs: String { Base.cache + "/runs" }
+
+	static func sheet(_ plan: Int) -> String {
+		Base.cache + "/plans/plan-" + name + "-\(plan)/plan.json"
+	}
+
+	static func approved(_ plan: Int) -> Bool {
+		let held = Base.json(sheet(plan))
+		let marks = (held["changes"] as? [Json] ?? []).map { $0["status"] as? String ?? "pending" }
+		return !marks.isEmpty && (held["state"] as? String == "approved" || marks.allSatisfy { $0 == "accepted" })
+	}
+
+	static let planning = """
+	You are in plan mode in the primary checkout of a repo and you plan the work of one order. Read the code the order touches, in full where it is decided, and write nothing: no file, no commit, and never call ExitPlanMode. Your last message is one JSON object and nothing around it:
+	{"title": "<the plan in one line>", "spec": "<what is to be built and why, plain text, the contract it must not break and the mechanism it reuses>", "tasks": [{"title": "<one line>", "slug": "<lowercase words joined by hyphens>", "kind": "feature" | "bug", "domain": "frontend" | "data" | "access" | "backend" | "documentation", "size": "s" | "m" | "l" | "xl", "words": "<what the task does, plain text>", "scope": ["<repo relative path or glob the task owns>"], "trace": "<what you read: path:line and what it does there, and the code the task builds on>", "depends": ["<slug of a task of this plan that is done first>"]}]}
+	One task is one unit of work on one surface, and no two tasks that run side by side own the same path. A task states every path it owns in scope and the slugs it needs done first in depends, an empty list for none. A name no part of the order or the code holds is said as new in the spec.
+	"""
+
+	static func plan(_ args: [String]) -> Int32 {
+		let order = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !order.isEmpty else { return Base.fail("usage: slybar tasks plan \"<the order in words>\"", 2) }
+		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
+		let ran = Base.run(program, ["-p", "--permission-mode", "plan", "--permission-prompts", "none", "--output-format", "json"], input: planning + "\n\nORDER:\n" + order, dir: main)
+		guard ran.code == 0, let wrap = Base.parse(ran.out), let text = wrap["result"] as? String, let from = text.firstIndex(of: "{"), let to = text.lastIndex(of: "}"), from < to,
+			let drawn = Base.parse(String(text[from...to])) else { return Base.fail("plan: claude gave no json object") }
+		func said(_ one: Json, _ key: String) -> String { (one[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+		let given = drawn["tasks"] as? [Json] ?? []
+		guard !said(drawn, "title").isEmpty, !said(drawn, "spec").isEmpty, !given.isEmpty else { return Base.fail("plan: the json holds no title, spec or tasks") }
+		let slugs = given.map { said($0, "slug") }
+		for (at, one) in given.enumerated() {
+			let slug = slugs[at]
+			let scope = one["scope"] as? [String] ?? []
+			let needs = one["depends"] as? [String] ?? []
+			guard !said(one, "title").isEmpty, !said(one, "words").isEmpty, !said(one, "trace").isEmpty else { return Base.fail("plan: task \(at + 1) lacks a title, words or trace") }
+			guard slug.firstMatch(of: #/^[a-z0-9]+(-[a-z0-9]+)*$/#) != nil, slugs.filter({ $0 == slug }).count == 1 else { return Base.fail("plan: task \(at + 1) slug \"\(slug)\" is not lowercase words joined by hyphens, or is named twice") }
+			if let held = (files() + disk()).first(where: { Tasks.slug($0) == slug }) { return Base.fail("plan: \((held as NSString).lastPathComponent) already holds \(slug)") }
+			if let code = named(said(one, "kind"), said(one, "domain")) { return code }
+			guard sized(said(one, "size")) != nil else { return Base.fail("plan: task \(at + 1) size \(said(one, "size")) is none of " + sizes.joined(separator: " "), 2) }
+			guard !scope.isEmpty else { return Base.fail("plan: task \(at + 1) owns no path", 2) }
+			for path in scope {
+				if let why = outside(path) { return Base.fail("plan: task \(at + 1): " + why, 2) }
+			}
+			guard needs.allSatisfy({ slugs.contains($0) && $0 != slug }) else { return Base.fail("plan: task \(at + 1) depends on a slug that is not another task of the plan", 2) }
+		}
+		var ids: [String: Int] = [:]
+		var filed: [String: String] = [:]
+		for (at, one) in given.enumerated() {
+			guard let made = create(store, said(one, "title"), slugs[at], said(one, "kind"), said(one, "domain"), said(one, "size"), said(one, "words"), anyway: true) else { return Base.fail("plan: task \(at + 1) was not taken") }
+			ids[slugs[at]] = made.id
+			filed[slugs[at]] = made.file
+			put(made.file, "scope", "[" + (one["scope"] as? [String] ?? []).joined(separator: ", ") + "]")
+			store.exec("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, 'Trace', ?, 'plan', ?)", [project, made.id, said(one, "trace"), stamp()])
+			revise(made.id, "section", nil, "Trace", by: "plan")
+		}
+		for (at, one) in given.enumerated() {
+			put(filed[slugs[at]] ?? "", "depends", "[" + (one["depends"] as? [String] ?? []).compactMap { ids[$0].map(String.init) }.joined(separator: ", ") + "]")
+		}
+		guard Graph.plan(store, project, main, ["new", said(drawn, "title")], [:], []) == 0 else { return Base.fail("plan: the plan was not stored") }
+		let plan = store.last
+		_ = Graph.plan(store, project, main, ["node", String(plan), "plan spec"], ["kind": "spec", "note": said(drawn, "spec")], [])
+		for (at, one) in given.enumerated() {
+			_ = Graph.plan(store, project, main, ["node", String(plan), slugs[at]], ["kind": "task", "note": said(one, "title"), "task": String(ids[slugs[at]] ?? 0)], [])
+		}
+		for (at, one) in given.enumerated() {
+			for need in one["depends"] as? [String] ?? [] {
+				_ = Graph.plan(store, project, main, ["edge", String(plan), slugs[at], need], ["rel": "depends on"], [])
+			}
+		}
+		let path = sheet(plan)
+		var changes: [Json] = [["title": "The spec", "why": "1. What is to be built and why.", "path": (path as NSString).deletingLastPathComponent + "/spec.md", "contents": "# " + said(drawn, "title") + "\n\n" + said(drawn, "spec") + "\n"]]
+		for (at, one) in given.enumerated() {
+			let id = ids[slugs[at]] ?? 0
+			let needs = (one["depends"] as? [String] ?? []).compactMap { ids[$0].map { "#" + String($0) } }
+			let body = ["# " + said(one, "title"), "", "\(said(one, "kind")), \(said(one, "domain")), size \(said(one, "size")), after " + (needs.isEmpty ? "nothing" : needs.joined(separator: " ")), "scope: " + (one["scope"] as? [String] ?? []).joined(separator: " "), "", said(one, "words"), "", "## Trace", said(one, "trace")].joined(separator: "\n") + "\n"
+			changes.append(["title": "Task \(id): " + said(one, "title"), "why": "1. The task as it is drafted.", "path": (path as NSString).deletingLastPathComponent + "/tasks/\(id)-\(slugs[at]).md", "contents": body])
+		}
+		let (found, failed) = Review.open(["title": "Plan \(plan): " + said(drawn, "title"), "dir": main, "changes": changes], path)
+		Base.say("plan \(plan): \(said(drawn, "title"))")
+		for (at, slug) in slugs.enumerated() {
+			Base.say("task \(ids[slug] ?? 0)\t\(slug)\t" + said(given[at], "title"))
+		}
+		if let failed { return Base.fail("plan: the review was not opened: " + failed) }
+		Base.say("review: \(path)" + (found?["editor"] == nil ? "" : ", Slyed did not open it"))
+		Base.say("approve every hunk in Slyed, then slybar tasks run \(plan)")
+		return 0
+	}
+
+	static func working() -> [String] {
+		files().filter { file in
+			let session = get(file, "session")
+			return get(file, "status") == "doing" && !session.isEmpty && Base.run("/usr/bin/pgrep", ["-f", session]).code == 0
+		}.map { get($0, "id") }
+	}
+
+	static func distribute(_ args: [String]) -> Int32 {
+		guard args.count <= 1 else { return Base.fail("usage: slybar tasks run [<plan id>]", 2) }
+		guard let store = store(), let exe = Bundle.main.executablePath else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
+		let held = store.rows("SELECT id FROM plans WHERE project_id = ? ORDER BY id", [project]).map { $0.int(0) }
+		let chosen = args.first.map { text in held.filter { String($0) == text } } ?? held
+		guard !chosen.isEmpty else { return Base.fail(args.isEmpty ? "run: no plan on \(name)" : "run: no plan \(args[0]) on \(name)", 2) }
+		var drafts: [(id: String, depends: [String], scope: [String])] = []
+		for plan in chosen {
+			let ids = store.rows("SELECT target FROM plan_nodes WHERE plan_id = ? AND target_kind = 'task' ORDER BY id", [plan]).map { $0.text(0) }
+			guard approved(plan) else {
+				Base.say("plan \(plan): not approved in Slyed, slybar review \(sheet(plan)) status")
+				continue
+			}
+			drafts += ids.compactMap { id in find(id).flatMap { get($0, "status") == "draft" ? (id, items($0, "depends").map { $0.filter(\.isNumber) }, items($0, "scope")) : nil } }
+		}
+		let live = working()
+		let flying = files().filter { ["doing", "review", "testing"].contains(get($0, "status")) }.map { items($0, "scope") }
+		let done = Set(files().filter { get($0, "status") == "done" }.map { get($0, "id") })
+		let wave = planned(drafts, max(workers - live.count, 0), done: done, flight: flying).waves.first ?? []
+		for waiting in drafts where !wave.contains(waiting.id) {
+			let behind = waiting.depends.filter { !done.contains($0) }
+			Base.say("waits: \(waiting.id)\t" + (behind.isEmpty ? "for a free worker or for the scope it meets" : "on " + behind.joined(separator: " ")))
+		}
+		guard !wave.isEmpty else {
+			Base.say("run: nothing to start, \(live.count) of \(workers) workers running")
+			return 0
+		}
+		try? FileManager.default.createDirectory(atPath: runs, withIntermediateDirectories: true)
+		for id in wave {
+			guard let file = find(id) else { continue }
+			guard tree([id]) == 0 else { continue }
+			let work = checkout(get(file, "tree"))
+			let said = Base.run(exe, ["tasks", "brief", id], dir: work)
+			guard said.code == 0, !said.out.isEmpty else {
+				Base.say("task \(id): the brief is empty, no worker started")
+				continue
+			}
+			let session = UUID().uuidString.lowercased()
+			let prompt = runs + "/" + name + "-" + id + ".prompt"
+			let log = runs + "/" + name + "-" + id + ".log"
+			Base.write(prompt, said.out)
+			let started = Base.run("/bin/sh", ["-c", "nohup \"$0\" -p --agent task --permission-mode acceptEdits --permission-prompts none --allowedTools Bash --session-id \"$1\" < \"$2\" > \"$3\" 2>&1 & echo $!", program, session, prompt, log], dir: work)
+			guard started.code == 0, let pid = Int(started.out.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+				Base.say("task \(id): no worker started")
+				continue
+			}
+			put(file, "session", session)
+			Base.say("task \(id): worker \(pid) on session \(session) in \(work), log \(log)")
+		}
+		return 0
 	}
 
 	static func label(_ args: [String]) -> Int32 {
