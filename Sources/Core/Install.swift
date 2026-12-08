@@ -103,9 +103,7 @@ enum Install {
 			("StandardOutPath", Base.tray + "/tray.log"), ("StandardErrorPath", Base.tray + "/tray.log")]))
 		let domain = "gui/\(getuid())"
 		Base.run("/bin/launchctl", ["bootout", domain + "/" + Base.agent])
-		if let pid = pid_t(Base.read(Base.tray + "/pid").trimmingCharacters(in: .whitespacesAndNewlines)), Tools.running() {
-			kill(pid, SIGTERM)
-		}
+		Base.run("/usr/bin/pkill", ["-f", Base.editApp + "/Contents/MacOS/slyed"])
 		for _ in 0..<50 where Base.run("/bin/launchctl", ["print", domain + "/" + Base.agent]).code == 0 {
 			Thread.sleep(forTimeInterval: 0.2)
 		}
