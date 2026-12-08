@@ -118,7 +118,7 @@ final class Rounded: NSLayoutManager {
 	override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: NSColor) {
 		color.setFill()
 		for at in 0..<rectCount {
-			let box = NSBezierPath(roundedRect: rectArray[at].insetBy(dx: 0, dy: 1.5), xRadius: 5, yRadius: 5)
+			let box = NSBezierPath(roundedRect: rectArray[at].insetBy(dx: 0, dy: 2.5), xRadius: 5, yRadius: 5)
 			box.fill()
 			NSColor(Ink.line).setStroke()
 			box.lineWidth = 0.75

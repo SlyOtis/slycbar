@@ -214,14 +214,6 @@ struct QuestionsPanel: View {
 		Rectangle().fill(Ink.line).frame(height: 1).padding(.vertical, 2)
 	}
 
-	func owner(_ asked: Question) -> some View {
-		HStack(alignment: .firstTextBaseline, spacing: 5) {
-			Image(systemName: "checklist").font(.system(size: 10)).foregroundStyle(Ink.dim)
-			Text("#" + asked.task + " " + asked.title).font(.system(size: 12)).foregroundStyle(Ink.fg).lineLimit(2)
-		}
-		.tip("Task #" + asked.task + ", " + asked.title)
-	}
-
 	func origin(_ asked: Question) -> some View {
 		let lines = asked.context.replacingOccurrences(of: #"(?<=[.:;]) - "#, with: "\n• ", options: .regularExpression).split(separator: "\n").map(String.init)
 		return VStack(alignment: .leading, spacing: 4) {
@@ -251,9 +243,6 @@ struct QuestionsPanel: View {
 		let reachable = model.tick.agents.contains { $0.sid == asked.session || $0.name == asked.session }
 		return VStack(alignment: .leading, spacing: 10) {
 			line(asked)
-			if asked.kind != "session" {
-				owner(asked)
-			}
 			Mentioned(model: model, text: asked.said, base: model.folder, size: 13)
 			if asked.todo {
 				step(asked)

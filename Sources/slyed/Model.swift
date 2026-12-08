@@ -235,6 +235,7 @@ final class Model: ObservableObject {
 	let sight = Sight()
 	var format: () -> Void = {}
 	@Published var high = UserDefaults.standard.double(forKey: "high")
+	@Published var span = UserDefaults.standard.double(forKey: "span")
 	var grown = 160.0
 	@Published var fitted = 160.0
 	var resting = true

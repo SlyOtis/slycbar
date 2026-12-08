@@ -110,15 +110,6 @@ struct Shell: View {
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Color.clear))
 				.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(open ? Ink.line : Color.clear, lineWidth: 1))
 			}
-			} header: {
-				HStack(spacing: 4) {
-					Image(systemName: "checklist").font(.system(size: 10 * model.scale)).foregroundStyle(Ink.accent)
-					Text("REVIEWS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
-					Text("\(shown.count)").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
-					Spacer(minLength: 0)
-				}
-				.padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 2)
-				.background(.ultraThinMaterial)
 			}
 		}
 		.padding(.horizontal, 6).padding(.bottom, 6)
@@ -227,7 +218,7 @@ struct Shell: View {
 				}
 				.padding(.trailing, 4)
 			}
-		.padding(.horizontal, 6).padding(.top, 6).padding(.bottom, 2)
+		.padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 2)
 	}
 
 	func panes(_ coding: Bool, _ wide: CGFloat) -> some View {
@@ -437,11 +428,30 @@ struct Shell: View {
 							}
 						}
 						if !model.plan.isEmpty || !model.waiting.isEmpty {
+							Color.clear.frame(height: 7)
+								.overlay(alignment: .bottom) { Capsule().fill(Color.white.opacity(0.3)).frame(width: 28, height: 2) }
+								.contentShape(Rectangle())
+								.cursor(.resizeUpDown)
+								.onHover { over in
+									if over { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+								}
+								.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+									model.span = max(60, (model.span > 0 ? model.span : 300) - drag.translation.height + model.dragged)
+									model.dragged = drag.translation.height
+									UserDefaults.standard.set(model.span, forKey: "span")
+								}.onEnded { _ in model.dragged = 0 })
+								.tip("Drag to resize the reviews")
+							HStack(spacing: 4) {
+								Text("REVIEWS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
+								Text("\(max(model.waiting.count, 1))").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
+								Spacer(minLength: 0)
+							}
+							.padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
 							ScrollView {
 								review.fixedSize(horizontal: false, vertical: true).background(Thin())
 							}
 							.scrollIndicators(.visible)
-							.frame(maxHeight: 300)
+							.frame(maxHeight: model.span > 0 ? model.span : 300)
 							.fixedSize(horizontal: false, vertical: true)
 							.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.accent.opacity(0.1)))
 							.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
@@ -450,8 +460,8 @@ struct Shell: View {
 						if !model.hidden.contains("agents") {
 							Crew(tick: model.tick) { crew in
 								if !crew.isEmpty {
-									Color.clear.frame(height: 9)
-										.overlay(Capsule().fill(Color.white.opacity(0.3)).frame(width: 40, height: 3))
+									Color.clear.frame(height: 7)
+										.overlay(alignment: .bottom) { Capsule().fill(Color.white.opacity(0.3)).frame(width: 28, height: 2) }
 										.contentShape(Rectangle())
 										.cursor(.resizeUpDown)
 										.onHover { over in
