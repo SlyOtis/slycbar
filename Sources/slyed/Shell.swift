@@ -224,7 +224,7 @@ struct Shell: View {
 					Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
 						model.board()
 					}
-					.padding(.trailing, -5)
+					.padding(.trailing, 4)
 				}
 				.padding(.top, 6).padding(.bottom, 2)
 				.background(.ultraThinMaterial)
