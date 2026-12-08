@@ -81,8 +81,9 @@ struct Markdown: View {
 			short.underlineStyle = .single
 			out.replaceSubrange(lower..<upper, with: short)
 		}
-		for found in shown.matches(of: #/(?:~|\.{1,2})?\/?[\w.@\-]+(?:\/[\w.@\-]+)+(?::\d+)?/#).reversed() {
-			let lower = out.index(out.startIndex, offsetByCharacters: shown.distance(from: shown.startIndex, to: found.range.lowerBound))
+		let named = String(out.characters)
+		for found in named.matches(of: #/(?:~|\.{1,2})?\/?[\w.@\-]+(?:\/[\w.@\-]+)+(?::\d+)?/#).reversed() {
+			let lower = out.index(out.startIndex, offsetByCharacters: named.distance(from: named.startIndex, to: found.range.lowerBound))
 			let upper = out.index(lower, offsetByCharacters: found.output.count)
 			guard out[lower..<upper].runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true }) else { continue }
 			let parts = String(found.output).split(separator: ":", maxSplits: 1).map(String.init)
