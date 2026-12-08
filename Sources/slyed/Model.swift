@@ -236,6 +236,7 @@ final class Model: ObservableObject {
 	var format: () -> Void = {}
 	@Published var high = UserDefaults.standard.double(forKey: "high")
 	@Published var span = UserDefaults.standard.double(forKey: "span")
+	@Published var scoped: [String] = []
 	var grown = 160.0
 	@Published var fitted = 160.0
 	var resting = true

@@ -40,7 +40,10 @@ struct Ops: View {
 			Button("Rename…") { model.rename(path) }
 			Button("Duplicate") { model.duplicate(path) }
 			Button("Move to Trash") { model.trash(path) }
-			Gate(model: model, kind: "path", target: model.relative(path), title: dir ? "this folder" : "this file")
+			Button(dir ? "Folder Settings…" : "File Settings…") {
+				model.scoped = ["path", model.relative(path), dir ? "folder" : "file"]
+				model.openProject()
+			}
 		}
 		Button(model.inspected == path ? "Hide Architecture" : "Show Architecture") { model.inspect(path) }
 		Divider()

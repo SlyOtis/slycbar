@@ -302,8 +302,8 @@ struct Drawing: View {
 				ZStack(alignment: .topLeading) {
 					ForEach(Array(tier.bands.enumerated()), id: \.offset) { at, name in
 						Rectangle().fill(at % 2 == 0 ? Color.white.opacity(0.025) : Color.clear).frame(width: wide, height: tall[at]).position(x: wide / 2, y: tops[at] + tall[at] / 2)
-						Text(name.uppercased()).font(.system(size: 9, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).lineLimit(2)
-							.frame(width: gutter - 10, alignment: .leading).contentShape(Rectangle()).tip(name).position(x: 5 + (gutter - 10) / 2, y: tops[at] + down / 2)
+						Text(name.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(Ink.dim).lineLimit(2)
+							.frame(width: gutter - 10, height: 30, alignment: .topLeading).contentShape(Rectangle()).tip(name).position(x: 5 + (gutter - 10) / 2, y: tops[at] + 21)
 					}
 					Canvas { context, _ in
 						let half = down * 0.32

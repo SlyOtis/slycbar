@@ -25,12 +25,35 @@ struct ProjectSection: View {
 					.tip("Every linked worktree of every project, with its branch, task and what is stale")
 				Toggle("slycbar here", isOn: Binding(get: { standing.state == "on" }, set: { model.allow("", $0) })).toggleStyle(.switch).cursor(.pointingHand).controlSize(.small).font(.system(size: 11))
 					.tip("Off stops every part for every session in this repo at once; on picks up where it was, nothing is deleted")
-				Icon(name: "xmark", tip: "Close, esc or ⌘W") { model.screen = "" }
+				Icon(name: "xmark", tip: "Close, esc or ⌘W") {
+					model.scoped = []
+					model.screen = ""
+				}
 			}
 			.padding(.horizontal, 14).padding(.vertical, 10)
 			Rectangle().fill(Ink.line).frame(height: 1)
 			ScrollView {
 				VStack(alignment: .leading, spacing: 0) {
+					if model.scoped.count == 3 {
+						HStack(spacing: 6) {
+							Text("THIS " + model.scoped[2].uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+							Text(model.scoped[1]).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.accent).lineLimit(1).truncationMode(.head)
+						}
+						.padding(.top, 2)
+						ForEach(Standing.reach[model.scoped[0]] ?? [], id: \.self) { system in
+							let out = standing.leaves(model.scoped[0], model.scoped[1], system)
+							HStack(spacing: 6) {
+								VStack(alignment: .leading, spacing: 1) {
+									Text(system).font(.system(size: 12, weight: .medium)).lineLimit(1)
+									Text(out ? "left out for this " + model.scoped[2] : "included").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+								}
+								Spacer(minLength: 6)
+								Toggle("", isOn: Binding(get: { !out }, set: { _ in model.gate(model.scoped[0], model.scoped[1], system, out) })).labelsHidden().toggleStyle(.switch).cursor(.pointingHand).controlSize(.mini).disabled(standing.state != "on" || !standing.on(system))
+							}
+							.padding(.horizontal, 4).padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading)
+						}
+						Rectangle().fill(Ink.line).frame(height: 1).padding(.vertical, 6)
+					}
 					Text("PARTS").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).padding(.top, 2)
 					ForEach(Standing.systems, id: \.self) { system in
 						HStack(spacing: 6) {
