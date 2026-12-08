@@ -136,7 +136,7 @@ struct Board: View {
 				.background(RoundedRectangle(cornerRadius: Ink.chip).fill(over ? Ink.hover : lifted ? Ink.tile : Color.clear))
 				.contentShape(Rectangle())
 				.cursor(.pointingHand).onTapGesture {
-					if ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"].contains((lead as NSString).pathExtension.lowercased()), let image = files.last(where: { ($0 as NSString).lastPathComponent == lead }) {
+					if Place.images.contains((lead as NSString).pathExtension.lowercased()), let image = files.last(where: { ($0 as NSString).lastPathComponent == lead }) {
 						model.peeked = image
 						return
 					}

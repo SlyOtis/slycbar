@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 
 struct ScoutSection: View {
 	@ObservedObject var model: Model
@@ -38,6 +39,20 @@ struct ScoutSection: View {
 			.clipShape(RoundedRectangle(cornerRadius: Ink.row))
 	}
 
+	func chip(_ tag: String, _ language: Bool) -> some View {
+		let on = language ? lookout.language == tag : lookout.tags.contains(tag)
+		return Text(tag).font(.system(size: 9)).foregroundStyle(on ? Ink.fg : Ink.dim).padding(.horizontal, 4).padding(.vertical, 0.5).background(Capsule().fill(on ? Ink.accent : Ink.well)).lineLimit(1)
+			.contentShape(Capsule()).cursor(.pointingHand)
+			.onTapGesture {
+				if language {
+					lookout.language = on ? "" : tag
+				} else {
+					lookout.tags.formSymmetricDifference([tag])
+				}
+			}
+			.tip(on ? "Drop " + tag + " from the filter" : language ? "Show only the " + tag + " repos" : "Show only the items with the topic " + tag + "; topics combine")
+	}
+
 	func card(_ at: Int, _ item: Find) -> some View {
 		let current = at == lookout.at
 		return VStack(alignment: .leading, spacing: 4) {
@@ -45,27 +60,32 @@ struct ScoutSection: View {
 				.overlay(alignment: .topLeading) {
 					Text("\(at + 1)").font(.system(size: 10, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
 						.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.black.opacity(0.55))).padding(4)
+						.tip("Place in the list as sorted and filtered")
 				}
 				.overlay(alignment: .topTrailing) {
 					if !item.mark.isEmpty {
 						Text(item.mark == "look" ? "to look at" : item.mark).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color.white)
 							.padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Ink.accent)).padding(4)
+							.tip(Lookout.meanings[item.mark] ?? "Marked " + item.mark)
 					}
 				}
 			Text(item.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
 			HStack(spacing: 8) {
-				Label("\(item.score)", systemImage: item.kind == "repo" ? "star" : "arrow.up").monospacedDigit()
-				Label(String(format: "%+.1f/d", item.growth), systemImage: "chart.line.uptrend.xyaxis").monospacedDigit().foregroundStyle(Ink.dim)
+				Label("\(item.score)", systemImage: item.kind == "repo" ? "star" : "arrow.up").monospacedDigit().tip(item.kind == "repo" ? "Stars of the repo" : "Points of the post")
+				Label(String(format: "%+.1f/d", item.growth), systemImage: "chart.line.uptrend.xyaxis").monospacedDigit().foregroundStyle(Ink.dim).tip("Growth per day since it was first seen")
 				Spacer(minLength: 0)
-				if item.points("worth taking") > 0 {
-					Image(systemName: "sparkle").foregroundStyle(Ink.accent).tip("The analysis found \(item.points("worth taking")) to take")
+				if !item.points("worth taking").isEmpty {
+					Image(systemName: "sparkle").foregroundStyle(Ink.accent).tip("The analysis found \(item.points("worth taking").count) to take")
 				}
 			}
 			.font(.system(size: 10, weight: .medium)).lineLimit(1)
 			Text(item.description.isEmpty ? " " : item.description).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2, reservesSpace: true)
 			HStack(spacing: 3) {
-				ForEach(([item.language] + item.topics.prefix(3)).filter { !$0.isEmpty }, id: \.self) { tag in
-					Text(tag).font(.system(size: 9)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 0.5).background(Capsule().fill(Ink.well)).lineLimit(1)
+				if !item.language.isEmpty {
+					chip(item.language, true)
+				}
+				ForEach(item.topics.prefix(3), id: \.self) { tag in
+					chip(tag, false)
 				}
 				Spacer(minLength: 0)
 			}
@@ -77,12 +97,70 @@ struct ScoutSection: View {
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(current ? Ink.hover : Ink.tile))
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 		.contentShape(Rectangle())
-		.cursor(.pointingHand).onTapGesture { lookout.at = at }
-		.tip(item.url)
+		.cursor(.pointingHand).onTapGesture { lookout.at = current ? -1 : at }
+		.tip(item.url + (current ? ", click to clear the selection" : ", click to open its panel"))
 		.contextMenu {
 			Gate(model: model, kind: "item", target: String(item.id), title: "this item")
 			Gate(model: model, kind: "source", target: item.source, title: item.source)
 		}
+	}
+
+	func grid(_ shown: [Find], _ width: CGFloat) -> some View {
+		let columns = max(1, Int((width + 2) / 208))
+		return ScrollViewReader { proxy in
+			ScrollView {
+				VStack(alignment: .leading, spacing: 8) {
+					if shown.isEmpty {
+						Text(lookout.items.isEmpty ? "Nothing fetched yet. slybar scout fetch reads the sources once a day; slybar tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+					}
+					LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 200, maximum: 300), spacing: 8, alignment: .top), count: columns), alignment: .leading, spacing: 8) {
+						ForEach(Array(shown.enumerated()), id: \.element.id) { at, one in
+							card(at, one).id(at)
+						}
+					}
+				}
+				.padding(.trailing, 6)
+				.background(Thin())
+			}
+			.scrollIndicators(.visible)
+			.onChange(of: lookout.at) { _, at in
+				guard at >= 0 else { return }
+				withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
+			}
+		}
+		.frame(width: width)
+		.onAppear { lookout.columns = columns }
+		.onChange(of: columns) { _, count in lookout.columns = count }
+	}
+
+	func finding(_ item: Find, _ part: String) -> some View {
+		let points = item.points(part)
+		return VStack(alignment: .leading, spacing: 3) {
+			Text(part.prefix(1).uppercased() + part.dropFirst()).font(.system(size: 11, weight: .semibold))
+			if points.isEmpty {
+				Text("Nothing named.").font(.system(size: 11)).foregroundStyle(Ink.dim)
+			}
+			ForEach(Array(points.enumerated()), id: \.offset) { _, point in
+				Hover { over in
+					HStack(alignment: .firstTextBaseline, spacing: 8) {
+						Text((try? AttributedString(markdown: point, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(point)).font(.system(size: 11)).foregroundStyle(part == "not for us" ? Ink.dim : Ink.fg).textSelection(.enabled).cursor(.iBeam)
+							.frame(maxWidth: .infinity, alignment: .leading)
+						if part == "worth taking" {
+							if lookout.taken.contains(item.ticket(point)) {
+								Label("Taken", systemImage: "checkmark").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.good).fixedSize()
+									.tip("Handed to slycbar as an order; its plan was made and its review opens in Slyed. Remembered until Slyed quits, it is not stored")
+							} else {
+								Pill(title: "Take in", on: false) { lookout.take(item, point) }.fixedSize()
+									.tip("Hand this point to slycbar as an order: slybar tasks plan makes the plan from the point, the repo and its url, and the review opens here")
+							}
+						}
+					}
+					.padding(.horizontal, part == "worth taking" ? 4 : 0).padding(.vertical, part == "worth taking" ? 3 : 0)
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(part == "worth taking" && over ? Ink.hover : Color.clear))
+				}
+			}
+		}
+		.frame(maxWidth: .infinity, alignment: .leading)
 	}
 
 	func detail(_ item: Find) -> some View {
@@ -92,7 +170,7 @@ struct ScoutSection: View {
 				Text(item.title).font(.system(size: 13, weight: .semibold)).textSelection(.enabled).cursor(.iBeam)
 				Text(item.source + " · first seen " + String(item.first.prefix(10))).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
 				HStack(alignment: .bottom, spacing: 10) {
-					Label("\(item.score)", systemImage: item.kind == "repo" ? "star" : "arrow.up").font(.system(size: 11, weight: .medium)).monospacedDigit()
+					Label("\(item.score)", systemImage: item.kind == "repo" ? "star" : "arrow.up").font(.system(size: 11, weight: .medium)).monospacedDigit().tip(item.kind == "repo" ? "Stars of the repo" : "Points of the post")
 					if item.history.count > 1 {
 						Spark(title: "growth", values: growth(item.history)).tip(item.history.map(String.init).joined(separator: " → "))
 					}
@@ -101,11 +179,18 @@ struct ScoutSection: View {
 				if !item.description.isEmpty {
 					Text(item.description).font(.system(size: 11)).foregroundStyle(Ink.dim).textSelection(.enabled).cursor(.iBeam)
 				}
-				if !([item.language] + item.topics).filter({ !$0.isEmpty }).isEmpty {
-					Text(([item.language] + item.topics).filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 10)).foregroundStyle(Ink.dim)
+				if !item.language.isEmpty || !item.topics.isEmpty {
+					LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
+						if !item.language.isEmpty {
+							chip(item.language, true)
+						}
+						ForEach(item.topics, id: \.self) { tag in
+							chip(tag, false)
+						}
+					}
 				}
 				HStack(spacing: 2) {
-					Act(name: "safari", tip: "Open in Slyb") { lookout.open(item) }
+					Act(name: "safari", tip: "Open in Slyb, return") { lookout.open(item) }
 					if !item.image.isEmpty {
 						Act(name: "photo.badge.plus", tip: "Add the image to the designer board of this project") { lookout.board(item) }
 					}
@@ -117,10 +202,14 @@ struct ScoutSection: View {
 				if item.note.isEmpty {
 					Text("Not analysed yet.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 				} else {
-					Text((try? AttributedString(markdown: item.note, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(item.note)).font(.system(size: 11)).foregroundStyle(Ink.fg).textSelection(.enabled).cursor(.iBeam)
+					ForEach(Find.parts, id: \.self) { name in
+						finding(item, name)
+					}
 				}
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
+			.padding(.trailing, 6)
+			.background(Thin())
 		}
 		.scrollIndicators(.visible)
 	}
@@ -128,33 +217,17 @@ struct ScoutSection: View {
 	var body: some View {
 		let shown = lookout.shown
 		let item = lookout.at >= 0 && lookout.at < shown.count ? shown[lookout.at] : nil
-		VStack(alignment: .leading, spacing: 6) {
-			GeometryReader { area in
-				HStack(alignment: .top, spacing: 0) {
-					ScrollViewReader { proxy in
-						ScrollView {
-							if shown.isEmpty {
-								Text(lookout.items.isEmpty ? "Nothing fetched yet. slybar scout fetch reads the sources once a day; slybar tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
-							}
-							LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 300), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
-								ForEach(Array(shown.enumerated()), id: \.element.id) { at, one in
-									card(at, one).id(at)
-								}
-							}
-						}
-						.scrollIndicators(.visible)
-						.onChange(of: lookout.at) { _, at in
-							withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
-						}
-					}
-					.frame(maxWidth: .infinity)
-					if let item {
-						Rectangle().fill(Ink.line).frame(width: 1).padding(.horizontal, 8)
-						detail(item).frame(width: min(max(area.size.width * 0.34, 240), 460))
-					}
+		GeometryReader { area in
+			let share = CGFloat(model.splits["split.scout.side"] ?? 0.6)
+			let room = max(area.size.width - 11, 1)
+			HStack(alignment: .top, spacing: 0) {
+				grid(shown, item == nil ? area.size.width : room * share).frame(maxHeight: .infinity, alignment: .top)
+				if let item {
+					Splitter(model: model, key: "split.scout.side", total: room, usual: 0.6)
+					detail(item).frame(width: room * (1 - share)).frame(maxHeight: .infinity, alignment: .top)
 				}
 			}
-			.frame(maxHeight: .infinity)
+			.frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
 		}
 		.modifier(Screen(model: model))
 	}

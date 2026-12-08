@@ -173,8 +173,7 @@ struct Shell: View {
 	}
 
 	var agents: some View {
-		LazyVStack(alignment: .leading, spacing: 4, pinnedViews: [.sectionHeaders]) {
-			Section {
+		LazyVStack(alignment: .leading, spacing: 4) {
 				VStack(alignment: .leading, spacing: 1) {
 					ForEach(model.tick.agents) { agent in
 						HStack(spacing: 6) {
@@ -215,20 +214,20 @@ struct Shell: View {
 						}
 					}
 				}
-			} header: {
-				HStack(spacing: 0) {
-					Text("AGENTS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim).padding(.horizontal, 4)
-					Spacer(minLength: 0)
-					Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
-						model.board()
-					}
-					.padding(.trailing, 4)
-				}
-				.padding(.top, 6).padding(.bottom, 2)
-				.background(.ultraThinMaterial)
-			}
 		}
 		.padding(.horizontal, 6).padding(.bottom, 6)
+	}
+
+	var agentsHead: some View {
+			HStack(spacing: 0) {
+				Text("AGENTS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim).padding(.horizontal, 4)
+				Spacer(minLength: 0)
+				Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
+					model.board()
+				}
+				.padding(.trailing, 4)
+			}
+		.padding(.horizontal, 6).padding(.top, 6).padding(.bottom, 2)
 	}
 
 	func panes(_ coding: Bool, _ wide: CGFloat) -> some View {
@@ -368,52 +367,55 @@ struct Shell: View {
 							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the current lines left and the proposed right") { model.look("sides") }
 						}
 					}
-				if !model.repo.isEmpty {
-					Icon(name: "questionmark.bubble", on: model.questioning, tip: "Questions: every open question of this repository, to go through one by one") { model.openQuestions() }
-				}
-				if !model.plan.isEmpty {
-					Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
-				}
-				if model.boardOpen {
-					let chat = !model.hidden.contains("chat")
-					Icon(name: "magnifyingglass", on: !model.needle.isEmpty || !model.filter.isEmpty, tip: "Search the board: the tasks by number, title, kind, status, branch and session, filtered by domain") { model.seek() }
-					Queue(model: model, live: model.live)
-					Icon(name: chat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right", on: chat, tip: chat ? "Hide the agents below the lanes" : "Show the agents below the lanes") { model.chat() }
-				}
-				Crew(tick: model.tick) { crew in
-					if !crew.isEmpty || model.boardOpen {
-						Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
+					if model.boardOpen {
+						let chat = !model.hidden.contains("chat")
+						Icon(name: "magnifyingglass", on: !model.needle.isEmpty || !model.filter.isEmpty, tip: "Search the board: the tasks by number, title, kind, status, branch and session, filtered by domain") { model.seek() }
+						Queue(model: model, live: model.live)
+						Icon(name: chat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right", on: chat, tip: chat ? "Hide the agents below the lanes" : "Show the agents below the lanes") { model.chat() }
 					}
-				}
-				if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
-					Toggles {
-						Icon(name: "plus.forwardslash.minus", on: model.diff, tip: "Inline diff against " + model.depot.base + ", ⇧⌘D", action: model.flip)
-						Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.depot.base, action: model.flipSides)
-					}
-				}
-				Icon(name: "arrow.triangle.branch", on: model.screen == "git", tip: "Git: the branches with their worktrees, the changes, stage, commit, merge, cherry-pick, stash and the history, ⌘9, ⌘3") { model.openGit() }
-				if !model.waiting.isEmpty {
-					Menu {
-						ForEach(model.waiting) { review in
-							Button(review.agent + ": " + review.title + " (\(review.pending) to decide)") { model.reopen(review.id) }
+					if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
+						Toggles {
+							Icon(name: "plus.forwardslash.minus", on: model.diff, tip: "Inline diff against " + model.depot.base + ", ⇧⌘D", action: model.flip)
+							Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.depot.base, action: model.flipSides)
 						}
-					} label: {
-						Label("\(model.waiting.count)", systemImage: "checklist").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Board.asked)
 					}
-					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand)
-					.tip("Reviews a running session waits on; pick one to open it")
-				}
-				Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
-				Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8" + (model.drafted > 0 ? "; \(model.drafted) drafts of this repo wait for accept or reject" : "")) { model.openMemory() }
-					.overlay(alignment: .topTrailing) { Tally(count: model.drafted) }
-				Icon(name: "list.bullet.rectangle", on: model.screen == "changelog", tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
-					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["changelog"] ?? 0) }
-				Icon(name: "paintpalette", on: model.screen == "design", tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
-					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["design"] ?? 0) }
-				Icon(name: "binoculars", on: model.screen == "scout", tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
-					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
-				Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
-					.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
+					HStack(spacing: 4) {
+						Crew(tick: model.tick) { crew in
+							if !crew.isEmpty || model.boardOpen {
+								Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, tip: "Board: the tasks and the live work of every agent, esc closes") { model.board() }
+							}
+						}
+						if !model.repo.isEmpty {
+							Icon(name: "questionmark.bubble", on: model.screen == "questions", tip: "Questions: every open question of this repository, answered in a dialog, ⌘2") { model.openQuestions() }
+						}
+						if !model.plan.isEmpty, model.questions.isEmpty {
+							Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
+						}
+						if !model.waiting.isEmpty {
+							Menu {
+								ForEach(model.waiting) { review in
+									Button(review.agent + ": " + review.title + " (\(review.pending) to decide)") { model.reopen(review.id) }
+								}
+							} label: {
+								Image(systemName: "tray.full").font(.system(size: 13.2)).foregroundStyle(Board.asked).frame(width: 22.2, height: 20.2).contentShape(Rectangle())
+							}
+							.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand)
+							.overlay(alignment: .topTrailing) { Tally(count: model.waiting.count) }
+							.tip("Reviews a running session waits on; pick one to open it")
+						}
+						Icon(name: "arrow.triangle.branch", on: model.screen == "git", tip: "Git: the branches with their worktrees, the changes, stage, commit, merge, cherry-pick, stash and the history, ⌘9, ⌘3") { model.openGit() }
+						Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
+						Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8" + (model.drafted > 0 ? "; \(model.drafted) drafts of this repo wait for accept or reject" : "")) { model.openMemory() }
+							.overlay(alignment: .topTrailing) { Tally(count: model.drafted) }
+						Icon(name: "list.bullet.rectangle", on: model.screen == "changelog", tip: "Changelog: the done tasks of the range since the newest version tag, drafted, reviewed line by line and written in the repo's own format, ⌘6") { model.openChangelog() }
+							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["changelog"] ?? 0) }
+						Icon(name: "paintpalette", on: model.screen == "design", tip: "Designer: inspiration boards, the app's screenshots and their findings, concepts compared and the spec agents read, ⌘7") { model.openDesign() }
+							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["design"] ?? 0) }
+						Icon(name: "binoculars", on: model.screen == "scout", tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
+							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
+						Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
+							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
+					}
 			}
 			.padding(.trailing, 8)
 			.frame(height: 26)
@@ -462,6 +464,7 @@ struct Shell: View {
 											UserDefaults.standard.set(0, forKey: "high")
 										}
 										.tip("Drag to resize, double click to fit the agents")
+									agentsHead
 									ScrollView {
 										agents.fixedSize(horizontal: false, vertical: true)
 											.background(GeometryReader { box in
@@ -501,7 +504,7 @@ struct Shell: View {
 					VStack(spacing: 6) {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
-							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || model.questioning || framed || !model.inspected.isEmpty ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !model.questioning && !framed && model.inspected.isEmpty)
+							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || framed || !model.inspected.isEmpty ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !framed && model.inspected.isEmpty)
 							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted, !model.paged {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
@@ -510,10 +513,7 @@ struct Shell: View {
 									.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 									.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 							}
-							if model.questioning, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
-								QuestionsPanel(model: model).transition(.opacity)
-							}
-							if model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen, !model.questioning {
+							if model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								switch model.screen {
 								case "design": DesignSection(model: model, studio: model.studio)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
@@ -521,7 +521,7 @@ struct Shell: View {
 								default: EmptyView()
 								}
 							}
-							if easel, !model.sheeted, !model.questioning {
+							if easel, !model.sheeted {
 								Easel(lectern: model.lectern)
 							}
 							if model.boardOpen {
@@ -537,7 +537,7 @@ struct Shell: View {
 								FunctionGraph(model: model, path: model.inspected).transition(.opacity)
 							}
 						}
-						if model.reviewing || model.sheeted || model.noting || model.questioning, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+						if model.reviewing || model.sheeted || model.noting, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							Feedback(model: model)
 						}
 					}
@@ -621,6 +621,7 @@ struct Shell: View {
 							switch model.screen {
 							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
 							case "settings": Tuning(model: model, window: window.size)
+								case "questions": QuestionsPanel(model: model, pulse: model.pulse, window: window.size)
 							default: ProjectSection(model: model, window: window.size)
 							}
 						}

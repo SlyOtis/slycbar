@@ -23,22 +23,26 @@ struct Find: Identifiable, Equatable {
 extension Find {
 	static let parts = ["what it is", "already in slycbar", "worth taking", "not for us"]
 
-	func points(_ part: String) -> Int {
+	func ticket(_ point: String) -> String {
+		String(id) + "\t" + point
+	}
+
+	func points(_ part: String) -> [String] {
 		var inside = false
-		var count = 0
+		var found: [String] = []
 		for line in note.split(separator: "\n") {
-			let text = line.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#*_- \t"))
-			if let heading = Find.parts.first(where: { text.hasPrefix($0) }) {
+			let plain = line.trimmingCharacters(in: CharacterSet(charactersIn: "#*_- \t"))
+			if let heading = Find.parts.first(where: { plain.lowercased().hasPrefix($0) }) {
 				inside = heading == part
-				let rest = text.dropFirst(heading.count).trimmingCharacters(in: CharacterSet(charactersIn: ":*_.- \t"))
-				count += inside && !rest.isEmpty && !["none", "nothing", "n/a"].contains(where: { rest.hasPrefix($0) }) ? 1 : 0
+				if inside {
+					found.append(String(plain.dropFirst(heading.count)).trimmingCharacters(in: CharacterSet(charactersIn: ":*_.- \t")))
+				}
 				continue
 			}
-			let raw = line.trimmingCharacters(in: .whitespaces)
-			guard inside, let first = raw.first, first.isNumber || "-*•".contains(first) else { continue }
-			let body = raw.lowercased().drop { $0.isNumber || ".)-*• ".contains($0) }
-			count += body.isEmpty || ["none", "nothing", "n/a"].contains(where: { body.hasPrefix($0) }) ? 0 : 1
+			if inside {
+				found.append(String(line).replacing(#/^\s*([-*•]|\d+[.)])\s+/#, with: "").trimmingCharacters(in: CharacterSet(charactersIn: "#_- \t")))
+			}
 		}
-		return count
+		return found.filter { point in !point.isEmpty && !["none", "nothing", "n/a"].contains(where: { point.lowercased().hasPrefix($0) }) }
 	}
 }

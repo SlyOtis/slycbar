@@ -1018,6 +1018,11 @@ public final class Store {
 		""",
 		"""
 		ALTER TABLE questions ADD COLUMN suggestion TEXT;
+		""",
+		"""
+		ALTER TABLE questions ADD COLUMN options TEXT;
+		ALTER TABLE questions ADD COLUMN summary TEXT;
+		ALTER TABLE questions ADD COLUMN unchecked TEXT;
 		"""
 	]
 

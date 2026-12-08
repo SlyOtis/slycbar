@@ -327,7 +327,7 @@ final class Model: ObservableObject {
 	@Published var canvas = ""
 	let lectern = Lectern()
 	var openScout: () -> Void = {}
-	var stepScout: (Bool) -> Void = { _ in }
+	var stepScout: (Int, Int) -> Void = { _, _ in }
 	var judgeScout: (String) -> Void = { _ in }
 
 	func tell() {
@@ -465,6 +465,17 @@ final class Model: ObservableObject {
 	@Published var question = -1
 	var openQuestions: () -> Void = {}
 	var respond: (Int, String) -> Void = { _, _ in }
+	@Published var settled = false
+	var verify: (Int) -> Void = { _ in }
+
+	var listed: [Question] {
+		questions.filter { ($0.status == "pending") != settled }
+	}
+
+	func named(_ session: String) -> String {
+		tick.agents.first { $0.sid == session || $0.name == session }?.name ?? String(session.prefix(8))
+	}
+
 	@Published var region = ""
 	@Published var comparing = ""
 	@Published var remarks: [Note] = []
@@ -490,8 +501,8 @@ final class Model: ObservableObject {
 	var decided: Int { hunks.filter { $0.on && $0.status != "pending" }.count + questions.filter { $0.status != "pending" }.count }
 	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
 	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
-	var questioning: Bool { !plan.isEmpty && question >= 0 && question < questions.count }
-	static let dialogs = ["changelog", "project", "settings"]
+	var questioning: Bool { screen == "questions" && !plan.isEmpty && question >= 0 && question < questions.count }
+	static let dialogs = ["changelog", "project", "settings", "questions"]
 	var dialog: Bool { Model.dialogs.contains(screen) }
 	var paged: Bool { !screen.isEmpty && !dialog }
 

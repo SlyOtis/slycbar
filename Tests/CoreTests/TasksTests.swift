@@ -91,7 +91,7 @@ import Testing
 	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
 	#expect(tables.isSuperset(of: ["task_gates", "task_outcomes", "task_outcome_models"]))
 	let columns = Set(store.rows("SELECT name FROM pragma_table_info('questions')").map { $0.text(0) })
-	#expect(columns.isSuperset(of: ["project_id", "task_id", "why", "shape", "choices", "suggestion"]))
+	#expect(columns.isSuperset(of: ["project_id", "task_id", "why", "shape", "choices", "suggestion", "options", "summary", "unchecked"]))
 	#expect(Index.project(store, "/tmp/one") == nil)
 	let one = Index.project(store, "/tmp/one", create: true)
 	let two = Index.project(store, "/tmp/two", create: true)
@@ -246,18 +246,27 @@ private struct Served {
 		["title": "Make " + slug, "slug": slug, "kind": "feature", "domain": "backend", "size": "s", "words": "Add \(slug).txt", "scope": [slug + ".txt"], "trace": "Sources/Core/Tasks.swift:456 holds take", "depends": after]
 	}
 
-	func suggesting(after seconds: Int) {
-		Base.write(root + "/fake-claude.sh", "#!/bin/sh\ncat > /dev/null\nsleep \(seconds)\necho yes\n")
+	static let options = #"{"options":["yes, as the task says","no, keep it as it is","ask the user again later"],"summary":"yes","unchecked":["the task words were not read in full","`Tasks.swift` may have changed since"]}"#
+
+	func suggesting(after seconds: Int, says: String = Served.options) {
+		Base.write(root + "/fake-claude.sh", "#!/bin/sh\ncat > /dev/null\nsleep \(seconds)\nprintf '%s' '\(says)'\n")
 		try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root + "/fake-claude.sh")
 	}
 
 	var sheet: Json { Base.json(root + "/cache/plans/questions-app/plan.json") }
 
 	func suggested(_ wanted: String) -> Bool {
-		for _ in 0..<100 where ((sheet["questions"] as? [Json])?.first?["suggestion"] as? String) != wanted {
+		for _ in 0..<100 where ((sheet["questions"] as? [Json])?.first?["summary"] as? String) != wanted {
 			Thread.sleep(forTimeInterval: 0.2)
 		}
-		return ((sheet["questions"] as? [Json])?.first?["suggestion"] as? String) == wanted
+		return ((sheet["questions"] as? [Json])?.first?["summary"] as? String) == wanted
+	}
+
+	func settled() -> Bool {
+		for _ in 0..<100 where Store(root + "/store/slycbar.db")?.rows("SELECT 1 FROM questions WHERE options IS NOT NULL").isEmpty != false {
+			Thread.sleep(forTimeInterval: 0.2)
+		}
+		return Store(root + "/store/slycbar.db")?.rows("SELECT 1 FROM questions WHERE options IS NOT NULL").isEmpty == false
 	}
 
 	func hook(_ event: Json) -> (code: Int32, out: String) {
@@ -452,12 +461,72 @@ private func stored(_ x: Served) -> Store? {
 	let asked = try #require(first["questions"] as? [Json])
 	#expect(asked.count == 1)
 	#expect((asked[0]["text"] as? String)?.contains("should the new column be called") == true)
-	#expect(asked[0]["suggestion"] as? String == "")
+	#expect(asked[0]["summary"] as? String == "")
 	#expect(x.suggested("yes"))
 	#expect(x.sheet["round"] as? Int == 1)
 	#expect(x.hook(stop).code == 0)
 	#expect(x.sheet["round"] as? Int == 1)
 	#expect(store.rows("SELECT count(*) FROM questions").first?.int(0) == 1)
+}
+
+@Test func aSuggestionIsThreeOptionsASummaryAndWhatWasNotCheckedOnTheQuestionAndTheSheet() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0)
+	let log = x.transcript("The column is not decided.\n\n**Questions**\n\nQ1: should the new column be called label or name here?")
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": log]).code == 0)
+	#expect(x.suggested("yes"))
+	let store = try #require(stored(x))
+	let columns = Set(store.rows("SELECT name FROM pragma_table_info('questions')").map { $0.text(0) })
+	#expect(columns.isSuperset(of: ["options", "summary", "unchecked"]))
+	let row = try #require(store.rows("SELECT options, summary, unchecked, suggestion FROM questions").first)
+	#expect(row.text(0).split(separator: "\n").count == 3)
+	#expect(row.text(1) == "yes")
+	#expect(row.text(2).split(separator: "\n").count == 2)
+	#expect(!row.has(3))
+	let asked = try #require(x.sheet["questions"] as? [Json])
+	#expect((asked[0]["options"] as? [String])?.count == 3)
+	#expect(asked[0]["options"] as? [String] == ["yes, as the task says", "no, keep it as it is", "ask the user again later"])
+	#expect(asked[0]["summary"] as? String == "yes")
+	#expect(asked[0]["unchecked"] as? [String] == ["the task words were not read in full", "`Tasks.swift` may have changed since"])
+	#expect(asked[0]["project"] as? String == "app")
+	#expect(asked[0]["session"] as? String == "s1")
+	#expect(!(asked[0]["at"] as? String ?? "").isEmpty)
+	#expect(asked[0]["suggestion"] == nil)
+}
+
+@Test func aQuestionWithNothingToSuggestStoresNothingAndIsNotAskedForAgain() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0, says: "")
+	let log = x.transcript("The column is not decided.\n\n**Questions**\n\nQ1: should the new column be called label or name here?")
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": log]).code == 0)
+	#expect(x.settled())
+	let store = try #require(stored(x))
+	let row = try #require(store.rows("SELECT options, summary, unchecked FROM questions").first)
+	#expect(row.text(0).isEmpty && row.text(1).isEmpty && row.text(2).isEmpty)
+	let asked = try #require(x.sheet["questions"] as? [Json])
+	#expect((asked[0]["options"] as? [String])?.isEmpty == true)
+	#expect(asked[0]["summary"] as? String == "")
+	#expect((asked[0]["unchecked"] as? [String])?.isEmpty == true)
+	x.suggesting(after: 0)
+	#expect(x.slybar(["tasks", "questions", "suggest"]).code == 0)
+	#expect(store.rows("SELECT summary FROM questions").first?.text(0) == "")
+}
+
+@Test func anyOtherCountThanThreeOptionsStoresNothing() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0, says: #"{"options":["yes","no"],"summary":"two ways","unchecked":["a file not read"]}"#)
+	let log = x.transcript("The column is not decided.\n\n**Questions**\n\nQ1: should the new column be called label or name here?")
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": log]).code == 0)
+	#expect(x.settled())
+	let store = try #require(stored(x))
+	let row = try #require(store.rows("SELECT options, summary, unchecked FROM questions").first)
+	#expect(row.text(0).isEmpty && row.text(1).isEmpty && row.text(2).isEmpty)
 }
 
 @Test func askSaysInItsOneLineThatTheQuestionIsBeforeTheUserInSlyed() throws {

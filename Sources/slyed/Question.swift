@@ -14,7 +14,13 @@ struct Question: Identifiable {
 	var why = ""
 	var shape = "text"
 	var choices: [String] = []
-	var suggestion = ""
+	var options: [String] = []
+	var summary = ""
+	var unchecked: [String] = []
+	var project = ""
+	var session = ""
+	var agent = ""
+	var at = ""
 
 	var picks: [String] {
 		shape == "yes-no" ? ["yes", "no"] : choices
@@ -26,5 +32,12 @@ struct Question: Identifiable {
 
 	var mark: String {
 		status == "answered" ? "checkmark.circle.fill" : status == "skipped" ? "forward.circle.fill" : "circle.dashed"
+	}
+
+	var when: String {
+		guard let date = ISO8601DateFormatter().date(from: at) else { return String(at.prefix(10)) }
+		let formatter = DateFormatter()
+		formatter.dateFormat = Calendar.current.isDateInToday(date) ? "'today' HH:mm" : "d MMM HH:mm"
+		return formatter.string(from: date)
 	}
 }

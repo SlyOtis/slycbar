@@ -123,13 +123,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			if !again {
 				leave()
 			}
-			if !again || asked.count > model.questions.count, model.set["sounds"] as? Bool != false {
-				Pling.play("question")
+			if !again || asked.count > model.questions.count {
+				if model.set["sounds"] as? Bool != false {
+					Pling.play("question")
+				}
+				model.screen = "questions"
 			}
 			body = read
 			stamped = stamp(path)
 			model.questions = asked.enumerated().map { at, row in
-				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], suggestion: row["suggestion"] as? String ?? "")
+				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "")
 			}
 			model.plan = path
 			model.heading = read["title"] as? String ?? (path as NSString).lastPathComponent
@@ -481,7 +484,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		draw()
 	}
 
-	func openQuestions() {
+	func loadQuestions() {
 		let repo = model.repo
 		guard !repo.isEmpty else {
 			model.status = "no repository is open, its board holds the questions"
@@ -501,8 +504,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func turn(_ at: Int) {
 		guard at >= 0, at < model.questions.count else { return }
+		let moved = model.question != at
 		model.question = at
-		model.pulse.draft = model.questions[at].answer
+		if moved {
+			model.pulse.draft = model.questions[at].answer
+		}
 		model.sheeted = false
 		win.title = model.questions[at].label + " " + model.questions[at].title
 	}
@@ -518,6 +524,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let next = {
 			self.persist()
 			guard let more = self.model.questions.indices.first(where: { $0 > at && self.model.questions[$0].status == "pending" }) ?? self.model.questions.indices.first(where: { self.model.questions[$0].status == "pending" }) else {
+				self.model.screen = ""
 				self.finish()
 				return
 			}
@@ -554,6 +561,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
+	func verify(_ at: Int) {
+		guard model.questions.indices.contains(at) else { return }
+		let asked = model.questions[at]
+		let said = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard let agent = model.tick.agents.first(where: { $0.sid == asked.session || $0.name == asked.session }), !agent.socket.isEmpty else {
+			model.status = "no running session holds " + asked.label + ", nothing sent"
+			return
+		}
+		let unchecked = asked.unchecked.enumerated().map { "\($0.offset + 1). " + $0.element }.joined(separator: " ")
+		let instruction = said.isEmpty ? "Check each against the code and the files now, then put what you found to me as a new question under **Questions**." : said
+		let message = "Verify before I answer your question \"" + String(asked.text.prefix(120)) + "\". Your suggested answers rest on what is not checked: " + unchecked + " " + instruction
+		model.status = post(agent.socket, message) ? "verification of " + asked.label + " sent to " + agent.name : "not sent to " + agent.name
+		model.pulse.draft = ""
+		note("comments.log", agent.name + " verify " + asked.label)
+	}
+
 	func judge(_ at: Int, _ status: String) {
 		if model.questioning {
 			rule(at, status == "accepted" ? "answered" : "skipped")
@@ -584,9 +607,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func walk(_ forward: Bool) {
 		if model.questioning {
-			let next = model.question + (forward ? 1 : -1)
-			if model.questions.indices.contains(next) {
-				turn(next)
+			let list = model.listed
+			let next = (list.firstIndex { $0.id == model.question } ?? -1) + (forward ? 1 : -1)
+			if list.indices.contains(next) {
+				turn(list[next].id)
 			} else {
 				model.status = forward ? "this is the last question" : "this is the first question"
 			}
@@ -1049,13 +1073,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func plan(_ words: String) {
+	@discardableResult func plan(_ words: String) -> Bool {
 		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
 		let dir = top.isEmpty ? model.root : top
-		guard !text.isEmpty, !dir.isEmpty else { return }
+		guard !text.isEmpty, !dir.isEmpty else { return false }
 		guard planning.isEmpty else {
 			model.status = "a plan is being made, its review opens when it returns"
-			return
+			return false
 		}
 		planning = text
 		announce()
@@ -1069,6 +1093,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.status = ran.code == 0 ? lines.first ?? "slybar tasks plan printed nothing" : lines.last ?? "slybar tasks plan did not run"
 			}
 		}
+		return true
 	}
 
 	func announce() {
@@ -1176,6 +1201,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	@objc func changelogPanel(_ sender: Any?) {
 		openScreen("changelog")
+	}
+
+	@objc func questionsPanel(_ sender: Any?) {
+		openScreen("questions")
 	}
 
 	func loadChangelog() {
@@ -1494,10 +1523,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				lookout.busy = ""
 				lookout.items = items
 				if lookout.at >= lookout.shown.count {
-					lookout.at = lookout.shown.isEmpty ? -1 : 0
-				}
-				if lookout.at < 0, !lookout.shown.isEmpty {
-					lookout.at = 0
+					lookout.at = -1
 				}
 			}
 		}
@@ -1522,16 +1548,25 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					ranks[id] = (hit["rank"] as? NSNumber)?.doubleValue ?? 0
 				}
 				lookout.ranks = ranks
-				lookout.at = ranks.isEmpty ? -1 : 0
+				lookout.at = -1
 			}
 		}
 	}
 
-	func stepScout(_ down: Bool) {
+	func stepScout(_ row: Int, _ column: Int) {
 		let lookout = model.lookout
 		let count = lookout.shown.count
 		guard count > 0 else { return }
-		lookout.at = max(0, min(count - 1, lookout.at + (down ? 1 : -1)))
+		guard lookout.at >= 0 else {
+			lookout.at = 0
+			return
+		}
+		let columns = max(lookout.columns, 1)
+		let target = lookout.at + column + row * columns
+		if target < 0 {
+			return
+		}
+		lookout.at = target < count ? target : row > 0 && lookout.at / columns < (count - 1) / columns ? count - 1 : lookout.at
 	}
 
 	func judgeScout(_ mark: String) {
@@ -1546,7 +1581,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.status = "slybar scout refused the mark"
 			}
 		}
-		stepScout(true)
+		stepScout(0, 1)
 	}
 
 	func openFind(_ item: Find) {
@@ -1586,6 +1621,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
+	func takeFind(_ item: Find, _ point: String) {
+		if plan("Take in from " + item.title + " (" + item.url + "): " + point + " Land it where this point says it would land.") {
+			model.lookout.taken.insert(item.ticket(point))
+		}
+	}
+
 	@objc func designPanel(_ sender: Any?) {
 		openScreen("design")
 	}
@@ -1622,6 +1663,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			reloadGit()
 		case "scout": loadScout()
 		case "design": loadDesign()
+		case "questions": loadQuestions()
 		default: break
 		}
 	}
@@ -2268,7 +2310,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		body["changes"] = raw
 		body["comments"] = model.remarks.map(entry)
 		if !model.questions.isEmpty {
-			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer] as [String: Any] }
+			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer, "why": $0.why, "shape": $0.shape, "choices": $0.choices, "options": $0.options, "summary": $0.summary, "unchecked": $0.unchecked, "project": $0.project, "session": $0.session, "agent": $0.agent, "at": $0.at] as [String: Any] }
 		}
 		also(&body)
 		let plan = model.plan
@@ -3260,6 +3302,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func find(_ sender: Any?) {
+		if model.paged || model.memoryOpen {
+			model.seek()
+			return
+		}
 		let item = NSMenuItem()
 		item.tag = NSTextFinder.Action.showFindInterface.rawValue
 		pad.performTextFinderAction(item)
@@ -4208,7 +4254,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Questions", #selector(questionsPanel(_:)), "2", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
 		NSApp.mainMenu = main
 	}
 
@@ -4336,7 +4382,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				withAnimation(.easeOut(duration: 0.2)) { self.model.whole.toggle() }
 				return nil
 			}
-			if self.model.reviewing || self.model.questioning, self.model.palette.isEmpty, self.model.screen != "git", !self.model.boardOpen {
+			if self.model.reviewing || self.model.questioning, self.model.palette.isEmpty, self.model.screen != "git", !self.model.boardOpen || self.model.questioning {
 				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
 				if held == .option, event.keyCode == 126 || event.keyCode == 125 {
 					self.walk(event.keyCode == 125)
@@ -4380,8 +4426,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				return nil
 			}
 			if self.model.screen == "scout", !self.model.reviewing, !self.model.questioning, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen {
-				if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option, event.keyCode == 126 || event.keyCode == 125 {
-					self.stepScout(event.keyCode == 125)
+				let typing = (self.win.firstResponder as? NSTextView)?.isFieldEditor ?? false
+				let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty && !typing && NSApp.modalWindow == nil
+				if plain, let step = [123: (0, -1), 124: (0, 1), 125: (1, 0), 126: (-1, 0)][event.keyCode] {
+					self.stepScout(step.0, step.1)
+					return nil
+				}
+				let lookout = self.model.lookout
+				if plain, event.keyCode == 36 || event.keyCode == 76, lookout.at >= 0, lookout.at < lookout.shown.count {
+					self.openFind(lookout.shown[lookout.at])
+					return nil
+				}
+				if plain, event.keyCode == 53, lookout.at >= 0 {
+					lookout.at = -1
 					return nil
 				}
 				if self.struck("accept", event) || self.struck("reject", event) {
@@ -4404,7 +4461,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					return nil
 				}
 			}
-			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, self.model.talk == nil, !self.model.requesting {
+			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, self.model.screen == "questions" || !self.model.boardOpen && !self.model.kitOpen && !self.model.memoryOpen, self.model.talk == nil, !self.model.requesting {
 				self.model.screen = ""
 				return nil
 			}
@@ -4459,13 +4516,21 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			return nil
 		}
 		model.decide = { [unowned self] in self.decide($0) }
-		model.visit = { [unowned self] change in self.model.questioning ? self.turn(change) : self.seek(self.model.hunks.firstIndex { $0.change == change } ?? -1) }
+		model.visit = { [unowned self] change in
+			if self.model.questions.isEmpty {
+				self.seek(self.model.hunks.firstIndex { $0.change == change } ?? -1)
+			} else {
+				self.turn(change)
+				self.model.screen = "questions"
+			}
+		}
 		model.judge = { [unowned self] in self.judge($0, $1) }
 		model.audit = { [unowned self] in self.audit($0) }
 		model.converse = { [unowned self] in self.converse($0, $1, $2, $3) }
 		model.openKit = { [unowned self] in self.kitPanel(nil) }
 		model.openMemory = { [unowned self] in self.memoryPanel(nil) }
-		model.openQuestions = { [unowned self] in self.openQuestions() }
+		model.openQuestions = { [unowned self] in self.questionsPanel(nil) }
+		model.verify = { [unowned self] in self.verify($0) }
 		model.respond = { [unowned self] at, pick in
 			self.turn(at)
 			self.model.pulse.draft = pick
@@ -4515,13 +4580,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.allow = { [unowned self] in self.allowSystem($0, $1) }
 		model.unrule = { [unowned self] in self.unrule($0) }
 		model.untree = { [unowned self] in self.dropWorktrees($0) }
-		model.stepScout = { [unowned self] in self.stepScout($0) }
+		model.stepScout = { [unowned self] in self.stepScout($0, $1) }
 		model.judgeScout = { [unowned self] in self.judgeScout($0) }
 		model.lookout.load = { [unowned self] in self.loadScout() }
 		model.lookout.seek = { [unowned self] in self.seekScout() }
 		model.lookout.open = { [unowned self] in self.openFind($0) }
 		model.lookout.board = { [unowned self] in self.boardFind($0) }
 		model.lookout.analyse = { [unowned self] in self.analyseFind($0) }
+		model.lookout.take = { [unowned self] in self.takeFind($0, $1) }
 		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
 		model.reopen = { [unowned self] in self.load(plan: $0) }
@@ -4655,6 +4721,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			if !scout, !self.model.lookout.items.isEmpty {
 				self.model.lookout.items = []
 				self.model.lookout.ranks = [:]
+				self.model.lookout.at = -1
 			}
 			if !design, !self.model.studio.shots.isEmpty || !self.model.studio.concepts.isEmpty {
 				self.model.studio.shots = []
