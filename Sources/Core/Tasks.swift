@@ -2132,7 +2132,7 @@ enum Tasks {
 			count == 0 ? "NULL" : Array(repeating: "?", count: count).joined(separator: ", ")
 		}
 		let words = store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first?.text(0) ?? ""
-		let asked = store.rows("SELECT label, text, answer FROM questions WHERE project_id = ? AND task_id = ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted') ORDER BY answer IS NOT NULL, id", [project, task])
+		let asked = store.rows("SELECT label, text, answer, context FROM questions WHERE project_id = ? AND task_id = ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted') ORDER BY answer IS NOT NULL, id", [project, task])
 		let sections = store.rows("SELECT heading, body, agent FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task])
 		let text = ([get(file, "title"), words] + asked.filter { $0.has(2) }.flatMap { [$0.text(1), $0.text(2)] }).joined(separator: "\n")
 		var tokens: [String] = []
@@ -2197,13 +2197,17 @@ enum Tasks {
 		let open = asked.filter { !$0.has(2) }
 		if !open.isEmpty {
 			say("questions open")
-			open.forEach { say("  \($0.text(0)): \($0.text(1))") }
+			open.forEach { q in
+				say("  \(q.text(0)): \(q.text(1))")
+				q.text(3).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.forEach { say("    " + $0) }
+			}
 		}
 		let settled = asked.filter { $0.has(2) }
 		if !settled.isEmpty {
 			say("questions answered")
 			for q in settled {
 				say("  \(q.text(0)) Q: \(q.text(1))")
+				q.text(3).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.forEach { say("    " + $0) }
 				say("    A: " + q.text(2))
 			}
 		}
