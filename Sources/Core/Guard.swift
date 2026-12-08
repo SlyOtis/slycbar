@@ -595,7 +595,7 @@ enum Guard {
 			}
 			let ended = event == "Stop" && input["stop_hook_active"] as? Bool != true ? (input["transcript_path"] as? String).flatMap { Memory.turn($0) } : nil
 			if !remembers, let ended {
-				Tasks.heard(ended.reply, sid)
+				Tasks.heard(ended.reply, sid, ended.uuid)
 			}
 			var recalled = remembers ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
 			if event == "SessionStart", Consent.root(here) != nil, Consent.allows(here, "tasks") {

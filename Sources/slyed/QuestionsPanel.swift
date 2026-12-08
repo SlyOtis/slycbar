@@ -1,4 +1,5 @@
 import AppKit
+import Core
 import SwiftUI
 import tray
 
@@ -8,6 +9,10 @@ struct QuestionsPanel: View {
 	let window: CGSize
 	@ObservedObject var depot: Depot
 	@State private var unfolded: Set<String> = []
+	@State private var lit = ""
+	@State private var risen = false
+	@State private var shown = ""
+	@State private var replies: [String: String] = [:]
 
 	init(model: Model, pulse: Pulse, window: CGSize) {
 		self.model = model
@@ -210,16 +215,88 @@ struct QuestionsPanel: View {
 		Rectangle().fill(Ink.line).frame(height: 1).padding(.vertical, 2)
 	}
 
+	func owner(_ asked: Question) -> some View {
+		HStack(alignment: .firstTextBaseline, spacing: 5) {
+			Image(systemName: "checklist").font(.system(size: 10)).foregroundStyle(Ink.accent)
+			Text("#" + asked.task + " " + asked.title).font(.system(size: 12)).foregroundStyle(Ink.accent).lineLimit(2)
+		}
+		.contentShape(Rectangle())
+		.cursor(.pointingHand).onTapGesture {
+			guard let row = taskRows(model.folder).first(where: { $0["id"] == asked.task }) else {
+				model.status = "task #" + asked.task + " is not in the store of " + (model.folder as NSString).lastPathComponent
+				return
+			}
+			let agent = model.tick.agents.first { $0.name == (row["session"] ?? "") }
+			model.converse(agent, "#" + asked.task + " " + asked.title, agent?.logs.first ?? "", row["path"] ?? "")
+		}
+		.tip("Open task #" + asked.task + ", " + asked.title)
+	}
+
+	func refers(_ asked: Question) -> some View {
+		let long = asked.context.count > 320 || asked.context.split(separator: "\n").count > 5
+		let open = unfolded.contains("Refers to")
+		return VStack(alignment: .leading, spacing: 4) {
+			if asked.context.isEmpty {
+				head("Refers to")
+				Text("Not kept: the points on " + asked.point + " were not found in the reply it came from").font(.system(size: 11)).foregroundStyle(Ink.dim)
+			} else {
+				if long {
+					fold("Refers to", "on " + asked.point)
+				} else {
+					head("Refers to")
+				}
+				Mentioned(model: model, text: asked.context, base: model.folder, color: Ink.dim, lines: long && !open ? 3 : 0)
+			}
+		}
+	}
+
+	func origin(_ asked: Question) -> some View {
+		let key = asked.session + "\u{1f}" + asked.turn
+		let open = unfolded.contains("Reply")
+		return VStack(alignment: .leading, spacing: 6) {
+			head("Came from")
+			HStack(spacing: 5) {
+				Image(systemName: "bubble.left").font(.system(size: 10)).foregroundStyle(Ink.accent)
+				Text(model.named(asked.session)).font(.system(size: 12)).foregroundStyle(Ink.accent).lineLimit(1)
+			}
+			.contentShape(Rectangle())
+			.cursor(.pointingHand).onTapGesture {
+				guard let agent = model.tick.agents.first(where: { $0.sid == asked.session || $0.name == asked.session }) else {
+					model.status = "session " + model.named(asked.session) + " is not running, there is nothing to open"
+					return
+				}
+				model.converse(agent, agent.name, agent.logs.first ?? "", "")
+			}
+			.tip("Open the session " + model.named(asked.session) + " that asked this")
+			if !asked.turn.isEmpty {
+				fold("Reply", "it came from")
+				if open {
+					Mentioned(model: model, text: replies[key] ?? "Reading the reply from the transcript", base: model.folder, color: Ink.dim)
+				}
+			}
+		}
+		.task(id: open ? key : "") {
+			let session = asked.session
+			let turn = asked.turn
+			guard open, !turn.isEmpty, replies[key] == nil else { return }
+			let found = await Task.detached { Memory.transcripts()[session].flatMap { log in Memory.turns(log, tail: false).first { $0.uuid == turn }?.reply } }.value
+			replies[key] = found ?? "The transcript of this session is gone, or no longer holds that reply."
+		}
+	}
+
 	func reading(_ asked: Question) -> some View {
 		let reachable = model.tick.agents.contains { $0.sid == asked.session || $0.name == asked.session }
 		return VStack(alignment: .leading, spacing: 10) {
 			line(asked)
 			if asked.kind != "session" {
-				Text(asked.title).font(.system(size: 12)).foregroundStyle(Ink.dim).lineLimit(2)
+				owner(asked)
 			}
 			Mentioned(model: model, text: asked.text, base: model.folder, size: 13)
 			if asked.todo {
 				step(asked)
+			}
+			if !asked.point.isEmpty {
+				refers(asked)
 			}
 			if !asked.why.isEmpty {
 				rule()
@@ -266,6 +343,10 @@ struct QuestionsPanel: View {
 					}
 				}
 			}
+			if !asked.session.isEmpty {
+				rule()
+				origin(asked)
+			}
 		}
 		.padding(10).frame(maxWidth: .infinity, alignment: .leading)
 	}
@@ -284,9 +365,9 @@ struct QuestionsPanel: View {
 						.padding(.trailing, 6)
 					Verdict(accept: true, on: false, tip: "Tick off \(asked.label), the step is done and the session that asked is told, ⌘↩") { model.judge(asked.id, "accepted") }
 				} else {
-					Verdict(accept: false, on: asked.status == "skipped", tip: "Skip \(asked.label), it stays open on the task, ⌥↩") { model.judge(asked.id, "rejected") }
+					Verdict(accept: false, on: asked.status == "skipped" || lit == "skipped" || lit == "dismissed", tip: "Skip \(asked.label), it stays open on the task, ⌥↩") { model.judge(asked.id, "rejected") }
 						.padding(.trailing, 6)
-					Verdict(accept: true, on: asked.status == "answered", tip: asked.item == "decision" ? "Let \(asked.label) stand, or answer with other words in the field to correct it; the session that made it is told, ⌘↩" : "Answer \(asked.label) with the text in the field, ⌘↩") { model.judge(asked.id, "accepted") }
+					Verdict(accept: true, on: asked.status == "answered" || lit == "answered", tip: asked.item == "decision" ? "Let \(asked.label) stand, or answer with other words in the field to correct it; the session that made it is told, ⌘↩" : "Answer \(asked.label) with the text in the field, ⌘↩") { model.judge(asked.id, "accepted") }
 				}
 			}
 		}
@@ -323,6 +404,7 @@ struct QuestionsPanel: View {
 				Spacer(minLength: 8)
 				ForEach([("question", "Questions"), ("todo", "Todos"), ("decision", "Decisions")], id: \.0) { kind in
 					Pill(title: kind.1 + " \(model.questions.filter { $0.status == "pending" && $0.item == kind.0 }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
+						.fixedSize()
 						.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
 				}
 			}
@@ -340,6 +422,26 @@ struct QuestionsPanel: View {
 		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
 		.onAppear { pulse.focus += 1 }
 		.onChange(of: model.question) { _, _ in pulse.focus += 1 }
+		.overlay(alignment: .top) {
+			if !shown.isEmpty {
+				Image(systemName: shown == "answered" ? "checkmark.circle.fill" : shown == "deleted" ? "trash.circle.fill" : "xmark.circle.fill")
+					.font(.system(size: 30, weight: .semibold))
+					.foregroundStyle(shown == "answered" ? Ink.good : shown == "deleted" ? Ink.bad : Ink.dim)
+					.shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+					.offset(y: risen ? -46 : 14)
+					.opacity(risen ? 0 : 1)
+					.allowsHitTesting(false)
+			}
+		}
+		.onChange(of: model.flash) { _, _ in
+			let mark = model.flashed
+			lit = mark
+			shown = mark
+			risen = false
+			withAnimation(.easeOut(duration: 1.1).delay(0.15)) { risen = true }
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { if lit == mark { lit = "" } }
+			DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { if shown == mark, risen { shown = "" } }
+		}
 		.onChange(of: pulse.draft) { _, text in
 			if let asked = model.listed.first(where: { $0.id == model.question }) {
 				model.drafts[model.folder + "\u{1f}" + asked.label + "\u{1f}" + asked.task] = text

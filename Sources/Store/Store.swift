@@ -1060,6 +1060,10 @@ public final class Store {
 		ALTER TABLE questions ADD COLUMN link TEXT NOT NULL DEFAULT '';
 		ALTER TABLE questions ADD COLUMN outcome TEXT;
 		ALTER TABLE questions ADD COLUMN delivered TEXT;
+		""",
+		"""
+		ALTER TABLE questions ADD COLUMN context TEXT NOT NULL DEFAULT '';
+		ALTER TABLE questions ADD COLUMN turn TEXT NOT NULL DEFAULT '';
 		"""
 	]
 

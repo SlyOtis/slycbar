@@ -516,7 +516,7 @@ enum Review {
 			"inputSchema": ["type": "object", "properties": [
 				"id": ["type": ["integer", "string"], "description": "The task the question belongs to; for a todo the task, or the session id when no task holds it."],
 				"label": ["type": "string", "description": "The question's label, Q<n>, the next number of the task; T<n> for a todo."],
-				"words": ["type": "string", "description": "The question."],
+				"words": ["type": "string", "description": "The question, one sentence that stands on its own: what it is about, with the names, values or files it concerns, so someone who has not read the chat can answer it; the task as #<id> when it has one."],
 				"why": ["type": "string", "description": "At least six words on what cannot be decided without the answer; a todo needs none."],
 				"about": ["type": "string", "enum": ["name", "component", "drop", "holder", "level", "contract", "behaviour"], "description": "What the question is about; the task's domain asks only some of these: frontend name or component, data name or drop, access holder or level, backend contract, a bug behaviour, documentation nothing; a todo needs none."],
 				"shape": ["type": "string", "enum": ["text", "yes-no", "choice", "todo", "decision"], "description": "text by default. todo is a step the user has to do by hand, because a hook or the permission check refused it: it is listed beside the questions with a tick, and needs command or link and the label T<n>. decision is something you decided on your own, for example on the user saying you decide: it is shown to the user to see and correct, never blocks you, and takes the label D<n>."],

@@ -629,7 +629,7 @@ public enum Memory {
 		return 0
 	}
 
-	static func transcripts() -> [String: String] {
+	public static func transcripts() -> [String: String] {
 		let fm = FileManager.default
 		let projects = Base.claude + "/projects"
 		var found: [String: String] = [:]
@@ -833,12 +833,24 @@ public enum Memory {
 		return lines.compactMap(said)
 	}
 
+	public static func turns(_ path: String, tail: Bool) -> [(prompt: String, prev: String, reply: String, uuid: String)] {
+		var out: [(prompt: String, prev: String, reply: String, uuid: String)] = []
+		var prev = ""
+		for entry in entries(path, tail: tail) {
+			if entry.genuine {
+				out.append((entry.text, prev, "", entry.uuid))
+			} else if entry.type == "assistant", !entry.text.isEmpty {
+				prev = entry.text
+				if !out.isEmpty {
+					out[out.count - 1].reply += (out[out.count - 1].reply.isEmpty ? "" : "\n") + entry.text
+				}
+			}
+		}
+		return out
+	}
+
 	static func turn(_ path: String) -> (prompt: String, prev: String, reply: String, uuid: String)? {
-		let all = entries(path, tail: true)
-		guard let at = all.lastIndex(where: \.genuine) else { return nil }
-		let prev = all[..<at].last { $0.type == "assistant" && !$0.text.isEmpty }?.text ?? ""
-		let reply = all[(at + 1)...].filter { $0.type == "assistant" && !$0.text.isEmpty }.map(\.text).joined(separator: "\n")
-		return (all[at].text, prev, reply, all[at].uuid)
+		turns(path, tail: true).last
 	}
 
 	static func exchanges(_ path: String, _ pattern: String) -> [Json] {
@@ -1725,7 +1737,7 @@ public enum Memory {
 		case "Stop":
 			record(input, sid, dir)
 			guard let log = input["transcript_path"] as? String, exists(log), let turn = turn(log) else { return nil }
-			Tasks.heard(turn.reply, sid)
+			Tasks.heard(turn.reply, sid, turn.uuid)
 			guard input["stop_hook_active"] as? Bool != true else { return nil }
 			let lines = turn.reply.split(separator: "\n").map(String.init).filter { $0.range(of: "^\\**Q[0-9]+[,:. ]", options: .regularExpression) != nil }
 			return asked(event, lines, sid.isEmpty ? "none" : sid, dir)

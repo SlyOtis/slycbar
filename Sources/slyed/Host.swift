@@ -138,7 +138,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			body = read
 			stamped = stamp(path)
 			model.questions = asked.enumerated().map { at, row in
-				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "", command: row["command"] as? String ?? "", link: row["link"] as? String ?? "", delivered: row["delivered"] as? String ?? "")
+				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "", command: row["command"] as? String ?? "", link: row["link"] as? String ?? "", delivered: row["delivered"] as? String ?? "", point: row["point"] as? String ?? "", context: row["context"] as? String ?? "", turn: row["turn"] as? String ?? "")
 			}
 			model.plan = path
 			model.heading = read["title"] as? String ?? (path as NSString).lastPathComponent
@@ -537,6 +537,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		let text = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
 		let asked = model.questions[at]
+		if status != "answered" || !text.isEmpty || asked.todo {
+			model.flashed = status
+			model.flash += 1
+		}
 		let next = {
 			self.persist()
 			guard let more = self.model.questions.indices.first(where: { $0 > at && self.model.questions[$0].status == "pending" && self.model.questions[$0].shape != "decision" }) ?? self.model.questions.indices.first(where: { self.model.questions[$0].status == "pending" && self.model.questions[$0].shape != "decision" }) else {
@@ -2335,7 +2339,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		body["changes"] = raw
 		body["comments"] = model.remarks.map(entry)
 		if !model.questions.isEmpty {
-			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer, "why": $0.why, "shape": $0.shape, "choices": $0.choices, "options": $0.options, "summary": $0.summary, "unchecked": $0.unchecked, "project": $0.project, "session": $0.session, "agent": $0.agent, "at": $0.at, "command": $0.command, "link": $0.link, "delivered": $0.delivered] as [String: Any] }
+			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer, "why": $0.why, "shape": $0.shape, "choices": $0.choices, "options": $0.options, "summary": $0.summary, "unchecked": $0.unchecked, "project": $0.project, "session": $0.session, "agent": $0.agent, "at": $0.at, "command": $0.command, "link": $0.link, "delivered": $0.delivered, "point": $0.point, "context": $0.context, "turn": $0.turn] as [String: Any] }
 		}
 		also(&body)
 		let plan = model.plan

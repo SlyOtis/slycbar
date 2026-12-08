@@ -122,9 +122,10 @@ struct Markdown: View {
 				case "head":
 					Mentioned(model: model, text: block.text, base: base, size: 13 * scale, color: color, semibold: true, lazy: true, select: true).padding(.top, 4)
 				case "code":
-					Text(block.text).font(.system(size: 11 * scale, design: .monospaced)).foregroundStyle(Ink.info)
+					Text(block.text).font(Mention.face.isEmpty ? .system(size: 11 * scale, design: .monospaced) : .custom(Mention.face, size: 11 * scale)).foregroundStyle(Ink.warn)
 						.padding(8).frame(maxWidth: .infinity, alignment: .leading)
 						.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
+					.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.line, lineWidth: 1))
 				case "ask":
 					HStack(alignment: .firstTextBaseline, spacing: 8) {
 						Text(block.mark).font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Color.white).padding(.horizontal, 6).padding(.vertical, 1)

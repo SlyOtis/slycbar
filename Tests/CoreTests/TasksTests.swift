@@ -982,3 +982,106 @@ private func sessioned(_ x: Served, _ id: String, socket: String = "") {
 	let stands = x.slybar(["tasks", "answer", "1", "D1", "--done"], from: "slyed")
 	#expect(stands.out.contains("task 1: D1 done"))
 }
+
+private let numbered = """
+**Names**
+
+1. The column is called label.
+2. The table is called sheet,
+   which the migration creates.
+3. The key is called session.
+
+**Values**
+
+4. The default is empty.
+5. The limit is nine.
+6. The order is oldest first.
+7. The prefix is Q.
+8. The suffix is none.
+
+**Files**
+
+9. `Sources/Core/Tasks.swift` holds the parse.
+10. `Sources/Store/Store.swift` holds the step.
+"""
+
+private func replied(_ x: Served, _ questions: String, session: String = "s1") throws -> Store {
+	let log = x.transcript(numbered + "\n\n**Questions**\n\n" + questions)
+	let stop: Json = ["hook_event_name": "Stop", "session_id": session, "cwd": x.app, "transcript_path": log]
+	#expect(x.hook(stop).code == 0)
+	return try #require(stored(x))
+}
+
+@Test func aQuestionOnTwoPointsStoresThosePointsWithItUnderTheirHeaderAndTheTurnItCameFrom() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let store = try replied(x, "Q1, on 2 and 3: are the table and the key named sheet and session, or which ones instead?")
+	let row = try #require(store.rows("SELECT point, text, context, turn FROM questions").first)
+	#expect(row.text(0) == "2 and 3")
+	#expect(row.text(1) == "are the table and the key named sheet and session, or which ones instead?")
+	#expect(row.text(2) == "**Names**\n2. The table is called sheet, which the migration creates.\n3. The key is called session.")
+	#expect(row.text(3) == "u1")
+}
+
+@Test func aQuestionOnARangeStoresEveryPointOfItAcrossHeaders() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let store = try replied(x, "Q1, on 7 to 10: are these the prefix, the suffix and the two files, or which ones instead?")
+	let context = try #require(store.rows("SELECT context FROM questions").first?.text(0))
+	let lines = context.components(separatedBy: "\n")
+	#expect(lines.filter { $0.first?.isNumber == true }.map { String($0.prefix { $0 != "." }) } == ["7", "8", "9", "10"])
+	#expect(lines.filter { $0.hasPrefix("**") } == ["**Values**", "**Files**"])
+}
+
+@Test func aQuestionOnAPointTheReplyLacksIsStillRecordedWithNoContext() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let store = try replied(x, "Q1, on 12: is the twelfth point named the way the others are here?")
+	let row = try #require(store.rows("SELECT point, context, turn FROM questions").first)
+	#expect(row.text(0) == "12")
+	#expect(row.text(1) == "")
+	#expect(row.text(2) == "u1")
+}
+
+@Test func theSheetCarriesThePointItsContextAndTheTurnAndLeavesTheTextWithoutThePointer() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.suggesting(after: 0)
+	_ = try replied(x, "Q1, on 4 and 5: are the default and the limit the values you want, or which ones instead?")
+	let first = try #require((x.sheet["questions"] as? [Json])?.first)
+	#expect(first["text"] as? String == "are the default and the limit the values you want, or which ones instead?")
+	#expect(first["point"] as? String == "4 and 5")
+	#expect(first["context"] as? String == "**Values**\n4. The default is empty.\n5. The limit is nine.")
+	#expect(first["turn"] as? String == "u1")
+	#expect(first["session"] as? String == "s1")
+}
+
+@Test func pointsFillsAStoredQuestionFromItsTranscriptOnceAndAddsNothingTheSecondTime() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let folder = x.root + "/claude/projects/app"
+	try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+	let user = Base.text(["type": "user", "uuid": "u9", "message": ["role": "user", "content": "what do we call them"] as Json] as Json)
+	let reply = Base.text(["type": "assistant", "uuid": "a9", "message": ["role": "assistant", "content": [["type": "text", "text": numbered + "\n\n**Questions**\n\nQ3, on 4 to 5: are the default and the limit the values you want, or which ones instead?"] as Json]] as Json] as Json)
+	Base.write(folder + "/s9.jsonl", user + "\n" + reply + "\n")
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let store = try #require(stored(x))
+	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
+	#expect(store.exec("INSERT INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, 's9', 'Q3', '4 to 5', 'are the default and the limit the values you want, or which ones instead?', 't')", [project]))
+	#expect(store.exec("INSERT INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, 'gone', 'Q1', '2', 'is the table called sheet or something else here?', 't')", [project]))
+	let first = x.slybar(["tasks", "points"])
+	#expect(first.code == 0)
+	#expect(first.out.contains("points: 1 filled, 1 not found"))
+	let row = try #require(store.rows("SELECT context, turn FROM questions WHERE label = 'Q3'").first)
+	#expect(row.text(0) == "**Values**\n4. The default is empty.\n5. The limit is nine.")
+	#expect(row.text(1) == "u9")
+	let second = x.slybar(["tasks", "points"])
+	#expect(second.out.contains("points: 0 filled, 1 not found"))
+	#expect(store.rows("SELECT context, turn FROM questions WHERE label = 'Q3'").first?.text(0) == row.text(0))
+	#expect(store.rows("SELECT count(*) FROM questions").first?.int(0) == 2)
+}

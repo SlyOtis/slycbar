@@ -24,6 +24,9 @@ struct Question: Identifiable {
 	var command = ""
 	var link = ""
 	var delivered = ""
+	var point = ""
+	var context = ""
+	var turn = ""
 
 	var todo: Bool {
 		shape == "todo"

@@ -471,6 +471,8 @@ final class Model: ObservableObject {
 	@Published var askers: [(root: String, open: Int, decided: Int)] = []
 	@Published var items = ""
 	var drafts: [String: String] = [:]
+	@Published var flash = 0
+	var flashed = ""
 	var erase: (Int) -> Void = { _ in }
 	@Published var inquiry = ""
 	var verify: (Int) -> Void = { _ in }
