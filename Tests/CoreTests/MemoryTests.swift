@@ -186,3 +186,60 @@ func scratchStore() throws -> Store {
 	#expect(Evaluate.verify([], [:], true, made, store) == 1)
 	#expect(store.rows("SELECT verdict FROM evaluation_runs ORDER BY id").map { $0.text(0) } == ["pass", "pass", "fail"])
 }
+
+@Test func memoryRestoreReadsTheLastCommittedFileOnceAndDropsWhatIsGone() throws {
+	let fm = FileManager.default
+	let made = NSTemporaryDirectory() + "slycbar-restore-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: made) }
+	try fm.createDirectory(atPath: made + "/src", withIntermediateDirectories: true)
+	try fm.createDirectory(atPath: made + "/.claude", withIntermediateDirectories: true)
+	let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
+	func git(_ args: [String]) {
+		_ = Base.run("/usr/bin/git", ["-C", made] + args, env: Base.tools().merging(identity) { $1 })
+	}
+	git(["init", "-q", "-b", "main"])
+	fm.createFile(atPath: made + "/src/kept.go", contents: Data("package main\n\nfunc Kept() {}\n".utf8))
+	let lines = [
+		"{\"n\":null,\"t\":\"2026-09-11T09:02:21Z\",\"p\":null,\"k\":[\"kept\"],\"q\":\"Where does the Kept function live?\",\"a\":\"In src/kept.go.\",\"rel\":{}}",
+		"{\"n\":null,\"t\":\"2026-09-11T09:03:21Z\",\"p\":null,\"k\":[\"gone\"],\"q\":\"Where was the Gone helper?\",\"a\":\"In src/gone.go.\",\"rel\":{}}",
+		"{\"n\":null,\"t\":\"2026-09-11T09:04:21Z\",\"p\":null,\"k\":[\"replies\"],\"q\":\"How are old replies written?\",\"a\":\"Long and loud.\",\"superseded\":4,\"rel\":{}}",
+		"{\"n\":null,\"t\":\"2026-09-11T09:05:21Z\",\"p\":null,\"k\":[\"replies\"],\"q\":\"How are replies written?\",\"a\":\"Short and plain.\",\"superseded\":null,\"rel\":{}}",
+		"this is not json",
+	]
+	fm.createFile(atPath: made + "/.claude/memory.jsonl", contents: Data((lines.joined(separator: "\n") + "\n").utf8))
+	git(["add", "-A"])
+	git(["commit", "-q", "-m", "memory"])
+	try fm.removeItem(atPath: made + "/.claude/memory.jsonl")
+	git(["add", "-A"])
+	git(["commit", "-q", "-m", "memory moved"])
+	let root = try #require(Memory.root(made))
+	Index.database = NSTemporaryDirectory() + "slycbar-restore-\(UUID().uuidString)/slycbar.db"
+	let store = try #require(Index.open())
+	let project = try #require(Index.project(store, root, create: true))
+	store.exec("UPDATE projects SET state = 'on' WHERE id = ?", [project])
+	func said(_ call: () -> Int32) -> String {
+		let file = made + "/out.txt"
+		let saved = dup(1)
+		let target = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+		dup2(target, 1)
+		_ = call()
+		dup2(saved, 1)
+		close(saved)
+		close(target)
+		return (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+	}
+	func held() -> [String] {
+		store.rows("SELECT q FROM memory_records WHERE project_id = ? ORDER BY t", [project]).map { $0.text(0) }
+	}
+	let dry = said { Memory.restore([root, "--dry"], made) }
+	#expect(dry.contains("read 5, kept 2, dropped 2 (1 superseded, 1 naming nothing that exists), already held 0, unusable 1"))
+	#expect(held().isEmpty)
+	#expect(store.rows("SELECT count(*) FROM search WHERE kind = 'record'").first?.int(0) == 0)
+	let first = said { Memory.restore([root], made) }
+	#expect(first.contains("read 5, kept 2, dropped 2"))
+	#expect(held() == ["Where does the Kept function live?", "How are replies written?"])
+	#expect(store.rows("SELECT count(*) FROM search WHERE kind = 'record'").first?.int(0) == 2)
+	let second = said { Memory.restore([root], made) }
+	#expect(second.contains("read 5, kept 0, dropped 2 (1 superseded, 1 naming nothing that exists), already held 2, unusable 1"))
+	#expect(held().count == 2)
+}

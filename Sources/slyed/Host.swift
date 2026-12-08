@@ -3147,7 +3147,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		let top = self.top
 		let chosen = model.depot.dir
-		let wanted = model.depot.focus
+		let reach = model.depot.reach
 		DispatchQueue.global().async {
 			let listed = String(decoding: git(top, ["worktree", "list", "--porcelain"]).out, as: UTF8.self).components(separatedBy: "\n\n").map { $0.split(separator: "\n").map(String.init) }.filter { $0.first?.hasPrefix("worktree ") == true }
 			let primary = listed.first.map { String($0[0].dropFirst(9)) } ?? top
@@ -3176,29 +3176,37 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				changes.append(Change(path: String(part.dropFirst(3)), staged: String(code[0]), work: String(code[1])))
 				skip = code[0] == "R" || code[0] == "C"
 			}
-			let branches = String(decoding: git(dir, ["branch", "--format=%(refname:short)"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
-			let focus = branches.contains(wanted) ? wanted : ""
-			let commits = String(decoding: git(dir, ["log", "-n", "60", "--format=%h%x09%s%x09%an%x09%cr", focus.isEmpty ? "HEAD" : focus]).out, as: UTF8.self).split(separator: "\n").compactMap { line -> Commit? in
-				let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-				return parts.count == 4 ? Commit(id: parts[0], subject: parts[1], who: parts[2], when: parts[3]) : nil
+			let checkouts = listed.compactMap { block -> Checkout? in
+				let path = String(block[0].dropFirst(9))
+				guard let head = block.first(where: { $0.hasPrefix("HEAD ") }) else { return nil }
+				let held = block.first { $0.hasPrefix("branch ") }.map { String($0.dropFirst(7)).replacingOccurrences(of: "refs/heads/", with: "") } ?? ""
+				let dirty = path == dir ? changes.count : FileManager.default.fileExists(atPath: path) ? git(path, ["status", "--porcelain"]).out.split(separator: UInt8(ascii: "\n")).count : 0
+				return Checkout(path: path, head: String(head.dropFirst(5)), branch: held, dirty: dirty)
+			}
+			let text = String(decoding: git(dir, ["log", "--all", "--date-order", "--decorate=full", "-n", "\(reach)", Lanes.format] + checkouts.map(\.head)).out, as: UTF8.self)
+			let rows = Lanes.rows(text, checkouts.filter { $0.dirty > 0 }.map { (path: $0.path, head: $0.head) })
+			var drift: [String: [Int]] = [:]
+			for held in String(decoding: git(dir, ["branch", "--format=%(refname:short)"]).out, as: UTF8.self).split(separator: "\n").map(String.init) where !primaryBranch.isEmpty && held != primaryBranch {
+				let counts = String(decoding: git(dir, ["rev-list", "--left-right", "--count", primaryBranch + "..." + held]).out, as: UTF8.self).split(whereSeparator: { $0 == "\t" || $0 == "\n" || $0 == " " }).compactMap { Int($0) }
+				if counts.count == 2 {
+					drift[held] = [counts[1], counts[0]]
+				}
 			}
 			let stashes = String(decoding: git(dir, ["stash", "list", "--format=%gd%x09%s"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
 			let gitdir = String(decoding: git(dir, ["rev-parse", "--absolute-git-dir"]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			let fm = FileManager.default
 			let state = fm.fileExists(atPath: gitdir + "/MERGE_HEAD") ? "merging" : fm.fileExists(atPath: gitdir + "/CHERRY_PICK_HEAD") ? "cherry-picking"
 				: fm.fileExists(atPath: gitdir + "/rebase-merge") || fm.fileExists(atPath: gitdir + "/rebase-apply") ? "rebasing" : ""
-			let primaryDirty = dir == primary ? changes.count : git(primary, ["status", "--porcelain"]).out.split(separator: UInt8(ascii: "\n")).count
 			DispatchQueue.main.async {
 				self.model.depot.dir = dir
-				self.model.depot.focus = focus
 				self.model.depot.primary = primary
 				self.model.depot.primaryBranch = primaryBranch
-				self.model.depot.primaryDirty = primaryDirty
 				self.model.depot.branch = branch
 				self.model.depot.tracking = tracking
 				self.model.depot.changes = changes
-				self.model.depot.branches = branches
-				self.model.depot.commits = commits
+				self.model.depot.rows = rows
+				self.model.depot.checkouts = checkouts
+				self.model.depot.drift = drift
 				self.model.depot.stashes = stashes
 				self.model.depot.state = state
 			}

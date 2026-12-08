@@ -4,7 +4,7 @@ import Foundation
 import Store
 
 public enum Memory {
-	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
+	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product", "glossary"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
 	static let decisions = ["product", "design", "code", "architecture"]
@@ -220,7 +220,7 @@ public enum Memory {
 			let word = args[at]
 			if word.hasPrefix("--"), word.count > 2 {
 				let key = String(word.dropFirst(2))
-				if ["json", "all", "strong", "choose", "drop", "build", "sync"].contains(key) {
+				if ["json", "all", "strong", "choose", "drop", "build", "sync", "dry"].contains(key) {
 					named[key] = "true"
 					at += 1
 					continue
@@ -1268,6 +1268,81 @@ public enum Memory {
 		return failed == 0 ? 0 : 1
 	}
 
+	static func restore(_ args: [String], _ dir: String) -> Int32 {
+		let (named, rest) = options(args)
+		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		let dry = named["dry"] != nil
+		var tops = rest.isEmpty ? Consent.projects(store) : []
+		for given in rest {
+			guard let top = root(absolute(given)) else {
+				Base.say("restore: \(given) is not in a git repo, skipped")
+				continue
+			}
+			tops.append(top)
+		}
+		let file = ".claude/memory.jsonl"
+		for top in tops {
+			let label = tag(top)
+			guard Consent.root(top) == top else {
+				Base.say("restore: \(label) is a worktree, its records belong to \(tag(Consent.root(top) ?? top)), skipped")
+				continue
+			}
+			guard Consent.allows(top, "memory") else {
+				Base.say("restore: memory is off for \(label), skipped; slybar project on memory turns it on")
+				continue
+			}
+			let commit = Base.run("/usr/bin/git", ["-C", top, "log", "--all", "--diff-filter=AM", "--format=%H", "-n", "1", "--", file]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+			let old = commit.isEmpty ? nil : Base.run("/usr/bin/git", ["-C", top, "show", commit + ":" + file])
+			guard let old, old.code == 0 else {
+				Base.say("restore: \(label) holds no \(file) in any ref, skipped")
+				continue
+			}
+			let project = Index.project(store, top, create: !dry)
+			guard dry || project != nil else { return Base.fail("memory: no store for \(top)") }
+			let indexed = project.map { !store.rows("SELECT 1 FROM files WHERE project_id = ? LIMIT 1", [$0]).isEmpty } ?? false
+			var carry: [Json] = []
+			var seen: Set<String> = []
+			var read = 0
+			var held = 0
+			var unusable = 0
+			var replaced = 0
+			var gone = 0
+			for line in old.out.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+				read += 1
+				guard let entry = Base.parse(String(line)), var q = entry["q"] as? String, let a = entry["a"] as? String, !q.isEmpty, !a.isEmpty else {
+					unusable += 1
+					continue
+				}
+				if !q.hasSuffix("?") { q += "?" }
+				let n = hash(q, a)
+				guard seen.insert(n).inserted, project.map({ store.rows("SELECT 1 FROM memory_records WHERE project_id = ? AND n = ?", [$0, n]).isEmpty }) ?? true else {
+					held += 1
+					continue
+				}
+				guard !["superseded", "superseded_at", "replaced", "replaced_by"].contains(where: { key in entry[key].map { !($0 is NSNull) && ($0 as? NSNumber)?.boolValue != false } ?? false }) else {
+					replaced += 1
+					continue
+				}
+				let found = mentions(q + "\n" + a, top)
+				let files = found.paths.filter { Parse.language($0) != nil } + ((entry["f"] as? [String]) ?? []).filter { $0 != file }
+				let symbols = indexed ? found.names.filter(\.code).map(\.name) : []
+				let alive = files.contains { path in exists(top + "/" + path) || !store.rows("SELECT 1 FROM files WHERE project_id = ?1 AND (path = ?2 OR substr(path, -length(?2) - 1) = '/' || ?2) LIMIT 1", [project, path]).isEmpty }
+					|| symbols.contains { name in !store.rows("SELECT 1 FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) LIMIT 1", [project, name]).isEmpty }
+				guard alive || (files.isEmpty && symbols.isEmpty) else {
+					gone += 1
+					continue
+				}
+				var one: Json = ["q": q, "a": a]
+				for key in ["t", "k", "c"] { one[key] = entry[key] }
+				carry.append(one)
+			}
+			var kept = carry.count
+			if !dry, let project { kept = append(store, Bank(project), carry, repo(top), nil).count }
+			Base.say("restore: \(dry ? "dry run, " : "")\(label)  \(commit.prefix(8))  read \(read), kept \(kept), dropped \(replaced + gone) (\(replaced) superseded, \(gone) naming nothing that exists), already held \(held), unusable \(unusable)")
+		}
+		return 0
+	}
+
 	struct Link: Hashable {
 		let kind: String
 		let target: String
@@ -1612,6 +1687,7 @@ public enum Memory {
 		case "review": return review(rest, dir)
 		case "classify": return classify(rest, dir)
 		case "harvest": return harvest(rest, dir)
+		case "restore": return restore(rest, dir)
 		case "open": return open(rest)
 		case "candidates": return candidates(rest, dir)
 		case "accept", "edit", "reject", "supersede": return decide(args[0], rest, dir)

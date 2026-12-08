@@ -1,18 +1,26 @@
 import AppKit
+import Core
 import SwiftUI
+
+struct Checkout: Equatable {
+	let path: String
+	let head: String
+	let branch: String
+	let dirty: Int
+}
 
 final class Depot: ObservableObject {
 	@Published var dir = ""
-	@Published var focus = ""
 	@Published var primary = ""
 	@Published var primaryBranch = ""
-	@Published var primaryDirty = 0
 	@Published var branch = ""
 	@Published var tracking = ""
 	@Published var state = ""
 	@Published var changes: [Change] = []
-	@Published var branches: [String] = []
-	@Published var commits: [Commit] = []
+	@Published var rows: [Lanes.Row] = []
+	@Published var checkouts: [Checkout] = []
+	@Published var drift: [String: [Int]] = [:]
+	@Published var reach = 300
 	@Published var stashes: [String] = []
 	@Published var message = ""
 	@Published var said = ""

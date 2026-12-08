@@ -1,4 +1,5 @@
 import AppKit
+import Core
 import SwiftUI
 
 struct GitSection: View {
@@ -10,7 +11,19 @@ struct GitSection: View {
 	@State private var held: [String] = []
 	@State private var over = ""
 
+	static let line: CGFloat = 26
+	static let palette = Drawing.others + Drawing.kinds.map(\.2)
+	static let ago: RelativeDateTimeFormatter = {
+		let ago = RelativeDateTimeFormatter()
+		ago.unitsStyle = .abbreviated
+		return ago
+	}()
+
 	var trees: WorktreeSection { WorktreeSection(model: model, grove: grove) }
+
+	static func hue(_ lane: Int) -> Color {
+		Color(nsColor: Sheet.tone(palette[lane % palette.count]))
+	}
 
 	func head(_ title: String) -> some View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
@@ -43,122 +56,246 @@ struct GitSection: View {
 		.onTapGesture { model.review(depot.dir + "/" + change.path, "") }
 	}
 
-	func checkout(_ path: String, _ tree: Worktree?) -> some View {
-		let on = depot.dir == path
+	func actions(_ one: Lanes.Row) -> some View {
+		HStack(spacing: 0) {
+			Act(name: "sparkles", tip: "Draft a changelog item from \(one.short)") { model.chronicle.draft(one.short) }
+			Act(name: "plus.forwardslash.minus", tip: "Compare open files against \(one.short)") { depot.compare(one.short) }
+			Act(name: "arrow.down.left.circle", tip: "Cherry-pick \(one.short) onto \(depot.branch)") { depot.git(["cherry-pick", one.short], "") }
+			Act(name: "arrow.uturn.backward.circle", tip: "Revert \(one.short) with a new commit") { depot.git(["revert", "--no-edit", one.short], "") }
+		}
+		.padding(.horizontal, 2)
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.slab))
+		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.line, lineWidth: 1))
+	}
+
+	func pick(_ one: Lanes.Row) {
+		if one.pending {
+			depot.dir = one.id
+			depot.load()
+			return
+		}
+		opened = opened == one.id ? "" : one.id
+		held = opened.isEmpty ? [] : String(decoding: git(depot.dir, ["show", "--name-status", "--format=", one.short]).out, as: UTF8.self).split(separator: "\n").map(String.init)
+	}
+
+	func badge(_ branch: String, _ tint: Color, _ one: Lanes.Row) -> some View {
+		let current = branch == depot.branch
+		let drift = depot.drift[branch]
+		let note = drift.map { ", \($0[0]) ahead of and \($0[1]) behind " + depot.primaryBranch } ?? (branch == depot.primaryBranch ? ", the branch of the primary checkout" : "")
+		return HStack(spacing: 3) {
+			Image(systemName: current ? "checkmark" : "arrow.triangle.branch").font(.system(size: 8, weight: .bold))
+			Text(branch).font(.system(size: 10.5, weight: current ? .semibold : .medium)).lineLimit(1).truncationMode(.middle)
+		}
+		.foregroundStyle(tint).padding(.horizontal, 6).padding(.vertical, 1)
+		.background(Capsule().fill(tint.opacity(current ? 0.3 : 0.14)))
+		.overlay(Capsule().strokeBorder(tint.opacity(current ? 0.9 : 0.35), lineWidth: 1))
+		.contentShape(Capsule())
+		.onTapGesture(count: 2) { if !current { depot.git(["switch", branch], "") } }
+		.onTapGesture { pick(one) }
+		.contextMenu {
+			Button("Compare open files against " + branch) { depot.compare(branch) }
+			if !current {
+				Button("Switch to " + branch) { depot.git(["switch", branch], "") }
+				Button("Merge " + branch + " into " + depot.branch) { depot.git(["merge", "--no-edit", branch], "") }
+				Button("Delete " + branch + ", asks first") { depot.git(["branch", "-d", branch], "delete branch " + branch) }
+			}
+			Button("New branch from " + branch + ", named in the field") {
+				depot.git(["switch", "-c", name, branch], "")
+				name = ""
+			}
+			.disabled(name.isEmpty)
+		}
+		.tip(branch + (current ? " is checked out here" : ", double click switches to it") + note)
+	}
+
+	func remote(_ branch: String, _ one: Lanes.Row) -> some View {
+		HStack(spacing: 3) {
+			Image(systemName: "cloud").font(.system(size: 8, weight: .bold))
+			Text(branch).font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+		}
+		.foregroundStyle(Ink.dim).padding(.horizontal, 6).padding(.vertical, 1)
+		.overlay(Capsule().strokeBorder(Ink.dim.opacity(0.5), lineWidth: 1))
+		.contentShape(Capsule())
+		.onTapGesture { pick(one) }
+		.contextMenu { Button("Compare open files against " + branch) { depot.compare(branch) } }
+		.tip(branch + ", the remote branch")
+	}
+
+	func checkout(_ one: Checkout) -> some View {
+		let tree = model.worktrees.first { $0.path == one.path }
+		let on = depot.dir == one.path
 		let gone = tree?.prunable ?? false
-		return HStack(alignment: .top, spacing: 5) {
-			Image(systemName: tree == nil ? "folder.fill" : "folder").font(.system(size: 9)).foregroundStyle(on ? Ink.accent : Ink.dim).frame(width: 12).padding(.top, 2)
-			VStack(alignment: .leading, spacing: 2) {
-				Text(tree == nil ? "primary checkout" : (path as NSString).lastPathComponent).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
-				Text(model.short(path)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
-				if let tree {
-					trees.chips(tree)
-				} else if depot.primaryDirty > 0 {
-					trees.tag("\(depot.primaryDirty) dirty", Grove.tone("dirty"))
-				}
-			}
-			Spacer(minLength: 2)
-		}
-		.padding(.leading, 20).padding(.trailing, 4).padding(.vertical, 2)
-		.background(RoundedRectangle(cornerRadius: Ink.row).fill(on ? Ink.accent.opacity(0.18) : over == "p:" + path ? Ink.hover : Color.clear))
-		.contentShape(Rectangle())
-		.overlay(alignment: .topTrailing) {
-			if over == "p:" + path, let tree {
-				trees.actions(tree)
+		let tint = tree.map { Grove.tone($0.state) } ?? Grove.tone(one.dirty > 0 ? "dirty" : "work")
+		let label = tree == nil ? "primary" : (tree?.task ?? 0) > 0 ? trees.work(tree!) : (one.path as NSString).lastPathComponent
+		return HStack(spacing: 3) {
+			Image(systemName: tree == nil ? "folder.fill" : "folder").font(.system(size: 8, weight: .bold))
+			Text(label).font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+			if one.dirty > 0 {
+				Text("\(one.dirty)").font(.system(size: 10, weight: .bold)).monospacedDigit()
 			}
 		}
-		.onHover { over = $0 ? "p:" + path : "" }
+		.foregroundStyle(tint).padding(.horizontal, 6).padding(.vertical, 1)
+		.background(Capsule().fill(tint.opacity(on ? 0.3 : 0.14)))
+		.overlay(Capsule().strokeBorder(on ? Ink.accent : tint.opacity(0.35), lineWidth: on ? 1.5 : 1))
+		.contentShape(Capsule())
 		.onTapGesture {
 			guard !gone else { return }
-			depot.dir = path
-			depot.focus = ""
+			depot.dir = one.path
 			depot.load()
 		}
-		.tip(gone ? path + " is missing, prune it from the list of worktrees" : path)
+		.contextMenu {
+			Button("Open the folder in Slyed") { trees.enter(one.path) }.disabled(gone)
+			if let tree {
+				Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }.disabled(gone)
+			}
+			Button("Copy the path") {
+				copy(one.path)
+				model.status = "path copied"
+			}
+			if let tree, tree.task > 0 {
+				Button("Open task #\(tree.task)") { trees.openTask(tree) }
+			}
+			if let tree {
+				Button(tree.dirty > 0 ? "git refuses to remove a worktree with \(tree.dirty) changed files" : gone ? "Prune the record of the missing worktree" : "Remove the worktree") { model.untree([tree.path]) }.disabled(tree.dirty > 0)
+			}
+		}
+		.tip(gone ? one.path + " is missing, prune it from the list of worktrees" : one.path + (tree.map { ", \($0.ahead) ahead of and \($0.behind) behind the primary checkout" } ?? ", the primary checkout"))
 	}
 
-	func row(_ branch: String) -> some View {
-		let current = branch == depot.branch
-		let focused = (depot.focus.isEmpty ? depot.branch : depot.focus) == branch
-		return HStack(spacing: 5) {
-			Image(systemName: current ? "checkmark" : "arrow.triangle.branch").font(.system(size: 9)).foregroundStyle(current ? Ink.accent : Ink.dim).frame(width: 12)
-			Text(branch).font(.system(size: 12, weight: current ? .semibold : .regular)).lineLimit(1).truncationMode(.middle)
-			Spacer(minLength: 2)
-			if over == "b:" + branch {
-				Act(name: "plus.forwardslash.minus", tip: "Compare open files against \(branch)") { depot.compare(branch) }
-				if !current {
-					Act(name: "arrow.triangle.merge", tip: "Merge \(branch) into \(depot.branch)") { depot.git(["merge", "--no-edit", branch], "") }
-					Act(name: "arrow.right.circle", tip: "Switch to \(branch)") { depot.git(["switch", branch], "") }
-					Act(name: "trash", tip: "Delete \(branch), asks first", danger: true) { depot.git(["branch", "-d", branch], "delete branch " + branch) }
+	func lanes(_ one: Lanes.Row, _ step: CGFloat, _ on: Bool) -> some View {
+		Canvas { context, size in
+			func x(_ lane: Int) -> CGFloat {
+				4 + step * (CGFloat(lane) + 0.5)
+			}
+			let mid = Self.line / 2
+			let tall = size.height > Self.line + 0.5
+			for lane in one.through {
+				var path = Path()
+				path.move(to: CGPoint(x: x(lane.at), y: 0))
+				path.addLine(to: CGPoint(x: x(lane.at), y: tall ? size.height : Self.line))
+				context.stroke(path, with: .color(Self.hue(lane.color)), lineWidth: 1.5)
+			}
+			for lane in one.joins {
+				var path = Path()
+				path.move(to: CGPoint(x: x(lane.at), y: 0))
+				path.addQuadCurve(to: CGPoint(x: x(one.lane), y: mid), control: CGPoint(x: x(lane.at), y: mid))
+				context.stroke(path, with: .color(Self.hue(lane.color)), lineWidth: 1.5)
+			}
+			for lane in one.leaves {
+				var path = Path()
+				path.move(to: CGPoint(x: x(one.lane), y: mid))
+				path.addQuadCurve(to: CGPoint(x: x(lane.at), y: Self.line), control: CGPoint(x: x(lane.at), y: mid))
+				if tall {
+					path.addLine(to: CGPoint(x: x(lane.at), y: size.height))
+				}
+				context.stroke(path, with: .color(Self.hue(lane.color)), style: StrokeStyle(lineWidth: 1.5, dash: one.pending ? [3, 3] : []))
+			}
+			let dot = CGRect(x: x(one.lane) - 4, y: mid - 4, width: 8, height: 8)
+			let tint = one.pending ? (on ? Ink.accent : Ink.dim) : Self.hue(one.color)
+			if one.pending {
+				context.fill(Path(ellipseIn: dot), with: .color(Ink.slab))
+				context.stroke(Path(ellipseIn: dot), with: .color(tint), style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
+			} else if one.parents.count > 1 {
+				context.fill(Path(ellipseIn: dot), with: .color(Ink.slab))
+				context.stroke(Path(ellipseIn: dot), with: .color(tint), lineWidth: 1.5)
+			} else {
+				context.fill(Path(ellipseIn: dot), with: .color(tint))
+			}
+			if one.head {
+				context.stroke(Path(ellipseIn: dot.insetBy(dx: -3, dy: -3)), with: .color(Ink.fg), lineWidth: 1)
+			}
+		}
+	}
+
+	func entry(_ one: Lanes.Row, _ step: CGFloat, _ gutter: CGFloat, _ width: CGFloat, _ needle: String) -> some View {
+		let place = one.pending ? depot.checkouts.first { $0.path == one.id } : nil
+		let on = one.pending && depot.dir == one.id
+		let open = opened == one.id
+		let key = "c:" + one.id
+		let hit = needle.isEmpty || ([one.short, one.subject, one.who] + one.branches + one.remotes).contains { $0.lowercased().contains(needle) }
+		return VStack(alignment: .leading, spacing: 0) {
+			HStack(spacing: 6) {
+				if let place {
+					Text("\(place.dirty) changed " + (place.dirty == 1 ? "file" : "files")).font(.system(size: 12, weight: .medium)).foregroundStyle(Grove.tone("dirty")).lineLimit(1).fixedSize()
+					Text((one.id == depot.primary ? "primary checkout" : (one.id as NSString).lastPathComponent) + " · " + (place.branch.isEmpty ? "detached" : place.branch)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+					Spacer(minLength: 2)
+				} else {
+					HStack(spacing: 4) {
+						if one.head {
+							trees.tag("HEAD", Ink.accent)
+						}
+						ForEach(one.branches, id: \.self) { badge($0, Self.hue(one.color), one) }
+						ForEach(one.remotes, id: \.self) { remote($0, one) }
+						ForEach(depot.checkouts.filter { $0.head == one.id }, id: \.path) { checkout($0) }
+					}
+					Text(one.short).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent).lineLimit(1).fixedSize()
+					Text(one.subject).font(.system(size: 12)).lineLimit(1).layoutPriority(-1)
+					Spacer(minLength: 2)
+					Text(one.who).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail).frame(maxWidth: width * 0.12, alignment: .trailing)
+					Text(Self.ago.localizedString(for: Date(timeIntervalSince1970: one.at), relativeTo: Date())).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).frame(minWidth: width * 0.07, alignment: .trailing)
+				}
+			}
+			.frame(height: Self.line)
+			.contentShape(Rectangle())
+			.overlay(alignment: .trailing) {
+				if over == key, !one.pending {
+					actions(one)
+				}
+			}
+			.onHover { over = $0 ? key : "" }
+			.onTapGesture { pick(one) }
+			.tip(one.pending ? "Select this checkout, its changes are on the left" : one.subject + " · " + one.who)
+			if open {
+				ForEach(held, id: \.self) { line in
+					let parts = line.split(separator: "\t").map(String.init)
+					HStack(spacing: 6) {
+						Text(parts.first ?? "").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.warn).frame(width: 22)
+						Text(parts.last ?? "").font(.system(size: 11)).lineLimit(1).truncationMode(.head)
+						Spacer(minLength: 0)
+					}
+					.padding(.leading, 6).padding(.vertical, 2)
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(over == "f:" + line ? Ink.hover : Color.clear))
+					.contentShape(Rectangle())
+					.onHover { over = $0 ? "f:" + line : "" }
+					.onTapGesture {
+						depot.compare(one.short + "~1")
+						model.review(depot.dir + "/" + (parts.last ?? ""), "")
+					}
+					.tip("Open " + (parts.last ?? "") + " compared against the commit before " + one.short)
 				}
 			}
 		}
-		.padding(.horizontal, 4).padding(.vertical, 2)
-		.background(RoundedRectangle(cornerRadius: Ink.row).fill(focused ? Ink.accent.opacity(0.18) : over == "b:" + branch ? Ink.hover : Color.clear))
-		.contentShape(Rectangle())
-		.onHover { over = $0 ? "b:" + branch : "" }
-		.onTapGesture(count: 2) { if !current { depot.git(["switch", branch], "") } }
-		.onTapGesture {
-			depot.focus = current ? "" : branch
-			depot.load()
-		}
-		.tip(current ? branch + " is checked out here, click shows its history" : "Click shows the history of " + branch + ", double click switches to it")
+		.padding(.leading, gutter).padding(.trailing, 4)
+		.background { lanes(one, step, on) }
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(open || on ? Ink.accent.opacity(0.18) : over == key ? Ink.hover : Color.clear))
+		.opacity(hit ? 1 : 0.3)
 	}
 
-	var branches: some View {
-		let linked = model.worktrees.filter { $0.repo == depot.primary }
+	func graph(_ width: CGFloat) -> some View {
 		let needle = grove.query.trimmingCharacters(in: .whitespaces).lowercased()
-		let shown = depot.branches.filter { needle.isEmpty || $0.lowercased().contains(needle) }
-		let loose = linked.filter { $0.branch.isEmpty }
-		return VStack(alignment: .leading, spacing: 3) {
-			head("Branches · \(shown.count)")
-			TextField("new branch", text: $name).textFieldStyle(.plain).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
-				.onSubmit {
-					if !name.isEmpty {
-						depot.git(["switch", "-c", name], "")
-						name = ""
-					}
+		let most = max(depot.rows.map(\.width).max() ?? 1, 1)
+		let step = min(14, max((width * 0.3 - 8) / CGFloat(most), 3))
+		let gutter = 8 + step * CGFloat(most)
+		return ScrollView {
+			LazyVStack(spacing: 0) {
+				if depot.rows.isEmpty {
+					Text("No commits yet.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(.vertical, 20)
 				}
-			ScrollView {
-				VStack(spacing: 0) {
-					ForEach(shown, id: \.self) { branch in
-						row(branch)
-						if depot.primaryBranch == branch {
-							checkout(depot.primary, nil)
-						}
-						ForEach(linked.filter { $0.branch == branch }) { checkout($0.path, $0) }
+				ForEach(depot.rows, id: \.id) { entry($0, step, gutter, width, needle) }
+				if depot.rows.filter({ !$0.pending }).count >= depot.reach {
+					Pill(title: "load 300 more", on: false) {
+						depot.reach += 300
+						depot.load()
 					}
-					if depot.primaryBranch.isEmpty && !depot.primary.isEmpty || !loose.isEmpty {
-						head("Detached")
-						if depot.primaryBranch.isEmpty && !depot.primary.isEmpty {
-							checkout(depot.primary, nil)
-						}
-						ForEach(loose) { checkout($0.path, $0) }
-					}
+					.frame(maxWidth: .infinity).padding(.vertical, 8)
 				}
 			}
-			.scrollIndicators(.never)
-			head("Stashes · \(depot.stashes.count)")
-			ScrollView {
-				VStack(spacing: 0) {
-					ForEach(depot.stashes, id: \.self) { entry in
-						let parts = entry.components(separatedBy: "\t")
-						HStack(spacing: 5) {
-							Text(parts.count > 1 ? parts[1] : parts[0]).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
-							Spacer(minLength: 2)
-							Act(name: "arrow.down.to.line", tip: "Pop this stash") { depot.git(["stash", "pop", parts[0]], "") }
-							Act(name: "trash", tip: "Drop this stash, asks first", danger: true) { depot.git(["stash", "drop", parts[0]], "drop " + parts[0]) }
-						}
-						.padding(.horizontal, 4).padding(.vertical, 2)
-					}
-				}
-			}
-			.scrollIndicators(.never).frame(maxHeight: 90)
 		}
-		.padding(.horizontal, 6)
+		.scrollIndicators(.never)
+		.frame(width: width)
 	}
 
-	var changes: some View {
+	var side: some View {
 		let staged = depot.changes.filter { $0.staged != " " && $0.staged != "?" && !$0.conflict }
 		let work = depot.changes.filter { $0.work != " " || $0.conflict }
 		return VStack(alignment: .leading, spacing: 3) {
@@ -182,58 +319,29 @@ struct GitSection: View {
 				Spacer(minLength: 0)
 				Pill(title: "stash", on: false) { depot.git(["stash", "push", "-u"], "") }
 			}
-		}
-		.padding(.horizontal, 6)
-	}
-
-	var history: some View {
-		VStack(alignment: .leading, spacing: 3) {
-			head("History · " + (depot.focus.isEmpty ? depot.branch : depot.focus))
+			head("Stashes · \(depot.stashes.count)")
 			ScrollView {
 				VStack(spacing: 0) {
-					ForEach(depot.commits) { commit in
-						HStack(spacing: 6) {
-							Text(commit.id).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.accent)
-							Text(commit.subject).font(.system(size: 12)).lineLimit(1)
+					ForEach(depot.stashes, id: \.self) { entry in
+						let parts = entry.components(separatedBy: "\t")
+						HStack(spacing: 5) {
+							Text(parts.count > 1 ? parts[1] : parts[0]).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 							Spacer(minLength: 2)
-							Text(commit.when).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
-							Act(name: "sparkles", tip: "Draft a changelog item from \(commit.id)") { model.chronicle.draft(commit.id) }
-							Act(name: "plus.forwardslash.minus", tip: "Compare open files against \(commit.id)") { depot.compare(commit.id) }
-							Act(name: "arrow.down.left.circle", tip: "Cherry-pick \(commit.id) onto \(depot.branch)") { depot.git(["cherry-pick", commit.id], "") }
-							Act(name: "arrow.uturn.backward.circle", tip: "Revert \(commit.id) with a new commit") { depot.git(["revert", "--no-edit", commit.id], "") }
+							Act(name: "arrow.down.to.line", tip: "Pop this stash") { depot.git(["stash", "pop", parts[0]], "") }
+							Act(name: "trash", tip: "Drop this stash, asks first", danger: true) { depot.git(["stash", "drop", parts[0]], "drop " + parts[0]) }
 						}
 						.padding(.horizontal, 4).padding(.vertical, 2)
-						.background(RoundedRectangle(cornerRadius: Ink.row).fill(opened == commit.id ? Ink.accent.opacity(0.18) : over == "c:" + commit.id ? Ink.hover : Color.clear))
-						.contentShape(Rectangle())
-						.onHover { over = $0 ? "c:" + commit.id : "" }
-						.onTapGesture {
-							opened = opened == commit.id ? "" : commit.id
-							held = opened.isEmpty ? [] : String(decoding: git(depot.dir, ["show", "--name-status", "--format=", commit.id]).out, as: UTF8.self).split(separator: "\n").map(String.init)
-						}
-						.tip(commit.subject + " · " + commit.who)
-						if opened == commit.id {
-							ForEach(held, id: \.self) { line in
-								let parts = line.split(separator: "\t").map(String.init)
-								HStack(spacing: 6) {
-									Text(parts.first ?? "").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.warn).frame(width: 22)
-									Text(parts.last ?? "").font(.system(size: 11)).lineLimit(1).truncationMode(.head)
-									Spacer(minLength: 0)
-								}
-								.padding(.leading, 22).padding(.vertical, 2)
-								.background(RoundedRectangle(cornerRadius: Ink.row).fill(over == "f:" + line ? Ink.hover : Color.clear))
-								.contentShape(Rectangle())
-								.onHover { over = $0 ? "f:" + line : "" }
-								.onTapGesture {
-									depot.compare(commit.id + "~1")
-									model.review(depot.dir + "/" + (parts.last ?? ""), "")
-								}
-								.tip("Open " + (parts.last ?? "") + " compared against the commit before " + commit.id)
-							}
-						}
 					}
 				}
 			}
-			.scrollIndicators(.never)
+			.scrollIndicators(.never).frame(maxHeight: 90)
+			TextField("new branch", text: $name).textFieldStyle(.plain).font(.system(size: 12)).padding(5).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
+				.onSubmit {
+					if !name.isEmpty {
+						depot.git(["switch", "-c", name], "")
+						name = ""
+					}
+				}
 		}
 		.padding(.horizontal, 6)
 	}
@@ -244,15 +352,12 @@ struct GitSection: View {
 				Text("No repository is open.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
 			} else {
 				GeometryReader { area in
-					let shares = (0..<3).map { model.splits["split.git.\($0)"] ?? 1.0 / 3 }
-					let sum = CGFloat(max(shares.reduce(0, +), 0.01))
-					let room = max(area.size.width - 22, 1)
+					let share = CGFloat(model.splits["split.git.side"] ?? 0.3)
+					let room = max(area.size.width - 11, 1)
 					HStack(alignment: .top, spacing: 0) {
-						branches.frame(width: room * CGFloat(shares[0]) / sum).frame(maxHeight: .infinity, alignment: .top)
-						Splitter(model: model, key: "split.git.0", total: room / sum, next: "split.git.1", usual: 1.0 / 3)
-						changes.frame(width: room * CGFloat(shares[1]) / sum).frame(maxHeight: .infinity, alignment: .top)
-						Splitter(model: model, key: "split.git.1", total: room / sum, next: "split.git.2", usual: 1.0 / 3)
-						history.frame(width: room * CGFloat(shares[2]) / sum).frame(maxHeight: .infinity, alignment: .top)
+						side.frame(width: room * share).frame(maxHeight: .infinity, alignment: .top)
+						Splitter(model: model, key: "split.git.side", total: room, usual: 0.3)
+						graph(room * (1 - share)).frame(maxHeight: .infinity, alignment: .top)
 					}
 					.frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
 				}
@@ -282,5 +387,6 @@ struct GitSection: View {
 			}
 		}
 		.modifier(Screen(model: model))
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.slab))
 	}
 }
