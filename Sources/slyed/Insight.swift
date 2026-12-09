@@ -163,7 +163,31 @@ final class Insight: ObservableObject {
 		var tokens: Int { tokensIn + tokensOut }
 	}
 
+	struct Day: Equatable {
+		var passed = 0
+		var failed = 0
+		var stale = 0
+		var open = 0
+		var plain = 0
+		var tokens = 0
+		var climbed = 0
+
+		var total: Int { passed + failed + stale + open + plain }
+	}
+
+	struct Course: Equatable {
+		var days: [Day]
+		var runs = 0
+		var first: Int?
+		var median: Double?
+		var tokens = 0
+		var calls = 0
+	}
+
 	struct Reading {
+		var days: [String] = []
+		var courses: [String: Course] = [:]
+		var spans: [String: [Int]] = [:]
 		var hands: [String: [Hand]] = [:]
 		var loose: [Hand] = []
 		var held: [String: [String]] = [:]
@@ -198,6 +222,8 @@ final class Insight: ObservableObject {
 	static let outside = "(?1 = '' OR p.root = ?1)"
 	static let landed = "WITH landed AS (SELECT t.project_id AS pid, t.id AS tid, t.created_at AS made, (SELECT max(r.at) FROM task_revisions r WHERE r.project_id = t.project_id AND r.task_id = t.id AND r.key = 'status' AND r.to_value = 'done') AS at FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.status = 'done' AND " + outside + ") "
 
+	static let ranges = [7, 14, 30, 90]
+
 	@Published var project = "" {
 		didSet {
 			opened = ""
@@ -205,6 +231,13 @@ final class Insight: ObservableObject {
 			load()
 		}
 	}
+	@Published var range = 14 {
+		didSet { load() }
+	}
+	@Published var days: [String] = []
+	@Published var courses: [String: Course] = [:]
+	@Published var spans: [String: [Int]] = [:]
+	@Published var expanded: Set<String> = []
 	@Published var projects: [String] = []
 	@Published var hands: [String: [Hand]] = [:]
 	@Published var loose: [Hand] = []
@@ -339,8 +372,11 @@ final class Insight: ObservableObject {
 		return tally
 	}
 
-	static func read(_ agents: [Agent], _ project: String, _ wanted: String, _ known: [String: Tally], _ found: [String: String], _ boxed: [Box], _ cli: String, _ runs: String, _ home: String) -> Reading {
+	static func read(_ agents: [Agent], _ project: String, _ wanted: String, _ known: [String: Tally], _ found: [String: String], _ boxed: [Box], _ cli: String, _ runs: String, _ home: String, _ range: Int) -> Reading {
 		var made = Reading()
+		let utc = ISO8601DateFormatter()
+		utc.formatOptions = [.withFullDate]
+		made.days = (0..<range).map { utc.string(from: Date().addingTimeInterval(-Double(range - 1 - $0) * 86400)) }
 		let fm = FileManager.default
 		let store = library()
 		let roots = store?.rows("SELECT root FROM projects ORDER BY root").map { $0.text(0) } ?? []
@@ -414,9 +450,12 @@ final class Insight: ObservableObject {
 		made.stale = staling(store, project)
 		made.measures = measuring(store, project, wanted, cli)
 		let runs = running(store, project)
-		made.history = tracing(store, project, calls.values.sorted { ($0.value, $1.label) > ($1.value, $0.label) }, runs)
+		made.history = tracing(store, project, made.days, calls.values.sorted { ($0.value, $1.label) > ($1.value, $0.label) }, runs)
 		made.pass = reviewing(store, project)
 		made.appraisals = appraising(store, project)
+		let coursed = coursing(store, project, made.days, runs, made.appraisals)
+		made.courses = coursed.courses
+		made.spans = coursed.spans
 		made.doubt = doubting(store, project)
 		made.phases = staging(store, project, made.boxes, made.stale, made.pass, lit, runs)
 		return made
@@ -559,10 +598,76 @@ final class Insight: ObservableObject {
 			Cluster(title: "Memory", lines: remembered + embedded)]
 	}
 
-	static func tracing(_ store: Store, _ project: String, _ calls: [Bar], _ runs: [Run]) -> [Cluster] {
-		let utc = ISO8601DateFormatter()
-		utc.formatOptions = [.withFullDate]
-		let days = (0..<14).map { utc.string(from: Date().addingTimeInterval(-Double(13 - $0) * 86400)) }
+	static func coursing(_ store: Store, _ project: String, _ days: [String], _ runs: [Run], _ appraisals: [Appraisal]) -> (courses: [String: Course], spans: [String: [Int]]) {
+		let index = Dictionary(uniqueKeysWithValues: days.enumerated().map { ($0.element, $0.offset) })
+		var courses = Dictionary(uniqueKeysWithValues: stages.map { ($0.id, Course(days: Array(repeating: Day(), count: days.count))) })
+		var spans: [String: [Int]] = [:]
+		let stamp = ISO8601DateFormatter()
+		stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+		for (stage, held) in Dictionary(grouping: runs.filter { index[$0.day] != nil }, by: { staged[$0.role] ?? "" }) where !stage.isEmpty {
+			var course = courses[stage] ?? Course(days: [])
+			for run in held {
+				guard let at = index[run.day] else { continue }
+				if run.open {
+					course.days[at].open += 1
+				} else if run.passed {
+					course.days[at].passed += 1
+				} else if run.outcome == "stale" {
+					course.days[at].stale += 1
+				} else {
+					course.days[at].failed += 1
+				}
+				course.days[at].tokens += run.tokens
+				course.days[at].climbed += run.escalated ? 1 : 0
+				course.runs += 1
+				course.tokens += run.tokens
+				course.calls += run.calls
+			}
+			let first = Dictionary(grouping: held.filter { !$0.open }) { "\($0.project)/" + ($0.task.isEmpty ? "plan " + $0.plan : $0.task) }.values.compactMap(\.first)
+			course.first = first.isEmpty ? nil : first.filter(\.passed).count * 100 / first.count
+			let lasted = held.compactMap { run -> Double? in
+				guard !run.open, let began = stamp.date(from: run.start), let ended = stamp.date(from: run.end) else { return nil }
+				return ended.timeIntervalSince(began)
+			}.sorted()
+			course.median = lasted.isEmpty ? nil : lasted[lasted.count / 2]
+			courses[stage] = course
+		}
+		let pid = project.isEmpty ? nil : store.rows("SELECT id FROM projects WHERE root = ?", [project]).first?.int(0)
+		if let graph = graph(), project.isEmpty || pid != nil {
+			var revised: [String: [Int]] = [:]
+			for row in graph.rows("SELECT kind, id, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM revisions WHERE change ->> 'box' = 'put' AND kind IN ('plan', 'spec', 'architecture', 'design') AND at >= now() - make_interval(days => $2::int) AND ($1::int IS NULL OR project = $1::int)", [pid, days.count]) {
+				guard let at = index[row.text(2)] else { continue }
+				spans[row.text(0) + ":" + row.text(1), default: Array(repeating: 0, count: days.count)][at] += 1
+				revised[row.text(0), default: Array(repeating: 0, count: days.count)][at] += 1
+			}
+			for stage in ["plan", "spec"] where courses[stage]?.runs == 0 {
+				for (at, number) in (revised[stage] ?? []).enumerated() {
+					courses[stage]?.days[at].plain = number
+					courses[stage]?.runs += number
+				}
+			}
+			for row in graph.rows("SELECT DISTINCT e.project, e.target, substr(coalesce(c.attrs ->> 'at', ''), 1, 10) FROM edges e LEFT JOIN nodes c ON c.project = e.project AND c.kind = 'commit' AND c.id = e.target WHERE e.rel = 'landed in' AND e.target_kind = 'commit' AND ($1::int IS NULL OR e.project = $1::int)", [pid]) {
+				guard let at = index[row.text(2)] else { continue }
+				courses["landed"]?.days[at].plain += 1
+				courses["landed"]?.runs += 1
+			}
+		}
+		let over = store.rows(landed + "SELECT (julianday(at) - julianday(made)) * 86400 FROM landed WHERE at IS NOT NULL AND made != '' AND at >= ?2", [project, days[0]]).map { $0.real(0) }.filter { $0 > 0 }.sorted()
+		courses["landed"]?.median = over.isEmpty ? nil : over[over.count / 2]
+		for row in store.rows(landed + "SELECT substr(l.at, 1, 10), sum(m.input + m.output + m.cache_write + m.cache_read) FROM landed l JOIN task_outcome_models m ON m.project_id = l.pid AND m.task_id = l.tid WHERE l.at >= ?2 GROUP BY 1", [project, days[0]]) {
+			guard let at = index[row.text(0)] else { continue }
+			courses["landed"]?.days[at].tokens += row.int(1)
+			courses["landed"]?.tokens += row.int(1)
+		}
+		for one in appraisals {
+			guard let at = index[String(one.at.prefix(10))] else { continue }
+			courses["review"]?.days[at].plain += 1
+			courses["review"]?.runs += 1
+		}
+		return (courses, spans)
+	}
+
+	static func tracing(_ store: Store, _ project: String, _ days: [String], _ calls: [Bar], _ runs: [Run]) -> [Cluster] {
 		func series(_ rows: [[Any?]]) -> [Int] {
 			let by = Dictionary(rows.map { ($0.text(0), $0.int(1)) }) { first, _ in first }
 			return days.map { by[$0] ?? 0 }
@@ -579,7 +684,7 @@ final class Insight: ObservableObject {
 		let cuts = [0, 600, 3600, 14400, 86400, Double.infinity]
 		let ages = ["under 10 min", "under 1 hour", "under 4 hours", "under 1 day", "a day or more"]
 		var groups = [
-			Cluster(title: "Runs per day", lines: [Line(label: "agent reports in 14 days", value: "\(reports.reduce(0, +))"), Line(label: "agent reports today", value: "\(reports.last ?? 0)")], trends: [Trend(title: "agent reports per day", values: reports)]),
+			Cluster(title: "Runs per day", lines: [Line(label: "agent reports in \(days.count) days", value: "\(reports.reduce(0, +))"), Line(label: "agent reports today", value: "\(reports.last ?? 0)")], trends: [Trend(title: "agent reports per day", values: reports)]),
 			Cluster(title: "Rounds per task", lines: outcome.map { [Line(label: "tasks with a recorded outcome", value: "\($0.int(0))"), Line(label: "turns", value: per($0.real(1))), Line(label: "rounds, the reports written", value: per(rounds)), Line(label: "reopens", value: per($0.real(3))),
 				Line(label: "rejections in review", value: per($0.real(4))), Line(label: "gate runs", value: per($0.real(2)))] } ?? [],
 				bars: spread.map { Bar(label: $0.int(0) == 1 ? "1 round" : $0.int(0) == 5 ? "5 rounds or more" : "\($0.int(0)) rounds", value: $0.int(1)) }),

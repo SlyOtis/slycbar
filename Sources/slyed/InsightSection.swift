@@ -1,5 +1,4 @@
 import AppKit
-import Charts
 import SwiftUI
 import tray
 
@@ -24,29 +23,59 @@ struct InsightSection: View {
 	}
 
 	func chart(_ bars: [Insight.Bar]) -> some View {
-		Chart(bars, id: \.label) { bar in
-			BarMark(x: .value("count", bar.value - bar.failed), y: .value("label", bar.label)).foregroundStyle(Ink.accent)
-			BarMark(x: .value("failed", bar.failed), y: .value("label", bar.label)).foregroundStyle(Ink.bad)
+		let top = max(bars.map(\.value).max() ?? 0, 1)
+		return VStack(alignment: .leading, spacing: 3) {
+			ForEach(bars, id: \.label) { bar in
+				HStack(spacing: 6) {
+					Text(bar.label).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .trailing)
+						.containerRelativeFrame(.horizontal) { width, _ in width * 0.1 }
+					GeometryReader { box in
+						HStack(spacing: 0) {
+							Rectangle().fill(Ink.accent).frame(width: box.size.width * CGFloat(bar.value - bar.failed) / CGFloat(top))
+							Rectangle().fill(Ink.bad).frame(width: box.size.width * CGFloat(bar.failed) / CGFloat(top))
+							Spacer(minLength: 0)
+						}
+					}
+					.frame(height: 10)
+					Text("\(bar.value)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).frame(minWidth: 24, alignment: .trailing)
+				}
+				.tip(bar.label + ": \(bar.value)" + (bar.failed > 0 ? ", \(bar.failed) failed" : ""))
+			}
 		}
-		.chartXAxis(.hidden).chartLegend(.hidden)
-		.chartYAxis { AxisMarks { _ in AxisValueLabel().font(.system(size: 9)).foregroundStyle(Ink.dim) } }
-		.frame(height: CGFloat(bars.count) * 16 + 8)
+	}
+
+	func plot(_ trend: Insight.Trend) -> some View {
+		let from = insight.days.first ?? ""
+		let to = insight.days.last ?? ""
+		let most = trend.values.max() ?? 0
+		let all = trend.values.reduce(0, +)
+		let said = trend.title + ", " + from + " to " + to + ": \(all) in all, at most \(most) a day"
+		return VStack(spacing: 1) {
+			Spark(title: trend.title, values: trend.values, wide: true)
+			HStack {
+				Text(from)
+				Spacer(minLength: 2)
+				Text("max \(most)")
+				Spacer(minLength: 2)
+				Text(to)
+			}
+			.font(.system(size: 9)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+		}
+		.tip(said)
 	}
 
 	func cluster(_ cluster: Insight.Cluster) -> some View {
 		VStack(alignment: .leading, spacing: 1) {
 			Text(cluster.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.top, 8).padding(.bottom, 2)
-			if !cluster.trends.isEmpty {
-				LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12, alignment: .leading)], alignment: .leading, spacing: 8) {
-					ForEach(cluster.trends, id: \.title) { trend in
-						Spark(title: trend.title, values: trend.values).tip(trend.title + ", the last 14 days: " + trend.values.map(String.init).joined(separator: " "))
-					}
-				}
-				.padding(.horizontal, 4).padding(.vertical, 4)
-			}
 			HStack(alignment: .top, spacing: 12) {
-				if !cluster.bars.isEmpty {
-					chart(cluster.bars).frame(maxWidth: .infinity).padding(.horizontal, 4)
+				if !cluster.trends.isEmpty || !cluster.bars.isEmpty {
+					VStack(alignment: .leading, spacing: 6) {
+						ForEach(cluster.trends, id: \.title) { plot($0) }
+						if !cluster.bars.isEmpty {
+							chart(cluster.bars)
+						}
+					}
+					.frame(maxWidth: .infinity).padding(.horizontal, 4)
 				}
 				VStack(alignment: .leading, spacing: 1) {
 					ForEach(Array(cluster.lines.enumerated()), id: \.offset) { row($0.element) }
@@ -59,7 +88,7 @@ struct InsightSection: View {
 		}
 	}
 
-	func hand(_ hand: Insight.Hand) -> some View {
+	func hand(_ hand: Insight.Hand, _ largest: Int) -> some View {
 		VStack(alignment: .leading, spacing: 1) {
 			HStack(spacing: 6) {
 				Circle().fill(hand.busy ? Ink.busy : Color.white.opacity(0.4)).frame(width: 6, height: 6)
@@ -87,6 +116,14 @@ struct InsightSection: View {
 					}
 				}
 			}
+			GeometryReader { box in
+				ZStack(alignment: .leading) {
+					Rectangle().fill(Ink.line)
+					Rectangle().fill(Ink.busy).frame(width: box.size.width * CGFloat(hand.spent.tokens) / CGFloat(max(largest, 1)))
+				}
+			}
+			.frame(height: 3).padding(.leading, 12)
+			.tip("Tokens so far, " + Insight.count(hand.spent.tokens) + " of " + Insight.count(largest) + ", the most any agent running now has spent")
 			ForEach(hand.files, id: \.self) { path in
 				HStack(spacing: 5) {
 					Text((path as NSString).lastPathComponent).foregroundStyle(path == model.file ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
@@ -101,7 +138,7 @@ struct InsightSection: View {
 		.padding(.vertical, 2)
 	}
 
-	func session(_ agent: Agent) -> some View {
+	func session(_ agent: Agent, _ largest: Int) -> some View {
 		VStack(alignment: .leading, spacing: 1) {
 			HStack(spacing: 6) {
 				Circle().fill(agent.color).frame(width: 7, height: 7)
@@ -121,7 +158,7 @@ struct InsightSection: View {
 				Text(task).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail).padding(.leading, 17).frame(maxWidth: .infinity, alignment: .leading)
 					.tip("A task this session holds")
 			}
-			ForEach(hands(agent)) { hand($0).padding(.leading, 17) }
+			ForEach(hands(agent)) { hand($0, largest).padding(.leading, 17) }
 		}
 	}
 
@@ -157,6 +194,7 @@ struct InsightSection: View {
 		let machine = Insight.Cluster(title: "Machine", lines: tick.meters.filter { $0.id == "cpu" || $0.id == "mem" }.map { Insight.Line(label: $0.id, value: $0.value + " %") })
 		let named = insight.project.isEmpty ? "" : ", " + (insight.project as NSString).lastPathComponent
 		let charts = Insight.stages.first { $0.id == insight.stage }?.charts
+		let largest = (insight.hands.values.flatMap { $0 } + insight.loose).map(\.spent.tokens).max() ?? 0
 		GeometryReader { box in
 			ZStack(alignment: .bottomTrailing) {
 				ScrollView {
@@ -172,16 +210,18 @@ struct InsightSection: View {
 							if tick.agents.isEmpty {
 								Text("No Claude Code session is running.").font(.system(size: 12)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 2)
 							}
-							ForEach(tick.agents.filter { insight.stage.isEmpty || !hands($0).isEmpty }) { session($0) }
+							ForEach(tick.agents.filter { insight.stage.isEmpty || !hands($0).isEmpty }) { session($0, largest) }
 							let loose = insight.loose.filter { insight.stage.isEmpty || Insight.phase($0.role) == insight.stage }
 							if !loose.isEmpty {
 								Text("Workers without a live session").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.top, 8).padding(.bottom, 2)
-								ForEach(loose) { hand($0) }
+								ForEach(loose) { hand($0, largest) }
 							}
 						}
 						if shows(["lead", "worker", "tester", "reviewer", "landed"]) {
 							head("Run history and performance" + named)
-							ForEach(insight.history.filter { insight.stage.isEmpty || charts?.contains($0.title) == true }) { cluster($0) }
+							LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 16, alignment: .top)], alignment: .leading, spacing: 8) {
+									ForEach(insight.history.filter { insight.stage.isEmpty || charts?.contains($0.title) == true }) { cluster($0) }
+								}
 						}
 						if shows(["review"]) {
 							head("Process review" + named)

@@ -5,35 +5,63 @@ import tray
 struct InsightBoxes: View {
 	@ObservedObject var model: Model
 	@ObservedObject var insight: Insight
-	static let columns = [("plan", "Plans"), ("spec", "Specs"), ("architecture", "Architecture"), ("design", "Design")]
+	static let kinds = [("plan", "Plans"), ("spec", "Specs"), ("architecture", "Architecture"), ("design", "Design")]
 
 	func meta(_ box: Insight.Box) -> String {
 		"revision \(box.revision) · " + box.who + " · " + String(box.at.prefix(16)).replacingOccurrences(of: "T", with: " ")
 	}
 
-	func entry(_ box: Insight.Box) -> some View {
-		let lines = box.text.components(separatedBy: "\n")
-		return VStack(alignment: .leading, spacing: 3) {
-			HStack(spacing: 4) {
-				Text(box.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-				if let held = insight.stale[box.id] {
-					Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10)).foregroundStyle(Ink.warn).tip("This box waits on a newer revision: " + held)
-				}
-				Spacer(minLength: 2)
-				Act(name: "square.and.pencil", tip: "Open " + box.name + " in an editor here, with its revisions and the diff between two of them") { insight.open(box) }
-			}
-			Text(meta(box)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).tip(box.name + ", " + meta(box))
-			Markdown(model: model, text: lines.prefix(30).joined(separator: "\n"), base: insight.project, scale: 0.9)
-			if lines.count > 30 {
-				Text("\(lines.count - 30) more lines").font(.system(size: 10)).foregroundStyle(Ink.dim).tip("Open the box in the editor to read the rest")
-			}
-		}
-		.padding(.vertical, 4)
+	func summary(_ box: Insight.Box) -> String {
+		let line = box.text.components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+		return String(line.drop { $0 == "#" || $0 == " " })
 	}
 
-	func column(_ kind: String, _ title: String) -> some View {
+	func entry(_ box: Insight.Box) -> some View {
+		let open = insight.expanded.contains(box.id)
+		let lines = box.text.components(separatedBy: "\n")
+		let spans = insight.spans[box.id] ?? []
+		return VStack(alignment: .leading, spacing: 3) {
+			HStack(spacing: 8) {
+				Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
+				HStack(spacing: 4) {
+					Text(box.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+					if let held = insight.stale[box.id] {
+						Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10)).foregroundStyle(Ink.warn).tip("This box waits on a newer revision: " + held)
+					}
+					Spacer(minLength: 0)
+				}
+				.containerRelativeFrame(.horizontal) { width, _ in width * 0.14 }
+				Text(meta(box)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).containerRelativeFrame(.horizontal) { width, _ in width * 0.2 }.tip(box.name + ", " + meta(box))
+				Text(summary(box)).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading).tip(summary(box))
+				InsightMini(values: spans).frame(height: 16).containerRelativeFrame(.horizontal) { width, _ in width * 0.14 }
+					.tip("Revisions of " + box.name + " a day, the last \(insight.range) days: \(spans.reduce(0, +)) in all")
+				Act(name: "square.and.pencil", tip: "Open " + box.name + " in an editor here, with its revisions and the diff between two of them") { insight.open(box) }
+			}
+			.padding(.horizontal, 6).padding(.vertical, 2)
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
+			.contentShape(Rectangle())
+			.cursor(.pointingHand).onTapGesture {
+				if open {
+					insight.expanded.remove(box.id)
+				} else {
+					insight.expanded.insert(box.id)
+				}
+			}
+			if open {
+				VStack(alignment: .leading, spacing: 3) {
+					Markdown(model: model, text: lines.prefix(30).joined(separator: "\n"), base: insight.project, scale: 0.9)
+					if lines.count > 30 {
+						Text("\(lines.count - 30) more lines").font(.system(size: 10)).foregroundStyle(Ink.dim).tip("Open the box in the editor to read the rest")
+					}
+				}
+				.padding(.leading, 24).padding(.vertical, 2)
+			}
+		}
+	}
+
+	func section(_ kind: String, _ title: String) -> some View {
 		let held = insight.boxes.filter { $0.kind == kind }
-		return VStack(alignment: .leading, spacing: 4) {
+		return VStack(alignment: .leading, spacing: 3) {
 			Text(title + " \(held.count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim)
 			if held.isEmpty {
 				Text("No " + kind + " yet.").font(.system(size: 12)).foregroundStyle(Ink.dim)
@@ -112,8 +140,8 @@ struct InsightBoxes: View {
 		} else if !insight.trouble.isEmpty {
 			Text(insight.trouble).font(.system(size: 12)).foregroundStyle(Ink.warn).padding(.horizontal, 4).padding(.vertical, 2)
 		} else {
-			HStack(alignment: .top, spacing: 12) {
-				ForEach(InsightBoxes.columns.filter { insight.stage.isEmpty || $0.0 == insight.stage }, id: \.0) { column($0.0, $0.1) }
+			VStack(alignment: .leading, spacing: 8) {
+				ForEach(InsightBoxes.kinds.filter { insight.stage.isEmpty || $0.0 == insight.stage }, id: \.0) { section($0.0, $0.1) }
 			}
 			.padding(.horizontal, 4)
 		}

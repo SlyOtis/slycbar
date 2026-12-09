@@ -6,6 +6,7 @@ struct Spark: View {
 	let title: String
 	let values: [Int]
 	var tint = Ink.accent
+	var wide = false
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 2) {
@@ -15,7 +16,7 @@ struct Spark: View {
 				LineMark(x: .value("at", entry.offset), y: .value("count", entry.element)).foregroundStyle(tint).lineStyle(StrokeStyle(lineWidth: 1.3))
 			}
 			.chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden)
-			.frame(width: 132, height: 26)
+			.frame(width: wide ? nil : 132, height: wide ? 44 : 26)
 		}
 	}
 }

@@ -452,13 +452,12 @@ struct Mentioned: View {
 			if lazy {
 				Text(shown).font(.system(size: size, weight: semibold ? .semibold : .regular, design: mono ? .monospaced : .default)).foregroundStyle(color)
 					.lineSpacing(spacing).lineLimit(lines == 0 ? nil : lines).truncationMode(.tail)
-					.opacity(over || kept ? 0 : 1)
+					.opacity(kept ? 0 : 1)
 					.overlay(alignment: .topLeading) {
-						if over || kept {
+						if kept {
 							surface
 						}
 					}
-					.onHover { over = $0 }
 			} else {
 				surface
 			}

@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 enum Install {
 	static func info(_ fields: [(String, String)]) -> String {
@@ -23,6 +24,9 @@ enum Install {
 
 	static func install() -> Int32 {
 		let fm = FileManager.default
+		if let kept = Store(reading: Index.database), kept.version > Store.migrations.count {
+			return Base.fail("install: \(Index.database) is at step \(kept.version) and this build knows \(Store.migrations.count), a build with a lower store step is not installed")
+		}
 		var given: [String: String] = [:]
 		for line in Base.read(Base.here + "/.env").split(separator: "\n") {
 			let pair = line.split(separator: "=", maxSplits: 1).map(String.init)
@@ -107,6 +111,9 @@ enum Install {
 		for _ in 0..<50 where Base.run("/bin/launchctl", ["print", domain + "/" + Base.agent]).code == 0 {
 			Thread.sleep(forTimeInterval: 0.2)
 		}
+		let moved = Base.run(Base.bin, ["store", "migrate"], quiet: false)
+		guard moved.code == 0 else { return Base.fail("install: \(Base.bin) did not migrate \(Index.database)") }
+		Base.say(moved.out.trimmingCharacters(in: .whitespacesAndNewlines))
 		Base.run("/bin/launchctl", ["bootstrap", domain, Base.plist])
 		Base.say("installed \(Base.editApp), \(Base.bin) and \(Base.plist)")
 		return 0

@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Database {
-	static let usage = "usage: slybar store start|stop|status [--json]; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
+	static let usage = "usage: slybar store start|stop|status [--json]|migrate; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
 
 	static func status(_ home: String) -> Json {
 		let cluster = Cluster(home)
@@ -31,10 +31,21 @@ enum Database {
 		}
 	}
 
+	static func migrate() -> Int32 {
+		let from = Store(reading: Index.database)?.version ?? 0
+		guard let store = Index.open() else { return Base.fail("store: \(Index.database) did not open", 1) }
+		Base.say("store: \(Index.database) moved from step \(from) to \(store.version)")
+		guard let home = GraphStore.home(Index.database), Cluster.installed else { return 0 }
+		guard let graph = Index.graph() else { return Base.fail("store: the cluster at \(home) did not start, see \(Cluster(home).log)") }
+		if !graph.remote { Base.say("store: \(home) moved from step \(graph.steps.from) to \(graph.steps.to)") }
+		return 0
+	}
+
 	static func run(_ args: [String]) -> Int32 {
 		let piped = args.contains("--json") || isatty(1) == 0
 		let words = args.filter { $0 != "--json" }
-		guard words.count == 1, ["start", "stop", "status"].contains(words[0]) else { return Base.fail(usage, 2) }
+		guard words.count == 1, ["start", "stop", "status", "migrate"].contains(words[0]) else { return Base.fail(usage, 2) }
+		if words[0] == "migrate" { return migrate() }
 		guard let home = GraphStore.home(Index.database) else { return Base.fail("store: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 2) }
 		let cluster = Cluster(home)
 		switch words[0] {

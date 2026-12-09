@@ -168,7 +168,7 @@ enum Improve {
 		State.put(name + ".started", "")
 		State.put(name + ".log", "")
 		let task = Process()
-		let tool = FileManager.default.isExecutableFile(atPath: Base.bin) ? Base.bin : (Bundle.main.executablePath ?? CommandLine.arguments[0])
+		let tool = Store.live(Index.database) || FileManager.default.isExecutableFile(atPath: Base.bin) ? Base.bin : (Bundle.main.executablePath ?? CommandLine.arguments[0])
 		task.executableURL = URL(fileURLWithPath: tool)
 		task.arguments = args
 		task.currentDirectoryURL = URL(fileURLWithPath: root)

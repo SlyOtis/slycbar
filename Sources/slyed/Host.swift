@@ -1736,11 +1736,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let known = insight.tallies
 		let found = insight.located
 		let boxed = insight.boxes
+		let range = insight.range
 		let here = top.isEmpty ? model.root : top
 		let runs = (cache as NSString).deletingLastPathComponent + "/runs"
 		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
 		DispatchQueue.global().async {
-			let read = Insight.read(agents, project, wanted, known, found, boxed, NSHomeDirectory() + "/.local/bin/slybar", runs, home)
+			let read = Insight.read(agents, project, wanted, known, found, boxed, NSHomeDirectory() + "/.local/bin/slybar", runs, home, range)
 			DispatchQueue.main.async {
 				insight.reading = false
 				insight.tallies = read.tallies
@@ -1791,7 +1792,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				if insight.history != read.history {
 					insight.history = read.history
 				}
-				if insight.project != project, self.model.screen == "insight" {
+				if insight.days != read.days {
+					insight.days = read.days
+				}
+				if insight.courses != read.courses {
+					insight.courses = read.courses
+				}
+				if insight.spans != read.spans {
+					insight.spans = read.spans
+				}
+				if insight.project != project || insight.range != range, self.model.screen == "insight" {
 					self.loadInsight()
 				}
 			}

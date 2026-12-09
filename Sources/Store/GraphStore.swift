@@ -232,6 +232,9 @@ public final class GraphStore {
 	public let cluster: Cluster
 	public private(set) var remote = false
 	public private(set) var error = ""
+	public private(set) var held = false
+	public private(set) var refused = false
+	public private(set) var steps = (from: 0, to: 0)
 	var direct: Connection?
 	private var line: Int32 = -1
 	private var lines: Lines?
@@ -262,7 +265,15 @@ public final class GraphStore {
 	}
 
 	private func migrate(_ made: Connection) -> Bool {
-		if made.script("SELECT n FROM version").cells.first?.first.flatMap({ $0.flatMap { Int($0) } }) == GraphStore.migrations.count { return true }
+		let known = GraphStore.migrations.count
+		let at = made.script("SELECT n FROM version").cells.first?.first.flatMap { $0.flatMap { Int($0) } }
+		steps = (at ?? 0, known)
+		if at == known { return true }
+		if Store.live(cluster.home), !Store.installed {
+			Store.mismatch(cluster.home, at ?? 0, known)
+			held = true
+			return made.script("SET default_transaction_read_only = on").error == nil
+		}
 		guard made.script("SELECT pg_advisory_lock(31)").error == nil else { return false }
 		defer { _ = made.script("SELECT pg_advisory_unlock(31)") }
 		guard made.script("CREATE TABLE IF NOT EXISTS version (n integer NOT NULL); INSERT INTO version SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM version)").error == nil else { return false }
@@ -340,6 +351,7 @@ public final class GraphStore {
 	public func rows(_ sql: String, _ args: [Any?] = []) -> [Row] {
 		let reply = call([(sql, args)])
 		error = reply.error ?? ""
+		if held, error.contains("read-only transaction") { refused = true }
 		return reply.rows
 	}
 
@@ -352,6 +364,7 @@ public final class GraphStore {
 	public func batch(_ steps: [(sql: String, args: [Any?])]) -> Bool {
 		let reply = call(steps)
 		error = reply.error ?? ""
+		if held, error.contains("read-only transaction") { refused = true }
 		return reply.error == nil
 	}
 
@@ -507,7 +520,7 @@ public final class GraphStore {
 		}
 
 		func open() {
-			guard running, let first = GraphStore(cluster.home, remote: false), let made = first.direct else { return }
+			guard running, let first = GraphStore(cluster.home, remote: false), let made = first.direct, !first.held else { return }
 			var pool = [made]
 			while pool.count < size, let more = Connection(cluster.info) { pool.append(more) }
 			waiting.lock()

@@ -1358,8 +1358,34 @@ public final class Store {
 
 	static let carrying = 28
 
+	static var homes: [String] {
+		Set([NSHomeDirectory(), ProcessInfo.processInfo.environment["HOME"] ?? ""].filter { !$0.isEmpty }).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+	}
+
+	static func resolved(_ path: String) -> String {
+		let url = URL(fileURLWithPath: path)
+		return url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+	}
+
+	public static func live(_ path: String) -> Bool {
+		let kept = resolved(path)
+		return homes.contains { kept == resolved($0 + "/.slycbar/slycbar.db") || kept == resolved($0 + "/.slycbar/pg") }
+	}
+
+	public static var installed: Bool {
+		let running = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
+		return homes.contains { running == resolved($0 + "/.local/bin/slybar") || running == resolved($0 + "/Applications/Slyed.app/Contents/MacOS/slyed") }
+	}
+
+	static func mismatch(_ path: String, _ at: Int, _ knows: Int) {
+		let way = at < knows ? "only the installed slybar migrates the live store, just install does that" : "this build is older than the live store, just install brings the matching build"
+		FileHandle.standardError.write(Data("store: \(path) is at step \(at) and this build knows \(knows); \(way)\n".utf8))
+	}
+
 	public let path: String
 	public let reading: Bool
+	public private(set) var held = false
+	public private(set) var refused = false
 	private var db: OpaquePointer?
 	private var failed = false
 	private let lock = NSRecursiveLock()
@@ -1367,9 +1393,18 @@ public final class Store {
 	public init?(_ path: String, wait: Int32 = 10000, migrations: [String] = Store.migrations) {
 		self.path = path
 		self.reading = false
-		try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
+		let owns = !Store.live(path) || Store.installed
+		if owns {
+			try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		}
+		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (owns ? SQLITE_OPEN_CREATE : 0), nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, wait)
+		if !owns, version != migrations.count {
+			Store.mismatch(path, version, migrations.count)
+			held = true
+			_ = run("PRAGMA query_only = ON")
+			return
+		}
 		_ = run("PRAGMA journal_mode = WAL")
 		_ = run("PRAGMA synchronous = NORMAL")
 		_ = run("PRAGMA foreign_keys = ON")
@@ -1429,7 +1464,15 @@ public final class Store {
 	public func run(_ sql: String) -> Bool {
 		lock.lock()
 		defer { lock.unlock() }
-		return sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK
+		guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+			noted()
+			return false
+		}
+		return true
+	}
+
+	private func noted() {
+		if sqlite3_errcode(db) == SQLITE_READONLY { refused = true }
 	}
 
 	private func bind(_ stmt: OpaquePointer?, _ args: [Any?]) {
@@ -1461,6 +1504,7 @@ public final class Store {
 		defer { lock.unlock() }
 		var stmt: OpaquePointer?
 		guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+			noted()
 			failed = true
 			return false
 		}
@@ -1472,7 +1516,10 @@ public final class Store {
 			bind(stmt, args)
 			if sqlite3_step(stmt) != SQLITE_DONE { done = false }
 		}
-		if !done { failed = true }
+		if !done {
+			failed = true
+			noted()
+		}
 		return done
 	}
 
@@ -1481,11 +1528,13 @@ public final class Store {
 		lock.lock()
 		defer { lock.unlock() }
 		guard let stmt = prepare(sql, args) else {
+			noted()
 			failed = true
 			return false
 		}
 		defer { sqlite3_finalize(stmt) }
 		guard sqlite3_step(stmt) == SQLITE_DONE else {
+			noted()
 			failed = true
 			return false
 		}

@@ -236,6 +236,7 @@ enum Tools {
 	}
 
 	static func take(_ store: Store, _ roots: [String]) {
+		guard !store.held else { return }
 		let fm = FileManager.default
 		let stamp = Tasks.stamp()
 		let keys = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
