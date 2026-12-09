@@ -41,27 +41,31 @@ slybar agents wait <agent> <state>... [seconds]  returns when it reaches one of 
 
 ## Put a plan of changes up for review
 
-A plan is real proposed file contents, never prose alone. Slyed, the slycbar editor, cuts every change into its diff hunks with git and shows them in one native diff view, side by side or as a single column, with the review panel below it. Nothing touches the target files; the user accepts or rejects each hunk, with or without a comment, Slyed writes it all into the plan file, and the agent revises or applies what was accepted.
+A plan is real proposed file contents, never prose alone. Slyed, the slycbar editor, cuts every change into its diff hunks with git and shows them in one native diff view, side by side or as a single column, with the review panel below it. Nothing touches the target files; the user accepts or rejects each hunk, with or without a comment, Slyed stores it all in the review, a row in the store and not a file, and the agent revises or applies what was accepted.
 
 ### In plan mode
 
-1. Research, then put the intended changes up with the slycbar MCP tool `review_open` (`mcp__plugin_slycbar_slycbar__review_open`): `title`, and `changes`, each with `title`, `why`, the absolute target `path` and the full proposed `contents`. slycbar writes each proposed file beside the plan file under `~/.cache/slycbar/plans/` and returns the plan path. Without the MCP tool: `slybar review - <<'EOF'` with the same json on stdin.
-2. Wait with `review_wait` and the plan path (`slybar review <plan.json> wait [seconds]`), for 1 to 3600 seconds, 600 by default; any other number is refused. It returns when the user sends the review, with `state` `sent` or `approved`, or with `waited` set when nothing came.
-3. On `sent`, read every comment with `review_status` (`slybar review <plan.json> status`). Answer each question in that comment's `answer` field, rewrite the proposals, and call `review_open` again with the same `plan` path, the revised `changes`, and the `comments` with their answers (`slybar review <plan.json> put` with the plan on stdin). The round goes up by one and the state back to `open`; a change whose proposed contents did not change keeps its status. Then wait again.
+1. Research, then put the intended changes up with the slycbar MCP tool `review_open` (`mcp__plugin_slycbar_slycbar__review_open`): `title`, and `changes`, each with `title`, `why`, the absolute target `path` and the full proposed `contents`, or `proposed`, the absolute path of a file that holds them. slycbar keeps each proposed text in the review and returns the review id. Without the MCP tool: `slybar review - <<'EOF'` with the same json on stdin.
+2. Wait with `review_wait` and the review id (`slybar review <id> wait [seconds]`), for 1 to 3600 seconds, 600 by default; any other number is refused. It returns when the user sends the review, with `state` `sent` or `approved`, or with `waited` set when nothing came.
+3. On `sent`, read every comment with `review_status` (`slybar review <id> status`). Answer each question in that comment's `answer` field, rewrite the proposals, and call `review_open` again with the same `plan`, the review id, the revised `changes`, and the `comments` with their answers (`slybar review <id> put` with the review on stdin). The round goes up by one and the state back to `open`; a change whose proposed contents did not change keeps its status. Then wait again.
 4. Call ExitPlanMode only when every change is accepted or the state is `approved`. The plugin's hook on ExitPlanMode refuses it while the review is open, with the counts and what to do; when the session never put a plan up, it refuses once with a reminder and lets the second call through, for a plan that changes no file. `SLYCBAR_PLAN=off` in the environment or in the checkout's `.env` turns the hook off.
 5. Apply exactly what was accepted.
-6. When the user asks to see only some of the changes, read the file `review_status` names as `hunks`, a jsonl with one line per hunk (`hunk`, `change`, `path`, `side`, `line`, `end`, `added`, `removed`) that Slyed writes within seconds of opening. Work out which hunks they mean from the two files at those lines, then call `review_open` with the plan path and either `focus`, a list of hunk numbers, or `groups`, each with `title`, `hunks` and `collapsed`. Hunks in focus or in an open group are shown open and want a verdict; every other hunk is one collapsed line, and the review is done when the hunks in focus are decided.
-7. When the user asks for single view or side by side, call `review_open` with the plan path and `view` `single` or `sides`.
+6. When the user asks to see only some of the changes, read `hunks` in `review_status`, a list with one entry per hunk (`hunk`, `change`, `path`, `side`, `line`, `end`, `added`, `removed`), null until Slyed has cut the review. Work out which hunks they mean from the two sides at those lines, then call `review_open` with the review id and either `focus`, a list of hunk numbers, or `groups`, each with `title`, `hunks` and `collapsed`. Hunks in focus or in an open group are shown open and want a verdict; every other hunk is one collapsed line, and the review is done when the hunks in focus are decided.
+7. When the user asks for single view or side by side, call `review_open` with the review id and `view` `single` or `sides`.
 8. When the user asks to compare two files, two versions of an api or two applications, put the comparison up the same way: one change per pair of files with `base` the left file, `proposed` the right file, `path` the right file and no `contents`, after bringing both sides to the same shape where that removes noise, such as sorted keys and one formatting for json, and for two folders one change per file that differs. Then sort the hunks into `groups` by what they mean, collapse the groups the user did not ask about, and send them.
-9. The user can select lines in the diff, in one or several hunks, and ask about them. The question arrives as a message with the path, the lines, the selected rows and the commits that touched them, and in a review also as a comment on that change with `question` true, `side`, `line` and `end`. Answer it by setting `answer` on that comment and calling `review_open` with the plan path and that change as only its `path` and its `comments`; Slyed shows the question and the answer under those lines. A comment of your own with `side`, `line`, `end` and `text` is shown the same way, as a note under the lines it is about.
-10. `slybar review <plan.json> verify` has an independent reviewer read the plan, every change as its current and its proposed lines, and writes what it finds as `blocker:` and `nit:` comments marked `by` `verify` on the changes, with a verdict of `pass` or `block` for the round. A plan keeps `head`, the commit it was put up on; `review_status` reports `current` and sets `stale` true when the checkout has moved to another commit since.
+9. The user can select lines in the diff, in one or several hunks, and ask about them. The question arrives as a message with the path, the lines, the selected rows and the commits that touched them, and in a review also as a comment on that change with `question` true, `side`, `line` and `end`. Answer it by setting `answer` on that comment and calling `review_open` with the review id and that change as only its `path` and its `comments`; Slyed shows the question and the answer under those lines. A comment of your own with `side`, `line`, `end` and `text` is shown the same way, as a note under the lines it is about.
+10. `slybar review <id> verify` has an independent reviewer read the plan, every change as its current and its proposed lines, and writes what it finds as `blocker:` and `nit:` comments marked `by` `verify` on the changes, with a verdict of `pass` or `block` for the round. A plan keeps `head`, the commit it was put up on; `review_status` reports `current` and sets `stale` true when the checkout has moved to another commit since.
+11. `slybar review live` stores a live review given on stdin for its session, and `slybar review <id> judge` and `cut` take json on stdin from Slyed, the judgement and the hunks it cut; the agent calls none of the three.
 
 The session is found by itself: `review_open` and `slybar review` walk up their parent processes to the Claude Code session and write its id as `session` and its folder as `dir`.
 
-### The plan file
+### The review
+
+A review is one row in the store with its changes, comments, focus and groups. There is no plan file under the cache and no hunks file.
 
 ```
 {
+  "id": 12,
   "title": "Rename the config loader",
   "session": "<session id, name, pid or messaging socket path>",
   "dir": "/abs/project",
@@ -73,24 +77,23 @@ The session is found by itself: `review_open` and `slybar review` walk up their 
       "title": "Read the config from one place",
       "why": "two loaders read the same file differently",
       "path": "/abs/path/to/target.yml",
-      "proposed": "/abs/plan/folder/proposed/1-target.yml",
-      "base": "/abs/path/to/left.yml",
+      "proposed": "<the proposed text>",
+      "base": "<the left text>",
       "status": "pending",
       "comments": [
         {"side": "proposed", "line": 12, "end": 14, "text": "this drops the env override"},
         {"side": "change", "text": "why not in the loader itself?", "question": true, "answer": "the loader is shared with the cli"}
       ]
     }
-  ],
-  "run": {"pid": 123, "log": "/abs/plan/folder/revise.log", "dir": "/abs/project", "started": "…", "code": 0}
+  ]
 }
 ```
 
-1. `path` and `proposed` are absolute and `proposed` exists; a change given with `contents` gets its `proposed` file written. `base` is optional: the left side when it is not the target's current contents. A target that does not exist yet is shown against an empty left side.
+1. `path` is absolute. `proposed` is the text: given as `contents`, or as the absolute path of an existing file whose text is read in. `base` is optional, the left text, given as the absolute path of an existing file, when it is not the target's current contents. A target that does not exist yet is shown against an empty left side.
 2. `status` is `pending`, `accepted` or `rejected`, set by the user.
 3. A change's `comments` hold line comments (`side` `base` or `proposed`, `line`, `end`) and feedback on the change as a whole (`side` `change`). The top level `comments` hold guidance and questions on the plan as a whole, with `change` naming the change it was written at. Any comment may carry `question` true, which wants an `answer`, and `sent` true once it went out.
-4. `state` is `open` while the user reviews, `sent` when the review went to the session, `revising` while a separate run revises the plan, and `approved` when every change was accepted at send. `run` records the last revise run.
-5. Rewriting the plan file while it is open makes Slyed read it again within five seconds.
+4. `state` is `open` while the user reviews, `sent` when the review went to the session, `revising` while a separate run revises the plan, and `approved` when every change was accepted at send.
+5. Putting the review again, with `review_open` or `put`, makes Slyed read it again.
 6. `focus` is a list of hunk numbers such as `1.4`; `groups` is a list of `{title, hunks, collapsed}` shown in that order in place of the file order, with the hunks in no group last under Everything else, collapsed. An empty `focus` and no `groups` puts every hunk in focus.
 7. `view` is `sides`, the default, or `single`. A change's `diff` lists how git aligns it: one of `histogram` (the default), `patience`, `minimal`, `myers`, and any of `ignore-all-space`, `ignore-space-change`, `ignore-space-at-eol`, `ignore-blank-lines`, `ignore-cr-at-eol`.
 
@@ -108,9 +111,10 @@ Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next a
 
 ## Read state
 
-1. `slybar state` prints one json object: `accounts` (each with `email`, `name`, `active`, and `five`, `seven`, `fable` as `{pct, reset}`), `sessions` (each running Claude session with `pid`, `name`, `dir`, `status`, `cpu`, `kb`), `resources.check` (`cpu`, `mem`, `disk`) and `resources.rows`.
+1. `slybar state` prints one json object: `accounts` (each with `email`, `name`, `active`, and `five`, `seven`, `fable` as `{pct, reset}`), `sessions` (each running Claude session with `pid`, `name`, `dir`, `status`, `cpu`, `kb`), `resources.check` (`cpu`, `mem`, `disk`) and `resources.rows`. An account also carries `subscription` and `subscribed`.
 2. `slybar refresh [email]` polls the usage of one account, or of all.
 3. `slybar resources` rereads cpu, memory and what can be closed; `slybar scan` scans the disk.
+4. The tray keeps its state in the store, in no file: the `feeds` rows `state`, `warp`, `impact`, `resources`, `space`, `doctor`, the pid rows and `lock`, and the table `account_switches`; an account holds `subscription` and `subscribed_at`.
 
 ## Act
 
@@ -120,19 +124,32 @@ Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next a
 4. `slybar install` rebuilds and reinstalls the widget, the tray and Slyed, and makes Slyed the default for text and source files.
 5. `slybar plugin install` installs the skills, the guard hook and the `slycbar` MCP server (`slybar mcp`, stdio) with `review_open`, `review_status` and `review_wait` for the one host it finds, and lists the hosts when it finds several; `--claude`, `--codex`, `--gemini`, `--opencode`, `--desktop`, `--chatgpt` and `--antigravity` and `--cursor` pick the host. Claude Code gets the plugin with the hook on SessionStart, PreToolUse, PostToolUse and ExitPlanMode; Codex and ChatGPT desktop get `~/.agents/skills`, `~/.codex/config.toml` and `~/.codex/hooks.json`; Gemini CLI an extension with its hooks; opencode and Antigravity the skills and the server; Cursor a local plugin under `~/.cursor/plugins/local/slycbar` with the skills and an `mcp.json`; Claude Desktop the server. `slybar plugin status` says whether each installed host is current.
 
+## Switch slycbar on or off in a folder
+
+`slybar project on|off` sets whether slycbar runs in a folder, a git repo or not.
+
+1. A folder with no recorded state gets one on-or-off question in the terminal on session start and on prompt submit.
+2. Where the state is off every hook is silent and every MCP tool answers `slycbar is off in <root>`.
+3. `slybar project off` also writes the plugin switch to the folder's local settings.
+
 ## Slyed
 
 Slyed is native: the editor, the diff view and the previews are AppKit and SwiftUI views. A markdown, html or svg file opens with its preview beside the code, and images, pdf, video and audio open in place. The markdown preview is an editor: an edit made in it is written back into the file's text. Settings is a dialog over the content area, opened from the Slyed menu as Settings… (⌘,).
 
-Keys: ⌘K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E recent, ⌘L line, ⌘B declaration, ⌘[ and ⌘] back and forward, ⌘F find, ⇧⌘D inline diff with the change marks in the gutter, ⇧⌘M comment to the agent on the selected lines.
+Keys: ⌘K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E recent, ⌘L line, ⌘B declaration, ⌘[ and ⌘] back and forward, ⇧⌘D inline diff with the change marks in the gutter, ⇧⌘M comment to the agent on the selected lines.
 
 1. Selecting lines shows a Send to agent button; the comment goes to the agent on that file with the path, the line range, the selected code and the uncommitted change there.
 2. The inline diff marks every change in the gutter while the file stays editable, and a click on a mark reverts or keeps that change. Side by side shows the base read only on the left and the file editable on the right.
 3. A Claude Code proposal from `/ide` opens editable with its changes marked; accept returns the text as edited.
 4. Editing keys: ⌘D duplicate line, ⌘Y delete line, ⇧⌥↑ and ⇧⌥↓ move lines, ⌘/ comment, ⌥↑ and ⌥↓ grow and shrink the selection, ⌃G add the next occurrence, ⌃⌘G every occurrence, ⌘-click another caret, ⌃− and ⌃= fold and unfold, ⌥⌘L format.
-5. The zoom control at the bottom right sets the text size per file type and stores it in `~/.slycbar/settings.json`.
+5. The zoom control at the bottom right sets the text size per file type and stores it in `~/.slycbar/settings.json`; its full screen button fills the window and esc closes it.
+6. Edit menu: Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G and Replace… ⌥⌘F, in Slyed's own find bar.
+7. File menu: Reload File from Disk ⌥⌘R, Resync Project ⌃⌘R and Reindex Project ⌃⌘I. An open file with no unsaved edits is read again when it changes on disk; with unsaved edits they are kept and the status line says so.
+8. The ⋮ menu of a file or folder holds Open, Open in Default App, Cut, Copy, Paste, Rename…, Duplicate, Move to…, Move to Trash, Delete…, Refresh and Reset, and Open Side by Side on a file while another is open. Backspace or Delete on a selected tree row opens the delete dialog.
+9. ⌘⇧S or ⌃⇧S shows and hides the sidebar.
+10. The questions panel (⌘2) lists the memory drafts as the Drafts kind beside Questions and Todos.
 
-The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. The project's ⋮ menu holds Code Graph, which shows the project's code graph below the editor as a 2D layered drawing with a dashed line for every `imports`, `calls` and `uses` edge, and a file's ⋮ menu holds Index Now, which runs `slybar index` for its project, and Inspect Function Graph, which shows the function graph of the file. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
+The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. The project's ⋮ menu holds Code Graph, which shows the project's code graph below the editor as a 2D layered drawing with a dashed line for every `imports`, `calls` and `uses` edge, Generate Changelog, which opens the Changelog, and Index Now, which runs `slybar index` for its project; a folder's ⋮ menu holds Index Now too, and the ⋮ menu of a file or folder holds Show Architecture, which shows what the index holds of it, its symbols with their callers and calls. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
 
 ## Language servers
 
@@ -246,7 +263,7 @@ In Slyed the same draft runs from a task card's menu on the board (Draft Changel
 
 ```
 slybar improve [--since <days>] [--plan]   the repo's session transcripts and task store of the last days, 7 by default: repeated command sequences and lookups, refused commands, questions asked again, slow commands, polling, redone and reopened tasks, failed gates, each with a proposed script, skill or memory record; --plan puts the proposals up for review in Slyed
-slybar improve history                     every run: findings, those still repeating, those accepted
+slybar improve history [<run>]             every run: findings, those still repeating, those accepted; with a run id, that run's stored report
 ```
 
 `"improve": true` in `.claude/slyed.json` makes `slybar tasks next` start a run in the background once a day.

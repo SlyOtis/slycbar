@@ -7,7 +7,7 @@ allowed-tools: Bash(slybar scout *), Bash(slybar evaluate *)
 
 # scout
 
-A session meets friction it cannot fix from inside: a tool it lacked, a place it stopped, a structure that was in the way. Scout keeps the repos that popular-repo pages and APIs list, and the evaluation turns the session's friction into the words that rank them, so what is read is what the work needed.
+A session meets friction it cannot fix from inside: a tool it lacked, a place it stopped, a structure that was in the way. Scout lists the repos that popular-repo pages and APIs carry and keeps the ones that were marked, kept, analysed or added, and the evaluation turns the session's friction into the words that rank them, so what is read is what the work needed.
 
 ## When to use it
 
@@ -20,8 +20,8 @@ A session meets friction it cannot fix from inside: a tool it lacked, a place it
 1. `slybar evaluate` prints five questions, numbered, each with the command that records its answer: what did not work for you, where did you stop, what was in the way, what tools are you missing, what should be restructured or optimized.
 2. Answer each from the session's own work, honestly, with `slybar evaluate answer <n> <text...>`. An answer names the thing that failed or was missing, in the words a repo that solves it would use.
 3. `slybar evaluate search` ranks the scouted items on the words of this repo's answers of the last 30 days.
-4. Read what is worth reading with `slybar scout show <id>`, and `slybar scout analyse <id>` for the repos that may answer a gap: it clones the repo and writes a findings note.
-5. Mark every item read with `slybar scout mark <id>... seen|look|analysed|dropped`.
+4. Read what is worth reading with `slybar scout show <id|key>`, and `slybar scout analyse <id|key>` for the repos that may answer a gap: it clones the repo and writes a findings note.
+5. Mark every item read with `slybar scout mark <id|key>... seen|look|analysed|dropped`, and keep one without a mark with `slybar scout keep <id|key>...`. A key is such as `github:owner/name`.
 
 `slybar improve` searches Scout with the same words.
 
@@ -29,11 +29,13 @@ A session meets friction it cannot fix from inside: a tool it lacked, a place it
 
 ```
 slybar scout [--json] [--limit n] [--sort week]         the items, each with its score gained in the week as `+N week`; --sort week orders them by that gain
-slybar scout fetch [--force]                            reads every active source once a day
+slybar scout fetch [--force]                            reads every active source once a day and replaces the one feed row with the fetched list and each item's week gain; only items that were marked, kept, analysed or added are kept as items
 slybar scout search <terms|/regexp/> [--source s] [--mark m] [--top n]
-slybar scout show <id>
-slybar scout mark <id>... seen|look|analysed|dropped|none
-slybar scout analyse <id>                               clones the repo and writes a findings note
+slybar scout show <id|key>
+slybar scout keep <id|key>...                           keeps the item as one the user acted on, so a fetch updates it
+slybar scout mark <id|key>... seen|look|analysed|dropped|none
+slybar scout analyse <id|key>                           clones the repo and writes a findings note
+slybar scout add <url|owner/name>...                    keeps the repo from GitHub as an item marked `look`
 slybar scout sources                                    the sources
 slybar scout source add <reddit|github|trending> <name> [--query q]
 slybar scout source drop <id>
