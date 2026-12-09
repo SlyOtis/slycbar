@@ -609,7 +609,7 @@ struct Drawing: View {
 					Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { id in
 						over = id
 						if !id.isEmpty { kept = id }
-					}, pick: pick, read: { $0.detail }, home: home, moved: { camera.far = $0; camera.aim = $1 })
+					}, pick: pick, read: { spot in { spot.detail } }, home: home, moved: { camera.far = $0; camera.aim = $1 })
 				}
 				if nodes.isEmpty {
 					Text(loading ? "reading the index" : problem).font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, maxHeight: .infinity)

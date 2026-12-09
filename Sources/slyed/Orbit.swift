@@ -13,8 +13,11 @@ struct Orbit: View {
 	@State private var lens = ""
 	@State private var home: (String, SCNVector3, CGFloat)?
 	@State private var laid: ([Galaxy.Spot], [(String, String)], [String: String]) = ([], [], [:])
+	@State private var studied: (String, [String], [(String, [Int])]) = ("", [], [])
+	@State private var studying: DispatchWorkItem?
 	static let kinds: [(String, String, Int)] = [("session", "sessions", 0xf2a66b), ("agent", "agents", 0xd5b778), ("task", "tasks", 0x56a8f5), ("commit", "commits", 0x57c1c8), ("file", "files", 0x6aab73), ("tool", "tools", 0x2aacb8), ("skill", "skills", 0xc9a26d), ("search", "searches", 0xff7eb6), ("module", "modules", 0xe06c75), ("package", "packages", 0xb48ead), ("symbol", "symbols", 0xe5c07b)]
 	static let code: Set<String> = ["module", "package", "symbol"]
+	static let reader = DispatchQueue(label: "no.slytech.slyed.orbit", qos: .userInitiated)
 
 	static func tint(_ kind: String) -> NSColor {
 		Sheet.tone(kinds.first { $0.0 == kind }?.2 ?? 0x9aa0a8)
@@ -231,12 +234,12 @@ struct Orbit: View {
 				model.status = commit.id + " · " + commit.subject + " · \(commit.files.count) files"
 			}
 		case "y:":
-			if let place = code.placed[id] {
+			if let place = code.frame.placed[id] {
 				model.boardOpen = false
 				model.jump(place.path, place.line)
 			}
 		case "d:":
-			if let place = code.placed[id] {
+			if let place = code.frame.placed[id] {
 				home = (id + "\t\(Date().timeIntervalSince1970)", place.at, place.kind == "module" ? 12 : 6)
 			}
 		case "o:", "k:", "q:", "m:":
@@ -252,7 +255,7 @@ struct Orbit: View {
 		}
 	}
 
-	func read(_ spot: Galaxy.Spot) -> String {
+	func read(_ spot: Galaxy.Spot) -> () -> String {
 		let key = String(spot.id.dropFirst(2))
 		func head(_ path: String, _ count: Int) -> String {
 			guard let handle = FileHandle(forReadingAtPath: path) else { return "" }
@@ -262,64 +265,124 @@ struct Orbit: View {
 		}
 		switch spot.id.prefix(2) {
 		case "t:":
-			let text = cards.first { $0.id == key }.map { taskText($0.repo, $0.number) } ?? ""
-			return ([spot.title] + text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).map(String.init)).joined(separator: "\n")
+			let card = cards.first { $0.id == key }
+			return {
+				let text = card.map { taskText($0.repo, $0.number) } ?? ""
+				return ([spot.title] + text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).map(String.init)).joined(separator: "\n")
+			}
 		case "c:":
-			guard let commit = live.commits.first(where: { $0.repo + ":" + $0.id == key }) else { return spot.title }
-			let message = String(decoding: git(commit.repo, ["log", "-1", "--format=%B", commit.id]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-			return ((message.isEmpty ? commit.subject : message).split(separator: "\n").prefix(6).map(String.init) + commit.files.prefix(10).map { "· " + $0 }).joined(separator: "\n")
+			guard let commit = live.commits.first(where: { $0.repo + ":" + $0.id == key }) else { return { spot.title } }
+			return {
+				let message = String(decoding: git(commit.repo, ["log", "-1", "--format=%B", commit.id]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+				return ((message.isEmpty ? commit.subject : message).split(separator: "\n").prefix(6).map(String.init) + commit.files.prefix(10).map { "· " + $0 }).joined(separator: "\n")
+			}
 		case "y:", "d:":
 			return code.read(spot.id)
 		case "f:":
-			let counts = code.read(spot.id)
-			return counts.isEmpty ? head(spot.target, 14) : counts + "\n" + head(spot.target, 8)
+			let counted = code.read(spot.id)
+			return {
+				let counts = counted()
+				return counts.isEmpty ? head(spot.target, 14) : counts + "\n" + head(spot.target, 8)
+			}
 		case "s:":
-			return String((model.tick.agents.first { $0.sid == key }?.last ?? "").prefix(900)).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).joined(separator: "\n")
+			let text = String((model.tick.agents.first { $0.sid == key }?.last ?? "").prefix(900)).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).joined(separator: "\n")
+			return { text }
 		case "a:":
-			return (live.feeds.first { $0.id == key }?.lines.suffix(10) ?? []).joined(separator: "\n")
+			let text = (live.feeds.first { $0.id == key }?.lines.suffix(10) ?? []).joined(separator: "\n")
+			return { text }
 		case "o:", "k:", "q:":
 			let parts = key.components(separatedBy: "\t")
 			let name = parts.count > 1 ? parts[1] : ""
 			let lines = live.feeds.first { $0.id == parts[0] }?.lines ?? []
 			let hits = spot.id.hasPrefix("q:") ? lines.filter { $0.contains(name) } : spot.id.hasPrefix("k:") ? lines.filter { $0.hasPrefix("Skill ") } : lines.filter { $0.hasPrefix(name + " ") }
-			return hits.suffix(8).joined(separator: "\n")
+			let text = hits.suffix(8).joined(separator: "\n")
+			return { text }
 		default:
-			return spot.detail
+			return { spot.detail }
 		}
+	}
+
+	func study() {
+		studying?.cancel()
+		let id = over
+		guard id.hasPrefix("f:") || id.hasPrefix("y:") else { return }
+		let held = code
+		let known = held.sparks[id]
+		let work = DispatchWorkItem {
+			let tie = "l.project_id = (SELECT id FROM projects WHERE root = ?1) AND " + (id.hasPrefix("f:") ? "l.path = ?2" : "l.target_kind = 'symbol' AND EXISTS (SELECT 1 FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?2 AND s.name = l.target AND f.path = l.path)")
+			let ruled = held.texts("SELECT count(DISTINCT r.id), (SELECT CASE WHEN r.project_id IS NULL THEN 'g' ELSE 'p' END || r.n || '  ' || r.q FROM links l JOIN memory_records r ON r.id = l.source_id AND r.replaced_by IS NULL WHERE l.source_kind = 'record' AND \(tie) ORDER BY r.t DESC LIMIT 1) FROM links l JOIN memory_records r ON r.id = l.source_id AND r.replaced_by IS NULL WHERE l.source_kind = 'record' AND \(tie)", [String(id.dropFirst(2))]).first ?? []
+			let series = known ?? held.series(id)
+			DispatchQueue.main.async {
+				held.sparks[id] = series
+				guard id == over, held === code else { return }
+				studied = (id, ruled, series)
+			}
+		}
+		studying = work
+		Orbit.reader.async(execute: work)
 	}
 
 	func arrange() {
-		laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.laid)
+		laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.frame.laid)
 	}
 
 	func chart() {
-		code.open(model.atlas)
-		lens = code.shown
-		if !model.atlas.isEmpty {
-			code.lay(code.far, code.center)
-			lens = code.shown
-			home = ("atlas\t" + model.atlas + "\t\(Date().timeIntervalSince1970)", code.center, code.far)
-			aim()
+		let atlas = model.atlas
+		Orbit.reader.async {
+			let made = Code()
+			made.open(atlas)
+			let first = atlas.isEmpty ? nil : made.lay(made.far, made.center)
+			DispatchQueue.main.async {
+				guard atlas == model.atlas else { return }
+				if let first {
+					made.frame = first
+				}
+				code = made
+				lens = made.frame.shown
+				if !atlas.isEmpty {
+					home = ("atlas\t" + atlas + "\t\(Date().timeIntervalSince1970)", made.center, made.far)
+					aim()
+				}
+				arrange()
+			}
 		}
-		arrange()
 	}
 
 	func aim() {
 		let parts = model.graphAim.components(separatedBy: "\t")
 		guard parts.count >= 3, parts[0] == model.atlas, let file = code.files.values.first(where: { $0.path == parts[0] + "/" + parts[1] }) else { return }
-		code.lay(2.5, file.at)
-		lens = code.shown
-		home = ("aim\t" + model.graphAim, file.at, 2.5)
-		over = parts[2] == "0" ? file.id : "y:" + parts[2]
+		let held = code
+		held.frame.key = held.key(2.5, file.at)
+		Orbit.reader.async {
+			let found = held.lay(2.5, file.at)
+			DispatchQueue.main.async {
+				guard held === code else { return }
+				if let found, found.key == held.frame.key {
+					held.frame = found
+				}
+				lens = held.frame.shown
+				home = ("aim\t" + model.graphAim, file.at, 2.5)
+				over = parts[2] == "0" ? file.id : "y:" + parts[2]
+				arrange()
+			}
+		}
 	}
 
 	func zoomed(_ far: CGFloat, _ aim: SCNVector3) {
-		guard !model.atlas.isEmpty, code.key(far, aim) != code.key else { return }
+		guard !model.atlas.isEmpty, code.key(far, aim) != code.frame.key else { return }
 		DispatchQueue.main.async {
-			guard code.key(far, aim) != code.key else { return }
-			code.lay(far, aim)
-			lens = code.shown
-			arrange()
+			guard code.key(far, aim) != code.frame.key else { return }
+			let held = code
+			held.frame.key = held.key(far, aim)
+			Orbit.reader.async {
+				let found = held.lay(far, aim)
+				DispatchQueue.main.async {
+					guard held === code, let found, found.key == held.frame.key else { return }
+					held.frame = found
+					lens = held.frame.shown
+					arrange()
+				}
+			}
 		}
 	}
 
@@ -336,14 +399,13 @@ struct Orbit: View {
 						Text(spot.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
 					}
 					Text(spot.detail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2).padding(.leading, 15)
-					let tie = "l.project_id = (SELECT id FROM projects WHERE root = ?1) AND " + (spot.id.hasPrefix("f:") ? "l.path = ?2" : "l.target_kind = 'symbol' AND EXISTS (SELECT 1 FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?2 AND s.name = l.target AND f.path = l.path)")
-					let ruled = spot.id.hasPrefix("f:") || spot.id.hasPrefix("y:") ? code.texts("SELECT count(DISTINCT r.id), (SELECT CASE WHEN r.project_id IS NULL THEN 'g' ELSE 'p' END || r.n || '  ' || r.q FROM links l JOIN memory_records r ON r.id = l.source_id AND r.replaced_by IS NULL WHERE l.source_kind = 'record' AND \(tie) ORDER BY r.t DESC LIMIT 1) FROM links l JOIN memory_records r ON r.id = l.source_id AND r.replaced_by IS NULL WHERE l.source_kind = 'record' AND \(tie)", [String(spot.id.dropFirst(2))]).first ?? [] : []
+					let ruled = studied.0 == spot.id ? studied.1 : []
 					if ruled.count == 2, let count = Int(ruled[0]), count > 0 {
 						Text("\(count) ruling\(count == 1 ? "" : "s") · " + ruled[1]).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(2).padding(.leading, 15).padding(.top, 2)
 					}
 					if spot.id.hasPrefix("f:") || spot.id.hasPrefix("y:") {
 						HStack(spacing: 14) {
-							ForEach(code.series(spot.id), id: \.0) { entry in
+							ForEach(studied.0 == spot.id ? studied.2 : [], id: \.0) { entry in
 								Spark(title: entry.0, values: entry.1, tint: Color(nsColor: spot.color))
 							}
 						}
@@ -375,6 +437,7 @@ struct Orbit: View {
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear { chart() }
 		.onChange(of: model.atlas) { chart() }
+		.onChange(of: over) { study() }
 		.onChange(of: model.graphAim) {
 			aim()
 			arrange()
@@ -406,9 +469,16 @@ extension Orbit {
 
 		static let names = ["modules", "packages", "files", "symbols"]
 		static let named = "'function','method','type','const','component','table','view','sql_function'"
+
+		struct Frame {
+			var key = ""
+			var shown = ""
+			var placed: [String: Place] = [:]
+			var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
+		}
+
 		var root = ""
-		var key = ""
-		var shown = ""
+		var frame = Frame()
 		var center = SCNVector3(0, -14, 0)
 		var far: CGFloat = 40
 		var modules: [Place] = []
@@ -417,9 +487,7 @@ extension Orbit {
 		var counts: [Int: Int] = [:]
 		var pairs: [(String, String, Int)] = []
 		var work: [(String, String)] = []
-		var placed: [String: Place] = [:]
 		var sparks: [String: [(String, [Int])]] = [:]
-		var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
 
 		func rows(_ sql: String, _ args: [String] = []) -> [[Int]] {
 			var out: [[Int]] = []
@@ -478,29 +546,26 @@ extension Orbit {
 
 		func open(_ root: String) {
 			self.root = root
-			key = ""
-			shown = ""
+			frame = Frame()
 			modules = []
 			packages = []
 			files = [:]
 			counts = [:]
 			pairs = []
 			work = []
-			placed = [:]
 			sparks = [:]
-			laid = ([], [])
 			guard !root.isEmpty else { return }
 			let started = Date()
 			guard library() != nil else {
-				shown = "no index at " + database + ", run slybar index in " + root
+				frame.shown = "no index at " + database + ", run slybar index in " + root
 				return
 			}
 			guard !texts("SELECT id FROM projects WHERE root = ?1").isEmpty else {
-				shown = "no index at " + database + ", run slybar index in " + root
+				frame.shown = "no index at " + database + ", run slybar index in " + root
 				return
 			}
 			guard (rows("SELECT count(*) FROM symbol_uses WHERE project_id = (SELECT id FROM projects WHERE root = ?1)").first?.first ?? 0) > 0 else {
-				shown = "no usage counts in " + database + ", run slybar index in " + root
+				frame.shown = "no usage counts in " + database + ", run slybar index in " + root
 				return
 			}
 			struct File {
@@ -567,7 +632,7 @@ extension Orbit {
 			for row in texts("SELECT DISTINCT f.dir, t.id FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1)") {
 				work.append((row[0], root + "#" + row[1]))
 			}
-			shown = String(format: "opened in %.0f ms", Date().timeIntervalSince(started) * 1000)
+			frame.shown = String(format: "opened in %.0f ms", Date().timeIntervalSince(started) * 1000)
 		}
 
 		func key(_ far: CGFloat, _ aim: SCNVector3) -> String {
@@ -577,11 +642,12 @@ extension Orbit {
 			return "\(level):\(Int(log2(far) * 2)):\(Int((aim.x / grid).rounded())):\(Int((aim.y / grid).rounded()))"
 		}
 
-		func lay(_ far: CGFloat, _ aim: SCNVector3) {
-			guard !root.isEmpty, library() != nil else { return }
+		func lay(_ far: CGFloat, _ aim: SCNVector3) -> Frame? {
+			guard !root.isEmpty, library() != nil else { return nil }
 			let started = Date()
 			let level = Code.level(far)
-			key = key(far, aim)
+			var out = Frame()
+			out.key = key(far, aim)
 			var list: [Place] = []
 			var links: [(String, String)] = []
 			var labeled = 40
@@ -660,17 +726,17 @@ extension Orbit {
 				boxes.append(box)
 				named.insert(place.id)
 			}
-			placed = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-			laid = (list.map { place in
+			out.placed = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+			out.laid = (list.map { place in
 				let tint = Orbit.tint(place.kind)
 				let color = place.detail.hasSuffix("unused") ? tint.blended(withFraction: 0.6, of: .gray) ?? tint : tint
 				return Galaxy.Spot(id: place.id, kind: place.kind, title: place.title, detail: place.detail, color: color, size: place.size, at: place.at, live: false, label: named.contains(place.id) ? place.label : "", target: place.path, font: font)
 			}, links)
-			shown = "\(Code.names[level]) · \(list.count) shown · \(String(format: "%.0f", Date().timeIntervalSince(started) * 1000)) ms · scroll for " + (level < 3 ? Code.names[level + 1] : "files")
+			out.shown = "\(Code.names[level]) · \(list.count) shown · \(String(format: "%.0f", Date().timeIntervalSince(started) * 1000)) ms · scroll for " + (level < 3 ? Code.names[level + 1] : "files")
+			return out
 		}
 
 		func series(_ id: String) -> [(String, [Int])] {
-			if let known = sparks[id] { return known }
 			var out: [(String, [Int])] = []
 			let key = String(id.dropFirst(2))
 			if id.hasPrefix("f:") {
@@ -681,26 +747,27 @@ extension Orbit {
 				out.append(("task changes per week", Inspection.weeks(texts(Inspection.symbolChanges, [key]).compactMap { Inspection.stamp($0[0]) })))
 				out.append(("refs per file", texts("SELECT count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY r.file_id ORDER BY 1 DESC LIMIT 24", [key]).map { Int($0[0]) ?? 0 }))
 			}
-			sparks[id] = out
 			return out
 		}
 
-		func read(_ id: String) -> String {
-			guard let place = placed[id] else { return "" }
-			var lines = [place.title, place.detail]
-			switch place.kind {
-			case "symbol":
-				let symbol = String(id.dropFirst(2))
-				lines += texts("SELECT f.path, count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY f.path ORDER BY 2 DESC LIMIT 6", [symbol]).map { "· " + $0[0] + "  " + $0[1] }
-				lines += texts("SELECT coalesce(c.container || '.', '') || c.name, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY c.id ORDER BY 2 DESC LIMIT 4", [symbol]).map { "← " + $0[0] + "  " + $0[1] }
-			case "file":
-				let path = String(id.dropFirst(2))
-				lines += texts("SELECT a.path, l.refs FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND b.path = ?2 ORDER BY l.refs DESC LIMIT 6", [path]).map { "· " + $0[0] + "  " + $0[1] }
-			default:
-				let dir = String(id.dropFirst(2))
-				lines += texts("SELECT a.dir, sum(l.refs) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND l.refs > 0 AND (b.dir = ?2 OR b.dir LIKE ?2 || '/%') AND NOT (a.dir = ?2 OR a.dir LIKE ?2 || '/%') GROUP BY a.dir ORDER BY 2 DESC LIMIT 6", [dir]).map { "· " + $0[0] + "  " + $0[1] }
+		func read(_ id: String) -> () -> String {
+			guard let place = frame.placed[id] else { return { "" } }
+			return { [self] in
+				var lines = [place.title, place.detail]
+				switch place.kind {
+				case "symbol":
+					let symbol = String(id.dropFirst(2))
+					lines += texts("SELECT f.path, count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY f.path ORDER BY 2 DESC LIMIT 6", [symbol]).map { "· " + $0[0] + "  " + $0[1] }
+					lines += texts("SELECT coalesce(c.container || '.', '') || c.name, count(*) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files f ON f.id = c.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND r.symbol_id = ?2 GROUP BY c.id ORDER BY 2 DESC LIMIT 4", [symbol]).map { "← " + $0[0] + "  " + $0[1] }
+				case "file":
+					let path = String(id.dropFirst(2))
+					lines += texts("SELECT a.path, l.refs FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND b.path = ?2 ORDER BY l.refs DESC LIMIT 6", [path]).map { "· " + $0[0] + "  " + $0[1] }
+				default:
+					let dir = String(id.dropFirst(2))
+					lines += texts("SELECT a.dir, sum(l.refs) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND l.refs > 0 AND (b.dir = ?2 OR b.dir LIKE ?2 || '/%') AND NOT (a.dir = ?2 OR a.dir LIKE ?2 || '/%') GROUP BY a.dir ORDER BY 2 DESC LIMIT 6", [dir]).map { "· " + $0[0] + "  " + $0[1] }
+				}
+				return lines.filter { !$0.isEmpty }.joined(separator: "\n")
 			}
-			return lines.filter { !$0.isEmpty }.joined(separator: "\n")
 		}
 	}
 }

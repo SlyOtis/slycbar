@@ -318,7 +318,7 @@ struct MemoryPanel: View {
 			if flat {
 				plane
 			} else {
-				Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { over = $0 }, pick: reach, read: { $0.kind == "record" ? $0.title + "\n" + $0.detail : $0.detail }, home: ("memory\t\(counted["repo"] ?? 0)", SCNVector3(0, 0, 0), min(90, 10 + CGFloat(counted["repo"] ?? 0) * 1.5)))
+				Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { over = $0 }, pick: reach, read: { spot in { spot.kind == "record" ? spot.title + "\n" + spot.detail : spot.detail } }, home: ("memory\t\(counted["repo"] ?? 0)", SCNVector3(0, 0, 0), min(90, 10 + CGFloat(counted["repo"] ?? 0) * 1.5)))
 			}
 			VStack(alignment: .leading, spacing: 0) {
 				if let spot {

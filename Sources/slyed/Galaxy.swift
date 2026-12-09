@@ -37,7 +37,10 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 	var near: Set<String> = []
 	var hover: (String) -> Void = { _ in }
 	var pick: (String) -> Void = { _ in }
-	var read: (Spot) -> String = { _ in "" }
+	var read: (Spot) -> () -> String = { _ in { "" } }
+	var reading: [String: (Int, DispatchWorkItem)] = [:]
+	var asked = 0
+	static let reader = DispatchQueue(label: "no.slytech.slyed.galaxy", qos: .userInitiated)
 	var moved: (CGFloat, SCNVector3) -> Void = { _, _ in }
 	var homed = ""
 	let strand: SCNMaterial = {
@@ -230,6 +233,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 				part.runAction(.repeatForever(.sequence([wide, back])), forKey: "pulse")
 			}
 		}
+		reading.removeValue(forKey: spot.id)?.1.cancel()
 		near.remove(spot.id)
 	}
 
@@ -258,6 +262,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 		let next = Set(close.sorted { $0.1 < $1.1 }.prefix(10).map { $0.0 })
 		for id in near.subtracting(next) {
 			nodes[id]?.childNode(withName: "~text", recursively: true)?.isHidden = true
+			reading.removeValue(forKey: id)?.1.cancel()
 		}
 		for id in next {
 			guard let node = nodes[id], let spot = spots[id], let face = node.childNode(withName: "~face", recursively: false) else { continue }
@@ -265,12 +270,25 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 				shown.isHidden = false
 				continue
 			}
-			let text = read(spot)
-			guard !text.isEmpty else { continue }
-			let lines = CGFloat(min(text.split(separator: "\n", omittingEmptySubsequences: false).count, 18))
-			let block = plate(text, 0.11 * max(lines, 1) * min(1, far / 10), 22, NSColor(white: 0.86, alpha: 1), "~text")
-			block.position = SCNVector3(spot.size * 2 + 0.08, -0.2, 0)
-			face.addChildNode(block)
+			guard reading[id] == nil else { continue }
+			asked += 1
+			let mine = asked
+			let back = far
+			let job = read(spot)
+			let work = DispatchWorkItem {
+				let text = job()
+				DispatchQueue.main.async { [weak self] in
+					guard let self, self.reading[id]?.0 == mine else { return }
+					self.reading[id] = nil
+					guard !text.isEmpty, let face = self.nodes[id]?.childNode(withName: "~face", recursively: false) else { return }
+					let lines = CGFloat(min(text.split(separator: "\n", omittingEmptySubsequences: false).count, 18))
+					let block = self.plate(text, 0.11 * max(lines, 1) * min(1, back / 10), 22, NSColor(white: 0.86, alpha: 1), "~text")
+					block.position = SCNVector3(spot.size * 2 + 0.08, -0.2, 0)
+					face.addChildNode(block)
+				}
+			}
+			reading[id] = (mine, work)
+			Galaxy.reader.async(execute: work)
 		}
 		near = next
 	}
@@ -317,6 +335,7 @@ final class Galaxy: SCNView, SCNSceneRendererDelegate {
 		for (id, node) in nodes where !seen.contains(id) {
 			let shrink = SCNAction.group([.fadeOut(duration: 0.5), .scale(to: 0.01, duration: 0.5)])
 			node.name = nil
+			reading.removeValue(forKey: id)?.1.cancel()
 			node.runAction(.sequence([shrink, .removeFromParentNode()]))
 			nodes[id] = nil
 			spots[id] = nil

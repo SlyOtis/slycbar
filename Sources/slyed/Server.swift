@@ -12,6 +12,7 @@ final class Server {
 	var held: [() -> Void] = []
 	var diagnosed: (String, [[String: Any]]) -> Void = { _, _ in }
 	var tsserver: ([Any]) -> Void = { _ in }
+	let writer = DispatchQueue(label: "no.slytech.slyed.server", qos: .userInitiated)
 
 	init?(command: String, root: String, options: [String: Any]?) {
 		process.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -57,9 +58,11 @@ final class Server {
 	func write(_ message: [String: Any]) {
 		var body = message
 		body["jsonrpc"] = "2.0"
-		guard process.isRunning, let data = try? JSONSerialization.data(withJSONObject: body) else { return }
 		let handle = input.fileHandleForWriting
-		try? handle.write(contentsOf: Data("Content-Length: \(data.count)\r\n\r\n".utf8) + data)
+		writer.async {
+			guard self.process.isRunning, let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+			try? handle.write(contentsOf: Data("Content-Length: \(data.count)\r\n\r\n".utf8) + data)
+		}
 	}
 
 	func request(_ method: String, _ params: [String: Any], _ reply: @escaping (Any?) -> Void) {

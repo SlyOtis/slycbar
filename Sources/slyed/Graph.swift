@@ -8,7 +8,7 @@ struct Graph: NSViewRepresentable {
 	let flashes: [String: String]
 	let hover: (String) -> Void
 	let pick: (String) -> Void
-	let read: (Galaxy.Spot) -> String
+	let read: (Galaxy.Spot) -> () -> String
 	var home: (String, SCNVector3, CGFloat)? = nil
 	var moved: (CGFloat, SCNVector3) -> Void = { _, _ in }
 
@@ -40,6 +40,8 @@ struct Graph: NSViewRepresentable {
 		view.lock.lock()
 		view.pairs = []
 		view.lock.unlock()
+		view.reading.values.forEach { $0.1.cancel() }
+		view.reading = [:]
 		view.nodes = [:]
 		view.spots = [:]
 		view.scene = nil

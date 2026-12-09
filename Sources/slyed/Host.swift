@@ -112,6 +112,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var cutRound = 0
 	var repos: [String: String] = [:]
 	var loading = 0
+	var opening = 0
 	var writing = 0
 	let writer = DispatchQueue(label: "no.slytech.slyed.plan", qos: .utility)
 	var bands: [(String, [Int])] = []
@@ -130,178 +131,186 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func load(plan path: String) {
-		guard let id = Int(path), let read = library().map({ Review.read($0, id) }), !read.isEmpty else {
-			model.status = "no review " + path + " in the store"
-			return
-		}
-		if let asked = read["questions"] as? [[String: Any]] {
-			let again = model.plan == path
-			let held = model.question
-			if !again {
-				leave()
-			}
-			if !again || asked.count > model.questions.count {
-				if !hush, model.set["sounds"] as? Bool != false {
-					chime?.cancel()
-					let due = DispatchWorkItem { Pling.play("question") }
-					chime = due
-					DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: due)
-				}
-				model.screen = "questions"
-			}
-			hush = false
-			body = read
-			stamped = read["rev"] as? Int ?? -1
-			model.questions = asked.enumerated().map { at, row in
-				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "", command: row["command"] as? String ?? "", link: row["link"] as? String ?? "", delivered: row["delivered"] as? String ?? "", point: row["point"] as? String ?? "", context: row["context"] as? String ?? "", turn: row["turn"] as? String ?? "")
-			}
-			model.plan = path
-			model.heading = read["title"] as? String ?? "review " + path
-			model.phase = read["state"] as? String ?? "open"
-			model.round = read["round"] as? Int ?? 1
-			model.folder = read["dir"] as? String ?? ""
-			model.inquiry = model.folder
-			model.boardOpen = false
-			model.kitOpen = false
-			model.memoryOpen = false
-			turn(again && held >= 0 && held < model.questions.count ? held : model.questions.firstIndex { $0.status == "pending" } ?? 0)
-			return
-		}
-		model.questions = []
-		model.question = -1
-		let fresh = model.plan != path
-		let kept = fresh ? [] : model.steps
-		let held = fresh ? -1 : model.hunk
-		body = read
-		stamped = read["rev"] as? Int ?? -1
-		let parse = { (c: [String: Any], n: Int) -> Note in
-			let line = c["line"] as? Int ?? 0
-			return Note(id: n, side: c["side"] as? String ?? (line > 0 ? "proposed" : "change"), line: line, end: c["end"] as? Int ?? line, text: c["text"] as? String ?? "",
-				question: c["question"] as? Bool ?? false, answer: c["answer"] as? String ?? "", change: (c["change"] as? Int ?? 0) - 1, sent: c["sent"] as? Bool ?? false, status: c["status"] as? String ?? "")
-		}
-		let steps = (read["changes"] as? [[String: Any]] ?? []).enumerated().map { at, change -> Step in
-			let notes = (change["comments"] as? [[String: Any]] ?? []).enumerated().map { parse($1, $0) }
-			let target = change["path"] as? String ?? ""
-			var step = Step(id: at, title: change["title"] as? String ?? (target as NSString).lastPathComponent, why: change["why"] as? String ?? "", path: target,
-				proposed: change["proposed"] as? String ?? "", base: change["base"] as? String, status: change["status"] as? String ?? "pending", notes: notes)
-			step.diff = change["diff"] as? [String] ?? []
-			if at < kept.count, kept[at].path == step.path, kept[at].proposed == step.proposed {
-				step.added = kept[at].added
-				step.removed = kept[at].removed
-			}
-			return step
-		}
-		model.plan = path
-		model.heading = read["title"] as? String ?? "review " + path
-		model.steps = steps
-		model.remarks = (read["comments"] as? [[String: Any]] ?? []).enumerated().map { n, c in
-			let note = parse(c, n)
-			return Note(id: n, side: "plan", line: 0, end: 0, text: note.text, question: note.question, answer: note.answer, change: note.change, sent: note.sent)
-		}
-		model.phase = read["state"] as? String ?? "open"
-		model.round = read["round"] as? Int ?? 1
-		model.folder = read["dir"] as? String ?? ""
-		model.view = read["view"] as? String == "single" ? "single" : "sides"
-		let focus = Set(read["focus"] as? [String] ?? [])
-		let groups = (read["groups"] as? [[String: Any]] ?? []).map { (title: $0["title"] as? String ?? "", hunks: $0["hunks"] as? [String] ?? [], collapsed: $0["collapsed"] as? Bool ?? false) }
-		let shown = Set(groups.filter { !$0.collapsed }.flatMap { $0.hunks })
-		let same = kept.count == steps.count && zip(kept, steps).allSatisfy { $0.path == $1.path && $0.proposed == $1.proposed && $0.base == $1.base && $0.diff == $1.diff }
-		let cut = fresh || !same || model.hunks.isEmpty || model.round != cutRound ? [] : model.hunks
-		cutRound = model.round
-		if fresh {
-			model.step = -1
-			model.hunk = -1
-			model.hunks = []
-		}
-		DispatchQueue.global().async {
-			var found = cut.isEmpty ? self.split(steps) : cut
-			var steps = steps
-			var verdicts: [Int: [String: Note]] = [:]
-			for (at, step) in steps.enumerated() {
-				for note in step.notes where !note.status.isEmpty {
-					verdicts[at, default: [:]]["\(note.side) \(note.line) \(note.end)"] = note
-				}
-			}
-			let whys = steps.map { step in step.why.split(separator: "\n").compactMap { $0.trimmingCharacters(in: .whitespaces).firstMatch(of: #/^\d+[.)]\s+(.*)$/#).map { String($0.1) } } }
-			var used: [Int: Set<Int>] = [:]
-			var added = Array(repeating: 0, count: steps.count)
-			var removed = Array(repeating: 0, count: steps.count)
-			for at in found.indices {
-				var hunk = found[at]
-				let note = verdicts[hunk.change]?["\(hunk.side) \(hunk.line) \(hunk.end)"]
-				hunk.status = note?.status ?? "pending"
-				hunk.text = note?.text ?? ""
-				hunk.sent = note?.sent ?? false
-				if let note {
-					used[hunk.change, default: []].insert(note.id)
-				}
-				hunk.why = whys[hunk.change].isEmpty ? steps[hunk.change].why : hunk.part <= whys[hunk.change].count ? whys[hunk.change][hunk.part - 1] : ""
-				hunk.on = (focus.isEmpty && groups.isEmpty) || focus.contains(hunk.label) || shown.contains(hunk.label)
-				added[hunk.change] += hunk.added
-				removed[hunk.change] += hunk.removed
-				found[at] = hunk
-			}
-			let missed = !(focus.isEmpty && groups.isEmpty) && !found.contains { $0.on }
-			if missed {
-				for at in found.indices {
-					found[at].on = true
-				}
-			}
-			for at in steps.indices {
-				steps[at].notes.removeAll { used[at]?.contains($0.id) == true }
-				steps[at].added = added[at]
-				steps[at].removed = removed[at]
-			}
-			var bands: [(String, [Int])] = []
-			if !groups.isEmpty {
-				let ids = Dictionary(found.map { ($0.label, $0.id) }) { first, _ in first }
-				var taken: Set<Int> = []
-				for group in groups {
-					bands.append((group.title, group.hunks.compactMap { ids[$0] }.filter { taken.insert($0).inserted }))
-				}
-				let rest = found.indices.filter { !taken.contains($0) }
-				if !rest.isEmpty {
-					bands.append(("Everything else", rest))
-				}
-			}
-			if cut.isEmpty {
-				let rows = found.map { hunk -> [String: Any] in
-					["hunk": hunk.label, "change": hunk.change + 1, "path": steps[hunk.change].path, "side": hunk.side, "line": hunk.line, "end": hunk.end, "added": hunk.added, "removed": hunk.removed]
-				}
-				if let data = try? JSONSerialization.data(withJSONObject: rows) {
-					_ = call(Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", ["review", path, "cut"], input: data)
-				}
-			}
-			DispatchQueue.main.async {
-				guard self.model.plan == path, self.model.steps.count == steps.count else { return }
-				self.model.steps = steps
-				self.model.hunks = found
-				self.bands = bands
-				let parts = Dictionary(grouping: found, by: \.change)
-				self.spread = ""
-				self.sections = bands.isEmpty
-					? steps.enumerated().map { n, step in Sheet.Section(title: (step.path as NSString).lastPathComponent, detail: self.model.short(step.path) + (step.title == (step.path as NSString).lastPathComponent ? "" : "  " + step.title), added: step.added, removed: step.removed, ids: (parts[n] ?? []).map(\.id)) }
-					: bands.map { band in Sheet.Section(title: band.0, detail: "\(band.1.count) " + (band.1.count == 1 ? "change" : "changes"), added: band.1.reduce(0) { $0 + found[$1].added }, removed: band.1.reduce(0) { $0 + found[$1].removed }, ids: band.1) }
-				self.order = bands.isEmpty ? Array(found.indices) : bands.flatMap { $0.1 }
-				self.drawn = false
-				let then = self.deferred?.0 == path ? self.deferred?.1 : nil
-				self.deferred = nil
-				guard !found.isEmpty else {
-					self.model.status = "the plan changes nothing against the files on disk"
+		opening += 1
+		let mine = opening
+		DispatchQueue.global(qos: .userInitiated).async {
+			let read = Int(path).flatMap { id in library().map { Review.read($0, id) } } ?? [:]
+			DispatchQueue.main.async { [self] in
+				guard mine == opening else { return }
+				guard !read.isEmpty else {
+					model.status = "no review " + path + " in the store"
 					return
 				}
-				if missed {
-					self.model.status = "the focus names no hunk of this plan, every hunk is shown"
-				}
-				if let then {
-					then()
+				if let asked = read["questions"] as? [[String: Any]] {
+					let again = model.plan == path
+					let held = model.question
+					if !again {
+						leave()
+					}
+					if !again || asked.count > model.questions.count {
+						if !hush, model.set["sounds"] as? Bool != false {
+							chime?.cancel()
+							let due = DispatchWorkItem { Pling.play("question") }
+							chime = due
+							DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: due)
+						}
+						model.screen = "questions"
+					}
+					hush = false
+					body = read
+					stamped = read["rev"] as? Int ?? -1
+					model.questions = asked.enumerated().map { at, row in
+						Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "", command: row["command"] as? String ?? "", link: row["link"] as? String ?? "", delivered: row["delivered"] as? String ?? "", point: row["point"] as? String ?? "", context: row["context"] as? String ?? "", turn: row["turn"] as? String ?? "")
+					}
+					model.plan = path
+					model.heading = read["title"] as? String ?? "review " + path
+					model.phase = read["state"] as? String ?? "open"
+					model.round = read["round"] as? Int ?? 1
+					model.folder = read["dir"] as? String ?? ""
+					model.inquiry = model.folder
+					model.boardOpen = false
+					model.kitOpen = false
+					model.memoryOpen = false
+					turn(again && held >= 0 && held < model.questions.count ? held : model.questions.firstIndex { $0.status == "pending" } ?? 0)
 					return
 				}
-				let start = self.order.first { found[$0].on && found[$0].status == "pending" } ?? self.order.first { found[$0].on } ?? 0
+				model.questions = []
+				model.question = -1
+				let fresh = model.plan != path
+				let kept = fresh ? [] : model.steps
+				let held = fresh ? -1 : model.hunk
+				body = read
+				stamped = read["rev"] as? Int ?? -1
+				let parse = { (c: [String: Any], n: Int) -> Note in
+					let line = c["line"] as? Int ?? 0
+					return Note(id: n, side: c["side"] as? String ?? (line > 0 ? "proposed" : "change"), line: line, end: c["end"] as? Int ?? line, text: c["text"] as? String ?? "",
+						question: c["question"] as? Bool ?? false, answer: c["answer"] as? String ?? "", change: (c["change"] as? Int ?? 0) - 1, sent: c["sent"] as? Bool ?? false, status: c["status"] as? String ?? "")
+				}
+				let steps = (read["changes"] as? [[String: Any]] ?? []).enumerated().map { at, change -> Step in
+					let notes = (change["comments"] as? [[String: Any]] ?? []).enumerated().map { parse($1, $0) }
+					let target = change["path"] as? String ?? ""
+					var step = Step(id: at, title: change["title"] as? String ?? (target as NSString).lastPathComponent, why: change["why"] as? String ?? "", path: target,
+						proposed: change["proposed"] as? String ?? "", base: change["base"] as? String, status: change["status"] as? String ?? "pending", notes: notes)
+					step.diff = change["diff"] as? [String] ?? []
+					if at < kept.count, kept[at].path == step.path, kept[at].proposed == step.proposed {
+						step.added = kept[at].added
+						step.removed = kept[at].removed
+					}
+					return step
+				}
+				model.plan = path
+				model.heading = read["title"] as? String ?? "review " + path
+				model.steps = steps
+				model.remarks = (read["comments"] as? [[String: Any]] ?? []).enumerated().map { n, c in
+					let note = parse(c, n)
+					return Note(id: n, side: "plan", line: 0, end: 0, text: note.text, question: note.question, answer: note.answer, change: note.change, sent: note.sent)
+				}
+				model.phase = read["state"] as? String ?? "open"
+				model.round = read["round"] as? Int ?? 1
+				model.folder = read["dir"] as? String ?? ""
+				model.view = read["view"] as? String == "single" ? "single" : "sides"
+				let focus = Set(read["focus"] as? [String] ?? [])
+				let groups = (read["groups"] as? [[String: Any]] ?? []).map { (title: $0["title"] as? String ?? "", hunks: $0["hunks"] as? [String] ?? [], collapsed: $0["collapsed"] as? Bool ?? false) }
+				let shown = Set(groups.filter { !$0.collapsed }.flatMap { $0.hunks })
+				let same = kept.count == steps.count && zip(kept, steps).allSatisfy { $0.path == $1.path && $0.proposed == $1.proposed && $0.base == $1.base && $0.diff == $1.diff }
+				let cut = fresh || !same || model.hunks.isEmpty || model.round != cutRound ? [] : model.hunks
+				cutRound = model.round
 				if fresh {
-					self.seek(start, record: false)
-				} else if held >= 0 {
-					self.seek(held < found.count && found[held].on ? held : start, record: false)
+					model.step = -1
+					model.hunk = -1
+					model.hunks = []
+				}
+				DispatchQueue.global().async {
+					var found = cut.isEmpty ? self.split(steps) : cut
+					var steps = steps
+					var verdicts: [Int: [String: Note]] = [:]
+					for (at, step) in steps.enumerated() {
+						for note in step.notes where !note.status.isEmpty {
+							verdicts[at, default: [:]]["\(note.side) \(note.line) \(note.end)"] = note
+						}
+					}
+					let whys = steps.map { step in step.why.split(separator: "\n").compactMap { $0.trimmingCharacters(in: .whitespaces).firstMatch(of: #/^\d+[.)]\s+(.*)$/#).map { String($0.1) } } }
+					var used: [Int: Set<Int>] = [:]
+					var added = Array(repeating: 0, count: steps.count)
+					var removed = Array(repeating: 0, count: steps.count)
+					for at in found.indices {
+						var hunk = found[at]
+						let note = verdicts[hunk.change]?["\(hunk.side) \(hunk.line) \(hunk.end)"]
+						hunk.status = note?.status ?? "pending"
+						hunk.text = note?.text ?? ""
+						hunk.sent = note?.sent ?? false
+						if let note {
+							used[hunk.change, default: []].insert(note.id)
+						}
+						hunk.why = whys[hunk.change].isEmpty ? steps[hunk.change].why : hunk.part <= whys[hunk.change].count ? whys[hunk.change][hunk.part - 1] : ""
+						hunk.on = (focus.isEmpty && groups.isEmpty) || focus.contains(hunk.label) || shown.contains(hunk.label)
+						added[hunk.change] += hunk.added
+						removed[hunk.change] += hunk.removed
+						found[at] = hunk
+					}
+					let missed = !(focus.isEmpty && groups.isEmpty) && !found.contains { $0.on }
+					if missed {
+						for at in found.indices {
+							found[at].on = true
+						}
+					}
+					for at in steps.indices {
+						steps[at].notes.removeAll { used[at]?.contains($0.id) == true }
+						steps[at].added = added[at]
+						steps[at].removed = removed[at]
+					}
+					var bands: [(String, [Int])] = []
+					if !groups.isEmpty {
+						let ids = Dictionary(found.map { ($0.label, $0.id) }) { first, _ in first }
+						var taken: Set<Int> = []
+						for group in groups {
+							bands.append((group.title, group.hunks.compactMap { ids[$0] }.filter { taken.insert($0).inserted }))
+						}
+						let rest = found.indices.filter { !taken.contains($0) }
+						if !rest.isEmpty {
+							bands.append(("Everything else", rest))
+						}
+					}
+					if cut.isEmpty {
+						let rows = found.map { hunk -> [String: Any] in
+							["hunk": hunk.label, "change": hunk.change + 1, "path": steps[hunk.change].path, "side": hunk.side, "line": hunk.line, "end": hunk.end, "added": hunk.added, "removed": hunk.removed]
+						}
+						if let data = try? JSONSerialization.data(withJSONObject: rows) {
+							_ = call(Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", ["review", path, "cut"], input: data)
+						}
+					}
+					DispatchQueue.main.async {
+						guard self.model.plan == path, self.model.steps.count == steps.count else { return }
+						self.model.steps = steps
+						self.model.hunks = found
+						self.bands = bands
+						let parts = Dictionary(grouping: found, by: \.change)
+						self.spread = ""
+						self.sections = bands.isEmpty
+							? steps.enumerated().map { n, step in Sheet.Section(title: (step.path as NSString).lastPathComponent, detail: self.model.short(step.path) + (step.title == (step.path as NSString).lastPathComponent ? "" : "  " + step.title), added: step.added, removed: step.removed, ids: (parts[n] ?? []).map(\.id)) }
+							: bands.map { band in Sheet.Section(title: band.0, detail: "\(band.1.count) " + (band.1.count == 1 ? "change" : "changes"), added: band.1.reduce(0) { $0 + found[$1].added }, removed: band.1.reduce(0) { $0 + found[$1].removed }, ids: band.1) }
+						self.order = bands.isEmpty ? Array(found.indices) : bands.flatMap { $0.1 }
+						self.drawn = false
+						let then = self.deferred?.0 == path ? self.deferred?.1 : nil
+						self.deferred = nil
+						guard !found.isEmpty else {
+							self.model.status = "the plan changes nothing against the files on disk"
+							return
+						}
+						if missed {
+							self.model.status = "the focus names no hunk of this plan, every hunk is shown"
+						}
+						if let then {
+							then()
+							return
+						}
+						let start = self.order.first { found[$0].on && found[$0].status == "pending" } ?? self.order.first { found[$0].on } ?? 0
+						if fresh {
+							self.seek(start, record: false)
+						} else if held >= 0 {
+							self.seek(held < found.count && found[held].on ? held : start, record: false)
+						}
+					}
 				}
 			}
 		}
