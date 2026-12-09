@@ -29,7 +29,7 @@ let package = Package(
 		.target(name: "Store"),
 		.target(name: "Core", dependencies: ["Space", "Store"]),
 		.executableTarget(name: "slybar", dependencies: ["Statusline", "Space", "Core"]),
-		.target(name: "tray"),
+		.target(name: "tray", dependencies: ["Store"]),
 		.executableTarget(name: "slyed", dependencies: ["tray", "Store", "Core", "SwiftTreeSitter",
 			.product(name: "TreeSitterJSON", package: "tree-sitter-json"), .product(name: "TreeSitterJavaScript", package: "tree-sitter-javascript"),
 			.product(name: "TreeSitterTypeScript", package: "tree-sitter-typescript"), .product(name: "TreeSitterGo", package: "tree-sitter-go"),

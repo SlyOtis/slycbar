@@ -2995,15 +2995,7 @@ function frame(now) {
 }
 
 function read(done) {
-	var xhr = new XMLHttpRequest();
-	xhr.open('GET', 'file://' + new URLSearchParams(location.search).get('data') + '?t=' + Date.now());
-	xhr.onload = function () {
-		var data = null;
-		try { data = JSON.parse(xhr.responseText); } catch (e) { log('data ' + e); }
-		done(data);
-	};
-	xhr.onerror = function () { log('data unreadable'); done(null); };
-	xhr.send();
+	done(window.feed || null);
 }
 
 function begin(data) {

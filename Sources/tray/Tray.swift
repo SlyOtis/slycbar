@@ -1,4 +1,5 @@
 import AppKit
+import Store
 import SwiftUI
 import WebKit
 
@@ -1085,10 +1086,17 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var waiting: [() -> Void] = []
 	public var edit: () -> Void = {}
 
-	public init(script: String, dir: String, show: Bool) {
+	let feeds: Store?
+
+	public init(script: String, dir: String, show: Bool, database: String) {
 		self.script = script
+		self.feeds = Store(database, wait: 2000)
 		self.dir = dir
 		self.show = show
+	}
+
+	func feed(_ name: String, _ body: String) {
+		feeds?.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at", [name, body, ISO8601DateFormatter().string(from: Date())])
 	}
 
 	@discardableResult
@@ -1156,7 +1164,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		let first = last.isEmpty
 		if text != last {
 			last = text
-			try? text.write(toFile: dir + "/state.json", atomically: true, encoding: .utf8)
+			feed("state", text)
 			model.reading = reading
 			model.going.formIntersection(((reading.resources?.rows ?? []) + (reading.space?.rows ?? [])).compactMap { $0.target })
 			if first || win.isVisible {
@@ -1243,7 +1251,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		file.closeFile()
 	}
 
-	func overlay(_ screen: NSRect, _ page: String, _ query: String, _ clear: Bool) {
+	func overlay(_ screen: NSRect, _ page: String, _ query: String, _ clear: Bool, feed: String = "") {
 		living?.invalidate()
 		fading?.invalidate()
 		fading = nil
@@ -1269,6 +1277,10 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		warpWin.isOpaque = !clear
 		warpWin.backgroundColor = clear ? .clear : .black
 		warpWin.setFrame(screen, display: true)
+		warpWeb.configuration.userContentController.removeAllUserScripts()
+		if !feed.isEmpty {
+			warpWeb.configuration.userContentController.addUserScript(WKUserScript(source: "window.feed = " + feed + ";", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+		}
 		let file = URL(fileURLWithPath: Bundle.main.resourcePath ?? "").appendingPathComponent(page)
 		if let url = URL(string: file.absoluteString + "?t=\(Int(Date().timeIntervalSince1970 * 1000))" + (query.isEmpty ? "" : "&" + query)) {
 			warpWeb.loadFileURL(url, allowingReadAccessTo: URL(fileURLWithPath: "/"))
@@ -1291,10 +1303,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 				self.log("warp not started, nothing to show" + (changes.isEmpty ? "" : " for " + changes))
 				return
 			}
-			try? text.write(toFile: self.dir + "/warp.json", atomically: true, encoding: .utf8)
-			var plain = CharacterSet.alphanumerics
-			plain.insert(charactersIn: "-_.!~*'()")
-			self.overlay(at.screen.frame, "warp.html", "data=" + ((self.dir + "/warp.json").addingPercentEncoding(withAllowedCharacters: plain) ?? ""), false)
+			self.feed("warp", text)
+			self.overlay(at.screen.frame, "warp.html", "", false, feed: text)
 		}
 	}
 
@@ -1311,10 +1321,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 				self.log("impact not started, slybar impact gave nothing")
 				return
 			}
-			try? text.write(toFile: self.dir + "/impact.json", atomically: true, encoding: .utf8)
-			var plain = CharacterSet.alphanumerics
-			plain.insert(charactersIn: "-_.!~*'()")
-			self.overlay(at.screen.frame, "impact.html", "data=" + ((self.dir + "/impact.json").addingPercentEncoding(withAllowedCharacters: plain) ?? ""), false)
+			self.feed("impact", text)
+			self.overlay(at.screen.frame, "impact.html", "", false, feed: text)
 			self.living = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { timer in
 				guard self.warpWin?.isVisible == true else {
 					timer.invalidate()
@@ -1325,7 +1333,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 				self.shell(["impact", "live"]) { found in
 					self.reading = false
 					if !found.isEmpty {
-						try? found.write(toFile: self.dir + "/impact.json", atomically: true, encoding: .utf8)
+						self.feed("impact", found)
+						self.warpWeb?.evaluateJavaScript("window.feed = " + found)
 					}
 				}
 			}

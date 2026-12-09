@@ -281,12 +281,25 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
 	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast())))
-	#expect(before.version == Store.migrations.count - 1)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(2))))
+	#expect(before.version == Store.migrations.count - 2)
 	#expect(before.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
 	let tables = Set(after.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
 	#expect(tables.isSuperset(of: ["reviews", "review_changes", "review_comments", "review_hunks", "review_watches", "review_focus", "review_groups", "review_group_hunks", "review_reminders"]))
 	#expect(after.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").count == 1)
+}
+
+@Test func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
+	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
+	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast())))
+	#expect(before.version == Store.migrations.count - 1)
+	#expect(before.rows("SELECT name FROM sqlite_master WHERE name = 'feeds'").isEmpty)
+	let after = try #require(Store(path))
+	#expect(after.rows("SELECT name FROM pragma_table_info('feeds')").map { $0.text(0) } == ["name", "body", "at"])
+	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{}', 't') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
+	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{\"a\":1}', 'u') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
+	#expect(after.rows("SELECT name, body FROM feeds").map { [$0.text(0), $0.text(1)] } == [["state", "{\"a\":1}"]])
 }

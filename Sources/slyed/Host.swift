@@ -33,7 +33,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var chords: [String: (NSEvent.ModifierFlags, UInt16)] = [:]
 	var staged = false
 	let scroller = NSScrollView()
-	let bar = tray.Host(script: Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", dir: (cache as NSString).deletingLastPathComponent + "/tray", show: CommandLine.arguments.contains("show"))
+	let bar = tray.Host(script: Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", dir: (cache as NSString).deletingLastPathComponent + "/tray", show: CommandLine.arguments.contains("show"), database: database)
 	var quiet = false
 	var ending = false
 	var seeking = false
@@ -3932,7 +3932,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			var meters: [Meter] = []
 			var account = ""
 			func tone(_ pct: Double) -> Color { pct >= 90 ? Ink.bad : pct >= 70 ? Ink.warn : Ink.good }
-			if let data = fm.contents(atPath: (cache as NSString).deletingLastPathComponent + "/tray/state.json"), let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+			var fed = ""
+			each("SELECT body FROM feeds WHERE name = 'state'") { fed = $0[0] }
+			if let state = try? JSONSerialization.jsonObject(with: Data(fed.utf8)) as? [String: Any] {
 				let checks = (state["resources"] as? [String: Any])?["check"] as? [[String: Any]] ?? []
 				for name in ["cpu", "mem"] {
 					if let check = checks.first(where: { $0["name"] as? String == name }), let value = check["value"] as? Double {

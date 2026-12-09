@@ -299,15 +299,7 @@ addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
 addEventListener('mousedown', close);
 requestAnimationFrame(frame);
 
-var xhr = new XMLHttpRequest();
-xhr.open('GET', 'file://' + new URLSearchParams(location.search).get('data') + '?t=' + Date.now());
-xhr.onload = function () {
-	var data;
-	try { data = JSON.parse(xhr.responseText); } catch (e) { log('data ' + e); data = { projects: [], audio: '', desktop: '', estimate: 0 }; }
-	begin(data);
-};
-xhr.onerror = function () { log('data unreadable'); begin({ projects: [], audio: '', desktop: '', estimate: 0 }); };
-xhr.send();
+begin(window.feed || { projects: [], audio: '', desktop: '', estimate: 0 });
 </script>
 </body>
 </html>

@@ -1256,6 +1256,13 @@ public final class Store {
 			session TEXT PRIMARY KEY,
 			at TEXT NOT NULL
 		) WITHOUT ROWID;
+		""",
+		"""
+		CREATE TABLE feeds (
+			name TEXT PRIMARY KEY,
+			body TEXT NOT NULL,
+			at TEXT NOT NULL
+		) WITHOUT ROWID;
 		"""
 	]
 
