@@ -13,7 +13,7 @@ struct Row: View {
 		"paintbrush": ["css", "scss", "sass", "less"],
 		"curlybraces": ["json", "jsonl", "yaml", "yml", "toml", "plist", "resolved", "lock", "mod", "sum"],
 		"text.alignleft": ["txt", "rst"],
-		"doc.richtext": ["md", "mdx"],
+		"text.document": ["md", "mdx"],
 		"checkmark.seal": ["license", "licence", "copying", "notice"],
 		"photo": ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "ico", "favicon"],
 		"scribble.variable": ["svg"],
