@@ -243,11 +243,13 @@ struct QuestionsPanel: View {
 			Text(count).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 			Spacer(minLength: 0)
 		}
+		.padding(.vertical, 7)
 		.contentShape(Rectangle())
 		.cursor(.pointingHand).onTapGesture {
 			if open { unfolded.remove(title) } else { unfolded.insert(title) }
 		}
 		.tip(open ? "Fold " + title.lowercased() : "Show " + title.lowercased())
+		.padding(.vertical, -7)
 	}
 
 	func rule() -> some View {

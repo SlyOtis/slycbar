@@ -285,8 +285,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
 	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(4))))
-	#expect(before.version == Store.migrations.count - 4)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(5))))
+	#expect(before.version == Store.migrations.count - 5)
 	#expect(before.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
@@ -298,14 +298,49 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
 	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3))))
-	#expect(before.version == Store.migrations.count - 3)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(4))))
+	#expect(before.version == Store.migrations.count - 4)
 	#expect(before.rows("SELECT name FROM sqlite_master WHERE name = 'feeds'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.rows("SELECT name FROM pragma_table_info('feeds')").map { $0.text(0) } == ["name", "body", "at"])
 	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{}', 't') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
 	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{\"a\":1}', 'u') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
 	#expect(after.rows("SELECT name, body FROM feeds").map { [$0.text(0), $0.text(1)] } == [["state", "{\"a\":1}"]])
+}
+
+@Test func theScoutStepKeepsOnlyTheItemsSomeoneTouchedAndMovesTheRestIntoTheFeed() throws {
+	let path = NSTemporaryDirectory() + "slycbar-scout-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
+	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(1))))
+	#expect(before.version == Store.migrations.count - 1)
+	func item(_ key: String, _ score: Int, mark: String = "", note: String = "", image: String = "") -> Int {
+		before.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, 's', 'repo', ?, 'u', '', ?, ?, 'd', 'Go', 'x,y', 'r', '', ?, ?, 'f', 'l')", [key, key, image, score, mark, note])
+		return before.last
+	}
+	let marked = item("a", 10, mark: "look")
+	let noted = item("b", 10, note: "n")
+	let boarded = item("c", 10, image: "https://x/c.png")
+	let rising = item("d", 1200)
+	let flat = item("e", 7)
+	for (id, day, score) in [(rising, Scout.day(20), 50), (rising, Scout.day(2), 900), (rising, Scout.day(0), 1200), (flat, Scout.day(0), 7), (marked, Scout.day(0), 10)] {
+		before.exec("INSERT INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [id, day, score])
+	}
+	before.exec("INSERT INTO projects (root, state, at) VALUES ('/r', 'on', 't')")
+	before.exec("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, 'inspiration', 'inspiration', 1, 't')", [before.last])
+	before.exec("INSERT INTO design_images (board_id, name, source, hash, width, height, image, thumb, palette, note, round, at) VALUES (?, 'c.png', 'https://x/c.png', 'h', 1, 1, zeroblob(1), zeroblob(1), '', '', 1, 't')", [before.last])
+	before.exec("INSERT INTO project_rules (project_id, kind, target, systems, at) VALUES ((SELECT id FROM projects WHERE root = '/r'), 'item', ?, '', 't')", [String(rising)])
+	let after = try #require(Store(path))
+	#expect(after.version == Store.migrations.count)
+	#expect(after.rows("SELECT key FROM scout_items ORDER BY key").map { $0.text(0) } == ["a", "b", "c"])
+	#expect(after.rows("SELECT item_id FROM scout_scores").map { $0.int(0) } == [marked])
+	#expect(after.rows("SELECT target FROM project_rules WHERE kind = 'item'").map { $0.text(0) } == ["d"])
+	let body = try #require(after.rows("SELECT body FROM feeds WHERE name = 'scout'").first?.text(0))
+	let feed = try #require(try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]])
+	#expect(feed.map { $0["key"] as? String } == ["d", "e"])
+	#expect(feed.first?["week"] as? Int == 1150)
+	#expect(feed.last?["week"] as? Int == 0)
+	#expect(feed.first?["topics"] as? String == "x,y")
+	#expect(after.rows("SELECT name FROM pragma_table_info('account_switches')").map { $0.text(0) } == ["id", "email", "at"])
 }
 
 private func picture() throws -> Data {

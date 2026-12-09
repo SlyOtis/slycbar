@@ -123,10 +123,16 @@ struct ScoutSection: View {
 				VStack(alignment: .leading, spacing: 8) {
 					if shown.isEmpty {
 						Text(lookout.items.isEmpty ? "Nothing fetched yet. slybar scout fetch reads the sources once a day; slybar tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+							.onAppear { lookout.next() }
 					}
 					LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 164, maximum: 240), spacing: 8, alignment: .top), count: columns), alignment: .leading, spacing: 8) {
 						ForEach(Array(shown.enumerated()), id: \.element.id) { at, one in
 							card(at, one).id(at)
+								.onAppear {
+									if at + columns * 2 >= shown.count {
+										lookout.next()
+									}
+								}
 						}
 					}
 				}

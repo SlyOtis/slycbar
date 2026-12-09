@@ -1511,7 +1511,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 
 	public func start() {
 		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-		try? String(ProcessInfo.processInfo.processIdentifier).write(toFile: dir + "/pid", atomically: true, encoding: .utf8)
+		feed("pid", String(ProcessInfo.processInfo.processIdentifier))
 		model.send = { [unowned self] in self.ask($0) }
 
 		item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 typealias Json = [String: Any]
 
@@ -134,29 +135,24 @@ enum Base {
 
 	static func prepare() {
 		try? FileManager.default.createDirectory(atPath: tray, withIntermediateDirectories: true)
-		for name in ["resources.tsv", "space.tsv"] where !FileManager.default.fileExists(atPath: tray + "/" + name) {
-			write(tray + "/" + name, "")
-		}
 	}
 
 	static func lock(wait: Bool) -> Bool {
-		let path = tray + "/lock"
 		while true {
-			if (try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)) != nil {
+			guard let store = Index.open() else { return false }
+			store.exec("DELETE FROM feeds WHERE name = 'lock' AND at < ?", [ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -60))])
+			if store.exec("INSERT INTO feeds (name, body, at) VALUES ('lock', ?, ?)", [String(getpid()), ISO8601DateFormatter().string(from: Date())]) {
 				return true
 			}
 			if !wait {
 				return false
-			}
-			if now - modified(path) > 60 {
-				try? FileManager.default.removeItem(atPath: path)
 			}
 			Thread.sleep(forTimeInterval: 0.2)
 		}
 	}
 
 	static func unlock() {
-		try? FileManager.default.removeItem(atPath: tray + "/lock")
+		Index.open()?.exec("DELETE FROM feeds WHERE name = 'lock'")
 	}
 
 	static func get(_ url: String, headers: [String: String] = [:], body: Data? = nil) -> (code: Int, text: String) {

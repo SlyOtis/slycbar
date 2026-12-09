@@ -358,7 +358,7 @@ final class Bar {
 		cell("pr", v("pr").isEmpty ? "" : "#" + v("pr") + (v("prstate").isEmpty ? "" : " " + v("prstate")), 172)
 		var acct = "start"
 		var mail = ""
-		if Sys.file(cache + "/tray/pid") && Sys.alive(Sys.text(cache + "/tray/pid")) {
+		if let pid = store?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0), Sys.alive(pid) {
 			if let one = store?.rows("SELECT name, email FROM accounts WHERE active = 1").first {
 				acct = one.text(0)
 				mail = one.text(1)

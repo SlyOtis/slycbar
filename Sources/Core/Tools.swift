@@ -3,7 +3,7 @@ import Store
 
 enum Tools {
 	static func running() -> Bool {
-		Base.alive(Int(Base.read(Base.tray + "/pid").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+		Base.alive(Int(State.feed("pid").body) ?? 0)
 	}
 
 	static func open() -> Int32 {
@@ -325,6 +325,31 @@ enum Tools {
 			}
 			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [index, stamp])
 			FileHandle.standardError.write(Data("store: \(index) taken in\n  rm \(index)\n".utf8))
+		}
+		for name in apart ? [] : ["resources", "space", "doctor"] {
+			let path = Base.tray + "/" + name + ".tsv"
+			guard fm.fileExists(atPath: path), !marked.contains(path) else { continue }
+			store.exec("INSERT OR IGNORE INTO feeds (name, body, at) VALUES (?, ?, ?)", [name, Base.read(path), ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(path)))])
+			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])
+			FileHandle.standardError.write(Data("store: \(path) taken in as the feed \(name)\n  rm \(path)\n".utf8))
+		}
+		let switches = Base.tray + "/switches"
+		if !apart, fm.fileExists(atPath: switches), !marked.contains(switches) {
+			var made = 0
+			for line in Base.read(switches).split(separator: "\n") {
+				let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+				guard parts.count == 2, let at = Double(parts[0]) else { continue }
+				store.exec("INSERT INTO account_switches (email, at) VALUES (?, ?)", [parts[1], ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: at))])
+				made += 1
+			}
+			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [switches, stamp])
+			FileHandle.standardError.write(Data("store: \(switches) taken in, \(made) rows into account_switches\n  rm \(switches)\n".utf8))
+		}
+		for name in apart ? [] : ["pid", "space.pid", "doctor.pid"] {
+			let path = Base.tray + "/" + name
+			guard fm.fileExists(atPath: path), !marked.contains(path) else { continue }
+			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])
+			FileHandle.standardError.write(Data("store: \(path) is rewritten by the process that owns it and is not read\n  rm \(path)\n".utf8))
 		}
 		for root in roots {
 			let board = root + "/.claude/tasks"

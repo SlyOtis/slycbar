@@ -41,11 +41,9 @@ enum Accounts {
 	}
 
 	static func switched(_ email: String) {
-		guard !email.isEmpty else { return }
-		let path = Base.tray + "/switches"
-		let last = Base.read(path).split(separator: "\n").last.map(String.init) ?? ""
-		if last.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init) != email {
-			Base.write(path, Base.read(path) + "\(Int(Base.now)) \(email)\n")
+		guard !email.isEmpty, let store = Index.open() else { return }
+		if store.rows("SELECT email FROM account_switches ORDER BY id DESC LIMIT 1").first?.text(0) != email {
+			store.exec("INSERT INTO account_switches (email, at) VALUES (?, ?)", [email, Tasks.stamp()])
 		}
 	}
 

@@ -28,6 +28,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var reloading: DispatchWorkItem?
 	let mirror = Pad.make()
 	var twin: Pad { mirror.1 }
+	let alongside = Pad.make()
+	var aside: Pad { alongside.1 }
+	lazy var active: Pad = pad
 	var mirrored = ""
 	var fogged = false
 	var chords: [String: (NSEvent.ModifierFlags, UInt16)] = [:]
@@ -87,6 +90,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var heeding: NSObjectProtocol?
 	var body: [String: Any] = [:]
 	var stamped = -1
+	var disked = Date.distantPast
 	var firstPlan = ""
 	struct Driven {
 		let dir: String
@@ -1563,7 +1567,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func finds(_ out: [[String: Any]]) -> [Find] {
 		out.map { one in
-			var found = Find(id: one["id"] as? Int ?? 0, source: one["source"] as? String ?? "", kind: one["kind"] as? String ?? "", title: one["title"] as? String ?? "", url: one["url"] as? String ?? "", link: one["link"] as? String ?? "",
+			var found = Find(id: one["key"] as? String ?? "", source: one["source"] as? String ?? "", kind: one["kind"] as? String ?? "", title: one["title"] as? String ?? "", url: one["url"] as? String ?? "", link: one["link"] as? String ?? "",
 				image: one["image"] as? String ?? "", score: one["score"] as? Int ?? 0, description: one["description"] as? String ?? "", language: one["language"] as? String ?? "", topics: one["topics"] as? [String] ?? [],
 				mark: one["mark"] as? String ?? "", note: one["note"] as? String ?? "", first: one["first_seen"] as? String ?? "", history: one["history"] as? [Int] ?? [], growth: (one["growth"] as? NSNumber)?.doubleValue ?? 0, week: one["week"] as? Int ?? 0)
 			found.taking = found.points("worth taking").count
@@ -1574,14 +1578,37 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func loadScout() {
 		let lookout = model.lookout
 		lookout.busy = "reading the sources"
+		let count = max(lookout.loaded, Lookout.page)
 		DispatchQueue.global().async {
-			let items = self.finds(library().map { Scout.found($0, 400) } ?? [])
+			let items = self.finds(library().map { Scout.found($0, 0, count) } ?? [])
 			DispatchQueue.main.async {
 				lookout.busy = ""
 				lookout.items = items
+				lookout.loaded = items.count
+				lookout.more = items.count == count
 				if lookout.at >= lookout.shown.count {
 					lookout.at = -1
 				}
+				if !lookout.query.trimmingCharacters(in: .whitespaces).isEmpty {
+					lookout.seek()
+				}
+			}
+		}
+	}
+
+	func moreScout() {
+		let lookout = model.lookout
+		guard lookout.more, lookout.busy.isEmpty, !lookout.paging else { return }
+		lookout.paging = true
+		let from = lookout.loaded
+		DispatchQueue.global().async {
+			let page = self.finds(library().map { Scout.found($0, from, Lookout.page) } ?? [])
+			DispatchQueue.main.async {
+				let held = Set(lookout.items.map(\.id))
+				lookout.items += page.filter { !held.contains($0.id) }
+				lookout.loaded = from + page.count
+				lookout.more = page.count == Lookout.page
+				lookout.paging = false
 			}
 		}
 	}
@@ -1599,11 +1626,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			guard mine == self.searched else { return }
 			self.slybar(["scout", "search", "--json", "--top", "300", text]) { _, out in
 				guard mine == self.searched else { return }
-				var ranks: [Int: Double] = [:]
+				var ranks: [String: Double] = [:]
+				var hits: [[String: Any]] = []
 				for line in out.split(separator: "\n") {
-					guard let hit = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let id = hit["id"] as? Int else { continue }
-					ranks[id] = (hit["rank"] as? NSNumber)?.doubleValue ?? 0
+					guard let hit = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let key = hit["key"] as? String else { continue }
+					ranks[key] = (hit["rank"] as? NSNumber)?.doubleValue ?? 0
+					hits.append(hit)
 				}
+				let held = Set(lookout.items.map(\.id))
+				lookout.items += self.finds(hits.filter { !held.contains($0["key"] as? String ?? "") })
 				lookout.ranks = ranks
 				lookout.at = -1
 			}
@@ -1656,9 +1687,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func boardFind(_ item: Find) {
 		guard !item.image.isEmpty else { return }
-		design(["add", item.image, "--board", model.studio.mood?.name ?? "inspiration", "--note", item.title]) { done in
-			if done, self.model.screen == "design" {
-				self.loadDesign()
+		slybar(["scout", "keep", item.id]) { _, _ in
+			self.design(["add", item.image, "--board", self.model.studio.mood?.name ?? "inspiration", "--note", item.title]) { done in
+				if done, self.model.screen == "design" {
+					self.loadDesign()
+				}
 			}
 		}
 	}
@@ -1681,6 +1714,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func takeFind(_ item: Find, _ point: String) {
 		if plan("Take in from " + item.title + " (" + item.url + "): " + point + " Land it where this point says it would land.") {
 			model.lookout.taken.insert(item.ticket(point))
+			slybar(["scout", "keep", item.id]) { _, _ in }
 		}
 	}
 
@@ -2629,6 +2663,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		sheet.arrange()
 		pad.size(scale)
 		twin.size(scale)
+		aside.size(scale)
 	}
 
 	func keep(_ key: String, _ value: Double) {
@@ -3068,13 +3103,52 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func show(_ path: String, record: Bool = true) {
+	func medium(_ ext: String) -> String {
+		["mp4", "mov", "m4v", "webm"].contains(ext) ? "video" : ["mp3", "m4a", "wav", "aac", "flac", "ogg", "aiff"].contains(ext) ? "audio" : ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff", "ico", "icns"].contains(ext) ? "image" : ext == "pdf" ? "pdf" : ""
+	}
+
+	func beside(_ path: String) {
+		guard path != model.file else {
+			model.status = (path as NSString).lastPathComponent + " is the file in the first pane"
+			return
+		}
+		guard medium((path as NSString).pathExtension.lowercased()).isEmpty else {
+			model.status = "only a text file opens side by side"
+			return
+		}
+		let draft = drafts[path]
+		DispatchQueue.global(qos: .userInitiated).async {
+			let text = draft ?? self.decode(path)
+			DispatchQueue.main.async {
+				self.unbeside()
+				self.aside.load(path, text)
+				self.aside.size(self.model.pulse.zoom)
+				self.model.beside = path
+			}
+		}
+	}
+
+	func unbeside() {
+		if model.dirty.contains(model.beside), aside.path == model.beside {
+			drafts[model.beside] = aside.string
+		}
+		if win.firstResponder === aside {
+			win.makeFirstResponder(pad)
+		}
+		active = pad
+		model.beside = ""
+	}
+
+	func show(_ path: String, record: Bool = true, keep: Bool = false) {
 		var isDir: ObjCBool = false
 		guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { return }
 		if isDir.boolValue {
 			model.adopt(path)
 			refresh()
 			return
+		}
+		if model.beside == path {
+			unbeside()
 		}
 		if record || model.file != path {
 			model.boardOpen = false
@@ -3101,17 +3175,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		anchor(path)
 		let load = {
 			let ext = (path as NSString).pathExtension.lowercased()
-			let media = ["mp4", "mov", "m4v", "webm"].contains(ext) ? "video" : ["mp3", "m4a", "wav", "aac", "flac", "ogg", "aiff"].contains(ext) ? "audio" : ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff", "ico", "icns"].contains(ext) ? "image" : ext == "pdf" ? "pdf" : ""
+			let media = self.medium(ext)
 			let draft = self.drafts[path]
 			let ref = self.model.depot.base
+			let place = (selected: self.pad.selectedRange(), scrolled: self.pad.enclosingScrollView?.contentView.bounds.origin ?? .zero)
 			self.loading += 1
 			let mine = self.loading
 			DispatchQueue.global(qos: .userInitiated).async {
+				let when = self.stamp(path)
 				let text = media.isEmpty ? draft ?? self.decode(path) : ""
 				let original = media.isEmpty ? self.base(path, ref) : nil
 				DispatchQueue.main.async {
-					guard mine == self.loading else { return }
-					self.model.status = ""
+					guard mine == self.loading, !keep || !self.model.dirty.contains(path) else { return }
+					if !keep {
+						self.model.status = ""
+					}
+					self.disked = when
 					self.original = original
 					self.mirrored = ""
 					self.model.file = path
@@ -3132,6 +3211,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					if media.isEmpty {
 						self.pad.load(path, text)
 						self.scale(self.zooms[self.kind(path)] ?? (self.model.zoomed * 0.8))
+						if keep {
+							let size = (text as NSString).length
+							let from = min(place.selected.location, size)
+							self.pad.setSelectedRange(NSRange(location: from, length: min(place.selected.length, size - from)))
+							self.pad.enclosingScrollView?.contentView.scroll(to: place.scrolled)
+							self.pad.enclosingScrollView.map { $0.reflectScrolledClipView($0.contentView) }
+						}
 						self.count()
 						if Sheet.lingo[self.pad.ext] == nil, !Sheet.keyed.contains(self.pad.ext), !Sheet.hashed.contains(self.pad.ext), !["md", "markdown", "mdx", "txt", "log", "html", "htm", "css", "scss", "less", "xml", "svg", "plist", "csv", "tsv"].contains(self.pad.ext) {
 							note("unknown.log", self.pad.ext + " generic " + path)
@@ -3144,11 +3230,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 							self.pad.show(line, self.pendingEnd ?? 0)
 							self.pending = nil
 							self.pendingEnd = nil
-						} else {
+						} else if !keep, !self.model.treed {
 							self.win.makeFirstResponder(self.pad)
 						}
 					}
-					self.stage(path, kind.isEmpty ? "" : text, kind, media)
+					self.model.treed = false
+					if keep {
+						self.feed(kind.isEmpty ? "" : text)
+					} else {
+						self.stage(path, kind.isEmpty ? "" : text, kind, media)
+					}
 					self.refresh()
 				}
 			}
@@ -3158,26 +3249,111 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	@objc func save(_ sender: Any?) {
-		let path = model.file
-		guard !path.isEmpty, pad.path == path else { return }
-		guard model.step < 0, model.comparing.isEmpty, model.proposal.isEmpty else {
+		let side = active === aside && !model.beside.isEmpty
+		let target = side ? aside : pad
+		let path = side ? model.beside : model.file
+		guard !path.isEmpty, target.path == path else { return }
+		guard side || (model.step < 0 && model.comparing.isEmpty && model.proposal.isEmpty) else {
 			model.status = "a review or comparison is read only"
 			return
 		}
 		do {
-			try pad.string.write(toFile: path, atomically: true, encoding: .utf8)
+			try target.string.write(toFile: path, atomically: true, encoding: .utf8)
 		} catch {
 			model.status = "not saved: " + error.localizedDescription
 			return
 		}
 		model.dirty.remove(path)
 		drafts[path] = nil
-		win.isDocumentEdited = false
+		win.isDocumentEdited = model.dirty.contains(model.file) || model.dirty.contains(model.beside)
+		refresh()
+		guard !side else { return }
+		disked = stamp(path)
 		servers.with(path, root(for: path)) { server, _ in
 			server?.when { server?.notify("textDocument/didSave", ["textDocument": ["uri": URL(fileURLWithPath: path).absoluteString]]) }
 		}
-		refresh()
 		contrast()
+	}
+
+	func reread(_ path: String, _ discard: Bool) {
+		guard path == model.file, path == pad.path, model.media.isEmpty, model.step < 0, model.comparing.isEmpty, model.proposal.isEmpty else { return }
+		if model.dirty.contains(path) {
+			guard discard else {
+				model.status = (path as NSString).lastPathComponent + " has unsaved edits, Reload File from Disk discards them"
+				return
+			}
+			model.dirty.remove(path)
+			drafts[path] = nil
+			win.isDocumentEdited = false
+		}
+		show(path, record: false, keep: true)
+	}
+
+	@objc func reload(_ sender: Any?) {
+		let path = model.file
+		let name = (path as NSString).lastPathComponent
+		guard !path.isEmpty else { return }
+		if model.dirty.contains(path), !model.depot.ask("discard the unsaved edits of " + name) {
+			model.status = "choose Reload File from Disk again to discard the unsaved edits of " + name
+			return
+		}
+		reread(path, true)
+	}
+
+	@objc func resync(_ sender: Any?) {
+		boarded = [:]
+		listed = .distantPast
+		refresh()
+		reloadGit()
+		loadPool()
+		stream()
+		if model.screen == "git" || model.screen == "project" {
+			loadWorktrees()
+		}
+		model.status = "resynced " + model.label(model.base)
+	}
+
+	@objc func reindex(_ sender: Any?) {
+		guard !model.base.isEmpty else { return }
+		model.indexNow(model.base)
+	}
+
+	func renew(_ path: String) {
+		var folder: ObjCBool = false
+		refresh()
+		guard FileManager.default.fileExists(atPath: path, isDirectory: &folder) else { return }
+		if folder.boolValue {
+			model.indexNow(path)
+			if model.file.hasPrefix(path + "/") {
+				reread(model.file, false)
+			}
+		} else {
+			reread(path, false)
+		}
+	}
+
+	func reset(_ path: String) {
+		var folder: ObjCBool = false
+		let dir = FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : (path as NSString).deletingLastPathComponent
+		let name = (path as NSString).lastPathComponent
+		model.status = "resetting " + name
+		DispatchQueue.global().async {
+			let result = self.gitText(dir, ["restore", "--source=HEAD", "--staged", "--worktree", "--", path])
+			DispatchQueue.main.async {
+				guard result.code == 0 else {
+					self.model.status = "not reset: " + (result.text.split(separator: "\n").last.map(String.init) ?? name)
+					return
+				}
+				self.model.dirty = self.model.dirty.filter { $0 != path && !$0.hasPrefix(path + "/") }
+				self.drafts = self.drafts.filter { $0.key != path && !$0.key.hasPrefix(path + "/") }
+				self.model.status = name + " reset to the last commit"
+				self.refresh()
+				self.reloadGit()
+				if self.model.file == path || self.model.file.hasPrefix(path + "/") {
+					self.reread(self.model.file, true)
+				}
+			}
+		}
 	}
 
 	@objc func pick(_ sender: Any?) {
@@ -3400,9 +3576,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.seek()
 			return
 		}
-		let item = NSMenuItem()
-		item.tag = NSTextFinder.Action.showFindInterface.rawValue
-		pad.performTextFinderAction(item)
+		active.seek.show(false)
+	}
+
+	@objc func findNext(_ sender: Any?) {
+		guard !model.paged, !model.memoryOpen else { return }
+		active.seek.step(true)
+	}
+
+	@objc func findPrevious(_ sender: Any?) {
+		guard !model.paged, !model.memoryOpen else { return }
+		active.seek.step(false)
+	}
+
+	@objc func replace(_ sender: Any?) {
+		guard !model.paged, !model.memoryOpen else { return }
+		active.seek.show(true)
 	}
 
 	@objc func format(_ sender: Any?) {
@@ -3857,6 +4046,28 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func watch() {
 		guard win == nil || win.isVisible else { return }
+		let open = model.file
+		if !open.isEmpty, open == pad.path, model.media.isEmpty, model.step < 0, model.comparing.isEmpty, model.proposal.isEmpty {
+			let seen = disked
+			DispatchQueue.global(qos: .utility).async {
+				let when = self.stamp(open)
+				guard when != seen, when != .distantPast else { return }
+				let text = self.decode(open)
+				DispatchQueue.main.async {
+					guard open == self.model.file, open == self.pad.path, self.disked == seen else { return }
+					let name = (open as NSString).lastPathComponent
+					if text == self.pad.string {
+						self.disked = when
+					} else if self.model.dirty.contains(open) {
+						self.model.status = name + " changed on disk, your unsaved edits are kept"
+					} else {
+						self.disked = when
+						self.model.status = name + " changed on disk and was read again"
+						self.reread(open, false)
+					}
+				}
+			}
+		}
 		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
 		let known = parsed
 		let held = scans
@@ -4350,8 +4561,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			main.addItem(top)
 		}
 		add("Slyed", [("Settings…", #selector(tuning(_:)), ",", .command), ("-", nil, "", []), ("Hide", #selector(NSApplication.hide(_:)), "h", .command), ("Quit", #selector(NSApplication.terminate(_:)), "q", .command)])
-		add("File", [("Open…", #selector(pick(_:)), "o", .command), ("Save", #selector(save(_:)), "s", .command), ("-", nil, "", []), ("Close", #selector(NSWindow.performClose(_:)), "w", .command)])
-		add("Edit", [("Undo", Selector(("undo:")), "z", .command), ("Redo", Selector(("redo:")), "z", [.command, .shift]), ("-", nil, "", []), ("Cut", #selector(NSText.cut(_:)), "x", .command), ("Copy", #selector(NSText.copy(_:)), "c", .command), ("Paste", #selector(NSText.paste(_:)), "v", .command), ("Select All", #selector(NSText.selectAll(_:)), "a", .command), ("Find…", #selector(find(_:)), "f", .command)])
+		add("File", [("Open…", #selector(pick(_:)), "o", .command), ("Save", #selector(save(_:)), "s", .command), ("-", nil, "", []),
+			("Reload File from Disk", #selector(reload(_:)), "r", [.command, .option]), ("Resync Project", #selector(resync(_:)), "r", [.command, .control]), ("Reindex Project", #selector(reindex(_:)), "i", [.command, .control]), ("-", nil, "", []),
+			("Close", #selector(NSWindow.performClose(_:)), "w", .command)])
+		add("Edit", [("Undo", Selector(("undo:")), "z", .command), ("Redo", Selector(("redo:")), "z", [.command, .shift]), ("-", nil, "", []), ("Cut", #selector(NSText.cut(_:)), "x", .command), ("Copy", #selector(NSText.copy(_:)), "c", .command), ("Paste", #selector(NSText.paste(_:)), "v", .command), ("Select All", #selector(NSText.selectAll(_:)), "a", .command), ("-", nil, "", []), ("Find…", #selector(find(_:)), "f", .command), ("Find Next", #selector(findNext(_:)), "g", .command), ("Find Previous", #selector(findPrevious(_:)), "g", [.command, .shift]), ("Replace…", #selector(replace(_:)), "f", [.command, .option])])
 		add("Navigate", [("Search Everywhere…", #selector(goSearch(_:)), "k", .command), ("Search Everywhere…", #selector(goSearch(_:)), "k", .control), ("Go to File…", #selector(goFile(_:)), "o", [.command, .shift]), ("Recent Files", #selector(goRecent(_:)), "e", .command), ("Go to Line…", #selector(goLine(_:)), "l", .command), ("-", nil, "", []), ("Back", #selector(back(_:)), "[", .command), ("Forward", #selector(forward(_:)), "]", .command), ("Declaration", #selector(declaration(_:)), "b", .command), ("-", nil, "", []), ("Comment to Agent…", #selector(goComment(_:)), "m", [.command, .shift]), ("Mention to Claude Code", #selector(mention(_:)), "k", [.command, .option])])
 		add("Review", [("Open Review", #selector(openReview(_:)), "r", [.command, .shift]), ("-", nil, "", []),
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
@@ -4378,9 +4591,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.openGit = { [unowned self] in self.gitPanel(nil) }
 		model.choose = { [unowned self] in self.pick(nil) }
 		model.changed = { [unowned self] in self.refresh() }
+		model.renew = { [unowned self] in self.renew($0) }
+		model.reset = { [unowned self] in self.reset($0) }
 		model.warp = { [unowned self] in
-			let tray = (cache as NSString).deletingLastPathComponent + "/tray"
-			let pid = pid_t((try? String(contentsOfFile: tray + "/pid", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+			let pid = pid_t(library()?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0) ?? "") ?? 0
 			guard pid > 0, kill(pid, 0) == 0 else {
 				self.model.status = "the tray is not running"
 				return
@@ -4406,8 +4620,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.bar.warp("", changes: target)
 		}
 		model.impact = { [unowned self] in
-			let tray = (cache as NSString).deletingLastPathComponent + "/tray"
-			let pid = pid_t((try? String(contentsOfFile: tray + "/pid", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+			let pid = pid_t(library()?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0) ?? "") ?? 0
 			guard pid > 0, kill(pid, 0) == 0 else {
 				self.model.status = "the tray is not running"
 				return
@@ -4705,6 +4918,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.stepScout = { [unowned self] in self.stepScout($0, $1) }
 		model.judgeScout = { [unowned self] in self.judgeScout($0) }
 		model.lookout.load = { [unowned self] in self.loadScout() }
+		model.lookout.next = { [unowned self] in self.moreScout() }
 		model.lookout.seek = { [unowned self] in self.seekScout() }
 		model.lookout.open = { [unowned self] in self.openFind($0) }
 		model.lookout.board = { [unowned self] in self.boardFind($0) }
@@ -4776,6 +4990,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 		}
 		pad.moved = { [unowned self] in self.read() }
+		pad.focused = { [unowned self] in self.active = self.pad }
+		aside.model = model
+		aside.size(code)
+		aside.focused = { [unowned self] in self.active = self.aside }
+		aside.edited = { [unowned self] _ in
+			self.model.dirty.insert(self.aside.path)
+			self.win.isDocumentEdited = true
+		}
+		model.side = { [unowned self] in self.beside($0) }
+		model.unside = { [unowned self] in self.unbeside() }
 		twin.isEditable = false
 		twin.shade = 0xf75464
 		twin.size(code)
@@ -4950,7 +5174,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 		}
-		let shell = NSHostingView(rootView: Shell(model: model, web: web, sheet: scroller, pad: editor.0, twin: mirror.0))
+		let shell = NSHostingView(rootView: Shell(model: model, web: web, sheet: scroller, pad: editor.0, twin: mirror.0, aside: alongside.0))
 		shell.sizingOptions = []
 		let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
 		glass.material = .hudWindow

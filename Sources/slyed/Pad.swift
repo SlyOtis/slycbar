@@ -41,7 +41,10 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 	var hovering: DispatchWorkItem?
 	var offering: DispatchWorkItem?
 	weak var gutter: Gutter?
+	weak var bar: NSView?
+	let seek = Seek()
 	var edited: (String) -> Void = { _ in }
+	var focused: () -> Void = {}
 	var moved: () -> Void = {}
 	var ask: (String, String, Int, Int, Any?, @escaping (Any?) -> Void) -> Void = { _, _, _, _, _, answer in answer(nil) }
 	weak var model: Model?
@@ -59,8 +62,6 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		let pad = Pad(frame: NSRect(x: 0, y: 0, width: 560, height: 400))
 		pad.isRichText = false
 		pad.allowsUndo = true
-		pad.usesFindBar = true
-		pad.isIncrementalSearchingEnabled = true
 		pad.isAutomaticQuoteSubstitutionEnabled = false
 		pad.isAutomaticDashSubstitutionEnabled = false
 		pad.isAutomaticTextReplacementEnabled = false
@@ -94,6 +95,12 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		pad.gutter = gutter
 		box.addSubview(gutter)
 		box.addSubview(scroll)
+		let bar = NSHostingView(rootView: SeekBar(seek: pad.seek))
+		bar.isHidden = true
+		bar.autoresizingMask = [.width, .minYMargin]
+		box.addSubview(bar)
+		pad.bar = bar
+		pad.seek.pad = pad
 		box.postsFrameChangedNotifications = true
 		NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: box, queue: .main) { [weak pad] _ in
 			pad?.fit()
@@ -129,8 +136,11 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 	func fit() {
 		guard let gutter, let scroll = enclosingScrollView, let box = gutter.superview, let font else { return }
 		let wide = (CGFloat(max(2, String(starts.count).count)) + 2.5) * ("0" as NSString).size(withAttributes: [.font: font]).width
-		gutter.frame = NSRect(x: 0, y: 0, width: wide, height: box.bounds.height)
-		scroll.frame = NSRect(x: wide, y: 0, width: max(0, box.bounds.width - wide), height: box.bounds.height)
+		let shown = seek.open ? Seek.height : 0
+		bar?.isHidden = !seek.open
+		bar?.frame = NSRect(x: 0, y: box.bounds.height - shown, width: box.bounds.width, height: shown)
+		gutter.frame = NSRect(x: 0, y: 0, width: wide, height: box.bounds.height - shown)
+		scroll.frame = NSRect(x: wide, y: 0, width: max(0, box.bounds.width - wide), height: box.bounds.height - shown)
 		if textContainer?.widthTracksTextView == true {
 			setFrameSize(NSSize(width: scroll.contentSize.width, height: frame.height))
 		}
@@ -183,6 +193,9 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		index()
 		setSelectedRange(NSRange(location: 0, length: 0))
 		scroll(.zero)
+		if seek.open {
+			seek.scan()
+		}
 		tint()
 		moved()
 	}
@@ -287,6 +300,13 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 			let lit = NSIntersectionRange(NSRange(location: from.location, length: to.location + to.length - from.location + 1), range)
 			if lit.length > 0 {
 				layout.addTemporaryAttribute(.backgroundColor, value: Sheet.tone(shade, 0.12), forCharacterRange: lit)
+			}
+		}
+		for (n, hit) in seek.ranges.enumerated() {
+			if hit.location >= range.location + range.length { break }
+			let lit = NSIntersectionRange(hit, range)
+			if lit.length > 0 {
+				layout.addTemporaryAttribute(.backgroundColor, value: NSColor(n == seek.at ? Ink.accent : Ink.warn).withAlphaComponent(n == seek.at ? 0.6 : 0.35), forCharacterRange: lit)
 			}
 		}
 		pair()
@@ -551,6 +571,9 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		grown = []
 		blocks = nil
 		index()
+		if seek.open {
+			seek.scan()
+		}
 		tint()
 		settling?.cancel()
 		let work = DispatchWorkItem { [weak self] in
@@ -1024,16 +1047,18 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		scroll.reflectScrolledClipView(scroll.contentView)
 	}
 
+	override func becomeFirstResponder() -> Bool {
+		let taken = super.becomeFirstResponder()
+		if taken {
+			focused()
+		}
+		return taken
+	}
+
 	override func menu(for event: NSEvent) -> NSMenu? {
 		let menu = NSMenu()
 		build(menu)
 		return menu
-	}
-
-	func search(_ action: NSTextFinder.Action) {
-		let item = NSMenuItem()
-		item.tag = action.rawValue
-		performTextFinderAction(item)
 	}
 
 	override func keyDown(with event: NSEvent) {
@@ -1097,12 +1122,14 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 			put(row, out, NSRange(location: row.location, length: 0))
 		case ([.command, .option], "l", _):
 			tidied()
+		case ([], _, 53) where seek.open:
+			seek.close()
 		case ([.command], "r", _):
-			search(.showReplaceInterface)
-		case ([], _, 99), ([.command], "g", _):
-			search(.nextMatch)
-		case ([.shift], _, 99), ([.command, .shift], "g", _):
-			search(.previousMatch)
+			seek.show(true)
+		case ([], _, 99):
+			seek.step(true)
+		case ([.shift], _, 99):
+			seek.step(false)
 		case ([.control], "g", _):
 			more(false)
 		case ([.control, .command], "g", _):

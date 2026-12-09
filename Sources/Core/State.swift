@@ -2,8 +2,22 @@ import Foundation
 import Space
 
 enum State {
-	static func rows(_ path: String) -> [[String]] {
-		Base.read(path).split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+	static func feed(_ name: String) -> (body: String, at: Double) {
+		guard let found = Index.open()?.rows("SELECT body, at FROM feeds WHERE name = ?", [name]).first else { return ("", 0) }
+		return (found.text(0), ISO8601DateFormatter().date(from: found.text(1))?.timeIntervalSince1970 ?? 0)
+	}
+
+	static func put(_ name: String, _ body: String?) {
+		guard let store = Index.open() else { return }
+		if let body {
+			store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at", [name, body, ISO8601DateFormatter().string(from: Date())])
+		} else {
+			store.exec("DELETE FROM feeds WHERE name = ?", [name])
+		}
+	}
+
+	static func rows(_ text: String) -> [[String]] {
+		text.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
 	}
 
 	static func row(_ f: [String]) -> Json {
@@ -77,23 +91,23 @@ enum State {
 			}
 			sessions.append(entry)
 		}
-		let res = rows(Base.tray + "/resources.tsv")
+		let res = rows(feed("resources").body)
 		let checks: [Json] = res.filter { $0.first == "check" && $0.count > 4 }.map {
 			["name": $0[1], "value": Double($0[2]) ?? 0, "limit": Double($0[3]) ?? 0, "over": $0[4] == "over"]
 		}
 		let agents = res.first { $0.first == "agents" && $0.count > 1 }.flatMap { Double($0[1]) } ?? 0
-		let pid = Int(Base.read(Base.tray + "/space.pid").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+		let pid = Int(feed("space.pid").body) ?? 0
 		let all: Json = ["accounts": accounts, "active": active, "bar": bar, "sessions": sessions,
-			"resources": ["at": Int(Base.modified(Base.tray + "/resources.tsv")), "check": checks, "agents": agents, "rows": res.filter { $0.first == "row" }.map(row)] as Json,
-			"space": ["at": Int(Base.modified(Base.tray + "/space.tsv")), "scanning": Base.alive(pid), "asking": Base.alive(Int(Base.read(Base.tray + "/doctor.pid").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0),
-				"rows": (rows(Base.tray + "/space.tsv") + rows(Base.tray + "/doctor.tsv")).map(row)] as Json]
+			"resources": ["at": Int(feed("resources").at), "check": checks, "agents": agents, "rows": res.filter { $0.first == "row" }.map(row)] as Json,
+			"space": ["at": Int(feed("space").at), "scanning": Base.alive(pid), "asking": Base.alive(Int(feed("doctor.pid").body) ?? 0),
+				"rows": (rows(feed("space").body) + rows(feed("doctor").body)).map(row)] as Json]
 		Base.say(Base.text(all, pretty: true))
 		return 0
 	}
 
 	static func resources() -> Int32 {
 		guard let checks = Space.check(path: Base.home, bytes: 0) else { return Base.fail("slybar: df, sysctl or ps read nothing") }
-		let tray = Base.read(Base.tray + "/pid").trimmingCharacters(in: .whitespacesAndNewlines)
+		let tray = feed("pid").body
 		var env = Base.tools()
 		env["LC_ALL"] = "C"
 		var cpu: [String: Double] = [:]
@@ -125,15 +139,15 @@ enum State {
 			out.append(["row", "running", proc.rss, "kill", proc.pid, (proc.comm as NSString).lastPathComponent, "cpu", String(Int(proc.cpu))].joined(separator: "\t"))
 			heavy += 1
 		}
-		Base.write(Base.tray + "/resources.tsv", out.joined(separator: "\n") + "\n")
+		put("resources", out.joined(separator: "\n") + "\n")
 		return 0
 	}
 
 	static func space() -> Int32 {
-		Base.write(Base.tray + "/space.pid", String(ProcessInfo.processInfo.processIdentifier))
+		put("space.pid", String(ProcessInfo.processInfo.processIdentifier))
 		let out = Space.candidates(days: nil).map { ["row", $0.kind, String($0.kb), $0.action, $0.target, $0.why, $0.group.isEmpty ? $0.kind : $0.group].joined(separator: "\t") }
-		Base.write(Base.tray + "/space.tsv", out.isEmpty ? "" : out.joined(separator: "\n") + "\n")
-		try? FileManager.default.removeItem(atPath: Base.tray + "/space.pid")
+		put("space", out.isEmpty ? "" : out.joined(separator: "\n") + "\n")
+		put("space.pid", nil)
 		return 0
 	}
 
@@ -143,8 +157,8 @@ enum State {
 	"""
 
 	static func diagnose() -> Int32 {
-		Base.write(Base.tray + "/doctor.pid", String(ProcessInfo.processInfo.processIdentifier))
-		defer { try? FileManager.default.removeItem(atPath: Base.tray + "/doctor.pid") }
+		put("doctor.pid", String(ProcessInfo.processInfo.processIdentifier))
+		defer { put("doctor.pid", nil) }
 		let said = Base.run("claude", ["-p", deeper, "--output-format", "json", "--allowedTools", "Bash(slybar space *) Bash(du *) Bash(find *) Bash(ls *) Bash(stat *) Read Glob Grep Skill"], dir: Base.home)
 		guard said.code == 0, let wrap = try? JSONSerialization.jsonObject(with: Data(said.out.utf8)) as? [String: Any], let text = wrap["result"] as? String,
 			let from = text.firstIndex(of: "["), let to = text.lastIndex(of: "]"),
@@ -161,7 +175,7 @@ enum State {
 			let group = "claude: " + ((item["group"] as? String) ?? kind).replacingOccurrences(of: "\t", with: " ")
 			out.append(["row", kind, kb, "rm", target, why, group].joined(separator: "\t"))
 		}
-		Base.write(Base.tray + "/doctor.tsv", out.isEmpty ? "" : out.joined(separator: "\n") + "\n")
+		put("doctor", out.isEmpty ? "" : out.joined(separator: "\n") + "\n")
 		return 0
 	}
 
@@ -170,11 +184,11 @@ enum State {
 	}
 
 	static func free(_ targets: [String]) -> Int32 {
-		let files = [Base.tray + "/resources.tsv", Base.tray + "/space.tsv", Base.tray + "/doctor.tsv"]
+		let files = ["resources", "space", "doctor"]
 		for target in targets {
 			var action = ""
 			for file in files where action.isEmpty {
-				action = rows(file).first { $0.count > 4 && $0[0] == "row" && $0[4] == target }?[3] ?? ""
+				action = rows(feed(file).body).first { $0.count > 4 && $0[0] == "row" && $0[4] == target }?[3] ?? ""
 			}
 			switch action {
 			case "kill":
@@ -193,8 +207,8 @@ enum State {
 				return Base.fail("no row for \(target)")
 			}
 			for file in files {
-				let kept = rows(file).filter { !($0.count > 4 && $0[0] == "row" && $0[4] == target) }.map { $0.joined(separator: "\t") }
-				Base.write(file, kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n")
+				let kept = rows(feed(file).body).filter { !($0.count > 4 && $0[0] == "row" && $0[4] == target) }.map { $0.joined(separator: "\t") }
+				put(file, kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n")
 			}
 		}
 		return 0

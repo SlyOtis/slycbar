@@ -10,6 +10,8 @@ struct Shell: View {
 	let sheet: NSScrollView
 	let pad: NSView
 	let twin: NSView
+	let aside: NSView
+	@FocusState private var tree: Bool
 
 	var files: some View {
 		VStack(alignment: .leading, spacing: 4) {
@@ -30,11 +32,18 @@ struct Shell: View {
 			.padding(.trailing, 6)
 			ScrollView {
 				LazyVStack(spacing: 1) {
-					ForEach(model.nodes()) { Row(model: model, node: $0) }
+					ForEach(model.nodes()) { Row(model: model, node: $0).transition(.opacity.combined(with: .move(edge: .top))) }
 				}
 				.background(Thin())
 			}
 			.scrollIndicators(.visible)
+			.focusable().focused($tree).focusEffectDisabled()
+			.simultaneousGesture(TapGesture().onEnded { tree = true })
+			.onKeyPress(keys: [.delete, .deleteForward]) { _ in
+				guard !model.selected.isEmpty else { return .ignored }
+				model.remove(model.selected)
+				return .handled
+			}
 		}
 		.padding(EdgeInsets(top: 6, leading: 6, bottom: 0, trailing: 0))
 	}
@@ -238,6 +247,8 @@ struct Shell: View {
 		let across: CGFloat = max(wide - 6, 1)
 		let left: CGFloat? = twinned && !both ? across * CGFloat(model.splits["split.sides"] ?? 0.5) : nil
 		let middle: CGFloat? = both && !twinned ? across * CGFloat(model.splits["split.preview"] ?? 0.5) : nil
+		let apart: Bool = coding && !twinned && !both && !(model.preview && model.mode == "preview") && !model.beside.isEmpty
+		let first: CGFloat? = apart ? across * CGFloat(model.splits["split.beside"] ?? 0.5) : nil
 		return HStack(spacing: both && twinned ? 6 : 0) {
 			Native(view: twin).frame(width: left).frame(maxWidth: left ?? (twinned ? .infinity : 0), maxHeight: .infinity)
 				.clipShape(RoundedRectangle(cornerRadius: Ink.card))
@@ -245,13 +256,28 @@ struct Shell: View {
 			if twinned, !both {
 				Splitter(model: model, key: "split.sides", total: across)
 			}
-			Native(view: pad).frame(width: middle).frame(maxWidth: middle ?? (coding && !(model.preview && model.mode == "preview") ? .infinity : 0), maxHeight: .infinity)
+			Native(view: pad).frame(width: middle ?? first).frame(maxWidth: middle ?? first ?? (coding && !(model.preview && model.mode == "preview") ? .infinity : 0), maxHeight: .infinity)
 				.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(model.pane == "code" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				.opacity(coding && !(model.preview && model.mode == "preview") ? 1 : 0)
 				.overlay(alignment: .bottomTrailing) {
 					if coding, !(model.preview && model.mode == "preview") {
 						Zoomer(pulse: model.pulse, model: model)
+					}
+				}
+			if apart {
+				Splitter(model: model, key: "split.beside", total: across)
+			}
+			Native(view: aside).frame(maxWidth: apart ? .infinity : 0, maxHeight: .infinity)
+				.clipShape(RoundedRectangle(cornerRadius: Ink.card))
+				.opacity(apart ? 1 : 0)
+				.overlay(alignment: .topTrailing) {
+					if apart {
+						HStack(spacing: 0) {
+							Text((model.beside as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).padding(.leading, 8)
+							Icon(name: "xmark", size: 10, tip: "Close this pane") { model.unside() }
+						}
+						.background(Capsule().fill(Ink.slab)).overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1)).padding(8)
 					}
 				}
 			if both, !twinned {
@@ -262,7 +288,7 @@ struct Shell: View {
 				.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(model.pane == "preview" ? Ink.accent.opacity(0.25) : Ink.line, lineWidth: 1).opacity(both ? 1 : 0))
 				.opacity(!coding || (model.preview && model.mode != "code") ? 1 : 0)
 				.overlay(alignment: .bottomTrailing) {
-					if !model.file.isEmpty, !coding || (model.preview && model.mode != "code") {
+					if !model.file.isEmpty, model.media != "video", model.media != "audio", !coding || (model.preview && model.mode != "code") {
 						Enlarger(sight: model.sight, model: model)
 					}
 				}
@@ -427,7 +453,7 @@ struct Shell: View {
 					}
 			}
 			.padding(.trailing, 8)
-			.frame(height: 38)
+			.frame(height: model.full ? 0 : 38).opacity(model.full ? 0 : 1).clipped()
 			HStack(spacing: 0) {
 				if !model.bare, !model.full {
 					VStack(spacing: 0) {
@@ -578,7 +604,7 @@ struct Shell: View {
 							Feedback(model: model)
 						}
 					}
-					.padding(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 6))
+					.padding(model.full ? EdgeInsets() : EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 6))
 					HStack(spacing: 10) {
 						if model.boardOpen {
 							let chat = !model.hidden.contains("chat")
@@ -630,7 +656,7 @@ struct Shell: View {
 						.opacity(model.hidden.contains("warp") ? 0 : 1).allowsHitTesting(!model.hidden.contains("warp")).frame(maxWidth: model.hidden.contains("warp") ? 0 : nil)
 					}
 					.font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
-					.padding(.leading, 12).padding(.trailing, 6).frame(height: 22).padding(.bottom, 5)
+					.padding(.leading, 12).padding(.trailing, 6).frame(height: model.full ? 0 : 22).padding(.bottom, model.full ? 0 : 5).opacity(model.full ? 0 : 1).clipped()
 				}
 			}
 		}

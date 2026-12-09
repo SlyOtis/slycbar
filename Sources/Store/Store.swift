@@ -1271,6 +1271,29 @@ public final class Store {
 		"""
 		ALTER TABLE accounts ADD COLUMN subscription TEXT NOT NULL DEFAULT '';
 		ALTER TABLE accounts ADD COLUMN subscribed_at TEXT NOT NULL DEFAULT '';
+		""",
+		"""
+		UPDATE OR IGNORE project_rules SET target = (SELECT key FROM scout_items WHERE CAST(id AS TEXT) = project_rules.target) WHERE kind = 'item' AND target IN (SELECT CAST(id AS TEXT) FROM scout_items);
+		INSERT INTO feeds (name, body, at)
+		SELECT 'scout', json_group_array(json(item)), strftime('%Y-%m-%dT%H:%M:%SZ', 'now') FROM (
+			SELECT json_object('key', key, 'source', source, 'kind', kind, 'title', title, 'url', url, 'link', link, 'image', image, 'score', score, 'description', description, 'language', language, 'topics', topics, 'readme', readme, 'first_seen', first_seen, 'last_seen', last_seen, 'week', week) AS item FROM (
+				SELECT i.*, i.score - COALESCE(
+					(SELECT s.score FROM scout_scores s WHERE s.item_id = i.id AND s.day = (SELECT max(t.day) FROM scout_scores t WHERE t.item_id = i.id AND t.day <= date('now', '-7 days'))),
+					(SELECT s.score FROM scout_scores s WHERE s.item_id = i.id AND s.day = (SELECT min(t.day) FROM scout_scores t WHERE t.item_id = i.id)),
+					i.score) AS week
+				FROM scout_items i WHERE i.mark = '' AND i.note = '' AND i.image NOT IN (SELECT source FROM design_images)
+				ORDER BY week DESC, i.score DESC
+			)
+		) WHERE true HAVING count(*) > 0
+		ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at;
+		DELETE FROM scout_scores WHERE item_id IN (SELECT id FROM scout_items WHERE mark = '' AND note = '' AND image NOT IN (SELECT source FROM design_images));
+		DELETE FROM scout_items WHERE mark = '' AND note = '' AND image NOT IN (SELECT source FROM design_images);
+		CREATE TABLE account_switches (
+			id INTEGER PRIMARY KEY,
+			email TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX account_switches_at ON account_switches(at);
 		"""
 	]
 

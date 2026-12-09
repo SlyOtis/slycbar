@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct Find: Identifiable, Equatable {
-	let id: Int
+	let id: String
 	let source: String
 	let kind: String
 	let title: String
@@ -26,7 +26,7 @@ extension Find {
 	static let parts = ["what it is", "already in slycbar", "worth taking", "not for us"]
 
 	func ticket(_ point: String) -> String {
-		String(id) + "\t" + point
+		id + "\t" + point
 	}
 
 	func points(_ part: String) -> [String] {

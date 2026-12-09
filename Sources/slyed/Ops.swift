@@ -9,6 +9,7 @@ struct Ops: View {
 
 	var body: some View {
 		let folder = dir ? path : (path as NSString).deletingLastPathComponent
+		let name = (path as NSString).lastPathComponent
 		Button("New File…") { model.make(folder, false) }
 		Button("New Folder…") { model.make(folder, true) }
 		Divider()
@@ -25,26 +26,50 @@ struct Ops: View {
 			Button(model.screen == "scout" ? "Close Inspiration" : "Inspiration") { model.openScout() }
 			Button(model.screen == "project" ? "Close Project Settings" : "Project Settings") { model.openProject() }
 			Button(model.screen == "git" ? "Close Git" : "Git") { model.openGit() }
+			Button("Index Now") { model.indexNow(path) }
 			Button("Open Folder…") { model.choose() }
 			if model.roots.count > 1 {
 				Button("Close This Project") { model.drop(path) }
 			}
 		} else {
+			Button("Open") {
+				if dir {
+					model.open.insert(path)
+				} else {
+					model.ask(path)
+				}
+			}
+			Button("Open in Default App") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+			if !dir, !model.file.isEmpty, path != model.file {
+				Button("Open Side by Side") { model.side(path) }
+			}
 			if dir {
 				Button("Go Into This Folder") { model.enter(path) }
 				Button("Open as a Project") { model.ask(path) }
-			} else {
 				Button("Index Now") { model.indexNow(path) }
-				Divider()
 			}
+			Divider()
+			Button("Cut") { model.clip(path, true) }
+			Button("Copy") { model.clip(path, false) }
+			Button(dir ? "Paste into This Folder" : "Paste") { model.paste(folder) }
+				.disabled(!NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]))
+			Divider()
 			Button("Rename…") { model.rename(path) }
 			Button("Duplicate") { model.duplicate(path) }
+			Button("Move to…") { model.relocate(path) }
 			Button("Move to Trash") { model.trash(path) }
+			Button("Delete…") { model.remove(path) }
 			Button(dir ? "Folder Settings…" : "File Settings…") {
 				model.scoped = ["path", model.relative(path), dir ? "folder" : "file"]
 				model.openProject()
 			}
 		}
+		Divider()
+		Button("Refresh") { model.renew(path) }
+		if !top {
+			Button(model.depot.armedGit == "reset " + name ? "Click Again to Reset" : "Reset…") { model.discard(path) }
+		}
+		Divider()
 		Button(model.inspected == path ? "Hide Architecture" : "Show Architecture") { model.inspect(path) }
 		Divider()
 		Button("Copy Path") { copy(path) }

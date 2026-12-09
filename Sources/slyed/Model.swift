@@ -75,7 +75,21 @@ final class Model: ObservableObject {
 		roots.removeAll { $0 == path }
 		UserDefaults.standard.set(roots, forKey: "roots")
 	}
-	@Published var file = ""
+	@Published var file = "" {
+		didSet {
+			if file != oldValue, !file.isEmpty {
+				selected = file
+			}
+		}
+	}
+	@Published var selected = ""
+	var treed = false
+	var lifted = ""
+	@Published var beside = ""
+	var side: (String) -> Void = { _ in }
+	var unside: () -> Void = {}
+	var renew: (String) -> Void = { _ in }
+	var reset: (String) -> Void = { _ in }
 	@Published var open: Set<String> = [] {
 		didSet { laid = nil }
 	}
@@ -169,17 +183,106 @@ final class Model: ObservableObject {
 		}
 	}
 
-	func duplicate(_ path: String) {
-		let ext = (path as NSString).pathExtension
-		let stem = (path as NSString).deletingPathExtension
-		var next = stem + " copy" + (ext.isEmpty ? "" : "." + ext)
-		var n = 2
+	func duplicate(_ path: String, _ folder: String? = nil, moving: Bool = false) {
+		let name = (path as NSString).lastPathComponent
+		let ext = (name as NSString).pathExtension
+		let stem = (name as NSString).deletingPathExtension
+		let into = folder ?? (path as NSString).deletingLastPathComponent
+		var next = into + "/" + name
+		if moving {
+			guard into != (path as NSString).deletingLastPathComponent else { return }
+			guard !FileManager.default.fileExists(atPath: next) else {
+				status = name + " already exists in " + (into as NSString).lastPathComponent
+				return
+			}
+		}
+		var n = 1
 		while FileManager.default.fileExists(atPath: next) {
-			next = stem + " copy \(n)" + (ext.isEmpty ? "" : "." + ext)
+			next = into + "/" + stem + (n == 1 ? " copy" : " copy \(n)") + (ext.isEmpty ? "" : "." + ext)
 			n += 1
 		}
-		try? FileManager.default.copyItem(atPath: path, toPath: next)
+		do {
+			if moving {
+				try FileManager.default.moveItem(atPath: path, toPath: next)
+			} else {
+				try FileManager.default.copyItem(atPath: path, toPath: next)
+			}
+		} catch {
+			status = (moving ? "not moved: " : "not copied: ") + error.localizedDescription
+			return
+		}
+		open.insert(into)
 		changed()
+		if moving, file == path {
+			ask(next)
+		}
+	}
+
+	func clip(_ path: String, _ cutting: Bool) {
+		NSPasteboard.general.clearContents()
+		NSPasteboard.general.writeObjects([URL(fileURLWithPath: path) as NSURL])
+		lifted = cutting ? path : ""
+		status = (cutting ? "cut " : "copied ") + (path as NSString).lastPathComponent
+	}
+
+	func paste(_ folder: String) {
+		let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+		guard !urls.isEmpty else {
+			status = "nothing to paste"
+			return
+		}
+		for url in urls {
+			duplicate(url.path, folder, moving: url.path == lifted)
+		}
+		lifted = ""
+	}
+
+	func relocate(_ path: String) {
+		let panel = NSOpenPanel()
+		panel.canChooseFiles = false
+		panel.canChooseDirectories = true
+		panel.canCreateDirectories = true
+		panel.prompt = "Move"
+		panel.message = "Move " + (path as NSString).lastPathComponent + " to"
+		panel.directoryURL = URL(fileURLWithPath: (path as NSString).deletingLastPathComponent)
+		guard panel.runModal() == .OK, let chosen = panel.url else { return }
+		duplicate(path, chosen.path, moving: true)
+	}
+
+	func discard(_ path: String) {
+		let name = (path as NSString).lastPathComponent
+		if depot.ask("reset " + name) {
+			reset(path)
+		} else {
+			status = "click Reset again to discard the uncommitted changes of " + name
+		}
+	}
+
+	func remove(_ path: String) {
+		let name = (path as NSString).lastPathComponent
+		var folder: ObjCBool = false
+		let dir = FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue
+		let alert = NSAlert()
+		alert.messageText = "Delete " + name + "?"
+		alert.informativeText = dir ? name + " is a folder, it goes with everything in it." : name + " is deleted from the disk."
+		alert.addButton(withTitle: "Move to Trash")
+		alert.addButton(withTitle: "Delete")
+		alert.addButton(withTitle: "Cancel")
+		alert.buttons[1].hasDestructiveAction = true
+		switch alert.runModal() {
+		case .alertFirstButtonReturn:
+			trash(path)
+		case .alertSecondButtonReturn:
+			DispatchQueue.global().async {
+				let failed = (try? FileManager.default.removeItem(atPath: path)) == nil
+				DispatchQueue.main.async {
+					self.status = failed ? "not deleted: " + name : name + " deleted"
+					self.changed()
+				}
+			}
+		default:
+			break
+		}
 	}
 
 	func trash(_ path: String) {
@@ -407,7 +510,8 @@ final class Model: ObservableObject {
 	}
 
 	func indexNow(_ path: String) {
-		let dir = (path as NSString).deletingLastPathComponent
+		var folder: ObjCBool = false
+		let dir = FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : (path as NSString).deletingLastPathComponent
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		status = "indexing " + (projectRoot(path) as NSString).lastPathComponent
 		DispatchQueue.global().async {

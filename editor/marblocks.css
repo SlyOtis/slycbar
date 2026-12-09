@@ -582,3 +582,22 @@ body {
   }
 }
 
+
+.np-doc .mar-block-handle-group {
+  gap: 0;
+  padding: 0.25em 0.375em 0.25em 0.25em;
+  border-radius: var(--mar-block-radius);
+}
+
+.np-doc .mar-block-handle-group:hover {
+  z-index: 40;
+  background: color-mix(in srgb, var(--mar-surface-0), transparent 12%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.np-doc .mar-block-handle,
+.np-doc .mar-block-handle-group .mar-icon-btn.mar-block-handle-more {
+  width: 1.75em;
+  height: 1.75em;
+}

@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 public enum Scout {
-	static let usage = "usage: slybar scout [--json] [--limit n] [--sort week]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id>|mark <id>... seen|look|analysed|dropped|none|analyse <id>|add <url|owner/name>...|sources|source add <reddit|github|trending> <name> [--query q]|source drop <id>; trending takes daily, weekly or monthly as its name and a language as --query; json in a pipe"
+	static let usage = "usage: slybar scout [--json] [--limit n] [--sort week]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id|key>|keep <id|key>...|mark <id|key>... seen|look|analysed|dropped|none|analyse <id|key>|add <url|owner/name>...|sources|source add <reddit|github|trending> <name> [--query q]|source drop <id>; trending takes daily, weekly or monthly as its name and a language as --query; json in a pipe"
 	static let evaluateUsage = "usage: slybar evaluate|evaluate answer <n> <text...> [--session id]|evaluate list [--all] [--json]|evaluate search [--top n] [--json]|evaluate method [--json]|evaluate bench <name> --ran <text> --verdict <word> [--num key=value,key=value]|evaluate runs [<name>] [--all] [--json]|evaluate skills [<path>...] [--json]|evaluate adversarial [--json]|evaluate audio <folder> [--json]|evaluate d2 <file.d2>... [--json]|evaluate verify [<ref|rule>...] [--sync] [--json]"
 	static let questions = ["What did not work for you?", "Where did you stop?", "What was in the way?", "What tools are you missing?", "What should be restructured or optimized?"]
 	static let marks = ["seen", "look", "analysed", "dropped"]
@@ -54,7 +54,7 @@ public enum Scout {
 		let now = Tasks.stamp()
 		guard let held else {
 			store.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)",
-				[key, item["source"] as? String ?? "", item["kind"] as? String ?? "", item["title"] as? String ?? "", item["url"] as? String ?? "", item["link"] as? String ?? "", image, score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", readme, hash, now, now])
+				[key, item["source"] as? String ?? "", item["kind"] as? String ?? "", item["title"] as? String ?? "", item["url"] as? String ?? "", item["link"] as? String ?? "", image, score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", readme, hash, item["first_seen"] as? String ?? now, now])
 			store.exec("INSERT OR REPLACE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [store.last, day(), score])
 			return "fresh"
 		}
@@ -135,20 +135,30 @@ public enum Scout {
 		return ran.code == 0 ? try? JSONSerialization.jsonObject(with: Data(ran.out.utf8)) : nil
 	}
 
-	static func repo(_ store: Store, _ json: Json, _ source: String, _ force: Bool) -> Json {
+	static func repo(_ store: Store, _ json: Json, _ source: String, _ force: Bool, _ previous: [String: Json]) -> Json {
 		let full = json["full_name"] as? String ?? ""
-		let held = store.rows("SELECT readme, last_seen FROM scout_items WHERE key = ?", ["github:" + full.lowercased()]).first
+		let key = "github:" + full.lowercased()
+		let held = store.rows("SELECT readme, last_seen FROM scout_items WHERE key = ?", [key]).first
+		let before = previous[key]
 		let pushed = json["pushed_at"] as? String ?? ""
-		let moved = force || pushed > held?.text(1) ?? ""
-		var readme = held?.text(0) ?? ""
+		let moved = force || pushed > held?.text(1) ?? before?["last_seen"] as? String ?? ""
+		var readme = held?.text(0) ?? before?["readme"] as? String ?? ""
 		if readme.isEmpty || moved, readmes < 80 {
 			readmes += 1
 			let ran = Base.run("gh", ["api", "repos/" + full + "/readme", "-H", "Accept: application/vnd.github.raw"])
 			readme = ran.code == 0 ? String(ran.out.prefix(1500)) : readme
 		}
 		let version = (force ? Tasks.stamp() : pushed).filter(\.isNumber)
-		return ["key": "github:" + full.lowercased(), "source": source, "kind": "repo", "title": full, "url": json["html_url"] as? String ?? "https://github.com/" + full, "link": "", "image": "https://opengraph.githubassets.com/" + version + "/" + full,
-			"score": json["stargazers_count"] as? Int ?? 0, "description": json["description"] as? String ?? "", "language": json["language"] as? String ?? "", "topics": (json["topics"] as? [String] ?? []).joined(separator: ","), "readme": readme]
+		let stars = json["stargazers_count"] as? Int ?? 0
+		let created = json["created_at"] as? String ?? ""
+		let young = ISO8601DateFormatter().date(from: created).map { Date().timeIntervalSince($0) < recent * Improve.day } ?? false
+		return ["key": key, "source": source, "kind": "repo", "title": full, "url": json["html_url"] as? String ?? "https://github.com/" + full, "link": "", "image": "https://opengraph.githubassets.com/" + version + "/" + full,
+			"score": stars, "description": json["description"] as? String ?? "", "language": json["language"] as? String ?? "", "topics": (json["topics"] as? [String] ?? []).joined(separator: ","), "readme": readme, "first_seen": created.isEmpty ? Tasks.stamp() : created, "week": young ? stars : 0]
+	}
+
+	static func feed(_ store: Store) -> [Json] {
+		guard let body = store.rows("SELECT body FROM feeds WHERE name = 'scout'").first?.text(0) else { return [] }
+		return (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [Json] ?? []
 	}
 
 	static func fetch(_ force: Bool) -> Int32 {
@@ -162,7 +172,24 @@ public enum Scout {
 		let started = Date()
 		var counts: [String: Int] = [:]
 		var failed: [String] = []
+		var lost: Set<String> = []
 		var linked: [String: String] = [:]
+		var gathered: [String: Json] = [:]
+		let now = Tasks.stamp()
+		let before = feed(store)
+		let previous = Dictionary(before.compactMap { item in (item["key"] as? String).map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
+		func gather(_ item: Json) {
+			let key = item["key"] as? String ?? ""
+			guard var held = gathered[key] else {
+				var fresh = item
+				fresh["last_seen"] = now
+				gathered[key] = fresh
+				return
+			}
+			held["week"] = max(held["week"] as? Int ?? 0, item["week"] as? Int ?? 0)
+			held["score"] = max(held["score"] as? Int ?? 0, item["score"] as? Int ?? 0)
+			gathered[key] = held
+		}
 		let bearer = token()
 		if bearer == nil {
 			Base.say("scout: the reddit sources require a reddit account and are skipped; slybar scout reddit login stores its app and login")
@@ -170,10 +197,14 @@ public enum Scout {
 		for source in store.rows("SELECT kind, name, query FROM scout_sources WHERE active = 1 ORDER BY id") {
 			let name = source.text(1)
 			if source.text(0) == "reddit" {
-				guard let bearer else { continue }
+				guard let bearer else {
+					lost.insert("r/" + name)
+					continue
+				}
 				let ran = Base.run("/usr/bin/curl", ["-sfL", "--max-time", "30", "-A", agent, "-K", "-", "https://oauth.reddit.com/r/" + name + "/top?t=week&limit=50&raw_json=1"], input: "header = \"Authorization: bearer \(bearer)\"\n")
 				guard ran.code == 0, let body = Base.parse(ran.out), let children = (body["data"] as? Json)?["children"] as? [Json] else {
 					failed.append("r/" + name)
+					lost.insert("r/" + name)
 					continue
 				}
 				for child in children {
@@ -184,37 +215,68 @@ public enum Scout {
 					let direct = url.range(of: #"\.(jpe?g|png|gif|webp)(\?.*)?$"#, options: [.regularExpression, .caseInsensitive]) == nil ? "" : url
 					let text = url + "\n" + (post["selftext"] as? String ?? "")
 					for full in repos(text) where linked[full] == nil { linked[full] = "r/" + name }
-					let item: Json = ["key": "reddit:" + id, "source": "r/" + name, "kind": "post", "title": post["title"] as? String ?? "", "url": url, "link": "https://www.reddit.com" + (post["permalink"] as? String ?? ""),
-						"image": !preview.isEmpty ? preview : !direct.isEmpty ? direct : thumb.hasPrefix("http") ? thumb : "", "score": post["score"] as? Int ?? 0, "description": String((post["selftext"] as? String ?? "").prefix(600)), "language": "", "topics": post["link_flair_text"] as? String ?? "", "readme": ""]
-					counts[keep(store, item), default: 0] += 1
+					let posted = (post["created_utc"] as? NSNumber).map { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0.doubleValue)) } ?? Tasks.stamp()
+					gather(["key": "reddit:" + id, "source": "r/" + name, "kind": "post", "title": post["title"] as? String ?? "", "url": url, "link": "https://www.reddit.com" + (post["permalink"] as? String ?? ""),
+						"image": !preview.isEmpty ? preview : !direct.isEmpty ? direct : thumb.hasPrefix("http") ? thumb : "", "score": post["score"] as? Int ?? 0, "description": String((post["selftext"] as? String ?? "").prefix(600)), "language": "", "topics": post["link_flair_text"] as? String ?? "", "readme": "", "first_seen": posted, "week": post["score"] as? Int ?? 0])
 				}
 				continue
 			}
 			if source.text(0) == "trending" {
 				let language = source.text(2).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
 				let ran = Base.run("/usr/bin/curl", ["-sfL", "--max-time", "30", "-A", agent, "https://github.com/trending" + (language.isEmpty ? "" : "/" + language) + "?since=" + name])
-				let page = ran.code == 0 ? ran.out.matches(of: #/<h2 class="h3 lh-condensed">[\s\S]*?href="/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"/#).map { String($0.1) } : []
+				var page: [(full: String, gained: Int)] = []
+				if ran.code == 0 {
+					for block in ran.out.components(separatedBy: "<article").dropFirst() {
+						guard let found = block.firstMatch(of: #/<h2 class="h3 lh-condensed">[\s\S]*?href="/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"/#) else { continue }
+						let figure = block.firstMatch(of: #/([\d,]+)\s+stars\s+(today|this week|this month)/#)
+						page.append((String(found.1), figure.map { $0.2 == "this month" ? 0 : Int($0.1.replacingOccurrences(of: ",", with: "")) ?? 0 } ?? 0))
+					}
+				}
 				guard !page.isEmpty else {
 					failed.append("trending " + name)
+					lost.insert("trending " + name)
 					continue
 				}
-				for full in page {
+				for (full, gained) in page {
 					guard let json = gh(["repos/" + full]) as? Json else { continue }
-					counts[keep(store, repo(store, json, "trending " + name, force)), default: 0] += 1
+					var item = repo(store, json, "trending " + name, force, previous)
+					item["week"] = max(item["week"] as? Int ?? 0, gained)
+					gather(item)
 				}
 				continue
 			}
 			for window in ["created:>=" + day(30), "pushed:>=" + day(7)] {
 				guard let found = gh(["-X", "GET", "search/repositories", "-f", "q=" + source.text(2) + " " + window, "-f", "sort=stars", "-f", "order=desc", "-f", "per_page=30"]) as? Json, let items = found["items"] as? [Json] else {
 					failed.append("github " + name)
+					lost.insert("github " + name)
 					continue
 				}
-				for json in items { counts[keep(store, repo(store, json, "github " + name, force)), default: 0] += 1 }
+				for json in items { gather(repo(store, json, "github " + name, force, previous)) }
 			}
 		}
 		for (full, from) in linked.sorted(by: { $0.key < $1.key }).prefix(60) {
 			guard let json = gh(["repos/" + full]) as? Json else { continue }
-			counts[keep(store, repo(store, json, from + " link", force)), default: 0] += 1
+			gather(repo(store, json, from + " link", force, previous))
+		}
+		for key in gathered.keys.sorted() {
+			guard let item = gathered[key] else { continue }
+			if store.rows("SELECT 1 FROM scout_items WHERE key = ?", [key]).first != nil {
+				counts[keep(store, item), default: 0] += 1
+			} else if let held = previous[key] {
+				counts[held["score"] as? Int == item["score"] as? Int ? "same" : "changed", default: 0] += 1
+			} else {
+				counts["fresh", default: 0] += 1
+			}
+		}
+		for item in before where gathered[item["key"] as? String ?? ""] == nil {
+			let from = item["source"] as? String ?? ""
+			if lost.contains(from) || from.hasSuffix(" link") && lost.contains(String(from.dropLast(5))) {
+				gathered[item["key"] as? String ?? ""] = item
+			}
+		}
+		if !gathered.isEmpty {
+			let body = Base.text(gathered.values.sorted { ($0["week"] as? Int ?? 0, $0["score"] as? Int ?? 0, $0["key"] as? String ?? "") > ($1["week"] as? Int ?? 0, $1["score"] as? Int ?? 0, $1["key"] as? String ?? "") })
+			store.exec("INSERT INTO feeds (name, body, at) VALUES ('scout', ?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at", [body, now])
 		}
 		let seconds = Date().timeIntervalSince(started)
 		store.exec("INSERT INTO scout_runs (at, seconds, fresh, changed, same, failed) VALUES (?, ?, ?, ?, ?, ?)", [Tasks.stamp(), seconds, counts["fresh"] ?? 0, counts["changed"] ?? 0, counts["same"] ?? 0, failed.joined(separator: ", ")])
@@ -222,18 +284,65 @@ public enum Scout {
 		return failed.isEmpty ? 0 : 1
 	}
 
-	static let fields = "i.id, i.source, i.kind, i.title, i.url, i.link, i.image, i.score, i.description, i.language, i.topics, i.readme, i.mark, i.note, i.first_seen, i.last_seen"
+	static let fields = "i.id, i.source, i.kind, i.title, i.url, i.link, i.image, i.score, i.description, i.language, i.topics, i.readme, i.mark, i.note, i.first_seen, i.last_seen, i.key"
 
-	static func recent(_ store: Store, _ limit: Int, _ weekly: Bool) -> [Row] {
-		let rows = store.rows("SELECT \(fields) FROM scout_items i WHERE i.mark != 'dropped' ORDER BY i.last_seen DESC, i.score DESC" + (weekly ? "" : " LIMIT ?"), weekly ? [] : [limit]).filter(kept)
-		guard weekly else { return rows }
+	static func entries(_ store: Store) -> [Json] {
 		let gained = gains(store)
-		return Array(rows.sorted { (gained[$0.int(0)] ?? 0) > (gained[$1.int(0)] ?? 0) }.prefix(limit))
+		let history = histories(store)
+		var held: [String: Json] = [:]
+		var dropped: Set<String> = []
+		for row in store.rows("SELECT \(fields) FROM scout_items i") {
+			guard row.text(12) != "dropped" else {
+				dropped.insert(row.text(16))
+				continue
+			}
+			let scores = history[row.int(0)] ?? []
+			let days = max(1.0, (ISO8601DateFormatter().date(from: row.text(15))?.timeIntervalSince(ISO8601DateFormatter().date(from: row.text(14)) ?? Date()) ?? 0) / Improve.day)
+			held[row.text(16)] = ["id": row.int(0), "key": row.text(16), "source": row.text(1), "kind": row.text(2), "title": row.text(3), "url": row.text(4), "link": row.text(5), "image": row.text(6), "score": row.int(7), "description": row.text(8), "language": row.text(9),
+				"topics": row.text(10).split(separator: ",").map(String.init), "readme": row.text(11), "mark": row.text(12), "note": row.text(13), "first_seen": row.text(14), "last_seen": row.text(15), "history": scores, "week": gained[row.int(0)] ?? 0, "growth": Double((scores.last ?? 0) - (scores.first ?? 0)) / days] as Json
+		}
+		var out: [Json] = []
+		for fetched in feed(store) {
+			let key = fetched["key"] as? String ?? ""
+			let week = fetched["week"] as? Int ?? 0
+			guard !dropped.contains(key) else { continue }
+			guard var own = held.removeValue(forKey: key) else {
+				var one = fetched
+				one["topics"] = (fetched["topics"] as? String ?? "").split(separator: ",").map(String.init)
+				one["mark"] = ""
+				one["note"] = ""
+				one["history"] = [Int]()
+				one["growth"] = Double(week) / recent
+				out.append(one)
+				continue
+			}
+			own["week"] = max(own["week"] as? Int ?? 0, week)
+			own["growth"] = max(own["growth"] as? Double ?? 0, Double(week) / recent)
+			out.append(own)
+		}
+		return (out + held.values).filter(kept).sorted { ($0["week"] as? Int ?? 0, $0["score"] as? Int ?? 0, $0["key"] as? String ?? "") > ($1["week"] as? Int ?? 0, $1["score"] as? Int ?? 0, $1["key"] as? String ?? "") }
 	}
 
-	public static func found(_ store: Store, _ limit: Int) -> [[String: Any]] {
-		let gained = gains(store)
-		return recent(store, limit, false).map { json(store, $0, gained[$0.int(0)] ?? 0) }
+	public static func found(_ store: Store, _ offset: Int, _ limit: Int) -> [[String: Any]] {
+		entries(store).dropFirst(offset).prefix(limit).map { item in
+			var one = item
+			one["readme"] = nil
+			return one
+		}
+	}
+
+	static func adopt(_ store: Store, _ word: String, _ create: Bool = true) -> Int? {
+		if let held = store.rows("SELECT id FROM scout_items WHERE key = ? OR CAST(id AS TEXT) = ?", [word, word]).first {
+			return held.int(0)
+		}
+		guard create, let item = feed(store).first(where: { $0["key"] as? String == word }) else { return nil }
+		keep(store, item)
+		guard let id = store.rows("SELECT id FROM scout_items WHERE key = ?", [word]).first?.int(0) else { return nil }
+		let week = item["week"] as? Int ?? 0
+		if week > 0 {
+			store.exec("INSERT OR IGNORE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [id, day(recent), max((item["score"] as? Int ?? 0) - week, 0)])
+		}
+		return id
 	}
 
 	static func gains(_ store: Store) -> [Int: Int] {
@@ -251,31 +360,32 @@ public enum Scout {
 		return out
 	}
 
-	static func json(_ store: Store, _ row: Row, _ gain: Int, _ score: Double? = nil) -> Json {
-		let history = store.rows("SELECT score FROM scout_scores WHERE item_id = ? ORDER BY day", [row.int(0)]).map { $0.int(0) }
-		let days = max(1.0, (ISO8601DateFormatter().date(from: row.text(15))?.timeIntervalSince(ISO8601DateFormatter().date(from: row.text(14)) ?? Date()) ?? 0) / Improve.day)
-		var out: Json = ["id": row.int(0), "source": row.text(1), "kind": row.text(2), "title": row.text(3), "url": row.text(4), "link": row.text(5), "image": row.text(6), "score": row.int(7), "description": row.text(8), "language": row.text(9),
-			"topics": row.text(10).split(separator: ",").map(String.init), "mark": row.text(12), "note": row.text(13), "first_seen": row.text(14), "last_seen": row.text(15), "history": history, "week": gain, "growth": Double((history.last ?? 0) - (history.first ?? 0)) / days]
-		if let score { out["rank"] = score }
+	static func histories(_ store: Store) -> [Int: [Int]] {
+		var out: [Int: [Int]] = [:]
+		for row in store.rows("SELECT item_id, score FROM scout_scores ORDER BY item_id, day") {
+			out[row.int(0), default: []].append(row.int(1))
+		}
 		return out
 	}
 
-	static func kept(_ row: Row) -> Bool {
+	static func kept(_ item: Json) -> Bool {
 		let here = FileManager.default.currentDirectoryPath
-		return !Consent.ruled(here, "item", String(row.int(0)), "scout") && !Consent.ruled(here, "source", row.text(1), "scout")
+		return !Consent.ruled(here, "item", item["key"] as? String ?? "", "scout") && !Consent.ruled(here, "source", item["source"] as? String ?? "", "scout")
 	}
 
-	static func rank(_ store: Store, _ words: String, source: String = "", mark: String = "", top: Int = 20) -> [(row: Row, score: Double)] {
+	static func rank(_ store: Store, _ words: String, source: String = "", mark: String = "", top: Int = 20) -> [(item: Json, score: Double)] {
 		let patterns = words.split(separator: " ").map(String.init).filter { $0.hasPrefix("/") && $0.hasSuffix("/") && $0.count > 2 }.compactMap { try? NSRegularExpression(pattern: String($0.dropFirst().dropLast()), options: .caseInsensitive) }
 		let terms = Memory.terms(words, reach)
-		let gained = gains(store)
 		guard !terms.isEmpty || !patterns.isEmpty else { return [] }
-		let pool = store.rows("SELECT \(fields) FROM scout_items i WHERE (? = '' OR i.source = ? OR i.source LIKE ? || ' %') AND (? = '' OR i.mark = ?) AND i.mark != 'dropped'", [source, source, source, mark, mark]).filter(kept)
+		let pool = entries(store).filter { item in
+			let from = item["source"] as? String ?? ""
+			return (source.isEmpty || from == source || from.hasPrefix(source + " ")) && (mark.isEmpty || item["mark"] as? String == mark)
+		}
 		let total = Double(pool.count)
-		let hay = pool.map { row in (title: row.text(3).lowercased(), tags: (row.text(10) + " " + row.text(9)).lowercased(), body: (row.text(8) + " " + row.text(11) + " " + row.text(13)).lowercased()) }
+		let hay = pool.map { item in (title: (item["title"] as? String ?? "").lowercased(), tags: ((item["topics"] as? [String] ?? []).joined(separator: ",") + " " + (item["language"] as? String ?? "")).lowercased(), body: ((item["description"] as? String ?? "") + " " + (item["readme"] as? String ?? "") + " " + (item["note"] as? String ?? "")).lowercased()) }
 		let df = terms.map { term in hay.filter { $0.title.contains(term) || $0.tags.contains(term) || $0.body.contains(term) }.count }
-		var scored: [(row: Row, score: Double)] = []
-		for (at, row) in pool.enumerated() {
+		var scored: [(item: Json, score: Double)] = []
+		for (at, item) in pool.enumerated() {
 			var score = 0.0
 			for (n, term) in terms.enumerated() where df[n] > 0 {
 				let h = (hay[at].title.contains(term) ? weight.title : 0) + (hay[at].tags.contains(term) ? weight.tags : 0) + (hay[at].body.contains(term) ? weight.body : 0)
@@ -285,19 +395,21 @@ public enum Scout {
 				let text = hay[at].title + " " + hay[at].tags + " " + hay[at].body
 				if pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { score += weight.pattern }
 			}
-			if score > 0 { scored.append((row, (score * 10).rounded() / 10 + log10(Double(max(row.int(7), 1))) / scale + log10(Double(max(gained[row.int(0)] ?? 0, 0) + 1)) / scale)) }
+			if score > 0 { scored.append((item, (score * 10).rounded() / 10 + log10(Double(max(item["score"] as? Int ?? 0, 1))) / scale + log10(Double(max(item["week"] as? Int ?? 0, 0) + 1)) / scale)) }
 		}
 		return Array(scored.sorted { $0.score > $1.score }.prefix(top))
 	}
 
-	static func say(_ store: Store, _ hits: [(row: Row, score: Double?)], _ piped: Bool) {
-		let gained = gains(store)
+	static func say(_ hits: [(item: Json, score: Double?)], _ piped: Bool) {
 		for hit in hits {
-			let gain = gained[hit.row.int(0)] ?? 0
+			var item = hit.item
+			item["readme"] = nil
+			let week = item["week"] as? Int ?? 0
 			if piped {
-				Base.say(Base.text(json(store, hit.row, gain, hit.score)))
+				if let score = hit.score { item["rank"] = score }
+				Base.say(Base.text(item))
 			} else {
-				Base.say("\(hit.row.int(0))  \(hit.score.map { String(format: "[%.1f] ", $0) } ?? "")\(hit.row.text(1))  \(hit.row.int(7))" + (gain == 0 ? "" : String(format: "  %+d week", gain)) + "  \(hit.row.text(3))" + (hit.row.text(12).isEmpty ? "" : "  " + hit.row.text(12)) + "\n    \(hit.row.text(4))" + (hit.row.text(8).isEmpty ? "" : "\n    " + String(hit.row.text(8).prefix(160)).replacingOccurrences(of: "\n", with: " ")))
+				Base.say("\(item["id"].map { "\($0)" } ?? item["key"] as? String ?? "")  \(hit.score.map { String(format: "[%.1f] ", $0) } ?? "")\(item["source"] as? String ?? "")  \(item["score"] as? Int ?? 0)" + (week == 0 ? "" : String(format: "  %+d week", week)) + "  \(item["title"] as? String ?? "")" + ((item["mark"] as? String ?? "").isEmpty ? "" : "  " + (item["mark"] as? String ?? "")) + "\n    \(item["url"] as? String ?? "")" + ((item["description"] as? String ?? "").isEmpty ? "" : "\n    " + String((item["description"] as? String ?? "").prefix(160)).replacingOccurrences(of: "\n", with: " ")))
 			}
 		}
 	}
@@ -318,10 +430,13 @@ public enum Scout {
 		guard Consent.allows(root, "scout"), let store = store() else { return [] }
 		let words = findings.joined(separator: " ") + " " + terms(root)
 		let matched = Set(Memory.terms(words, 24))
-		return rank(store, words, top: 40).filter { $0.row.text(2) == "repo" && !["analysed", "dropped", "seen"].contains($0.row.text(12)) }.prefix(5).map { hit in
-			let hay = (hit.row.text(3) + " " + hit.row.text(8) + " " + hit.row.text(10) + " " + hit.row.text(11)).lowercased()
+		return rank(store, words, top: 40).filter { $0.item["kind"] as? String == "repo" && !["analysed", "dropped", "seen"].contains($0.item["mark"] as? String ?? "") }.prefix(5).map { hit in
+			let title = hit.item["title"] as? String ?? ""
+			let description = hit.item["description"] as? String ?? ""
+			let language = hit.item["language"] as? String ?? ""
+			let hay = (title + " " + description + " " + (hit.item["topics"] as? [String] ?? []).joined(separator: ",") + " " + (hit.item["readme"] as? String ?? "")).lowercased()
 			let why = matched.filter { hay.contains($0) }.sorted().prefix(6).joined(separator: ", ")
-			return (hit.row.text(3), hit.row.text(4), "\(hit.row.int(7)) stars, \(hit.row.text(9).isEmpty ? "" : hit.row.text(9) + ", ")matches " + why + (hit.row.text(8).isEmpty ? "" : ": " + String(hit.row.text(8).prefix(140))))
+			return (title, hit.item["url"] as? String ?? "", "\(hit.item["score"] as? Int ?? 0) stars, \(language.isEmpty ? "" : language + ", ")matches " + why + (description.isEmpty ? "" : ": " + String(description.prefix(140))))
 		}
 	}
 
@@ -365,22 +480,26 @@ public enum Scout {
 		case "reddit": return reddit(words)
 		case "search":
 			let hits = rank(store, words.joined(separator: " "), source: named["source"] ?? "", mark: named["mark"] ?? "", top: Int(named["top"] ?? "") ?? 20)
-			say(store, hits.map { (row: $0.row, score: Optional($0.score)) }, piped)
+			say(hits.map { (item: $0.item, score: Optional($0.score)) }, piped)
 			return 0
 		case "show":
-			guard let id = words.first.flatMap({ Int($0) }), let row = store.rows("SELECT \(fields) FROM scout_items i WHERE i.id = ?", [id]).first else { return Base.fail(usage, 2) }
-			var out = json(store, row, gains(store)[id] ?? 0)
-			out["readme"] = row.text(11)
-			Base.say(piped ? Base.text(out) : "\(row.text(3))\n\(row.text(4))\n\(row.text(1))  \(row.int(7))  \(row.text(9))  \(row.text(10))\n\n\(row.text(8))\n\n\(row.text(13).isEmpty ? row.text(11) : row.text(13))")
+			guard let word = words.first, let item = entries(store).first(where: { $0["key"] as? String == word || ($0["id"] as? Int).map(String.init) == word }) else { return Base.fail(usage, 2) }
+			Base.say(piped ? Base.text(item) : "\(item["title"] as? String ?? "")\n\(item["url"] as? String ?? "")\n\(item["source"] as? String ?? "")  \(item["score"] as? Int ?? 0)  \(item["language"] as? String ?? "")  \((item["topics"] as? [String] ?? []).joined(separator: ","))\n\n\(item["description"] as? String ?? "")\n\n\((item["note"] as? String ?? "").isEmpty ? item["readme"] as? String ?? "" : item["note"] as? String ?? "")")
+			return 0
+		case "keep":
+			let ids = words.compactMap { adopt(store, $0) }
+			guard !ids.isEmpty else { return Base.fail(usage, 2) }
+			Base.say("scout: \(ids.count) kept")
 			return 0
 		case "mark":
-			let ids = words.dropLast().compactMap { Int($0) }
-			guard let mark = words.last, marks.contains(mark) || mark == "none", !ids.isEmpty else { return Base.fail(usage, 2) }
+			guard let mark = words.last, marks.contains(mark) || mark == "none", words.count > 1 else { return Base.fail(usage, 2) }
+			let ids = words.dropLast().compactMap { adopt(store, $0, mark != "none") }
+			guard !ids.isEmpty else { return Base.fail(usage, 2) }
 			ids.forEach { store.exec("UPDATE scout_items SET mark = ? WHERE id = ?", [mark == "none" ? "" : mark, $0]) }
 			Base.say("scout: \(ids.count) marked \(mark)")
 			return 0
 		case "analyse":
-			guard let id = words.first.flatMap({ Int($0) }) else { return Base.fail(usage, 2) }
+			guard let word = words.first, let id = adopt(store, word) else { return Base.fail(usage, 2) }
 			return analyse(store, id)
 		case "add":
 			let wanted: [String] = words.flatMap { (word: String) -> [String] in word.contains("github.com/") ? repos(word) : [word.trimmingCharacters(in: CharacterSet(charactersIn: "/"))] }.filter { $0.split(separator: "/").count == 2 }
@@ -392,7 +511,7 @@ public enum Scout {
 					missed += 1
 					continue
 				}
-				let item = repo(store, json, "added", false)
+				let item = repo(store, json, "added", false, [:])
 				let state = keep(store, item)
 				let id = store.rows("SELECT id FROM scout_items WHERE key = ?", [item["key"] as? String ?? ""]).first?.int(0) ?? 0
 				store.exec("UPDATE scout_items SET mark = 'look' WHERE id = ? AND mark = ''", [id])
@@ -419,7 +538,8 @@ public enum Scout {
 		case "", "--json", "--limit", "--sort":
 			let limit = Int(Memory.options(args).named["limit"] ?? "") ?? 400
 			let weekly = Memory.options(args).named["sort"] == "week"
-			say(store, recent(store, limit, weekly).map { (row: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
+			let list = weekly ? entries(store) : entries(store).sorted { ($0["last_seen"] as? String ?? "", $0["score"] as? Int ?? 0) > ($1["last_seen"] as? String ?? "", $1["score"] as? Int ?? 0) }
+			say(list.prefix(limit).map { (item: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
 			return 0
 		default: return Base.fail(usage, 2)
 		}
@@ -451,7 +571,7 @@ public enum Scout {
 		case "search":
 			guard let project = Index.project(store, root) else { return 0 }
 			let hits = rank(store, heard(store, project), top: Int(named["top"] ?? "") ?? shown)
-			say(store, hits.map { (row: $0.row, score: Optional($0.score)) }, piped)
+			say(hits.map { (item: $0.item, score: Optional($0.score)) }, piped)
 			return 0
 		case "method": return Evaluate.method(piped)
 		case "bench": return Evaluate.bench(words, named, piped, root, store)

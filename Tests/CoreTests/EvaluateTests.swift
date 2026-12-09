@@ -103,8 +103,39 @@ func tone(_ hertz: Float, _ seconds: Float, rate: Int = 8000, level: Float = 0.5
 	#expect(gains[rising] == 1135)
 	#expect(gains[fresh] == 30)
 	#expect(gains[flat] == 0)
-	let row = try #require(store.rows("SELECT \(Scout.fields) FROM scout_items i WHERE i.id = ?", [rising]).first)
-	#expect(Scout.json(store, row, gains[rising] ?? 0)["week"] as? Int == 1135)
+	let entries = Scout.entries(store)
+	#expect(entries.first { $0["key"] as? String == "a" }?["week"] as? Int == 1135)
+	#expect(entries.map { $0["key"] as? String } == ["a", "b", "c"])
+}
+
+@Test func scoutReadsThePagesOfTheFeedAndKeepsAnItemAtItsFirstTouch() throws {
+	let store = try scratchStore()
+	func fetched(_ key: String, _ score: Int, _ week: Int) -> Json {
+		["key": key, "source": "s", "kind": "repo", "title": key, "url": "u", "link": "", "image": "", "score": score, "description": "", "language": "", "topics": "x,y", "readme": "r", "first_seen": "2026-01-01T00:00:00Z", "last_seen": "2026-01-02T00:00:00Z", "week": week]
+	}
+	let body = Base.text([fetched("github:a", 900, 5), fetched("github:b", 60, 50), fetched("github:c", 300, 20), fetched("github:d", 40, 20)])
+	store.exec("INSERT INTO feeds (name, body, at) VALUES ('scout', ?, 't')", [body])
+	#expect(Scout.found(store, 0, 2).map { $0["key"] as? String } == ["github:b", "github:c"])
+	#expect(Scout.found(store, 2, 2).map { $0["key"] as? String } == ["github:d", "github:a"])
+	#expect(Scout.found(store, 4, 2).isEmpty)
+	#expect(Scout.found(store, 0, 1).first?["topics"] as? [String] == ["x", "y"])
+	#expect(Scout.found(store, 0, 1).first?["readme"] == nil)
+	#expect(store.rows("SELECT count(*) FROM scout_items").first?.int(0) == 0)
+	#expect(Scout.adopt(store, "github:zzz", false) == nil)
+	#expect(store.rows("SELECT count(*) FROM scout_items").first?.int(0) == 0)
+	let id = try #require(Scout.adopt(store, "github:b"))
+	#expect(Scout.adopt(store, "github:b") == id)
+	#expect(Scout.adopt(store, String(id), false) == id)
+	#expect(store.rows("SELECT count(*) FROM scout_items").first?.int(0) == 1)
+	#expect(store.rows("SELECT first_seen FROM scout_items WHERE id = ?", [id]).first?.text(0) == "2026-01-01T00:00:00Z")
+	#expect(Scout.gains(store)[id] == 50)
+	store.exec("UPDATE scout_items SET mark = 'dropped' WHERE id = ?", [id])
+	#expect(Scout.found(store, 0, 10).map { $0["key"] as? String } == ["github:c", "github:d", "github:a"])
+	store.exec("UPDATE scout_items SET mark = 'look', note = 'n' WHERE id = ?", [id])
+	let page = Scout.found(store, 0, 1)
+	#expect(page.first?["key"] as? String == "github:b")
+	#expect(page.first?["id"] as? Int == id)
+	#expect(page.first?["mark"] as? String == "look")
 }
 
 @Test func scoutKeepsWhatAFetchedRowAlreadyHolds() throws {
@@ -129,7 +160,7 @@ func tone(_ hertz: Float, _ seconds: Float, rate: Int = 8000, level: Float = 0.5
 	rewritten["readme"] = "a newer readme"
 	#expect(Scout.keep(store, rewritten) == "same")
 	#expect(store.rows("SELECT readme FROM scout_items WHERE id = ?", [id]).first?.text(0) == "a newer readme")
-	let unmoved = Scout.repo(store, ["full_name": "a/b", "pushed_at": "2000-01-01T00:00:00Z", "stargazers_count": 25], "s", false)
+	let unmoved = Scout.repo(store, ["full_name": "a/b", "pushed_at": "2000-01-01T00:00:00Z", "stargazers_count": 25], "s", false, [:])
 	#expect(unmoved["readme"] as? String == "a newer readme")
 	#expect((unmoved["image"] as? String)?.hasSuffix("/20000101000000/a/b") == true)
 }

@@ -30,7 +30,8 @@ enum Evaluate {
 			"scout rank: for every term the item holds, the field weight times log((items + 1) / items holding the term); field weights: " + fields.joined(separator: ", ") + "; a field counts once per term and the three add",
 			"scout rank: every /regexp/ in the words that matches the item adds \(Scout.weight.pattern)",
 			"scout rank: the sum is rounded to one decimal, then log10(max(stars, 1)) / \(Scout.scale) and log10(max(week, 0) + 1) / \(Scout.scale) are added",
-			"scout rank: week is the score now minus the score of the latest snapshot in scout_scores at or before \(Int(Scout.recent)) days ago, or of the first snapshot when the item is younger",
+			"scout rank: week is the gain the source gave in the fetch, a reddit post's points in the top of the week, the stars of a repo created within \(Int(Scout.recent)) days, the stars gained figure of github trending; for an item kept in scout_items it is the larger of that and the score now minus the score of the latest snapshot in scout_scores at or before \(Int(Scout.recent)) days ago, or of the first snapshot when the item is younger",
+			"scout rank: the pool is the fetched list in the feed named scout and the items kept in scout_items; an item is kept at its first mark, analysis, board or take in",
 			"scout rank: items marked dropped, and items and sources ruled out by project rules, are never ranked",
 		]
 		if piped {

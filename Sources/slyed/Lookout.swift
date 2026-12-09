@@ -8,7 +8,7 @@ final class Lookout: ObservableObject {
 	static let reaches = [(0, "any stars"), (100, "100+ stars"), (1000, "1 000+ stars"), (10000, "10 000+ stars"), (100000, "100 000+ stars")]
 	@Published var items: [Find] = []
 	@Published var query = ""
-	@Published var ranks: [Int: Double] = [:]
+	@Published var ranks: [String: Double] = [:]
 	@Published var source = "" { didSet { at = -1 } }
 	@Published var mark = "" { didSet { at = -1 } }
 	@Published var language = "" { didSet { at = -1 } }
@@ -20,8 +20,13 @@ final class Lookout: ObservableObject {
 	@Published var at = -1
 	@Published var busy = ""
 	@Published var taken: Set<String> = []
+	static let page = 60
 	var columns = 1
+	var loaded = 0
+	var more = false
+	var paging = false
 	var load: () -> Void = {}
+	var next: () -> Void = {}
 	var seek: () -> Void = {}
 	var open: (Find) -> Void = { _ in }
 	var board: (Find) -> Void = { _ in }

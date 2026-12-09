@@ -12,7 +12,9 @@ struct Row: View {
 		"globe": ["html", "htm", "xml", "nimpress"],
 		"paintbrush": ["css", "scss", "sass", "less"],
 		"curlybraces": ["json", "jsonl", "yaml", "yml", "toml", "plist", "resolved", "lock", "mod", "sum"],
-		"text.alignleft": ["md", "mdx", "txt", "rst", "license"],
+		"text.alignleft": ["txt", "rst"],
+		"doc.richtext": ["md", "mdx"],
+		"checkmark.seal": ["license", "licence", "copying", "notice"],
 		"photo": ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "ico", "favicon"],
 		"scribble.variable": ["svg"],
 		"film": ["mp4", "mov", "webm", "mkv"],
@@ -40,7 +42,7 @@ struct Row: View {
 		let mark = model.mark(node.path, node.dir)
 		let tint = mark == "?" ? Ink.good : mark.isEmpty ? Color.white.opacity(0.88) : Ink.warn
 		HStack(spacing: 5) {
-			Text(node.dir ? (model.open.contains(node.path) ? "▾" : "▸") : "").font(.system(size: 9)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 10)
+			Text(node.dir ? "▸" : "").font(.system(size: 9)).foregroundStyle(Color.white.opacity(0.5)).rotationEffect(.degrees(model.open.contains(node.path) ? 90 : 0)).frame(width: 10)
 			Image(systemName: node.dir ? "folder" : Row.sign(name)).font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 14)
 			Text(name).foregroundStyle(tint).italic(hidden).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
 			if let count = model.counts[node.path] {
@@ -63,7 +65,7 @@ struct Row: View {
 		.padding(.leading, 8 + Double(node.depth) * 12)
 		.padding(.trailing, 8)
 		.padding(.vertical, 3)
-		.background(RoundedRectangle(cornerRadius: Ink.group).fill(node.path == model.file ? Ink.hover : over ? Ink.tile : Color.clear))
+		.background(RoundedRectangle(cornerRadius: Ink.group).fill(node.path == model.file || node.path == model.selected ? Ink.hover : over ? Ink.tile : Color.clear))
 		.contentShape(Rectangle())
 		.onHover { over = $0 }
 		.onTapGesture(count: 2) {
@@ -72,13 +74,17 @@ struct Row: View {
 			}
 		}
 		.cursor(.pointingHand).onTapGesture {
+			model.selected = node.path
 			if node.dir {
-				if model.open.contains(node.path) {
-					model.open.remove(node.path)
-				} else {
-					model.open.insert(node.path)
+				withAnimation(.easeOut(duration: 0.18)) {
+					if model.open.contains(node.path) {
+						model.open.remove(node.path)
+					} else {
+						model.open.insert(node.path)
+					}
 				}
 			} else {
+				model.treed = true
 				model.ask(node.path)
 			}
 		}
