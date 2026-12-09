@@ -461,7 +461,10 @@ struct Drawing: View {
 			model.kitOpen = false
 			model.boardOpen = false
 			model.memoryOpen = false
-			model.converse(nil, node.label, "", taskText(inside, String(node.id.dropFirst(5))))
+			DispatchQueue.global().async {
+				let text = taskText(inside, String(node.id.dropFirst(5)))
+				DispatchQueue.main.async { model.converse(nil, node.label, "", text) }
+			}
 			return
 		}
 		if node.kind == "project", !node.path.isEmpty, !(inside + "/").hasPrefix(node.path + "/") {

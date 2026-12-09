@@ -235,7 +235,10 @@ struct Board: View {
 		.contentShape(Rectangle())
 		.cursor(.pointingHand).onTapGesture {
 			let agent = model.tick.agents.first { $0.name == card.session } ?? workers.first.flatMap { feed in model.tick.agents.first { $0.sid == feed.group } }
-			model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", taskText(card.repo, card.number))
+			DispatchQueue.global().async {
+				let text = taskText(card.repo, card.number)
+				DispatchQueue.main.async { model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", text) }
+			}
 		}
 		.tip(card.id + (card.session.isEmpty ? "" : " · " + card.session))
 		.contextMenu {

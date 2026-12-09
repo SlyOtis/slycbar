@@ -13,6 +13,7 @@ struct Shell: View {
 	let aside: NSView
 	@ObservedObject var depot: Depot
 	@FocusState private var tree: Bool
+	@State private var peek: (path: String, image: NSImage?)?
 
 	init(model: Model, web: WKWebView, sheet: NSScrollView, pad: NSView, twin: NSView, aside: NSView) {
 		self.model = model
@@ -43,7 +44,7 @@ struct Shell: View {
 			.padding(.trailing, 6)
 			ScrollView {
 				LazyVStack(spacing: 1) {
-					ForEach(model.nodes()) { Row(model: model, node: $0).transition(.opacity.combined(with: .move(edge: .top))) }
+					ForEach(model.tree) { Row(model: model, node: $0).transition(.opacity.combined(with: .move(edge: .top))) }
 				}
 				.background(Thin())
 			}
@@ -761,10 +762,12 @@ struct Shell: View {
 						}
 						.padding(.horizontal, 14).padding(.vertical, 10)
 						Rectangle().fill(Ink.line).frame(height: 1)
-						if let image = NSImage(contentsOfFile: model.peeked) {
+						if let image = (peek?.path == model.peeked ? peek?.image : nil) {
 							Image(nsImage: image).resizable().scaledToFit().padding(12)
-						} else {
+						} else if peek?.path == model.peeked {
 							Text("the image is gone from " + model.short(model.peeked)).font(.system(size: 12)).foregroundStyle(Ink.dim).padding(40)
+						} else {
+							Spacer(minLength: 0)
 						}
 					}
 					.foregroundStyle(Ink.fg)
@@ -788,5 +791,19 @@ struct Shell: View {
 		.preferredColorScheme(.dark)
 		.transaction { if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { $0.animation = nil } }
 		.focusEffectDisabled()
+		.onChange(of: model.peeked) { _, path in
+			guard !path.isEmpty else {
+				peek = nil
+				return
+			}
+			DispatchQueue.global(qos: .userInitiated).async {
+				let image = NSImage(contentsOfFile: path)
+				DispatchQueue.main.async {
+					if path == model.peeked {
+						peek = (path, image)
+					}
+				}
+			}
+		}
 	}
 }

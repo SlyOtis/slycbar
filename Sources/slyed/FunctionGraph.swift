@@ -148,7 +148,10 @@ struct FunctionGraph: View {
 								Text("#").font(.system(size: 10)).foregroundStyle(Ink.dim).frame(width: 12)
 								Button {
 									model.inspected = ""
-									model.converse(nil, "#" + item.id + " " + item.title, "", taskText(seen.root, item.id))
+									DispatchQueue.global().async {
+										let text = taskText(seen.root, item.id)
+										DispatchQueue.main.async { model.converse(nil, "#" + item.id + " " + item.title, "", text) }
+									}
 								} label: {
 									Text(item.title).font(.system(size: 12)).foregroundStyle(Ink.fg).lineLimit(1)
 								}

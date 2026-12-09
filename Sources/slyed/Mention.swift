@@ -141,6 +141,8 @@ final class Mention: NSTextView {
 	static weak var over: Mention?
 	static var face = ""
 	static var symbols: [String: Bool] = [:]
+	static var inked: [String: AttributedString] = [:]
+	static let reader = DispatchQueue(label: "no.slytech.slyed.mention", qos: .userInitiated)
 	static let watch = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
 		Mention.over?.pointer()
 		return event
@@ -298,9 +300,14 @@ struct Mentioned: View {
 	var select = false
 	@State private var over = false
 	@State private var kept = false
+	@State private var inked = 0
 
-	var source: AttributedString {
-		var out = markdown ? Markdown(model: model, text: "", base: base).inline(text) : AttributedString(text)
+	var key: String {
+		text + "\u{0}" + base + "\u{0}\(size)\(semibold)\(mono)\(lines)\(markdown)\(spacing)\(lazy)\(select)\(String(describing: color))\(String(describing: lead))"
+	}
+
+	func source(_ read: Bool) -> AttributedString {
+		var out = read ? Markdown(model: model, text: "", base: base).inline(text) : AttributedString(text)
 		if let lead {
 			let word = text.prefix { $0 != " " }.count
 			out[out.startIndex..<out.index(out.startIndex, offsetByCharacters: min(word, out.characters.count))].foregroundColor = lead
@@ -308,22 +315,43 @@ struct Mentioned: View {
 		return out
 	}
 
-	var body: some View {
-		let shown = source
-		let surface = Surface(model: model, source: shown, base: base, key: text + "\u{0}" + base + "\u{0}\(size)\(semibold)\(mono)\(lines)\(markdown)\(spacing)\(lazy)\(select)\(String(describing: color))\(String(describing: lead))", size: size, color: color, semibold: semibold, mono: mono, lines: lines, spacing: spacing, through: lazy && !select, selecting: { kept = $0 })
-		if lazy {
-			Text(shown).font(.system(size: size, weight: semibold ? .semibold : .regular, design: mono ? .monospaced : .default)).foregroundStyle(color)
-				.lineSpacing(spacing).lineLimit(lines == 0 ? nil : lines).truncationMode(.tail)
-				.opacity(over || kept ? 0 : 1)
-				.overlay(alignment: .topLeading) {
-					if over || kept {
-						surface
-					}
+	func ink() {
+		guard markdown else { return }
+		let wanted = key
+		let made = self
+		Mention.reader.async {
+			let found = made.source(true)
+			DispatchQueue.main.async {
+				guard Mention.inked[wanted] != found else { return }
+				if Mention.inked.count > 4000 {
+					Mention.inked.removeAll()
 				}
-				.onHover { over = $0 }
-		} else {
-			surface
+				Mention.inked[wanted] = found
+				inked += 1
+			}
 		}
+	}
+
+	var body: some View {
+		let shown = markdown ? Mention.inked[key] ?? source(false) : source(false)
+		let surface = Surface(model: model, source: shown, base: base, key: key + "\u{0}\(inked)", size: size, color: color, semibold: semibold, mono: mono, lines: lines, spacing: spacing, through: lazy && !select, selecting: { kept = $0 })
+		Group {
+			if lazy {
+				Text(shown).font(.system(size: size, weight: semibold ? .semibold : .regular, design: mono ? .monospaced : .default)).foregroundStyle(color)
+					.lineSpacing(spacing).lineLimit(lines == 0 ? nil : lines).truncationMode(.tail)
+					.opacity(over || kept ? 0 : 1)
+					.overlay(alignment: .topLeading) {
+						if over || kept {
+							surface
+						}
+					}
+					.onHover { over = $0 }
+			} else {
+				surface
+			}
+		}
+		.onAppear { ink() }
+		.onChange(of: key) { ink() }
 	}
 
 	struct Surface: NSViewRepresentable {

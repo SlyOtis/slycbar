@@ -4,7 +4,7 @@ import SwiftUI
 final class Model: ObservableObject {
 	@Published var root = "" {
 		didSet {
-			laid = nil
+			lay(false)
 			if !stepping, oldValue != root, !oldValue.isEmpty {
 				turned(oldValue)
 			}
@@ -91,15 +91,34 @@ final class Model: ObservableObject {
 	var renew: (String) -> Void = { _ in }
 	var reset: (String) -> Void = { _ in }
 	@Published var open: Set<String> = [] {
-		didSet { laid = nil }
+		didSet { lay(true) }
 	}
-	@Published var kids: [String: [(String, Bool)]] = [:] {
-		didSet { laid = nil }
+	var kids: [String: [(String, Bool)]] = [:] {
+		didSet {
+			if !merging {
+				lay(false)
+			}
+		}
 	}
-	var laid: [Node]?
+	@Published var tree: [Node] = []
+	var laying = 0
+	var merging = false
 	@Published var dirty: Set<String> = []
-	@Published var ignored: [String] = []
-	@Published var marks: [String: String] = [:]
+	@Published var ignored: Set<String> = []
+	@Published var marks: [String: String] = [:] {
+		didSet {
+			shaded = Set(marks.keys.flatMap { key in
+				var at = key
+				var above: [String] = []
+				while let cut = at.lastIndex(of: "/") {
+					at = String(at[..<cut])
+					above.append(at)
+				}
+				return above
+			})
+		}
+	}
+	var shaded: Set<String> = []
 	@Published var diff = false
 	@Published var sides = false
 	@Published var boardOpen = false
@@ -866,10 +885,7 @@ final class Model: ObservableObject {
 		jump(parts[0], parts.count > 1 ? Int(parts[1]) : nil)
 	}
 
-	func list(_ dir: String) -> [(String, Bool)] {
-		if let known = kids[dir] {
-			return known
-		}
+	static func list(_ dir: String) -> [(String, Bool)] {
 		let urls = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: [.isDirectoryKey])) ?? []
 		var found: [(String, Bool)] = []
 		for url in urls where url.lastPathComponent != ".git" && url.lastPathComponent != ".DS_Store" {
@@ -879,36 +895,84 @@ final class Model: ObservableObject {
 		found.sort { (a: (String, Bool), b: (String, Bool)) -> Bool in
 			a.1 != b.1 ? a.1 : a.0.localizedStandardCompare(b.0) == .orderedAscending
 		}
-		DispatchQueue.main.async { self.kids[dir] = found }
 		return found
 	}
 
-	func nodes() -> [Node] {
-		if let laid {
-			return laid
+	static func rows(_ dir: String, _ depth: Int, _ open: Set<String>, _ known: inout [String: [(String, Bool)]], _ reading: Bool) -> [Node]? {
+		let items: [(String, Bool)]
+		if let held = known[dir] {
+			items = held
+		} else if reading {
+			items = list(dir)
+			known[dir] = items
+		} else {
+			return nil
 		}
-		let found = rows(root, 0)
-		laid = found
-		return found
+		var out: [Node] = []
+		for (path, isDir) in items {
+			out.append(Node(path: path, depth: depth, dir: isDir))
+			if isDir, open.contains(path) {
+				guard let inner = rows(path, depth + 1, open, &known, reading) else { return nil }
+				out += inner
+			}
+		}
+		return out
 	}
 
-	func rows(_ dir: String, _ depth: Int) -> [Node] {
-		list(dir).flatMap { path, isDir in
-			[Node(path: path, depth: depth, dir: isDir)] + (isDir && open.contains(path) ? rows(path, depth + 1) : [])
+	func lay(_ slide: Bool) {
+		laying += 1
+		let mine = laying
+		let root = self.root
+		let open = self.open
+		var known = kids
+		guard !root.isEmpty else {
+			tree = []
+			return
+		}
+		if let found = Model.rows(root, 0, open, &known, false) {
+			tree = found
+			return
+		}
+		DispatchQueue.global(qos: .userInitiated).async {
+			var held = known
+			let found = Model.rows(root, 0, open, &held, true) ?? []
+			DispatchQueue.main.async {
+				guard mine == self.laying else { return }
+				self.merging = true
+				self.kids = held
+				self.merging = false
+				if slide {
+					withAnimation(.easeOut(duration: 0.18)) { self.tree = found }
+				} else {
+					self.tree = found
+				}
+			}
 		}
 	}
 
-	func under(_ path: String, _ list: [String]) -> Bool {
-		list.contains { path == $0 || path.hasPrefix($0 + "/") }
+	func under(_ path: String, _ list: Set<String>) -> Bool {
+		var at = path
+		while !at.isEmpty {
+			if list.contains(at) {
+				return true
+			}
+			guard let cut = at.lastIndex(of: "/") else { return false }
+			at = String(at[..<cut])
+		}
+		return false
 	}
 
 	func mark(_ path: String, _ dir: Bool) -> String {
 		if let own = marks[path] {
 			return own
 		}
-		if let above = marks.first(where: { path.hasPrefix($0.key + "/") && $0.value == "?" }) {
-			return above.value
+		var at = path
+		while let cut = at.lastIndex(of: "/") {
+			at = String(at[..<cut])
+			if marks[at] == "?" {
+				return "?"
+			}
 		}
-		return dir && marks.keys.contains(where: { $0.hasPrefix(path + "/") }) ? "·" : ""
+		return dir && shaded.contains(path) ? "·" : ""
 	}
 }

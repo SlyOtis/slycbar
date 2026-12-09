@@ -213,7 +213,10 @@ struct Orbit: View {
 		case "t:":
 			if let card = cards.first(where: { $0.id == key }) {
 				let agent = model.tick.agents.first { $0.name == card.session }
-				model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", taskText(card.repo, card.number))
+				DispatchQueue.global().async {
+					let text = taskText(card.repo, card.number)
+					DispatchQueue.main.async { model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", text) }
+				}
 			}
 		case "c:":
 			if let commit = live.commits.first(where: { $0.repo + ":" + $0.id == key }) {

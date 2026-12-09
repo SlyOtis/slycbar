@@ -25,16 +25,16 @@ final class Recall: ObservableObject {
 	}
 
 	@Published var stores: [MemoStore] = []
-	@Published var memos: [Memo] = []
+	@Published var memos: [Memo] = [] { didSet { settle() } }
 	@Published var sessions: [MemoSession] = []
-	@Published var store = ""
-	@Published var session: String?
-	@Published var project: String?
+	@Published var store = "" { didSet { settle() } }
+	@Published var session: String? { didSet { settle() } }
+	@Published var project: String? { didSet { settle() } }
 	@Published var open: Set<String> = []
-	@Published var query = ""
-	@Published var scores: [String: Double] = [:]
-	@Published var order = "newest"
-	@Published var domain = ""
+	@Published var query = "" { didSet { settle() } }
+	@Published var scores: [String: Double] = [:] { didSet { settle() } }
+	@Published var order = "newest" { didSet { settle() } }
+	@Published var domain = "" { didSet { settle() } }
 	@Published var picked = ""
 	@Published var busy = ""
 	@Published var adding = false
@@ -42,7 +42,9 @@ final class Recall: ObservableObject {
 	@Published var a = ""
 	@Published var c = ""
 	@Published var k = ""
-	@Published var lessons: [Lesson] = []
+	@Published var lessons: [Lesson] = [] { didSet { waiting = lessons.filter { $0.status == "waiting" } } }
+	var waiting: [Lesson] = []
+	var shown: [Memo] = []
 	@Published var inbox = ""
 	@Published var lesson = ""
 	@Published var why = ""
@@ -55,10 +57,6 @@ final class Recall: ObservableObject {
 	var decide: (String, String) -> Void = { _, _ in }
 	var auto: (Bool) -> Void = { _ in }
 	var turn: () -> Void = {}
-
-	var waiting: [Lesson] {
-		lessons.filter { $0.status == "waiting" }
-	}
 
 	var drafted: Lesson? {
 		lessons.first { $0.id == lesson }
@@ -75,18 +73,18 @@ final class Recall: ObservableObject {
 		why = one.reason
 	}
 
-	var shown: [Memo] {
+	func settle() {
 		let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
 		let list = memos.filter { memo in
 			(store.isEmpty || memo.store == store) && (session == nil || memo.s == session) && (project == nil || memo.p == project) && (domain.isEmpty || memo.c == domain)
 				&& (needle.isEmpty || scores[memo.id] != nil || (memo.q + " " + memo.a + " " + memo.k.joined(separator: " ")).lowercased().contains(needle))
 		}
 		switch order {
-		case "oldest": return list.sorted { $0.t < $1.t }
-		case "relevance": return list.sorted { (scores[$0.id] ?? 0, $0.t) > (scores[$1.id] ?? 0, $1.t) }
-		case "domain": return list.sorted { ($0.c, $1.t) < ($1.c, $0.t) }
-		case "repo": return list.sorted { ($0.p, $1.t) < ($1.p, $0.t) }
-		default: return list.sorted { $0.t > $1.t }
+		case "oldest": shown = list.sorted { $0.t < $1.t }
+		case "relevance": shown = list.sorted { (scores[$0.id] ?? 0, $0.t) > (scores[$1.id] ?? 0, $1.t) }
+		case "domain": shown = list.sorted { ($0.c, $1.t) < ($1.c, $0.t) }
+		case "repo": shown = list.sorted { ($0.p, $1.t) < ($1.p, $0.t) }
+		default: shown = list.sorted { $0.t > $1.t }
 		}
 	}
 

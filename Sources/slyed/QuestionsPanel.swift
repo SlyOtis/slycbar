@@ -175,7 +175,7 @@ struct QuestionsPanel: View {
 			.overlay(alignment: .bottom) { Rectangle().fill(Ink.line).frame(height: 1) }
 			ScrollViewReader { proxy in
 				ScrollView {
-					VStack(alignment: .leading, spacing: 4) {
+					LazyVStack(alignment: .leading, spacing: 4) {
 						if rows.isEmpty {
 							Text(model.items == "draft" ? "No drafts are waiting." : model.settled ? "Nothing is answered or skipped yet." : "No open questions.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 						}

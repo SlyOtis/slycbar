@@ -334,12 +334,12 @@ struct GitSection: View {
 				head("Staged · \(staged.count)")
 				Act(name: "minus.circle", tip: "Unstage everything") { depot.git(["reset", "-q"], "") }
 			}
-			ScrollView { VStack(spacing: 0) { ForEach(staged) { file($0, true) } } }.scrollIndicators(.never).frame(maxHeight: 130)
+			ScrollView { LazyVStack(spacing: 0) { ForEach(staged) { file($0, true) } } }.scrollIndicators(.never).frame(maxHeight: 130)
 			HStack {
 				head("Changes · \(work.count)")
 				Act(name: "plus.circle", tip: "Stage everything") { depot.git(["add", "-A"], "") }
 			}
-			ScrollView { VStack(spacing: 0) { ForEach(work) { file($0, false) } } }.scrollIndicators(.never)
+			ScrollView { LazyVStack(spacing: 0) { ForEach(work) { file($0, false) } } }.scrollIndicators(.never)
 			TextField("Commit message", text: $depot.message, axis: .vertical).textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).lineLimit(1...4)
 				.padding(7).background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 				.onSubmit { depot.commit(false) }

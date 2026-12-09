@@ -26,6 +26,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var tally: [String] = []
 	var zooms: [String: Double] = [:]
 	var reloading: DispatchWorkItem?
+	var counted: DispatchWorkItem?
+	let differ = DispatchQueue(label: "no.slytech.slyed.diff", qos: .userInitiated)
 	let mirror = Pad.make()
 	var twin: Pad { mirror.1 }
 	let alongside = Pad.make()
@@ -517,26 +519,30 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func loadQuestions() {
 		hush = true
-		var found: [(root: String, open: Int, todos: Int)] = []
-		each("SELECT p.root, count(DISTINCT CASE WHEN q.shape != 'todo' THEN q.label || char(31) || lower(trim(q.text)) END), count(DISTINCT CASE WHEN q.shape = 'todo' THEN q.label || char(31) || lower(trim(q.text)) END) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
-			found.append((row[0], Int(row[1]) ?? 0, Int(row[2]) ?? 0))
-		}
-		model.askers = found
-		if model.inquiry.isEmpty || !found.contains(where: { $0.root == model.inquiry }) {
-			model.inquiry = found.contains(where: { $0.root == model.repo }) ? model.repo : found.first?.root ?? model.repo
-		}
-		let repo = model.inquiry
-		guard !repo.isEmpty else {
-			model.status = "no repository is open, its board holds the questions"
-			return
-		}
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			let ran = call(cli, ["tasks", "questions"], dir: repo)
-			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			var found: [(root: String, open: Int, todos: Int)] = []
+			each("SELECT p.root, count(DISTINCT CASE WHEN q.shape != 'todo' THEN q.label || char(31) || lower(trim(q.text)) END), count(DISTINCT CASE WHEN q.shape = 'todo' THEN q.label || char(31) || lower(trim(q.text)) END) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
+				found.append((row[0], Int(row[1]) ?? 0, Int(row[2]) ?? 0))
+			}
 			DispatchQueue.main.async {
-				if ran.code != 0 {
-					self.model.status = said.isEmpty ? "slybar tasks questions failed on " + (repo as NSString).lastPathComponent : said
+				self.model.askers = found
+				if self.model.inquiry.isEmpty || !found.contains(where: { $0.root == self.model.inquiry }) {
+					self.model.inquiry = found.contains(where: { $0.root == self.model.repo }) ? self.model.repo : found.first?.root ?? self.model.repo
+				}
+				let repo = self.model.inquiry
+				guard !repo.isEmpty else {
+					self.model.status = "no repository is open, its board holds the questions"
+					return
+				}
+				let cli = NSHomeDirectory() + "/.local/bin/slybar"
+				DispatchQueue.global().async {
+					let ran = call(cli, ["tasks", "questions"], dir: repo)
+					let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+					DispatchQueue.main.async {
+						if ran.code != 0 {
+							self.model.status = said.isEmpty ? "slybar tasks questions failed on " + (repo as NSString).lastPathComponent : said
+						}
+					}
 				}
 			}
 		}
@@ -2420,9 +2426,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func recheck() {
-		guard !model.plan.isEmpty, writing == 0, revision(model.plan) > stamped else { return }
-		load(plan: model.plan)
-		model.status = "the review changed in the store and was read again"
+		guard !model.plan.isEmpty, writing == 0 else { return }
+		let plan = model.plan
+		DispatchQueue.global(qos: .utility).async {
+			let found = self.revision(plan)
+			DispatchQueue.main.async {
+				guard self.model.plan == plan, self.writing == 0, found > self.stamped else { return }
+				self.load(plan: plan)
+				self.model.status = "the review changed in the store and was read again"
+			}
+		}
 	}
 
 	func persist(_ also: (inout [String: Any]) -> Void = { _ in }) {
@@ -2552,12 +2565,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let path = model.file
 		let dir = cache + "/diff"
 		let name = (path as NSString).lastPathComponent
-		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-		try? original.write(toFile: dir + "/base." + name, atomically: true, encoding: .utf8)
 		var right = path
+		var drafted: String?
 		if model.dirty.contains(path) || !model.proposal.isEmpty {
 			right = dir + "/now." + name
-			try? pad.string.write(toFile: right, atomically: true, encoding: .utf8)
+			drafted = pad.string
 		}
 		model.sheeted = false
 		model.twinned = model.sides
@@ -2571,7 +2583,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		marking += 1
 		let mine = marking
 		let step = Step(id: 0, title: name, why: "", path: path, proposed: right, base: dir + "/base." + name, status: "pending", notes: [])
-		DispatchQueue.global(qos: .userInitiated).async {
+		let before = original
+		let after = right
+		differ.async {
+			try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+			try? before.write(toFile: dir + "/base." + name, atomically: true, encoding: .utf8)
+			if let drafted {
+				try? drafted.write(toFile: after, atomically: true, encoding: .utf8)
+			}
 			let found = self.trim(self.split([step]), path)
 			DispatchQueue.main.async {
 				guard mine == self.marking, self.pad.path == path else { return }
@@ -2690,12 +2709,25 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func count() {
+		counted?.cancel()
 		let text = pad.string
-		let whole = text as NSString
-		guard whole.length < 2000000 else {
-			tally = []
-			return
+		let ext = pad.ext
+		let path = pad.path
+		let work = DispatchWorkItem { [unowned self] in
+			let out = self.tallies(text, ext)
+			DispatchQueue.main.async {
+				guard self.pad.path == path else { return }
+				self.tally = out
+				self.read()
+			}
 		}
+		counted = work
+		DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.3, execute: work)
+	}
+
+	func tallies(_ text: String, _ ext: String) -> [String] {
+		let whole = text as NSString
+		guard whole.length < 2000000 else { return [] }
 		let all = NSRange(location: 0, length: whole.length)
 		func n(_ pattern: String) -> Int {
 			(try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]))?.numberOfMatches(in: text, range: all) ?? 0
@@ -2708,7 +2740,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		let words = n("\\S+")
 		out.append("\(words) words")
-		let ext = pad.ext
 		if ["md", "markdown", "mdx", "txt", "text"].contains(ext) {
 			add(n("^#{1,6}\\s"), "headings")
 			add(n("\\]\\("), "links")
@@ -2735,7 +2766,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			add(n("^\\s*(import|from|use|require|#include|source|package)\\b"), "imports")
 		}
 		add(n("\\b(TODO|FIXME|XXX|HACK)\\b"), "todos")
-		tally = out
+		return out
 	}
 
 	func compare(_ left: String, _ right: String) {
@@ -2841,51 +2872,58 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func tune() {
-		guard ready, let held = library()?.rows("SELECT count(*), coalesce(max(at), '') FROM settings").first else { return }
-		let changed = "\(held.int(0)) \(held.text(1))"
-		guard changed != tuned else { return }
-		tuned = changed
-		var given: [String: Any] = [:]
-		for row in library()?.rows("SELECT key, value FROM settings") ?? [] {
-			if row.text(1) == "true" || row.text(1) == "false" {
-				given[row.text(0)] = row.text(1) == "true"
-			} else if let number = Double(row.text(1)) {
-				given[row.text(0)] = number
-			} else {
-				given[row.text(0)] = row.text(1)
+		guard ready else { return }
+		let seen = tuned
+		DispatchQueue.global(qos: .utility).async {
+			guard let held = library()?.rows("SELECT count(*), coalesce(max(at), '') FROM settings").first else { return }
+			let changed = "\(held.int(0)) \(held.text(1))"
+			guard changed != seen else { return }
+			var given: [String: Any] = [:]
+			for row in library()?.rows("SELECT key, value FROM settings") ?? [] {
+				if row.text(1) == "true" || row.text(1) == "false" {
+					given[row.text(0)] = row.text(1) == "true"
+				} else if let number = Double(row.text(1)) {
+					given[row.text(0)] = number
+				} else {
+					given[row.text(0)] = row.text(1)
+				}
+			}
+			DispatchQueue.main.async {
+				guard changed != self.tuned else { return }
+				self.tuned = changed
+				self.pad.tracing = given["traces"] as? Bool != false
+				self.patience = given["idle.ask"] as? Double ?? 30
+				for (name, usual) in [("accept", "cmd+return"), ("reject", "opt+return"), ("ask", "ctrl+return")] {
+					self.chords[name] = self.chord(given[name] as? String ?? usual) ?? self.chord(usual)
+				}
+				self.zooms = given.filter { $0.key.hasPrefix("zoom.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+				self.model.splits = given.filter { $0.key.hasPrefix("split.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+				self.sheet.split = self.model.splits["split.review"] ?? 0.5
+				self.sheet.needsDisplay = true
+				self.pad.tints = ["read", "edited", "wrote"].enumerated().map { n, key in (given[key] as? String).flatMap { Int($0.dropFirst(), radix: 16) } ?? [0x56a8f5, 0xef8221, 0x6aab73][n] }
+				self.pad.gutter?.needsDisplay = true
+				self.model.hidden = Set(["agents", "meters", "stats", "warp", "chat"].filter { given[$0] as? Bool == false })
+				self.model.graph = given["graph"] as? Bool == true
+				self.model.drawing = given["drawing"] as? Bool == true
+				if let hex = given["accent"] as? String, hex.count == 7, let rgb = Int(hex.dropFirst(), radix: 16) {
+					Ink.accent = Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
+				} else {
+					Ink.accent = Color(red: 0.706, green: 0.388, blue: 0.184)
+				}
+				let kept = UserDefaults.standard
+				if kept.double(forKey: "width") == 0, let wide = (given["width"] as? NSNumber)?.doubleValue {
+					self.model.width = min(900, max(140, wide))
+				}
+				if kept.double(forKey: "scale") == 0, let scale = (given["scale"] as? NSNumber)?.doubleValue {
+					self.model.scale = min(2, max(0.7, scale))
+				}
+				if kept.double(forKey: "zoom") == 0, let zoom = (given["zoom"] as? NSNumber)?.doubleValue {
+					self.model.zoomed = min(3, max(0.5, zoom))
+					self.scale(self.zooms[self.kind(self.model.file)] ?? self.model.zoomed * 0.8)
+				}
+				self.model.objectWillChange.send()
 			}
 		}
-		pad.tracing = given["traces"] as? Bool != false
-		patience = given["idle.ask"] as? Double ?? 30
-		for (name, usual) in [("accept", "cmd+return"), ("reject", "opt+return"), ("ask", "ctrl+return")] {
-			chords[name] = chord(given[name] as? String ?? usual) ?? chord(usual)
-		}
-		zooms = given.filter { $0.key.hasPrefix("zoom.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
-		model.splits = given.filter { $0.key.hasPrefix("split.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
-		sheet.split = model.splits["split.review"] ?? 0.5
-		sheet.needsDisplay = true
-		pad.tints = ["read", "edited", "wrote"].enumerated().map { n, key in (given[key] as? String).flatMap { Int($0.dropFirst(), radix: 16) } ?? [0x56a8f5, 0xef8221, 0x6aab73][n] }
-		pad.gutter?.needsDisplay = true
-		model.hidden = Set(["agents", "meters", "stats", "warp", "chat"].filter { given[$0] as? Bool == false })
-		model.graph = given["graph"] as? Bool == true
-		model.drawing = given["drawing"] as? Bool == true
-		if let hex = given["accent"] as? String, hex.count == 7, let rgb = Int(hex.dropFirst(), radix: 16) {
-			Ink.accent = Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
-		} else {
-			Ink.accent = Color(red: 0.706, green: 0.388, blue: 0.184)
-		}
-		let kept = UserDefaults.standard
-		if kept.double(forKey: "width") == 0, let wide = (given["width"] as? NSNumber)?.doubleValue {
-			model.width = min(900, max(140, wide))
-		}
-		if kept.double(forKey: "scale") == 0, let scale = (given["scale"] as? NSNumber)?.doubleValue {
-			model.scale = min(2, max(0.7, scale))
-		}
-		if kept.double(forKey: "zoom") == 0, let zoom = (given["zoom"] as? NSNumber)?.doubleValue {
-			model.zoomed = min(3, max(0.5, zoom))
-			scale(zooms[kind(model.file)] ?? model.zoomed * 0.8)
-		}
-		model.objectWillChange.send()
 	}
 
 	func decode(_ path: String) -> String {
@@ -3095,7 +3133,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			DispatchQueue.main.async {
 				self.top = top
 				self.model.top = top
-				self.model.ignored = ignored
+				self.model.ignored = Set(ignored)
 				self.model.marks = marks
 				self.model.counts = counts
 				self.model.kids = [:]

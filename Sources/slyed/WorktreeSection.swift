@@ -14,12 +14,18 @@ struct WorktreeSection: View {
 	}
 
 	func openTask(_ tree: Worktree) {
-		guard let row = taskRows(tree.repo).first(where: { $0["id"] == String(tree.task) }) else {
-			model.status = "task #\(tree.task) is not in the store of " + (tree.repo as NSString).lastPathComponent
-			return
+		DispatchQueue.global().async {
+			let row = taskRows(tree.repo).first(where: { $0["id"] == String(tree.task) })
+			let text = row == nil ? "" : taskText(tree.repo, String(tree.task))
+			DispatchQueue.main.async {
+				guard let row else {
+					model.status = "task #\(tree.task) is not in the store of " + (tree.repo as NSString).lastPathComponent
+					return
+				}
+				let agent = model.tick.agents.first { $0.name == (row["session"] ?? "") }
+				model.converse(agent, "#\(tree.task) " + (row["title"] ?? ""), agent?.logs.first ?? "", text)
+			}
 		}
-		let agent = model.tick.agents.first { $0.name == (row["session"] ?? "") }
-		model.converse(agent, "#\(tree.task) " + (row["title"] ?? ""), agent?.logs.first ?? "", taskText(tree.repo, String(tree.task)))
 	}
 
 	func tag(_ text: String, _ tint: Color) -> some View {
