@@ -23,7 +23,7 @@ A session meets friction it cannot fix from inside: a tool it lacked, a place it
 4. Read what is worth reading with `slybar scout show <id|key>`, and `slybar scout analyse <id|key>` for the repos that may answer a gap: it clones the repo and writes a findings note.
 5. Mark every item read with `slybar scout mark <id|key>... seen|look|analysed|dropped`, and keep one without a mark with `slybar scout keep <id|key>...`. A key is such as `github:owner/name`.
 
-`slybar improve` searches Scout with the same words.
+`slybar improve` searches Scout with the same words, and `slybar review process` attaches the top three hits to each finding of a closed task.
 
 ## Commands
 

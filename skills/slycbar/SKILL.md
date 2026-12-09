@@ -103,7 +103,7 @@ A review opens in the diff view on the first pending hunk in focus: the hunk in 
 
 The panel under a diff is the one input for everything sent to the agent: in a review it switches between review, where the text is a comment that goes with accept or reject, and ask, where the text is a question; under a comparison or a file diff, and under the editor after Send to agent, it asks about the selected lines, shown as a tag, or about the change in focus.
 
-Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next and previous hunk; accept, reject and ask are `accept`, `reject` and `ask` in `~/.slycbar/settings.json`, by default `cmd+return`, `opt+return` and `ctrl+return`; ⌘+ and ⌘− text size.
+Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next and previous hunk; accept, reject and ask are the settings `accept`, `reject` and `ask`, set on the Keys section of the Settings page or with `slybar settings`, by default `cmd+return`, `opt+return` and `ctrl+return`; ⌘+ and ⌘− text size.
 
 ## Compare two files
 
@@ -121,35 +121,41 @@ Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next a
 1. `slybar open` shows the tray.
 2. `slybar use <email>` switches the signed in Claude account. Only on the user's word.
 3. `slybar free <target>...` kills or removes a row the tray lists. Only on the user's word for that exact target.
-4. `slybar install` rebuilds and reinstalls the widget, the tray and Slyed, and makes Slyed the default for text and source files.
+4. `slybar install` rebuilds and reinstalls the widget, the tray and Slyed, makes Slyed the default for text and source files, and migrates the live store with the installed binary, printing `store: <path> moved from step N to M`. It refuses to install a build older than the store.
 5. `slybar plugin install` installs the skills, the guard hook and the `slycbar` MCP server (`slybar mcp`, stdio) with `review_open`, `review_status` and `review_wait` for the one host it finds, and lists the hosts when it finds several; `--claude`, `--codex`, `--gemini`, `--opencode`, `--desktop`, `--chatgpt` and `--antigravity` and `--cursor` pick the host. Claude Code gets the plugin with the hook on SessionStart, PreToolUse, PostToolUse and ExitPlanMode; Codex and ChatGPT desktop get `~/.agents/skills`, `~/.codex/config.toml` and `~/.codex/hooks.json`; Gemini CLI an extension with its hooks; opencode and Antigravity the skills and the server; Cursor a local plugin under `~/.cursor/plugins/local/slycbar` with the skills and an `mcp.json`; Claude Desktop the server. `slybar plugin status` says whether each installed host is current.
 
 ## Switch slycbar on or off in a folder
 
 `slybar project on|off` sets whether slycbar runs in a folder, a git repo or not.
 
-1. A folder with no recorded state gets one on-or-off question in the terminal on session start and on prompt submit.
+1. A folder with no recorded state gets one on-or-off question on session start and on prompt submit, put to the user with the `AskUserQuestion` tool and never as plain text: "Is slycbar on or off in <root>?", the header `slycbar` and exactly the options `On` and `Off`. The answer is recorded with `slybar project on --root <root>` or `slybar project off --root <root>`.
 2. Where the state is off every hook is silent and every MCP tool answers `slycbar is off in <root>`.
 3. `slybar project off` also writes the plugin switch to the folder's local settings.
 
 ## Slyed
 
-Slyed is native: the editor, the diff view and the previews are AppKit and SwiftUI views. A markdown, html or svg file opens with its preview beside the code, and images, pdf, video and audio open in place. The markdown preview is an editor: an edit made in it is written back into the file's text. Settings is a dialog over the content area, opened from the Slyed menu as Settings… (⌘,).
+Slyed is native: the editor, the diff view and the previews are AppKit and SwiftUI views. A markdown, html or svg file opens with its preview beside the code, and images, pdf, video and audio open in place. The markdown preview is an editor: an edit made in it is written back into the file's text. Settings is a page over the content area, opened from the Slyed menu as Settings… (⌘,), with its own search field and the sections Editor, Sidebar, Agents, Memory, Vectors, Local models, Store and Keys. A value is stored in the store, read and written with `slybar settings [key [value]]`, and an environment variable named on a row wins over it.
 
-Keys: ⌘K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E recent, ⌘L line, ⌘B declaration, ⌘[ and ⌘] back and forward, ⇧⌘D inline diff with the change marks in the gutter, ⇧⌘M comment to the agent on the selected lines.
+The menu bar holds Slyed, File, Edit, Navigate, Review, View, Window and Help. View opens the pages: Board ⌘1, Questions ⌘2, Worktrees ⌘3, Project Settings ⌘4, Inspiration ⌘5, Changelog ⌘6, Designer ⌘7, Memory ⌘8, Git ⌘9 and Process ⌘I, and holds Project ⇧⌘P, Code Graph ⌃⌘G, Show Architecture ⌃⌘A, the diff modes, Open Side by Side… ⌥⌘B, Close Side by Side ⌃⌥⌘B, Enter Full Screen ⌃⌘F and the zoom items. Help holds Slyed Help ⌘?, Keyboard Shortcuts ⌃⌘/ and Report ⌃⌘E.
+
+Keys: ⌘K or ⌃K search in actions, files, symbols and text, ⇧⌘O go to file, ⌘E recent, ⌘L line, ⌘B declaration, ⌘[ and ⌘] back and forward, ⇧⌘D inline diff with the change marks in the gutter, ⌃⇧⌘D side by side diff, ⇧⌘M comment to the agent on the selected lines, ⇧⌘K plan an order, ⌥⌘K mention to Claude Code.
 
 1. Selecting lines shows a Send to agent button; the comment goes to the agent on that file with the path, the line range, the selected code and the uncommitted change there.
 2. The inline diff marks every change in the gutter while the file stays editable, and a click on a mark reverts or keeps that change. Side by side shows the base read only on the left and the file editable on the right.
 3. A Claude Code proposal from `/ide` opens editable with its changes marked; accept returns the text as edited.
-4. Editing keys: ⌘D duplicate line, ⌘Y delete line, ⇧⌥↑ and ⇧⌥↓ move lines, ⌘/ comment, ⌥↑ and ⌥↓ grow and shrink the selection, ⌃G add the next occurrence, ⌃⌘G every occurrence, ⌘-click another caret, ⌃− and ⌃= fold and unfold, ⌥⌘L format.
-5. The zoom control at the bottom right sets the text size per file type and stores it in `~/.slycbar/settings.json`; its full screen button fills the window and esc closes it.
-6. Edit menu: Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G and Replace… ⌥⌘F, in Slyed's own find bar.
-7. File menu: Reload File from Disk ⌥⌘R, Resync Project ⌃⌘R and Reindex Project ⌃⌘I. An open file with no unsaved edits is read again when it changes on disk; with unsaved edits they are kept and the status line says so.
-8. The ⋮ menu of a file or folder holds Open, Open in Default App, Cut, Copy, Paste, Rename…, Duplicate, Move to…, Move to Trash, Delete…, Refresh and Reset, and Open Side by Side on a file while another is open. Backspace or Delete on a selected tree row opens the delete dialog.
-9. ⌘⇧S or ⌃⇧S shows and hides the sidebar.
-10. The questions panel (⌘2) lists the memory drafts as the Drafts kind beside Questions and Todos.
+4. Editing keys: ⌘D duplicate line, ⌘Y delete line, ⇧⌥↑ and ⇧⌥↓ move lines, ⌘/ comment, ⌥↑ and ⌥↓ grow and shrink the selection, ⌃G add the next occurrence, ⌃⌘G every occurrence, ⌘-click on empty text adds another caret, ⌃− and ⌃= fold and unfold, ⌥⌘L format.
+5. Holding ⌘ or ⌃ over a name underlines it and shows its declaration and documentation from the language server or the index; ⌘-click or ⌃-click on it jumps to the definition, and a menu lists the places when there are several.
+6. The zoom control at the bottom right sets the text size per file type and stores it in the settings; its full screen button, or ⌃⌘F, fills the window and esc closes it.
+7. Edit menu: Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G and Replace… ⌥⌘F, in Slyed's own find bar. The bar counts the matches; the replace field of an editable file takes Replace, which replaces the selected match and goes to the next, and All, which replaces every match in one edit.
+8. File menu: New File… ⌘N, New Folder… ⇧⌘N, Open…, Open Recent, Open as a Project…, Close Project, Save, Save All, Reload File from Disk ⌥⌘R, Resync Project ⌃⌘R, Reindex Project ⌃⌘I and Reveal in Finder. An open file with no unsaved edits is read again when it changes on disk; the lines that came in are marked in the editor for a few seconds and the status line names them, and with unsaved edits they are kept and the status line says so.
+9. The ⋮ menu of a file or folder holds New File…, New Folder…, Open, Open in Default App, Open Side by Side on a file while another is open, Go Into This Folder, Open as a Project and Index Now on a folder, Cut, Copy, Paste, Rename…, Duplicate, Move to…, Move to Trash, Delete…, File Settings… or Folder Settings…, Refresh, Reset…, Show Architecture, Copy Path, Copy Relative Path, Copy Name and Reveal in Finder. Backspace or Delete on a selected tree row opens the delete dialog.
+10. Open Side by Side… ⌥⌘B puts a second file beside the open one, and Close Side by Side ⌃⌥⌘B closes it.
+11. ⇧⌘S or ⌃⇧S shows and hides the sidebar.
+12. The questions panel (⌘2) lists the memory drafts as the Drafts kind beside Questions and Todos.
+13. The owl button opens the Process page, ⌘I: the flow of the project as stages with their statistics as graphs along each row, the four top boxes plan, spec, architecture and design with their revisions, what runs now, the run history and performance for 7, 14, 30 or 90 days, the process review with its proposed definition changes, and the measurements. The page can be narrowed to one project.
+14. An idle session is asked after `idle.ask` minutes, 30 by default, to answer in one line `waiting:`, `in use:` or `done:`. The answer is shown under the session in the sidebar. A session that answered `done:` gets a close button, which sends the process SIGTERM on the second click, and the session's menu holds Close Session… and Hide.
 
-The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. The project's ⋮ menu holds Code Graph, which shows the project's code graph below the editor as a 2D layered drawing with a dashed line for every `imports`, `calls` and `uses` edge, Generate Changelog, which opens the Changelog, and Index Now, which runs `slybar index` for its project; a folder's ⋮ menu holds Index Now too, and the ⋮ menu of a file or folder holds Show Architecture, which shows what the index holds of it, its symbols with their callers and calls. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
+The sidebar lists an open review plan with its state, round, totals and the status, line counts and comments of each change, then every running Claude session with the files it read or edited. The project's ⋮ menu holds Code Graph, which shows the project's code graph below the editor as a 2D layered drawing with a dashed line for every `imports`, `calls` and `uses` edge, Generate Changelog, which opens the Changelog, Designer, Inspiration, Project Settings, Git, Go to Parent Folder, Go Up To, Open Folder…, Close This Project while several are open, and Index Now, which runs `slybar index` for its project; a folder's ⋮ menu holds Index Now too, and the ⋮ menu of a file or folder holds Show Architecture, which shows what the index holds of it, its symbols with their callers and calls. File and symbol lookup run from an index at `~/.cache/slycbar/editor/index.sqlite`. A file type Slyed has no rules for is logged in `~/.cache/slycbar/editor/unknown.log`.
 
 ## Language servers
 
@@ -159,7 +165,7 @@ For a file type the catalogue does not know, `server` is `null` and `brew` lists
 
 ## Find where a symbol is defined and used
 
-`slybar index` scans the project's files with code only, no AI, and keeps the files, their symbols, their imports and every use of a symbol's name in the one shared store `~/.slycbar/slycbar.db` (env `SLYCBAR_DB`). It also records HEAD: every blob is parsed once by its git hash and kept per commit.
+`slybar index` scans the project's files with code only, no AI, and keeps the files, their symbols, their imports and every use of a symbol's name in the one shared store `~/.slycbar/slycbar.db` (env `SLYCBAR_DB`). It also records HEAD: every blob is parsed once by its git hash, through a parse cache keyed by content, language and scanner version, and kept per commit. Besides code and markdown it indexes the config of a project: env files (the names only, never a value), json, yaml, toml, plist, justfiles, Makefiles, Dockerfiles, compose files and workflows, with the directories, packages, products and scripts they declare, and the env reads and recipe calls that tie code to them. A variable is a symbol kind of its own.
 
 ```
 slybar index [--full]       build or refresh by file hash
@@ -168,7 +174,10 @@ slybar index deps <file>    what the file imports and which files import it
 slybar index deps --outside the dependencies the manifests declare with the files that import them, and the modules imported that no manifest declares
 slybar index uses [<symbol>|<file>|<folder>] [--limit n]   how a symbol, a file, a folder, a dependency or a shared value is used: callers, files, folders, tasks that changed it, the rulings in memory linked to it, and for a file or folder its owners from git: the people by commits, and the bus factor, how few of them made 80% of the commits; with no argument the most used symbols, files and folders, unused exports, files changed together and shared values
 slybar index tests [<file>...] [--json]   the test files a change reaches through the file links of the index, with the hops and the file it is reached through; with no file, the files git reports as changed or untracked
-slybar index history [n]                  the commits the index has recorded for the project
+slybar index history [n|--all]            the commits the index has recorded for the project; --all walks every commit of HEAD that is not kept yet, in batches, and keeps each changed file's content in the graph store
+slybar index checkout <path> [<commit>]   the file as the commit held it, raw to stdout, from the graph store alone; a commit is a hash or a prefix of 4 or more digits
+slybar index checkout --tree <commit> <folder>   the tree of the commit written into an absent or empty folder
+slybar index revisions <path>             the commits that changed the file: commit, time, author, subject, a deleted file marked
 slybar index at <sha> find <symbol>       the symbols as they were at a recorded commit
 slybar index at <sha> files [dir]         the files as they were at a recorded commit
 slybar index log <symbol> [--limit n]     the recorded commits in which the symbol's content changed
@@ -191,6 +200,15 @@ slybar memory search [<terms>] --file <path> --symbol <name>   the records linke
 ```
 
 ```
+slybar ask "<question>" [--kind k,k] [--top n] [--json]   what the graph holds that answers it: files, symbols, records, tasks, plans, boxes and designs
+slybar memory challenged [--json]                         the memory drafts waiting because a revision of what a record touches came after it
+slybar memory vectorize                                   embeds what the vectors switches cover, in batches, resumable
+slybar memory judge --drafts [--store repo|--all]         the judge model decides the waiting drafts, challenges included
+```
+
+`ask` scores the names, the text and, when vectors are on, the meaning of each node, then spreads a personalised rank over its neighbourhood two hops out; `--json` gives `kind`, `id`, `score`, `why`, `edges`, `path`, `line` and `ref`. Every memory record is a node, with `from` edges to its session and turn, `replaces` to the record it supersedes and `touches` to the files, symbols, tasks, commits and boxes it names. A later revision of what it touches, a commit, a box put or a task change, raises a `challenged by` edge: the judge model keeps the record, revises it or retires it when certain, and otherwise leaves a draft that `memory accept` revises and `memory reject` leaves; an uncertain retire is done with `memory drop`. While the graph store is on, `memory vectorize` writes the vectors to PostgreSQL and the SQLite vector blobs are not written. The settings `vectors.memory`, `vectors.tasks`, `vectors.symbols` and `vectors.design` switch what is embedded: the records; the tasks, plans, specs and architecture; the code symbols; the design, concepts and images. All but the first are off by default, and `vectors` is the master switch. `slybar memory search` of plain words reads through the same ranking.
+
+```
 slybar memory store --q <question> --a <answer> [--sem syn,syn] ...   one record; --sem adds synonyms the search also matches
 slybar memory store --term <word> --a <meaning> [--sem syn,syn]       a glossary record, the question "What does <word> mean in this project?" in the glossary domain
 slybar memory glossary [<terms>] [--json]                             the glossary terms with their meanings, or those the terms match
@@ -200,6 +218,64 @@ slybar memory verify <rule> --what <text> --check <command> --covers <path,path>
 ```
 
 Run `slybar index` before `find`, `deps` or `uses` when files changed since the last run. A reference is every identifier with the symbol's name, so a name defined in many places lists every use of all of them; `->n` ties a reference to the numbered definition when one is certain and `->?` when it is not.
+
+## The graph store
+
+Nodes, edges, revisions, file revisions with their content, names, texts and vectors live in a PostgreSQL 18 cluster that slycbar runs itself, beside the SQLite store. Tasks need it: every `slybar tasks` command is refused in one line while it is not kept.
+
+```
+slybar store start|stop|status [--json]   starts or stops the cluster; status prints cluster (absent, stopped, down, running), home, socket, version, owner, the counts of nodes, edges, revisions, blobs, file_revisions and blob_bytes, and vectors on or off
+slybar store migrate                      opens the store and the cluster and prints each step it moved
+```
+
+1. Prerequisites: `brew install postgresql@18 pgvector`. Without pgvector the `vectors` table is not made.
+2. The cluster is `~/.slycbar/pg`, made on first need, on a unix socket only, with no TCP. `SLYCBAR_PG` names another folder; a database other than the live `~/.slycbar/slycbar.db` has no graph store unless `SLYCBAR_PG` is set. `slybar store stop` leaves a `stopped` marker in the folder, so the tray and every process leave the cluster stopped until `slybar store start`.
+3. The tray runs the owner of the cluster; a process finding no owner starts the cluster and connects itself.
+4. Only the installed binaries, the cli at its installed path and the app's executable, migrate the live store and the live cluster. A binary built from the tree that finds either at another step prints one line and opens it without migrating. `slybar install` and `slybar store migrate` migrate explicitly.
+5. An env file's content is never stored, only its revision row; a file over 1500000 bytes is not held.
+
+## Keep the four boxes
+
+The plan, the spec, the architecture and the design are revisioned boxes in the graph. Architecture and design belong to the project, plan and spec to a plan and take its id.
+
+```
+slybar box list [--json]                                   every box with its revision
+slybar box show <kind> [<id>] [--at <revision>] [--json]   the text, or as it stood at a revision; a plan names the commits landed under it
+slybar box put <kind> [<id>] [--who <who>]                 the text read from stdin, one new revision with its diff
+slybar box revisions <kind> [<id>] [--json]                revision, time, who, commit, lines added and removed
+slybar box diff <kind> [<id>] <from> <to>                  the unified diff between two revisions
+slybar box new plan "<title>"                              a plan with its spec, prints the plan id
+```
+
+`--who` names the putter; `SLYCBAR_FROM=slyed` makes it `user`, which is what Slyed sets, and an agent's put carries its session. A put by the user marks every task in `doing` or `review` under the box, and every box derived from it, `stale since` that revision, and sends a message to the session holding the task; a put by a session or an agent marks the same edges and sends none. `slybar tasks brief` carries every spec that governs the task, the architecture and a `changed` line with the diffs since the revision the task last saw, then drops the marks. `slybar tasks plan` writes the plan and its spec through the same box. The design box follows `slybar design`, and the architecture box governs every task.
+
+## Run the loop
+
+`slybar loop on|off` switches the standing loop per project; absent means off. The tray runs `slybar loop tick` and the loop starts agents within the `workers` limit counted over every project.
+
+```
+slybar loop status [--here]               the ladder, per plan the count of tasks in each stage and the landed commits, what runs with role, model and time, the last ten runs with outcome and reason, and the statistics per role and model
+slybar loop step                          one pass in this project: harvests finished runs and starts what is free
+slybar loop agent list|show <role> [--at <revision>]|put <role> [--who <who>]|accept <role>
+```
+
+1. The roles are planner, lead, tester, worker and reviewer. A definition is a box revision per role, seeded from `.claude/agents/task.md` for the worker. A change made automatically over one made by anyone else is a proposal, `agent:<role>~<n>`, kept beside the definition until `slybar loop agent accept <role>`.
+2. The lead divides a plan into tasks with a `Look` section, the tester writes the `Criteria` section as `C1`, `C2` lines, the worker builds, the reviewer runs the gate first and then marks each criterion pass or fail with a cause: `code`, `criteria`, `missing tool`, `change needed elsewhere`, `model` or `environment`. A fail returns to the lead, who writes the `Revision` section and may change the scope, the sections and the tasks the task depends on. `slybar tasks brief` carries `Look`, `Criteria` and `Revision`.
+3. Each role starts on the first rung of its model list, `model.planner`, `model.lead`, `model.tester`, `model.worker` and `model.reviewer`, `haiku,sonnet,opus` by default. A worker moves up a rung when the review names `model` or one criterion fails twice with `code` on the rung; the other roles after two unparsed replies in a row.
+4. A rung `ollama:<model>` runs Claude Code against the local server at `ollama.address` with a context of `ollama.context`, 32768 at least. No local rung is in the default list, and an unreachable address starts no run and prints `waits:`.
+5. A running worker whose task is marked `stale since` is stopped, its run ends as `stale`, and the task is started again from a fresh brief. A plan put up for review in Slyed starts only once approved.
+6. Every run is a node with its role, model, rung, tokens, tool calls and outcome; the Process page draws them.
+
+## Review the process of a closed task
+
+```
+slybar review process task|plan <id> [--json]   reviews one closed task or plan
+slybar review process --list [--json]           the reviews with their runs, findings, drafts and proposals
+slybar review process --accept <proposal>       writes a proposed role definition as the role's new revision, by the user; refused when the role moved since the proposal's base
+slybar review process --reject <proposal>
+```
+
+The trail is read by code: the task's facts, its runs, the transcripts of its sessions and its subagents, with failed calls, empty searches, refusals, corrections and retries that worked. One judge-model call names what was wrong, missing or weak, and every entry must cite a line of the trail or is dropped and counted. Facts become waiting memory drafts, repeated sequences and weaknesses become improve findings with the top scout hits, and a weak role definition becomes a proposal; nothing is applied. It runs in the background when a task turns `done` and when every task of a plan is done, with `improve` on for the project.
 
 ## Retrieve what a part needs and draw it
 
@@ -266,7 +342,7 @@ slybar improve [--since <days>] [--plan]   the repo's session transcripts and ta
 slybar improve history [<run>]             every run: findings, those still repeating, those accepted; with a run id, that run's stored report
 ```
 
-`"improve": true` in `.claude/slyed.json` makes `slybar tasks next` start a run in the background once a day.
+The project fact `improve` set to true, with `slybar project facts improve true`, makes `slybar tasks next` start a run in the background once a day.
 
 ## Evaluate the session
 
@@ -299,16 +375,19 @@ slybar guard pr <body-file> [--title text]  a pull request title and body agains
 
 With no command `slybar guard` is the hook the plugin installs, and it also acts on what the session runs:
 
-1. A `git push` the session runs first runs the project's `gate` from `.claude/slyed.json`, once for the same HEAD and working tree, and is refused with the last lines of its output when the gate fails.
+1. A `git push` the session runs first runs the project's `gate` fact, once for the same HEAD and working tree, and is refused with the last lines of its output when the gate fails.
 2. A `gh pr create` or `gh pr edit` is refused when its title or body breaks the shape `pr` declares; `create` is refused too when the title or body is not given with `--title` and `--body` or `--body-file`, since a body from stdin or `--fill` cannot be checked. When `.claude/guard.json` declares no `pr`, nothing is checked.
-3. A file whose extension is a key of `format` in `.claude/slyed.json` is run through that command after an edit, and a failure is told to the session.
+3. A file whose extension is a key of the `format` fact is run through that command after an edit, and a failure is told to the session.
 
 ## Collect and judge a design
 
 ```
 slybar design [--json]                             the boards, concepts, ledger and the images of the project
 slybar design add <file|url>... [--board name] [--note text] [--source where] [--licence l] [--author a]
-slybar design shot <url|file.html>... [--board name] [--note text] [--width px] [--height px]   a screenshot of a page through a Chromium browser, 1280 by 800 by default, onto the `screens` board
+slybar design shot <url|file.html>... [--board name] [--note text] [--width px] [--height px] [--screen <symbol|name>]   a screenshot of a page through a Chromium browser, 1280 by 800 by default, onto the `screens` board; --screen ties it to that screen and stores the url as the screen's capture target
+slybar design tie <image> <screen>                  moves the stored match of an image to another screen
+slybar design capture <task>                        for a frontend task that holds no image: captures the screens its changed files draw, when none of them has an image newer than the task's start; a screen with no capture target is written to the task as the section `Screens without a capture target`
+slybar design graph [--json]                        the screens with their components, newest image and revision count
 slybar design finding <pin> | --n <number> [--board name] [--status resolved|present|partial|unverified] [--text t]
 slybar design finding import <report.json> [--image id]
 slybar design fix [<number>...] [--board name]      the findings to fix: those named, or every one present or partial; exit 1 when none
@@ -323,6 +402,8 @@ slybar design rules [import <file.csv|file.json>|search <word>... [--limit n]|ch
 ```
 
 Every design command is refused with exit 3 while the designer is off for the project; `slybar project on design` turns it on.
+
+Every command that changes the design also writes the graph: screen, component, image, board and finding nodes, with the edges `shows`, `built from`, `drawn by`, `on` and `produced`. The design box follows the chosen concept, the captures and the findings as a new revision, by `user` when the change comes from Slyed, which marks the frontend tasks in `doing` or `review` `stale since` it and messages their session; the design box governs the frontend tasks. `capture` runs when a frontend task turns `done` and the designer is on.
 
 ## Keep long output out of the context
 
@@ -358,6 +439,6 @@ A family is a declared pipeline: `{name, match, steps}`, the command matched by 
 ### Add a store migration step
 
 1. `Sources/Store/Store.swift`: append one string, the SQL of the step, to `Store.migrations`. `migrate` runs each step at or past `PRAGMA user_version` in its own transaction and sets `user_version` to the step's position, so the position is its identity.
-2. An earlier step is never edited, reordered or removed: a store already past it does not run it again, and a store whose `user_version` is above the step count is refused.
+2. An earlier step is never edited, reordered or removed: a store already past it does not run it again, and a store whose `user_version` is above the step count is refused. Step 29 dropped the columns of a task that are edges of the graph store now, and the graph store has its own steps in `GraphStore.migrations`, run the same way.
 3. Rehearse on a copy: copy `~/.slycbar/slycbar.db` to a fresh file and run a command that opens the store, such as `slybar memory glossary`, with `SLYCBAR_DB` set to the copy; `sqlite3 <copy> "PRAGMA user_version"` is then the new step count.
 4. `just test`, then `just install`.

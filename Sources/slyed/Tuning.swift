@@ -67,9 +67,9 @@ struct Tuning: View {
 		"vectors.address": ("Ollama address", "where Ollama listens, MEMORY_EMBED_URL wins when it is set"),
 		"vectors.model": ("Embedding model", "the model Ollama embeds with, MEMORY_EMBED_MODEL wins when it is set"),
 		"vectors.memory": ("Memory records", "each record's question and answer"),
-		"vectors.tasks": ("Task and plan text", "stored now, it takes effect with the graph store"),
-		"vectors.symbols": ("Code symbols", "stored now, it takes effect with the graph store"),
-		"vectors.design": ("Design notes", "stored now, it takes effect with the graph store"),
+		"vectors.tasks": ("Task and plan text", "task, plan, spec and architecture text is embedded for slybar ask"),
+		"vectors.symbols": ("Code symbols", "symbols with their signature and first lines are embedded for slybar ask"),
+		"vectors.design": ("Design notes", "design text, concepts and image notes are embedded for slybar ask"),
 		"vectors.again": ("Embed again", "drops the vectors of the embedding model and embeds every memory record anew"),
 		"database": ("Database", "the store of the settings, memory, tasks and reviews, SLYCBAR_DB moves it"),
 		"cache": ("Cache", "the folder of the runs, the logs and the pages Slyed writes, SLYCBAR_CACHE moves it")]

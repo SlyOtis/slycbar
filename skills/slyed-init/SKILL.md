@@ -36,7 +36,7 @@ The generic part of the tasks system ships with the plugin. This skill sets the 
    - `wave`: the most tasks in one wave of `slybar tasks fanout waves`, 3 by default.
 2. `.claude/agents/task.md`, the orchestrator of one unit of work, `.claude/agents/docs.md`, the only writer of markdown and markup documentation, and one specialist agent per surface the repo has. Each is rendered from `templates/` by `scripts/agents.sh`.
 3. A repo skill for each procedure the repo has that no plugin skill covers.
-4. The project's index in the store `~/.slycbar/slycbar.db`, built by `slybar index`: its files, symbols, imports and references, that `slybar index find <symbol>` and `slybar index deps <file>` read.
+4. The project's index in the store `~/.slycbar/slycbar.db`, built by `slybar index`: its files, symbols, imports and references, that `slybar index find <symbol>` and `slybar index deps <file>` read. With the graph store running it also keeps the commits and the content of each file revision, which `slybar index history --all` fills for the commits before.
 
 ## Process
 
@@ -51,4 +51,4 @@ The generic part of the tasks system ships with the plugin. This skill sets the 
 
 ## Verification
 
-`slybar project facts` prints the stored facts, `slybar index stat` prints the counts, `slybar tasks board` runs clean, and every path an agent names exists.
+`slybar store status` prints cluster `running`, `slybar project facts` prints the stored facts, `slybar index stat` prints the counts, `slybar tasks board` runs clean, and every path an agent names exists.
