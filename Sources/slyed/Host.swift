@@ -451,7 +451,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func here(_ root: String) -> String {
-		root + "\t" + (model.reviewing ? "\t\(model.hunk)" : model.file)
+		root + "\t" + (model.reviewing ? "\t\(model.hunk)" : model.file + (pad.path == model.file && !model.file.isEmpty ? "\t\t\(pad.line(pad.selectedRange().location) + 1)" : ""))
 	}
 
 	func record(_ place: String) {
@@ -475,9 +475,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		if parts.count > 2, let at = Int(parts[2]), at < model.hunks.count {
 			seek(at, record: false)
 		} else if parts.count > 1, !parts[1].isEmpty, parts[1] != model.file || model.step >= 0 || !model.comparing.isEmpty {
+			pending = parts.count > 3 ? Int(parts[3]) : nil
 			show(parts[1], record: false)
 		} else {
 			refresh()
+			if parts.count > 3, let line = Int(parts[3]) {
+				pad.show(line, 0)
+			}
 		}
 	}
 
@@ -3338,12 +3342,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let draft = self.drafts[path]
 			let ref = self.model.depot.base
 			let place = (selected: self.pad.selectedRange(), scrolled: self.pad.enclosingScrollView?.contentView.bounds.origin ?? .zero)
+			let shown = keep && self.pad.path == path ? self.pad.string : nil
+			let held = keep && self.pad.path == path ? self.pad.arrivals : []
 			self.loading += 1
 			let mine = self.loading
 			DispatchQueue.global(qos: .userInitiated).async {
 				let when = self.stamp(path)
 				let text = media.isEmpty ? draft ?? self.decode(path) : ""
 				let original = media.isEmpty ? self.base(path, ref) : nil
+				let arrival = shown.flatMap { Arrival.compare($0, text) }
 				DispatchQueue.main.async {
 					guard mine == self.loading, !keep || !self.model.dirty.contains(path) else { return }
 					if !keep {
@@ -3376,6 +3383,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 							self.pad.setSelectedRange(NSRange(location: from, length: min(place.selected.length, size - from)))
 							self.pad.enclosingScrollView?.contentView.scroll(to: place.scrolled)
 							self.pad.enclosingScrollView.map { $0.reflectScrolledClipView($0.contentView) }
+							if let away = self.pad.arrive(arrival, held) {
+								self.model.status = (path as NSString).lastPathComponent + " changed on disk, " + away.text
+								self.model.incoming = away.first
+							}
 						}
 						self.count()
 						if Sheet.lingo[self.pad.ext] == nil, !Sheet.keyed.contains(self.pad.ext), !Sheet.hashed.contains(self.pad.ext), !["md", "markdown", "mdx", "txt", "log", "html", "htm", "css", "scss", "less", "xml", "svg", "plist", "csv", "tsv"].contains(self.pad.ext) {
@@ -5169,6 +5180,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			note("comments.log", agent.name + " answer")
 		}
 		model.jump = { [unowned self] path, line in
+			if let line, path == self.model.file, path == self.pad.path, self.model.media.isEmpty, self.model.step < 0, self.model.comparing.isEmpty, self.model.proposal.isEmpty, !self.model.sheeted {
+				self.record(self.here(self.model.root))
+				self.pad.show(line, 0)
+				return
+			}
 			self.pending = line
 			self.show(path)
 		}

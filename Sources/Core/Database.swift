@@ -15,16 +15,19 @@ enum Database {
 		out["nodes"] = counts.nodes
 		out["edges"] = counts.edges
 		out["revisions"] = counts.revisions
+		out["blobs"] = counts.blobs
+		out["file_revisions"] = counts.files
+		out["blob_bytes"] = counts.bytes
 		out["vectors"] = graph.vectors
 		return out
 	}
 
 	static func show(_ found: Json, _ piped: Bool) {
 		guard !piped else { return Base.say(Base.text(found)) }
-		for key in ["cluster", "home", "socket", "version", "owner", "nodes", "edges", "revisions", "vectors"] {
+		for key in ["cluster", "home", "socket", "version", "owner", "nodes", "edges", "revisions", "blobs", "file_revisions", "blob_bytes", "vectors"] {
 			guard let value = found[key] else { continue }
 			let shown = (value as? Bool).map { key == "vectors" ? ($0 ? "on" : "off") : ($0 ? "up" : "down") } ?? "\(value)"
-			Base.say(key.padding(toLength: 10, withPad: " ", startingAt: 0) + shown)
+			Base.say(key.padding(toLength: 16, withPad: " ", startingAt: 0) + shown)
 		}
 	}
 

@@ -658,6 +658,13 @@ struct Shell: View {
 								.background(Capsule().fill(Ink.accent.opacity(0.35)))
 								.overlay(Capsule().strokeBorder(Ink.accent.opacity(0.6), lineWidth: 1))
 								.transition(.opacity)
+								.onTapGesture {
+									if let line = model.incoming {
+										model.line(line)
+									}
+								}
+								.cursor(model.incoming == nil ? .arrow : .pointingHand)
+								.tip(model.incoming == nil ? "" : "Go to the changed lines")
 						}
 						if let count = model.counts[model.file] {
 							Counts(added: count.0, removed: count.1).tip("Lines added and removed against HEAD")

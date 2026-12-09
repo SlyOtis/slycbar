@@ -24,6 +24,20 @@ public struct GraphEdge {
 	}
 }
 
+public struct GraphNode {
+	public var project: Int
+	public var kind: String
+	public var id: String
+	public var attrs: String
+
+	public init(_ project: Int, _ kind: String, _ id: String, attrs: String) {
+		self.project = project
+		self.kind = kind
+		self.id = id
+		self.attrs = attrs
+	}
+}
+
 public struct Drop {
 	public var project: Int?
 	public var sourceKind: String?
@@ -160,6 +174,12 @@ public final class GraphStore {
 			END IF;
 		END
 		$$;
+		""",
+		"""
+		ALTER TABLE file_revisions DROP CONSTRAINT file_revisions_hash_fkey;
+		ALTER TABLE file_revisions ADD COLUMN mode text NOT NULL DEFAULT '100644';
+		ALTER TABLE file_revisions ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY;
+		CREATE INDEX file_revisions_commit ON file_revisions (project, commit_sha);
 		"""
 	]
 
@@ -360,23 +380,28 @@ public final class GraphStore {
 		}
 	}
 
-	@discardableResult
-	public func write(drop gone: [Drop] = [], add: [GraphEdge] = [], who: String = GraphStore.agent) -> Bool {
-		let steps = GraphStore.drops(gone, who) + GraphStore.adds(add, who)
-		return steps.isEmpty || batch(steps)
+	static func puts(_ nodes: [GraphNode], _ who: String) -> [(sql: String, args: [Any?])] {
+		guard !nodes.isEmpty else { return [] }
+		let body = nodes.map { ["project": $0.project, "kind": $0.kind, "id": $0.id, "attrs": $0.attrs] as [String: Any] }
+		let json = (try? JSONSerialization.data(withJSONObject: body)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+		return [("""
+		WITH given AS (
+			SELECT g.project, g.kind, g.id, g.attrs::jsonb AS attrs FROM jsonb_to_recordset($1::jsonb) AS g(project int, kind text, id text, attrs text)
+		), old AS (
+			SELECT n.project, n.kind, n.id, n.attrs FROM nodes n JOIN given g ON g.project = n.project AND g.kind = n.kind AND g.id = n.id
+		), up AS (
+			INSERT INTO nodes (project, kind, id, attrs) SELECT project, kind, id, attrs FROM given
+			ON CONFLICT (project, kind, id) DO UPDATE SET attrs = excluded.attrs, at = now() WHERE nodes.attrs IS DISTINCT FROM excluded.attrs
+			RETURNING project, kind, id, attrs
+		)
+		INSERT INTO revisions (project, kind, id, who, change) SELECT up.project, up.kind, up.id, $2::text, jsonb_build_object('attrs', up.attrs, 'was', (SELECT o.attrs FROM old o WHERE o.project = up.project AND o.kind = up.kind AND o.id = up.id)) FROM up
+		""", [json, who])]
 	}
 
 	@discardableResult
-	public func put(_ project: Int, _ kind: String, _ id: String, attrs: String, who: String = GraphStore.agent) -> Bool {
-		exec("""
-		WITH old AS (SELECT attrs FROM nodes WHERE project = $1::int AND kind = $2::text AND id = $3::text),
-		up AS (
-			INSERT INTO nodes (project, kind, id, attrs) VALUES ($1::int, $2::text, $3::text, $4::jsonb)
-			ON CONFLICT (project, kind, id) DO UPDATE SET attrs = excluded.attrs, at = now() WHERE nodes.attrs IS DISTINCT FROM excluded.attrs
-			RETURNING attrs
-		)
-		INSERT INTO revisions (project, kind, id, who, change) SELECT $1::int, $2::text, $3::text, $5::text, jsonb_build_object('attrs', up.attrs, 'was', (SELECT attrs FROM old)) FROM up
-		""", [project, kind, id, attrs, who])
+	public func write(drop gone: [Drop] = [], add: [GraphEdge] = [], put nodes: [GraphNode] = [], with more: [(sql: String, args: [Any?])] = [], who: String = GraphStore.agent) -> Bool {
+		let steps = GraphStore.drops(gone, who) + GraphStore.adds(add, who) + GraphStore.puts(nodes, who) + more
+		return steps.isEmpty || batch(steps)
 	}
 
 	public func neighbours(_ project: Int, _ kind: String, _ id: String, depth: Int = 1, both: Bool = false, contained: Bool = false) -> [Hop] {
@@ -394,9 +419,9 @@ public final class GraphStore {
 		}
 	}
 
-	public func counts() -> (nodes: Int, edges: Int, revisions: Int) {
-		let row = rows("SELECT (SELECT count(*) FROM nodes), (SELECT count(*) FROM edges), (SELECT count(*) FROM revisions)").first
-		return (row?.int(0) ?? 0, row?.int(1) ?? 0, row?.int(2) ?? 0)
+	public func counts() -> (nodes: Int, edges: Int, revisions: Int, blobs: Int, files: Int, bytes: Int) {
+		let row = rows("SELECT (SELECT count(*) FROM nodes), (SELECT count(*) FROM edges), (SELECT count(*) FROM revisions), (SELECT count(*) FROM blobs), (SELECT count(*) FROM file_revisions), (SELECT coalesce(sum(octet_length(content)), 0) FROM blobs)").first
+		return (row?.int(0) ?? 0, row?.int(1) ?? 0, row?.int(2) ?? 0, row?.int(3) ?? 0, row?.int(4) ?? 0, row?.int(5) ?? 0)
 	}
 
 	public var vectors: Bool {

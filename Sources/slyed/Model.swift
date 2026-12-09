@@ -319,8 +319,10 @@ final class Model: ObservableObject {
 	var warp: () -> Void = {}
 	var impact: () -> Void = {}
 	@Published var tracked = false
+	@Published var incoming: Int?
 	@Published var status = "" {
 		didSet {
+			incoming = nil
 			shown += 1
 			let mine = shown
 			guard !status.isEmpty else { return }

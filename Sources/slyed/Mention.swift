@@ -12,6 +12,8 @@ struct Place {
 	let line: Int?
 	let kind: String
 	let signature: String
+	var doc = ""
+	var origin = ""
 
 	var image: Bool { Place.images.contains((path as NSString).pathExtension.lowercased()) }
 
@@ -88,10 +90,111 @@ struct Place {
 		return [ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file), changed].filter { !$0.isEmpty }.joined(separator: " · ")
 	}
 
-	func described(_ short: (String) -> String) -> String {
-		let spot = short(path) + (line.map { ":\($0)" } ?? "")
-		guard image else { return ([kind == "file" ? "" : kind, signature].filter { !$0.isEmpty }.joined(separator: "  ") + "\n" + spot).trimmingCharacters(in: .whitespacesAndNewlines) }
+	func described(_ short: (String) -> String, _ head: String = "", _ note: String = "") -> String {
+		let spot = (origin.isEmpty ? short(path) : origin) + (line.map { ":\($0)" } ?? "")
+		guard image else { return [head.isEmpty ? [kind == "file" ? "" : kind, signature].filter { !$0.isEmpty }.joined(separator: "  ") : head, note.isEmpty ? doc : note, spot].filter { !$0.isEmpty }.joined(separator: "\n") }
 		return ""
+	}
+
+	static func doc(_ path: String, _ line: Int) -> String {
+		guard line > 1, let facts = try? FileManager.default.attributesOfItem(atPath: path), (facts[.size] as? NSNumber)?.intValue ?? 0 < 2_000_000, let data = FileManager.default.contents(atPath: path) else { return "" }
+		let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+		guard line <= lines.count else { return "" }
+		var at = line - 2
+		while at >= 0, lines[at].hasPrefix("@") || lines[at].hasPrefix("#[") { at -= 1 }
+		guard at >= 0 else { return "" }
+		var block: [String] = []
+		if lines[at].hasSuffix("*/") {
+			while at >= 0, block.count < 40 {
+				block.insert(lines[at], at: 0)
+				if lines[at].hasPrefix("/*") { break }
+				at -= 1
+			}
+		} else {
+			for mark in ["///", "//!", "//", "#", "--"] where lines[at].hasPrefix(mark) {
+				while at >= 0, lines[at].hasPrefix(mark), block.count < 40 {
+					block.insert(lines[at], at: 0)
+					at -= 1
+				}
+				break
+			}
+		}
+		for row in block {
+			let text = row.replacingOccurrences(of: #"^(/\*+|\*+/?|///|//!|//|#+|--)\s*"#, with: "", options: .regularExpression).replacingOccurrences(of: #"\s*\*/$"#, with: "", options: .regularExpression)
+			if !text.isEmpty, !text.hasPrefix("@") {
+				return String(text.prefix(200))
+			}
+		}
+		return ""
+	}
+
+	static func define(_ name: String, _ qualifier: String, _ specifier: String, _ path: String, _ line: Int, _ text: String) -> [Place] {
+		guard !name.isEmpty || !specifier.isEmpty else { return [] }
+		let root = projectRoot(path)
+		guard library() != nil, path.hasPrefix(root + "/") else { return [] }
+		let relative = String(path.dropFirst(root.count + 1))
+		let ext = (path as NSString).pathExtension.lowercased()
+		var imports: [(raw: String, line: Int, file: String, dir: String)] = []
+		each("SELECT i.raw, i.line, coalesce(t.path, ''), coalesce(i.to_dir, '') FROM imports i JOIN files f ON f.id = i.file_id LEFT JOIN files t ON t.id = i.to_file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND f.path = ?2", [root, relative]) { row in
+			imports.append((row[0], Int(row[1]) ?? 0, row[2], row[3]))
+		}
+		func place(_ rel: String, _ at: Int?, _ kind: String, _ signature: String) -> Place {
+			Place(path: root + "/" + rel, line: at, kind: kind, signature: signature)
+		}
+		if !specifier.isEmpty {
+			guard let hit = imports.filter({ $0.raw == specifier }).min(by: { abs($0.line - line) < abs($1.line - line) }) else { return [] }
+			if !hit.file.isEmpty {
+				return [place(hit.file, nil, "module", hit.file)]
+			}
+			var inside: [String] = []
+			if !hit.dir.isEmpty {
+				each("SELECT path FROM files WHERE project_id = (SELECT id FROM projects WHERE root = ?1) AND dir = ?2 ORDER BY path LIMIT 1", [root, hit.dir]) { inside.append($0[0]) }
+			}
+			if let first = inside.first {
+				return [place(first, nil, "module", hit.dir)]
+			}
+			return Vendor.find(hit.raw, "", path, root).map { [$0] } ?? []
+		}
+		let rows = text.split(separator: "\n", omittingEmptySubsequences: false)
+		let multi = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte"].contains(ext)
+		func mentions(_ word: String, _ statement: String) -> Bool {
+			statement.range(of: "\\b" + NSRegularExpression.escapedPattern(for: word) + "\\b", options: .regularExpression) != nil
+		}
+		let bound = imports.filter { imp in
+			guard imp.line >= 1, imp.line <= rows.count else { return false }
+			var first = imp.line
+			while multi, first > 1, imp.line - first < 40, !rows[first - 1].contains("import"), !rows[first - 1].contains("require") { first -= 1 }
+			let statement = rows[(first - 1)..<imp.line].joined(separator: " ").replacingOccurrences(of: imp.raw, with: " ")
+			return mentions(name, statement) || (!qualifier.isEmpty && (mentions(qualifier, statement) || imp.raw.split(separator: "/").last.map(String.init) == qualifier))
+		}
+		func symbols(_ clause: String, _ args: [String]) -> [Place] {
+			var out: [Place] = []
+			each("SELECT f.path, s.line, s.kind, s.signature FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND s.name = ?2 AND s.kind NOT IN ('heading', 'key') AND " + clause + " ORDER BY f.path, s.line LIMIT 12", [root, name] + args) { row in
+				out.append(place(row[0], Int(row[1]), row[2], row[3]))
+			}
+			return out
+		}
+		var found: [Place] = []
+		let files = bound.map { $0.file }.filter { !$0.isEmpty }
+		let dirs = bound.map { $0.dir }.filter { !$0.isEmpty }
+		if !files.isEmpty || !dirs.isEmpty {
+			let marks = (0..<files.count).map { "?\($0 + 3)" }.joined(separator: ", ")
+			let spots = (0..<dirs.count).map { "?\($0 + 3 + files.count)" }.joined(separator: ", ")
+			found = symbols("(" + [files.isEmpty ? "" : "f.path IN (" + marks + ")", dirs.isEmpty ? "" : "f.dir IN (" + spots + ")"].filter { !$0.isEmpty }.joined(separator: " OR ") + ")", files + dirs)
+		}
+		if found.isEmpty {
+			found = bound.filter { $0.file.isEmpty && $0.dir.isEmpty }.compactMap { Vendor.find($0.raw, name, path, root) }
+		}
+		if found.isEmpty {
+			found = symbols("f.path = ?3 AND s.line <> ?4", [relative, String(line)])
+		}
+		if found.isEmpty {
+			found = symbols("s.exported = 1 AND f.path <> ?3", [relative])
+		}
+		if !found.isEmpty, let at = found[0].line {
+			found[0].doc = Place.doc(found[0].path, at)
+		}
+		return found
 	}
 }
 
@@ -101,6 +204,16 @@ extension Model {
 		let getSymbols = self.getSymbols
 		DispatchQueue.global().async {
 			let found = mentions.lazy.compactMap { Place.resolve($0, base, near, get, getSymbols) }.first
+			DispatchQueue.main.async { done(found) }
+		}
+	}
+
+	func define(_ served: [Place], _ name: String, _ qualifier: String, _ specifier: String, _ path: String, _ line: Int, _ text: String, _ done: @escaping ([Place]) -> Void) {
+		DispatchQueue.global().async {
+			var found = served.prefix(12).map { Place(path: $0.path, line: $0.line, kind: $0.kind, signature: Place.sentence($0.path, $0.line ?? 1), doc: Place.doc($0.path, $0.line ?? 1), origin: Vendor.origin($0.path)) }
+			if found.isEmpty {
+				found = Place.define(name, qualifier, specifier, path, line, text)
+			}
 			DispatchQueue.main.async { done(found) }
 		}
 	}

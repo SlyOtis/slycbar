@@ -13,7 +13,7 @@ struct Bubble: View {
 					if !tips.image.isEmpty, let picture {
 						Image(nsImage: picture).resizable().scaledToFit().frame(maxWidth: 160, maxHeight: 120, alignment: .leading)
 					}
-					Text(tips.text).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(tips.image.isEmpty ? 3 : 4)
+					Text(tips.text).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(tips.image.isEmpty ? 5 : 4)
 				}
 				.padding(.horizontal, 8).padding(.vertical, 4)
 				.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.row))

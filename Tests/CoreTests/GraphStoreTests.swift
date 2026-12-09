@@ -76,7 +76,7 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		#expect(echoed?.text(0) == hard && echoed?.has(1) == false && echoed?.int(2) == 7 && echoed?.real(3) == 1.5 && echoed?.int(4) == 1)
 		#expect(client.write(add: [GraphEdge(7001, "task", 1, "depends", "task", 2), GraphEdge(7001, "task", 1, "names", "file", "12", path: "core/a.go")]))
 		#expect(client.rows("SELECT count(*) FROM edges WHERE project = 7001").first?.int(0) == 2)
-		#expect(client.put(7001, "task", "1", attrs: "{\"title\": \"line\\none\"}"))
+		#expect(client.write(put: [GraphNode(7001, "task", "1", attrs: "{\"title\": \"line\\none\"}")]))
 		#expect(client.rows("SELECT attrs->>'title' FROM nodes WHERE project = 7001 AND kind = 'task' AND id = '1'").first?.text(0) == "line\none")
 
 		#expect(!client.exec("SELECT nothing FROM nowhere"))
@@ -221,5 +221,162 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		#expect(model.edges.filter { $0.rel == "commits" || $0.rel == "assignee" }.isEmpty)
 		#expect(graph.write(add: [GraphEdge(project, "task", 1, "changes", "file", "x", path: "core/a.go")]))
 		#expect(graphWeight(Graph.whole(store, project, root, 200), "task:1", "file:core/a.go", "changes") == 1)
+	}
+}
+
+private func captured(_ tool: String, _ args: [String], _ env: [String: String], _ dir: String) -> (code: Int32, out: Data, err: String) {
+	let task = Process()
+	let out = Pipe()
+	let err = Pipe()
+	task.executableURL = URL(fileURLWithPath: tool)
+	task.arguments = args
+	task.environment = env
+	task.currentDirectoryURL = URL(fileURLWithPath: dir)
+	task.standardOutput = out
+	task.standardError = err
+	guard (try? task.run()) != nil else { return (127, Data(), "") }
+	let data = out.fileHandleForReading.readDataToEndOfFile()
+	let text = err.fileHandleForReading.readDataToEndOfFile()
+	task.waitUntilExit()
+	return (task.terminationStatus, data, String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+extension GraphStoreTests {
+	@Test func commitsKeepTheirContentAndCheckOutFromTheStoreAlone() throws {
+		let home = scratch()
+		defer { discard(home) }
+		let fm = FileManager.default
+		let base = NSTemporaryDirectory() + "slycbar-revs-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
+		defer { try? fm.removeItem(atPath: base) }
+		try fm.createDirectory(atPath: base + "/app/pkg", withIntermediateDirectories: true)
+		try fm.createDirectory(atPath: base + "/app/tools", withIntermediateDirectories: true)
+		let root = realpath(base + "/app", nil).map { String(cString: $0) } ?? base + "/app"
+		var tick = 0
+		var identity: [String: String] = [:]
+		func git(_ args: [String]) -> Data {
+			tick += 1
+			let date = "2024-01-01T10:\(String(format: "%02d", tick)):00Z"
+			identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
+			return captured("/usr/bin/git", args, Base.tools().merging(identity) { $1 }, root).out
+		}
+		func text(_ data: Data) -> String {
+			String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+		}
+		func put(_ path: String, _ data: Data, executable: Bool = false) {
+			fm.createFile(atPath: root + "/" + path, contents: data, attributes: [.posixPermissions: executable ? 0o755 : 0o644])
+		}
+		func commit(_ message: String) -> String {
+			_ = git(["add", "-A"])
+			_ = git(["commit", "-q", "-m", message])
+			return text(git(["rev-parse", "HEAD"]))
+		}
+		let binary = Data((0..<256).map { UInt8($0) } + [0, 255, 0])
+		let first = "package pkg\n\nfunc Alpha() int {\n\treturn 1\n}\n"
+		let second = "package pkg\n\nfunc Alpha() int {\n\treturn 2\n}\n"
+		_ = git(["init", "-q", "-b", "main"])
+		put("pkg/a.go", Data(first.utf8))
+		put("data.bin", binary)
+		put("notes.txt", Data("the quick brown fox\n".utf8))
+		put(".env.tst", Data("SECRET=hunter2-unique-9e1f\n".utf8))
+		put("big.dat", Data(repeating: 97, count: Index.largest + 1))
+		let one = commit("add")
+		put("pkg/a.go", Data(second.utf8))
+		put(".env.tst", Data("SECRET=rotated-unique-77aa\n".utf8))
+		let two = commit("change")
+		try fm.removeItem(atPath: root + "/data.bin")
+		put("tools/run.sh", Data("#!/bin/sh\necho hi\n".utf8), executable: true)
+		let three = commit("delete")
+
+		Index.database = home + "-db/slycbar.db"
+		let graph = try #require(GraphStore(home, remote: false))
+		Index.graphed = graph
+		defer { Index.graphed = nil }
+		let store = try #require(Index.open())
+		let project = try #require(Index.project(store, root, create: true))
+		#expect(store.exec("UPDATE projects SET state = 'on' WHERE id = ?", [project]))
+		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slybar"
+		let env = Base.tools().merging(["SLYCBAR_PG": home, "SLYCBAR_DB": Index.database, "HOME": home + "-home"]) { $1 }
+		func cli(_ args: [String]) -> (code: Int32, out: Data, err: String) {
+			captured(products, args, env, root)
+		}
+		func kept(_ sha: String) -> Bool {
+			graph.rows("SELECT 1 FROM nodes WHERE project = $1::int AND kind = 'commit' AND id = $2::text AND attrs ->> 'at' IS NOT NULL", [project, sha]).count == 1
+		}
+
+		#expect(History.run(store, project, root, [one]) == nil)
+		#expect(kept(one) && !kept(two) && !kept(three))
+		#expect(graph.rows("SELECT count(*) FROM file_revisions WHERE project = $1::int", [project]).first?.int(0) == 3 + 1)
+		#expect(graph.rows("SELECT count(*) FROM blobs").first?.int(0) == 3)
+		#expect(graph.rows("SELECT count(*) FROM file_revisions WHERE path = 'big.dat'").first?.int(0) == 0)
+
+		let all = cli(["index", "history", "--all"])
+		#expect(all.code == 0, "\(all.err)")
+		let progress = text(all.out).split(separator: "\n").filter { $0.contains("commits kept") }
+		#expect(progress.count == 1 && progress[0].contains("2/2 commits kept"), "\(text(all.out))")
+		#expect(kept(two) && kept(three))
+		let counts = graph.counts()
+		let again = cli(["index", "history", "--all"])
+		#expect(again.code == 0 && !text(again.out).contains("commits kept"))
+		#expect(graph.counts().revisions == counts.revisions && graph.counts().files == counts.files && graph.counts().blobs == counts.blobs)
+		#expect(graph.rows("SELECT count(*) FROM edges WHERE project = $1::int AND rel = 'parent' AND source_kind = 'commit'", [project]).first?.int(0) == 2)
+		#expect(graph.rows("SELECT count(*) FROM edges WHERE project = $1::int AND rel = 'changes' AND source = $2::text", [project, three]).first?.int(0) == 2)
+
+		for (sha, path) in [(one, "pkg/a.go"), (one, "data.bin"), (one, "notes.txt"), (two, "pkg/a.go"), (two, "data.bin"), (three, "pkg/a.go"), (three, "tools/run.sh"), (three, "notes.txt")] {
+			let stored = cli(["index", "checkout", path, sha])
+			let wanted = captured("/usr/bin/git", ["show", sha + ":" + path], env, root)
+			#expect(stored.code == 0 && stored.out == wanted.out && !wanted.out.isEmpty, "\(path) at \(sha.prefix(9)): \(stored.err)")
+		}
+		#expect(cli(["index", "checkout", "pkg/a.go"]).out == Data(second.utf8))
+		#expect(cli(["index", "checkout", "data.bin", String(three.prefix(8))]).code == 1)
+		#expect(cli(["index", "checkout", "data.bin", String(three.prefix(8))]).err.contains("not held at"))
+		#expect(cli(["index", "checkout", "data.bin"]).err.contains("deleted"))
+		#expect(cli(["index", "checkout", "pkg/a.go", "deadbeef"]).err.contains("is not in the store"))
+		#expect(cli(["index", "checkout", "pkg/none.go"]).err.contains("has no revision"))
+		#expect(cli(["index", "checkout", ".env.tst"]).err.contains("env files are never stored"))
+		#expect(cli(["index", "checkout", "big.dat"]).err.contains("has no revision"))
+
+		for sha in [one, two, three] {
+			let folder = base + "/tree-" + sha.prefix(8)
+			let made = cli(["index", "checkout", "--tree", sha, folder])
+			#expect(made.code == 0, "\(made.err)")
+			let names = text(git(["ls-tree", "-r", "--name-only", sha])).split(separator: "\n").map(String.init).filter { $0 != ".env.tst" && $0 != "big.dat" }
+			let written = (fm.enumerator(atPath: folder)?.allObjects as? [String] ?? []).filter { var folder: ObjCBool = false; return fm.fileExists(atPath: base + "/tree-" + sha.prefix(8) + "/" + $0, isDirectory: &folder) && !folder.boolValue }.sorted()
+			#expect(written == names.sorted())
+			for name in names {
+				#expect(fm.contents(atPath: folder + "/" + name) == captured("/usr/bin/git", ["show", sha + ":" + name], env, root).out, "\(name) at \(sha.prefix(8))")
+			}
+			#expect(!fm.fileExists(atPath: folder + "/.env.tst"))
+		}
+		#expect(fm.isExecutableFile(atPath: base + "/tree-" + three.prefix(8) + "/tools/run.sh"))
+		#expect(!fm.isExecutableFile(atPath: base + "/tree-" + three.prefix(8) + "/notes.txt"))
+		#expect(cli(["index", "checkout", "--tree", three, base + "/tree-" + three.prefix(8)]).err.contains("is not an empty folder"))
+
+		let listed = text(cli(["index", "revisions", "pkg/a.go"]).out).split(separator: "\n").compactMap { Base.parse(String($0)) }
+		#expect(listed.map { $0["commit"] as? String } == [two, one] && listed.map { $0["author"] as? String } == ["Test", "Test"] && listed.map { $0["subject"] as? String } == ["change", "add"] && listed.map { $0["deleted"] as? Bool } == [false, false])
+		#expect(listed.allSatisfy { ($0["at"] as? String ?? "").hasPrefix("2024-01-01T10:") && ($0["at"] as? String ?? "").hasSuffix("Z") })
+		let removed = text(cli(["index", "revisions", "data.bin"]).out).split(separator: "\n").compactMap { Base.parse(String($0)) }
+		#expect(removed.map { $0["deleted"] as? Bool } == [true, false] && removed.map { $0["subject"] as? String } == ["delete", "add"])
+		#expect(cli(["index", "revisions", "none.txt"]).err.contains("has no revision"))
+
+		let envHash = text(git(["rev-parse", one + ":.env.tst"]))
+		#expect(graph.rows("SELECT hash FROM file_revisions WHERE path = '.env.tst' AND commit_sha = $1::text", [one]).first?.text(0) == envHash)
+		#expect(graph.rows("SELECT count(*) FROM blobs WHERE hash = $1::text", [envHash]).first?.int(0) == 0)
+		for secret in ["hunter2-unique-9e1f", "rotated-unique-77aa"] {
+			let held = graph.rows("SELECT (SELECT count(*) FROM blobs WHERE position(convert_to($1::text, 'UTF8') in content) > 0) + (SELECT count(*) FROM texts WHERE body LIKE '%' || $1::text || '%') + (SELECT count(*) FROM nodes WHERE attrs::text LIKE '%' || $1::text || '%') + (SELECT count(*) FROM revisions WHERE change::text LIKE '%' || $1::text || '%') + (SELECT count(*) FROM edges WHERE path || target LIKE '%' || $1::text || '%')", [secret]).first?.int(0)
+			#expect(held == 0)
+			for name in (try? fm.contentsOfDirectory(atPath: home + "-db")) ?? [] {
+				#expect(fm.contents(atPath: home + "-db/" + name)?.range(of: Data(secret.utf8)) == nil, "\(name)")
+			}
+		}
+
+		#expect(graph.rows("SELECT body FROM texts WHERE kind = 'file' AND id = 'pkg/a.go'").first?.text(0) == second)
+		#expect(graph.rows("SELECT id FROM texts WHERE search @@ plainto_tsquery('english', 'quick fox')").map { $0.text(0) } == ["notes.txt"])
+		#expect(graph.rows("SELECT count(*) FROM texts WHERE id IN ('data.bin', '.env.tst', 'big.dat')").first?.int(0) == 0)
+		#expect(graph.rows("SELECT count(*) FROM texts").first?.int(0) == 3)
+
+		let status = Database.status(home)
+		#expect(status["blobs"] as? Int == graph.counts().blobs && status["file_revisions"] as? Int == graph.counts().files)
+		#expect(status["blob_bytes"] as? Int == graph.rows("SELECT sum(octet_length(content)) FROM blobs").first?.int(0) && (status["blob_bytes"] as? Int ?? 0) > binary.count)
+		#expect(text(cli(["store", "status"]).out).contains("file_revisions"))
 	}
 }

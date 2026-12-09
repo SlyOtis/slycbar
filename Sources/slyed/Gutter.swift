@@ -48,6 +48,15 @@ final class Gutter: NSView, NSViewToolTipOwner {
 				Sheet.tone(change.gone ? 0xf75464 : pad.shade).setFill()
 				NSRect(x: self.bounds.width - 6, y: change.gone ? y - 1.5 : y, width: 3, height: change.gone ? 3 : box.height).fill()
 			}
+			let fresh = pad.arrived(line + 1)
+			if fresh.line > 0 {
+				NSColor(Ink.good).withAlphaComponent(fresh.line).setFill()
+				NSRect(x: self.bounds.width - 9, y: y, width: 3, height: box.height).fill()
+			}
+			if fresh.gap > 0 {
+				NSColor(Ink.bad).withAlphaComponent(fresh.gap).setFill()
+				NSRect(x: self.bounds.width - 9, y: y - 1.5, width: 3, height: 3).fill()
+			}
 			if pad.folds.contains(where: { pad.line($0.location) == line }) {
 				("▸" as NSString).draw(at: NSPoint(x: 1, y: y + (box.height - size.height) / 2), withAttributes: attributes)
 			} else if let grave = pad.flagged[line + 1] {

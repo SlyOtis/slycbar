@@ -187,7 +187,7 @@ struct Resolver {
 }
 
 enum Index {
-	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n]|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
+	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n|--all]|checkout <path> [<commit>]|checkout --tree <commit> <folder>|revisions <path>|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
 	static let largest = 1_500_000
 	static let common = 40
 	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
@@ -772,7 +772,7 @@ enum Index {
 				if done.records > 0 { Base.say(Memory.linking(done)) }
 				let head = Base.run("/usr/bin/git", ["-C", top, "rev-parse", "--verify", "--quiet", "HEAD"])
 				let sha = head.out.trimmingCharacters(in: .whitespacesAndNewlines)
-				if head.code == 0, let recorded = History.record(store, project, top, sha), !recorded.skipped { Base.say(History.report(sha, recorded)) }
+				if head.code == 0 { _ = History.run(store, project, top, [sha]) }
 			}
 			return 0
 		case "history":
@@ -781,6 +781,8 @@ enum Index {
 		case "repeats":
 			guard Consent.allows(top, "index") else { return Base.fail(off(top), 3) }
 			return Trail.repeats(Array(args.dropFirst()), top)
+		case "checkout": return History.checkout(Array(args.dropFirst()), top)
+		case "revisions": return History.revisions(Array(args.dropFirst()), top)
 		case "at": return History.at(Array(args.dropFirst()), top)
 		case "log": return History.log(Array(args.dropFirst()), top)
 		case "find": return find(Array(args.dropFirst()), top)

@@ -48,7 +48,11 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 	var moved: () -> Void = {}
 	var ask: (String, String, Int, Int, Any?, @escaping (Any?) -> Void) -> Void = { _, _, _, _, _, answer in answer(nil) }
 	weak var model: Model?
-	var target: (range: NSRange, place: Place)?
+	var target: (range: NSRange, places: [Place])?
+	var arrivals: [Arrival] = []
+	var fading: Timer?
+	var typed = Date.distantPast
+	var glanced = 0
 	var probed = -1
 	var probing: DispatchWorkItem?
 	var pointing = false
@@ -181,6 +185,7 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		folds = []
 		grown = []
 		asked = []
+		arrivals = []
 		string = text
 		textStorage?.setAttributes(typingAttributes, range: NSRange(location: 0, length: (text as NSString).length))
 		undoManager?.removeAllActions()
@@ -198,6 +203,49 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		}
 		tint()
 		moved()
+	}
+
+	func arrive(_ found: (arrival: Arrival, map: [Int?])?, _ held: [Arrival]) -> (first: Int, text: String)? {
+		arrivals = found.map { change in held.compactMap { $0.moved(change.map) } + [change.arrival] } ?? held
+		fading?.invalidate()
+		fading = arrivals.isEmpty ? nil : Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in self?.fade() }
+		needsDisplay = true
+		gutter?.needsDisplay = true
+		guard let found, let layout = layoutManager, let container = textContainer else { return nil }
+		let length = (string as NSString).length
+		let seen = visibleRect
+		guard length > 0, seen.height > 0 else { return nil }
+		let low = top()
+		let high = line(layout.characterIndex(for: NSPoint(x: 1, y: max(0, seen.maxY - textContainerInset.height)), in: container, fractionOfDistanceBetweenInsertionPoints: nil)) + 1
+		let summary = found.arrival.summary(starts.count)
+		let shown = found.arrival.lines.union(found.arrival.gaps.map { min($0, starts.count) }).contains { $0 >= low && $0 <= high }
+		return shown ? nil : (summary.first, summary.text)
+	}
+
+	func fade() {
+		let now = Date()
+		arrivals.removeAll { now.timeIntervalSince($0.born) >= Arrival.span }
+		if arrivals.isEmpty {
+			fading?.invalidate()
+			fading = nil
+		}
+		setNeedsDisplay(visibleRect)
+		gutter?.needsDisplay = true
+	}
+
+	func arrived(_ line: Int) -> (line: Double, gap: Double) {
+		let now = Date()
+		return (arrivals.filter { $0.lines.contains(line) }.map { $0.alpha(now) }.max() ?? 0, arrivals.filter { $0.gaps.contains(line) }.map { $0.alpha(now) }.max() ?? 0)
+	}
+
+	func band(_ line: Int) -> NSRect? {
+		guard let layout = layoutManager, let container = textContainer else { return nil }
+		let length = (string as NSString).length
+		let row = span(line)
+		let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: row.location, length: min(row.length + 1, max(0, length - row.location))), actualCharacterRange: nil)
+		guard glyphs.length > 0 else { return nil }
+		let box = layout.boundingRect(forGlyphRange: glyphs, in: container)
+		return NSRect(x: 0, y: box.minY + textContainerInset.height, width: bounds.width, height: box.height)
 	}
 
 	func index() {
@@ -650,23 +698,28 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		return offered.filter { typed.isEmpty || ($0.lowercased().hasPrefix(typed) && $0.lowercased() != typed) }
 	}
 
-	func local(_ at: Int) -> String {
+	func subject(_ at: Int) -> (range: NSRange, name: String, specifier: String, qualifier: String)? {
 		let whole = string as NSString
-		let word = selectionRange(forProposedRange: NSRange(location: at, length: 0), granularity: .selectByWord)
-		guard word.length > 0, word.length < 80 else { return "" }
-		let name = whole.substring(with: word)
-		guard name.range(of: "^[A-Za-z_$][\\w$]*$", options: .regularExpression) != nil, whole.length < 3000000 else { return "" }
-		let safe = NSRegularExpression.escapedPattern(for: name)
-		guard let every = try? NSRegularExpression(pattern: "\\b" + safe + "\\b"), let declared = try? NSRegularExpression(pattern: "^.*\\b(func|function|fn|def|class|struct|enum|protocol|interface|type|trait|const|let|var|val|static|local)\\s+" + safe + "\\b.*$", options: [.anchorsMatchLines]) else { return "" }
-		let all = NSRange(location: 0, length: whole.length)
-		let here = line(at)
-		var lines: [String] = []
-		for match in declared.matches(in: string, range: all).prefix(6) where line(match.range.location) != here {
-			lines.append("line \(line(match.range.location) + 1)  " + whole.substring(with: match.range).trimmingCharacters(in: .whitespaces).prefix(140))
+		let found = tokens(at)
+		guard let first = found.first else { return nil }
+		let before = first.range.location - 1
+		let after = first.range.location + first.range.length
+		if before >= 0, after < whole.length, [34, 39, 96].contains(whole.character(at: before)), whole.character(at: before) == whole.character(at: after) {
+			let row = whole.lineRange(for: first.range).location
+			let opens = (row..<before).filter { whole.character(at: $0) == whole.character(at: before) }.count
+			if opens % 2 == 0 {
+				return (first.range, "", first.name, "")
+			}
 		}
-		let uses = every.numberOfMatches(in: string, range: all)
-		lines.append(name + " · \(uses) " + (uses == 1 ? "use" : "uses") + " in this file")
-		return lines.joined(separator: "\n")
+		guard let word = found.last, word.name.range(of: "^[A-Za-z_$][\\w$]*$", options: .regularExpression) != nil else { return nil }
+		var qualifier = ""
+		let dot = word.range.location - 1
+		if dot > 0, whole.character(at: dot) == 46 {
+			var start = dot
+			while start > 0, let s = UnicodeScalar(whole.character(at: start - 1)), CharacterSet.alphanumerics.contains(s) || s == "_" || s == "$" { start -= 1 }
+			qualifier = whole.substring(with: NSRange(location: start, length: dot - start))
+		}
+		return (word.range, word.name, "", qualifier)
 	}
 
 	func character(at point: NSPoint) -> Int? {
@@ -716,33 +769,73 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		return found
 	}
 
-	func locate(_ at: Int, _ done: @escaping (Place?) -> Void) {
+	func locate(_ at: Int, _ done: @escaping ([Place]) -> Void) {
 		let row = line(at)
-		ask("textDocument/definition", string, row, at - starts[row], nil) { [weak self] reply in
-			guard let self else { return }
-			if let first = (reply as? [[String: Any]])?.first ?? reply as? [String: Any], let uri = first["targetUri"] as? String ?? first["uri"] as? String, let url = URL(string: uri) {
-				let range = first["targetSelectionRange"] as? [String: Any] ?? first["range"] as? [String: Any]
-				done(Place(path: url.path, line: (((range?["start"] as? [String: Any])?["line"] as? Int) ?? 0) + 1, kind: "file", signature: ""))
-			} else if let model = self.model {
-				model.place(self.tokens(at).map { $0.name }, model.base, (self.path as NSString).deletingLastPathComponent, done)
-			} else {
-				done(nil)
+		let word = subject(at)
+		let mentions = tokens(at).map { $0.name }
+		let text = string
+		ask("textDocument/definition", text, row, at - starts[row], nil) { [weak self] reply in
+			guard let self, let model = self.model else {
+				done([])
+				return
+			}
+			let served = ((reply as? [[String: Any]]) ?? (reply as? [String: Any]).map { [$0] } ?? []).compactMap { entry -> Place? in
+				guard let uri = entry["targetUri"] as? String ?? entry["uri"] as? String, let url = URL(string: uri) else { return nil }
+				let range = entry["targetSelectionRange"] as? [String: Any] ?? entry["range"] as? [String: Any]
+				return Place(path: url.path, line: (((range?["start"] as? [String: Any])?["line"] as? Int) ?? 0) + 1, kind: "file", signature: "")
+			}
+			model.define(served, word?.name ?? "", word?.qualifier ?? "", word?.specifier ?? "", self.path, row + 1, text) { found in
+				if !found.isEmpty {
+					done(found)
+					return
+				}
+				model.place(mentions, model.base, (self.path as NSString).deletingLastPathComponent) { done($0.map { [$0] } ?? []) }
 			}
 		}
 	}
 
-	func declare(_ at: Int) {
-		locate(at) { [weak self] found in
-			if let found {
-				self?.model?.reach(found)
+	func follow(_ found: [Place], _ name: String, _ point: NSPoint) {
+		guard let model else { return }
+		switch found.count {
+		case 0:
+			model.status = "no definition found for " + name
+		case 1:
+			model.reach(found[0])
+		default:
+			let menu = NSMenu()
+			for place in found.prefix(20) {
+				let item = menu.addItem(withTitle: model.short(place.path) + (place.line.map { ":\($0)" } ?? "") + (place.kind == "file" ? "" : "  " + place.kind), action: #selector(picked(_:)), keyEquivalent: "")
+				item.target = self
+				item.representedObject = place
+				item.toolTip = place.described(model.short)
 			}
+			menu.popUp(positioning: nil, at: point, in: self)
+		}
+	}
+
+	@objc func picked(_ sender: NSMenuItem) {
+		if let place = sender.representedObject as? Place {
+			model?.reach(place)
+		}
+	}
+
+	func declare(_ at: Int) {
+		guard let layout = layoutManager, let container = textContainer else { return }
+		let box = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: NSRange(location: min(at, max(0, (string as NSString).length - 1)), length: 0), actualCharacterRange: nil), in: container)
+		let point = NSPoint(x: box.minX + textContainerInset.width, y: box.maxY + textContainerInset.height)
+		let name = subject(at).map { $0.specifier.isEmpty ? $0.name : $0.specifier } ?? tokens(at).first?.name ?? ""
+		locate(at) { [weak self] found in
+			self?.follow(found, name, point)
 		}
 	}
 
 	func unreach() {
 		probing?.cancel()
 		probed = -1
-		target = nil
+		if target != nil {
+			target = nil
+			needsDisplay = true
+		}
 		if pointing {
 			pointing = false
 			NSCursor.pop()
@@ -758,12 +851,13 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 			return
 		}
 		unreach()
-		guard let range = tokens(at).first?.range else { return }
+		guard let range = subject(at)?.range ?? tokens(at).first?.range else { return }
 		probed = at
 		let work = DispatchWorkItem { [weak self] in
 			self?.locate(at) { found in
-				guard let self, self.probed == at, let found, !NSEvent.modifierFlags.intersection([.command, .control]).isEmpty else { return }
+				guard let self, self.probed == at, !found.isEmpty, !NSEvent.modifierFlags.intersection([.command, .control]).isEmpty else { return }
 				self.target = (range, found)
+				self.needsDisplay = true
 				if !self.pointing {
 					self.pointing = true
 					NSCursor.pointingHand.push()
@@ -779,36 +873,53 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		probe(event.locationInWindow, event.modifierFlags)
 		hovering?.cancel()
 		Tips.shared.hide()
+		glanced += 1
+		let mine = glanced
 		guard window?.contentView?.hitTest(event.locationInWindow)?.isDescendant(of: self) == true else { return }
 		let point = convert(event.locationInWindow, from: nil)
 		let work = DispatchWorkItem { [weak self] in
-			guard let self, let at = self.character(at: point) else { return }
+			guard let self, mine == self.glanced, Date().timeIntervalSince(self.typed) > 1, let at = self.character(at: point) else { return }
 			if let note = self.notes.first(where: { NSLocationInRange(at, $0.0) }) {
 				Tips.shared.show(note.1)
 				return
 			}
-			let near = self.local(at)
+			guard self.selectedRange().length == 0, !self.tokens(at).isEmpty, let model = self.model else { return }
 			let row = self.line(at)
 			self.ask("textDocument/hover", self.string, row, at - self.starts[row], nil) { reply in
-				let contents = (reply as? [String: Any])?["contents"]
-				let text = contents as? String ?? (contents as? [String: Any])?["value"] as? String ?? (contents as? [Any])?.compactMap { $0 as? String ?? ($0 as? [String: Any])?["value"] as? String }.joined(separator: "\n") ?? ""
-				guard text.isEmpty, let model = self.model else {
-					let said = [String(text.prefix(600)), near].filter { !$0.isEmpty }.joined(separator: "\n")
-					if !said.isEmpty {
-						Tips.shared.show(said)
-					}
-					return
-				}
-				model.place(self.tokens(at).map { $0.name }, model.base, (self.path as NSString).deletingLastPathComponent) { found in
-					let said = [near, found?.described(model.short) ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
-					if !said.isEmpty {
-						Tips.shared.show(said, image: found?.image == true ? found?.path ?? "" : "")
+				guard mine == self.glanced else { return }
+				let said = Pad.hovered(reply)
+				self.locate(at) { found in
+					guard mine == self.glanced else { return }
+					let text = [found.first?.described(model.short, said.head, said.doc) ?? [said.head, said.doc].filter { !$0.isEmpty }.joined(separator: "\n"), found.count > 1 ? "+\(found.count - 1) more" : ""].filter { !$0.isEmpty }.joined(separator: "\n")
+					if !text.isEmpty {
+						Tips.shared.show(text, image: found.first?.image == true ? found.first?.path ?? "" : "")
 					}
 				}
 			}
 		}
 		hovering = work
-		DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+	}
+
+	static func hovered(_ reply: Any?) -> (head: String, doc: String) {
+		let contents = (reply as? [String: Any])?["contents"]
+		let text = contents as? String ?? (contents as? [String: Any])?["value"] as? String ?? (contents as? [Any])?.compactMap { $0 as? String ?? ($0 as? [String: Any])?["value"] as? String }.joined(separator: "\n") ?? ""
+		var code: [String] = []
+		var prose: [String] = []
+		var fenced = false
+		for row in text.split(separator: "\n", omittingEmptySubsequences: false) {
+			let line = row.trimmingCharacters(in: .whitespaces)
+			if line.hasPrefix("```") {
+				fenced.toggle()
+			} else if !line.isEmpty, line != "---" {
+				if fenced { code.append(line) } else { prose.append(line) }
+			}
+		}
+		if code.isEmpty {
+			code = Array(prose.prefix(1))
+			prose = Array(prose.dropFirst())
+		}
+		return (String(code.first?.prefix(200) ?? ""), String(prose.first?.prefix(200) ?? ""))
 	}
 
 	func tidy(_ done: @escaping (Bool) -> Void) {
@@ -966,12 +1077,22 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 
 	override func mouseDown(with event: NSEvent) {
 		let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
-		if held == .command || held == .control, let target, let at = character(at: convert(event.locationInWindow, from: nil)), NSLocationInRange(at, target.range) {
-			model?.reach(target.place)
+		let point = convert(event.locationInWindow, from: nil)
+		hovering?.cancel()
+		Tips.shared.hide()
+		if held == .command || held == .control, let at = character(at: point), let word = tokens(at).first {
+			let name = subject(at).map { $0.specifier.isEmpty ? $0.name : $0.specifier } ?? word.name
+			if let target, NSLocationInRange(at, target.range) {
+				follow(target.places, name, point)
+			} else {
+				locate(at) { [weak self] found in
+					self?.follow(found, name, point)
+				}
+			}
 			return
 		}
 		if held == .command, isEditable {
-			let at = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+			let at = characterIndexForInsertion(at: point)
 			if selectedRange().length == 0, at != selectedRange().location, !carets.contains(at) {
 				carets.append(at)
 				needsDisplay = true
@@ -1013,6 +1134,30 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		super.draw(dirtyRect)
 		guard let layout = layoutManager, let container = textContainer else { return }
 		let whole = string as NSString
+		if !arrivals.isEmpty, whole.length > 0 {
+			let seen = visibleRect
+			let low = line(layout.characterIndex(for: NSPoint(x: 1, y: max(0, seen.minY - textContainerInset.height)), in: container, fractionOfDistanceBetweenInsertionPoints: nil)) + 1
+			let high = line(layout.characterIndex(for: NSPoint(x: 1, y: max(0, seen.maxY - textContainerInset.height)), in: container, fractionOfDistanceBetweenInsertionPoints: nil)) + 2
+			for n in low...max(low, high) {
+				let fresh = arrived(n)
+				if fresh.line > 0, let strip = band(n) {
+					NSColor(Ink.good).withAlphaComponent(0.2 * fresh.line).setFill()
+					NSRect(x: seen.minX, y: strip.minY, width: seen.width, height: strip.height).fill()
+				}
+				if fresh.gap > 0 {
+					let edge = n <= starts.count ? band(n)?.minY : band(starts.count)?.maxY
+					if let edge {
+						NSColor(Ink.bad).withAlphaComponent(0.9 * fresh.gap).setFill()
+						NSRect(x: seen.minX, y: edge - 1, width: seen.width, height: 2).fill()
+					}
+				}
+			}
+		}
+		if let target, NSMaxRange(target.range) <= whole.length {
+			let box = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: target.range, actualCharacterRange: nil), in: container)
+			NSColor(Ink.info).setFill()
+			NSRect(x: box.minX + textContainerInset.width, y: box.maxY + textContainerInset.height - 2, width: box.width, height: 1).fill()
+		}
 		for held in asked where held.location + held.length <= whole.length {
 			let box = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: whole.lineRange(for: held), actualCharacterRange: nil), in: container)
 			let frame = NSRect(x: textContainerInset.width + 1, y: box.minY + textContainerInset.height, width: max(40, min(box.width, visibleRect.width - textContainerInset.width * 2 - 4)), height: box.height).offsetBy(dx: visibleRect.minX, dy: 0)
@@ -1065,6 +1210,9 @@ final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 		let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
 		let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
 		let code = event.keyCode
+		typed = Date()
+		hovering?.cancel()
+		Tips.shared.hide()
 		let whole = string as NSString
 		let range = selectedRange()
 		let row = rows(range)

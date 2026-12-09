@@ -26,7 +26,7 @@ public struct Cluster {
 	public static var installed: Bool { FileManager.default.isExecutableFile(atPath: prefix + "/bin/initdb") }
 	public var created: Bool { FileManager.default.fileExists(atPath: data + "/PG_VERSION") }
 	public var held: Bool { FileManager.default.fileExists(atPath: home + "/stopped") }
-	public var ready: Bool { Cluster.run("pg_isready", ["-h", socket, "-p", String(Cluster.port)]).code == 0 }
+	public var ready: Bool { Cluster.run("pg_isready", ["-h", socket, "-p", String(Cluster.port), "-U", Cluster.user, "-d", Cluster.database]).code == 0 }
 
 	public func hold(_ stopped: Bool) {
 		if stopped {
