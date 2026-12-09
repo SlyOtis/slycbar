@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@nimling/marblocks':
-        specifier: https://github.com/nimling/marblocks/releases/download/v0.1.14/nimling-marblocks-0.1.14.tgz
-        version: https://github.com/nimling/marblocks/releases/download/v0.1.14/nimling-marblocks-0.1.14.tgz(svelte@5.60.2)(vue@3.5.46)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+        specifier: https://github.com/nimling/marblocks/releases/download/v0.1.16/nimling-marblocks-0.1.16.tgz
+        version: https://github.com/nimling/marblocks/releases/download/v0.1.16/nimling-marblocks-0.1.16.tgz(svelte@5.60.2)(vue@3.5.46)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       '@open-pencil/canvaskit':
         specifier: 0.17.0
         version: 0.17.0
@@ -257,9 +257,9 @@ packages:
   '@lezer/lr@1.4.13':
     resolution: {integrity: sha512-Ez6qF9rXdnR/7hTcA6kHq1uTcPV+17hyUFjiHBVYNi0a81TgbkC0SwiNvxcuUMkvX7phuhTHo+QAXh9L2kjGdg==}
 
-  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.14/nimling-marblocks-0.1.14.tgz':
-    resolution: {integrity: sha512-5RHS4QUS9Y3sVHnxoEAk5tdz1CTTETng1a6ymurxidDh/nHWVmOAL/GclluGXztol/Sy6H0N/AuSooJi96h6QQ==, tarball: https://github.com/nimling/marblocks/releases/download/v0.1.14/nimling-marblocks-0.1.14.tgz}
-    version: 0.1.14
+  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.16/nimling-marblocks-0.1.16.tgz':
+    resolution: {integrity: sha512-1LWzDCQ/tuvWqpt8PvwxBrbr7PMtyJ77KqAtiEe9EyRASNhJn5MwvNijAI/ZxQBCgN2jVkT4ze7aHi82n6ax1A==, tarball: https://github.com/nimling/marblocks/releases/download/v0.1.16/nimling-marblocks-0.1.16.tgz}
+    version: 0.1.16
     peerDependencies:
       react: ^19.0.0
       react-dom: ^19.0.0
@@ -1171,7 +1171,7 @@ snapshots:
     dependencies:
       '@lezer/common': 1.5.7
 
-  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.14/nimling-marblocks-0.1.14.tgz(svelte@5.60.2)(vue@3.5.46)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
+  '@nimling/marblocks@https://github.com/nimling/marblocks/releases/download/v0.1.16/nimling-marblocks-0.1.16.tgz(svelte@5.60.2)(vue@3.5.46)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
     dependencies:
       js-yaml: 5.5.0
     optionalDependencies:
