@@ -109,12 +109,8 @@ enum Warp {
 		let fm = FileManager.default
 		let desktop = Base.tray + "/desktop.jpg"
 		let fill = display == "fill"
-		let busy = Base.cache + "/impact.lock"
 		if fill {
-			if Base.now - Base.modified(busy) > 900 {
-				try? fm.removeItem(atPath: busy)
-			}
-			guard (try? fm.createDirectory(atPath: busy, withIntermediateDirectories: false)) != nil else { return 0 }
+			guard Base.lock("impact.lock", wait: false, stale: 900) else { return 0 }
 		} else if display != "live" {
 			try? fm.removeItem(atPath: desktop)
 			Base.run("/usr/sbin/screencapture", ["-x", "-D", display, "-t", "jpg", desktop])
@@ -180,7 +176,7 @@ enum Warp {
 			store.many("DELETE FROM transcript_tallies WHERE path = ?", known.keys.filter { !live.contains($0) }.map { [$0] })
 		}
 		if fill {
-			try? fm.removeItem(atPath: busy)
+			Base.unlock("impact.lock")
 			return 0
 		}
 		if left > 0 {

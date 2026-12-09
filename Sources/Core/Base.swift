@@ -39,8 +39,16 @@ enum Base {
 
 	static var now: Double { Date().timeIntervalSince1970 }
 
+	static let log = env["SLYCBAR_LOG"]
+
+	static func keep(_ text: String) {
+		guard let log, let store = Index.open() else { return }
+		store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET body = feeds.body || excluded.body, at = excluded.at", [log, text + "\n", ISO8601DateFormatter().string(from: Date())])
+	}
+
 	static func fail(_ message: String, _ code: Int32 = 1) -> Int32 {
 		FileHandle.standardError.write(Data((message + "\n").utf8))
+		keep(message)
 		return code
 	}
 
@@ -51,6 +59,7 @@ enum Base {
 
 	static func say(_ text: String) {
 		FileHandle.standardOutput.write(Data((text + "\n").utf8))
+		keep(text)
 	}
 
 	static func tools() -> [String: String] {
@@ -137,11 +146,11 @@ enum Base {
 		try? FileManager.default.createDirectory(atPath: tray, withIntermediateDirectories: true)
 	}
 
-	static func lock(wait: Bool) -> Bool {
+	static func lock(_ name: String, wait: Bool, stale: Double) -> Bool {
 		while true {
 			guard let store = Index.open() else { return false }
-			store.exec("DELETE FROM feeds WHERE name = 'lock' AND at < ?", [ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -60))])
-			if store.exec("INSERT INTO feeds (name, body, at) VALUES ('lock', ?, ?)", [String(getpid()), ISO8601DateFormatter().string(from: Date())]) {
+			store.exec("DELETE FROM feeds WHERE name = ? AND at < ?", [name, ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -stale))])
+			if store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?)", [name, String(getpid()), ISO8601DateFormatter().string(from: Date())]) {
 				return true
 			}
 			if !wait {
@@ -151,8 +160,8 @@ enum Base {
 		}
 	}
 
-	static func unlock() {
-		Index.open()?.exec("DELETE FROM feeds WHERE name = 'lock'")
+	static func unlock(_ name: String) {
+		Index.open()?.exec("DELETE FROM feeds WHERE name = ?", [name])
 	}
 
 	static func get(_ url: String, headers: [String: String] = [:], body: Data? = nil) -> (code: Int, text: String) {

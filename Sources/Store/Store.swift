@@ -1294,6 +1294,40 @@ public final class Store {
 			at TEXT NOT NULL
 		);
 		CREATE INDEX account_switches_at ON account_switches(at);
+		""",
+		"""
+		CREATE TABLE improve_runs (
+			id INTEGER PRIMARY KEY,
+			project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			since REAL NOT NULL,
+			seconds REAL NOT NULL,
+			transcripts INTEGER NOT NULL,
+			calls INTEGER NOT NULL,
+			dropped INTEGER NOT NULL,
+			review_id INTEGER REFERENCES reviews(id) ON DELETE SET NULL,
+			report TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX improve_runs_project ON improve_runs(project_id, id);
+		CREATE TABLE improve_findings (
+			id INTEGER PRIMARY KEY,
+			run_id INTEGER NOT NULL REFERENCES improve_runs(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			key TEXT NOT NULL,
+			title TEXT NOT NULL,
+			count INTEGER NOT NULL,
+			sessions INTEGER NOT NULL,
+			seconds REAL NOT NULL,
+			tokens REAL NOT NULL,
+			examples TEXT NOT NULL,
+			extra TEXT NOT NULL,
+			status TEXT NOT NULL,
+			proposal_kind TEXT NOT NULL,
+			proposal_name TEXT NOT NULL,
+			proposal_path TEXT NOT NULL,
+			proposal_code TEXT NOT NULL
+		);
+		CREATE INDEX improve_findings_run ON improve_findings(run_id, id);
 		"""
 	]
 

@@ -351,6 +351,51 @@ enum Tools {
 			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])
 			FileHandle.standardError.write(Data("store: \(path) is rewritten by the process that owns it and is not read\n  rm \(path)\n".utf8))
 		}
+		let improve = Base.cache + "/improve"
+		for name in apart ? [] : ((try? fm.contentsOfDirectory(atPath: improve)) ?? []).sorted() {
+			let folder = improve + "/" + name
+			guard fm.fileExists(atPath: folder + "/runs.jsonl") || fm.fileExists(atPath: folder + "/started"), !marked.contains(folder) else { continue }
+			var counted = 0
+			var took = false
+			let moved = store.transaction {
+				guard store.rows("SELECT 1 FROM legacy_files WHERE path = ?", [folder]).isEmpty else { return }
+				took = true
+				if fm.fileExists(atPath: folder + "/started") {
+					store.exec("INSERT OR IGNORE INTO feeds (name, body, at) VALUES (?, '', ?)", ["improve." + name + ".started", ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(folder + "/started")))])
+				}
+				for line in Base.read(folder + "/runs.jsonl").split(separator: "\n") {
+					guard let run = Base.parse(String(line)), let root = run["root"] as? String, let project = Index.project(store, root, create: true) else { continue }
+					let report = run["report"] as? String ?? ""
+					let full = Base.json((report as NSString).deletingPathExtension + ".json")
+					let review = Int(run["plan"] as? String ?? "").flatMap { store.rows("SELECT 1 FROM reviews WHERE id = ?", [$0]).isEmpty ? nil : $0 }
+					store.exec("INSERT INTO improve_runs (project_id, since, seconds, transcripts, calls, dropped, review_id, report, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, (run["since"] as? NSNumber)?.doubleValue ?? 0, (run["seconds"] as? NSNumber)?.doubleValue ?? 0, (run["transcripts"] as? NSNumber)?.intValue ?? 0, (run["calls"] as? NSNumber)?.intValue ?? 0, (run["dropped"] as? NSNumber)?.intValue ?? 0, review, Base.read(report), ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: (run["at"] as? NSNumber)?.doubleValue ?? 0))])
+					let id = store.last
+					store.many("INSERT INTO improve_findings (run_id, kind, key, title, count, sessions, seconds, tokens, examples, extra, status, proposal_kind, proposal_name, proposal_path, proposal_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (full["findings"] as? [Json] ?? run["findings"] as? [Json] ?? []).map { found in
+						let proposal = found["proposal"] as? Json ?? [:]
+						return [id, found["kind"] as? String ?? "", found["key"] as? String ?? "", found["title"] as? String ?? "", (found["count"] as? NSNumber)?.intValue ?? 0, (found["sessions"] as? NSNumber)?.intValue ?? 0, (found["seconds"] as? NSNumber)?.doubleValue ?? 0, (found["tokens"] as? NSNumber)?.doubleValue ?? 0, Base.text(found["examples"] as? [String] ?? []), found["extra"] as? String ?? "", found["status"] as? String ?? "", proposal["kind"] as? String ?? "", proposal["name"] as? String ?? "", proposal["path"] as? String ?? "", proposal["code"] as? String ?? ""]
+					})
+					counted += 1
+				}
+				store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [folder, stamp])
+			}
+			if moved, took {
+				FileHandle.standardError.write(Data("store: \(folder) taken in, \(counted) runs into improve_runs\n  rm -r \(folder)\n".utf8))
+			}
+		}
+		let started = Base.cache + "/scout/started"
+		if !apart, fm.fileExists(atPath: started), !marked.contains(started) {
+			store.exec("INSERT OR IGNORE INTO feeds (name, body, at) VALUES ('scout.started', '', ?)", [ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(started)))])
+			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [started, stamp])
+			FileHandle.standardError.write(Data("store: \(started) taken in as the feed scout.started\n  rm \(started)\n".utf8))
+		}
+		var locks = apart ? [] : [Base.cache + "/impact.lock"]
+		for root in roots {
+			locks += ((try? fm.contentsOfDirectory(atPath: root + "/.git")) ?? []).filter { $0.hasPrefix("slycbar-gate-") && $0.hasSuffix(".lock") }.sorted().map { root + "/.git/" + $0 }
+		}
+		for path in locks where fm.fileExists(atPath: path) && !marked.contains(path) {
+			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])
+			FileHandle.standardError.write(Data("store: \(path) was a lock, the store holds the locks now and does not read it\n  rm -r \(path)\n".utf8))
+		}
 		for root in roots {
 			let board = root + "/.claude/tasks"
 			guard fm.fileExists(atPath: board), !marked.contains(board), let project = Index.project(store, root, create: true) else { continue }

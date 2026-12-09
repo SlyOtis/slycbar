@@ -206,17 +206,17 @@ enum Accounts {
 	}
 
 	static func sync() {
-		guard Base.lock(wait: false) else { return }
+		guard Base.lock("lock", wait: false, stale: 60) else { return }
 		let email = save()
 		if !email.isEmpty {
 			poll(email)
 		}
-		Base.unlock()
+		Base.unlock("lock")
 	}
 
 	static func refresh(_ only: String) -> Int32 {
-		_ = Base.lock(wait: true)
-		defer { Base.unlock() }
+		_ = Base.lock("lock", wait: true, stale: 60)
+		defer { Base.unlock("lock") }
 		_ = save()
 		for email in only.isEmpty ? (Index.open()?.rows("SELECT email FROM accounts ORDER BY email").map { $0.text(0) } ?? []) : [only] {
 			poll(email)
@@ -225,8 +225,8 @@ enum Accounts {
 	}
 
 	static func use(_ email: String) -> Int32 {
-		_ = Base.lock(wait: true)
-		defer { Base.unlock() }
+		_ = Base.lock("lock", wait: true, stale: 60)
+		defer { Base.unlock("lock") }
 		guard let stored = secret(Base.store, email).flatMap(Base.parse) else { return Base.fail("no stored login for \(email)") }
 		if email == active() {
 			return 0
@@ -285,8 +285,8 @@ enum Accounts {
 			account = profile(oauth["accessToken"] as? String ?? "")
 		}
 		guard let account, let email = account["emailAddress"] as? String else { return Base.fail("profile lookup failed") }
-		_ = Base.lock(wait: true)
-		defer { Base.unlock() }
+		_ = Base.lock("lock", wait: true, stale: 60)
+		defer { Base.unlock("lock") }
 		remember(email, oauth, account)
 		if let item {
 			Base.run("/usr/bin/security", ["delete-generic-password", "-s", item])
@@ -299,8 +299,8 @@ enum Accounts {
 	}
 
 	static func forget(_ email: String) -> Int32 {
-		_ = Base.lock(wait: true)
-		defer { Base.unlock() }
+		_ = Base.lock("lock", wait: true, stale: 60)
+		defer { Base.unlock("lock") }
 		if email == active() {
 			return Base.fail("switch away from \(email) before forgetting it")
 		}

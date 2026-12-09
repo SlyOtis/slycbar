@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Improve {
-	static let usage = "usage: slybar improve [--since <days>] [--plan]|history"
+	static let usage = "usage: slybar improve [--since <days>] [--plan]|history [<run>]"
 	static let filters: Set<String> = ["head", "tail", "wc", "sort", "uniq", "cut", "tr", "grep", "rg", "sed", "awk", "jq", "column", "tee", "xargs", "cat", "less", "fold", "nl", "rev", "paste", "fmt"]
 	static let noise: Set<String> = ["cd", "echo", "printf", "true", "false", "set", "export", "sleep", "exit", "return", "local", "read", "wait", "for", "while", "until", "if", "do", "done", "then", "fi", "else", "elif", "case", "esac", "{", "}", "(", ")", "[", "[[", "test", ":", "break", "continue", "shift", "trap", "source", "."]
 	static let wrappers: Set<String> = ["env", "sudo", "time", "timeout", "gtimeout", "command", "exec", "nohup", "bash", "sh", "zsh", "do", "then", "else", "{", "(", "!"]
@@ -82,7 +82,7 @@ enum Improve {
 
 	static func run(_ args: [String]) -> Int32 {
 		let root = Index.root(FileManager.default.currentDirectoryPath)
-		if args.first == "history" { return history(root) }
+		if args.first == "history" { return history(root, Array(args.dropFirst())) }
 		guard Consent.allows(root, "improve") else { return Base.fail("improve: the improve pass is off for \(root); slybar project on improve turns it on", 3) }
 		var since = 7.0
 		var plan = false
@@ -105,34 +105,34 @@ enum Improve {
 		for repo in Scout.worth(root, found.findings.map { $0.title + " " + $0.examples.joined(separator: " ") }) {
 			found.findings.append(Finding(kind: "repo", key: "repo " + repo.full, title: "Look at " + repo.full + ": " + repo.why, count: 1, extra: repo.url + ", read on your word with slybar scout analyse"))
 		}
+		guard let store = Index.open(), let project = Index.project(store, root, create: true) else { return Base.fail("improve: no store at \(Index.database)") }
 		let previous = runs(root).last
 		compare(&found, previous)
 		let seconds = Date().timeIntervalSince(started)
-		let folder = state(root)
-		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-		let stamp = ISO8601DateFormatter().string(from: started).replacingOccurrences(of: ":", with: "")
-		let report = folder + "/" + stamp + ".txt"
 		var text = render(found, seconds: seconds)
-		var planPath = ""
+		var review: Int?
 		if plan {
-			let (opened, failed) = Index.open().map { Review.open($0, proposals(found), nil) } ?? (nil, "no store at \(Index.database)")
+			let (opened, failed) = Review.open(store, proposals(found), nil)
 			if let failed {
 				text += "\nplan: \(failed)\n"
 			} else {
-				planPath = (opened?["plan"] as? Int).map(String.init) ?? ""
-				text += "\nplan: \(planPath)\n"
+				review = opened?["plan"] as? Int
+				text += "\nplan: \(review.map(String.init) ?? "")\n"
 			}
 		}
-		Base.write(report, text)
-		Base.write(folder + "/" + stamp + ".json", Base.text(serialise(found, seconds: seconds, report: report, plan: planPath), pretty: true))
-		append(folder + "/runs.jsonl", Base.text(serialise(found, seconds: seconds, report: report, plan: planPath, brief: true)))
+		var id = 0
+		guard store.transaction({
+			store.exec("INSERT INTO improve_runs (project_id, since, seconds, transcripts, calls, dropped, review_id, report, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, found.since, seconds, found.transcripts, found.calls, found.findings.first { $0.kind == "dropped" }?.count ?? 0, review, text, Tasks.stamp()])
+			id = store.last
+			store.many("INSERT INTO improve_findings (run_id, kind, key, title, count, sessions, seconds, tokens, examples, extra, status, proposal_kind, proposal_name, proposal_path, proposal_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", found.findings.filter { $0.kind != "dropped" }.map { [id, $0.kind, $0.key, $0.title, $0.count, $0.sessions, $0.seconds, $0.tokens, Base.text($0.examples), $0.extra, $0.status, $0.proposal.kind, $0.proposal.name, $0.proposal.path, $0.proposal.code] })
+		}) else { return Base.fail("improve: the run was not stored, \(store.error)") }
 		Base.say(text)
-		Base.say("report: \(report)")
+		Base.say("run: \(id)")
 		return 0
 	}
 
-	static func state(_ root: String) -> String {
-		Base.cache + "/improve/" + dashed(root)
+	static func feed(_ root: String) -> String {
+		"improve." + dashed(root)
 	}
 
 	static func dashed(_ path: String) -> String {
@@ -148,44 +148,38 @@ enum Improve {
 
 	static func due(_ root: String) -> Bool {
 		guard Consent.allows(root, "improve"), Tasks.facts(of: root)["improve"] as? Bool == true else { return false }
-		let folder = state(root)
-		let last = max(runs(root).last?["at"] as? Double ?? 0, Base.modified(folder + "/started"))
+		let last = max(runs(root).last?["at"] as? Double ?? 0, State.feed(feed(root) + ".started").at)
 		return Base.now - last >= day
 	}
 
 	@discardableResult
-	static func start(_ root: String, _ args: [String], _ folder: String) -> Bool {
-		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-		Base.write(folder + "/started", String(Base.now))
+	static func start(_ root: String, _ args: [String], _ name: String) -> Bool {
+		State.put(name + ".started", "")
+		State.put(name + ".log", "")
 		let task = Process()
 		let tool = FileManager.default.isExecutableFile(atPath: Base.bin) ? Base.bin : (Bundle.main.executablePath ?? CommandLine.arguments[0])
 		task.executableURL = URL(fileURLWithPath: tool)
 		task.arguments = args
 		task.currentDirectoryURL = URL(fileURLWithPath: root)
-		task.environment = Base.tools()
-		FileManager.default.createFile(atPath: folder + "/last.log", contents: nil)
-		let log = FileHandle(forWritingAtPath: folder + "/last.log")
-		task.standardOutput = log ?? FileHandle.nullDevice
-		task.standardError = log ?? FileHandle.nullDevice
+		task.environment = Base.tools().merging(["SLYCBAR_LOG": name + ".log"]) { $1 }
+		task.standardOutput = FileHandle.nullDevice
+		task.standardError = FileHandle.nullDevice
 		task.standardInput = FileHandle.nullDevice
 		return (try? task.run()) != nil
 	}
 
-	static func append(_ path: String, _ line: String) {
-		if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
-		guard let handle = FileHandle(forWritingAtPath: path) else { return }
-		handle.seekToEndOfFile()
-		handle.write(Data((line + "\n").utf8))
-		try? handle.close()
-	}
-
 	static func runs(_ root: String) -> [Json] {
-		Base.read(state(root) + "/runs.jsonl").split(separator: "\n").compactMap { Base.parse(String($0)) }
+		guard let store = Index.open(), let project = Index.project(store, root) else { return [] }
+		let dates = ISO8601DateFormatter()
+		return store.rows("SELECT id, at, since, seconds, dropped, review_id FROM improve_runs WHERE project_id = ? ORDER BY id", [project]).map { run in
+			let findings = store.rows("SELECT kind, key, count, status FROM improve_findings WHERE run_id = ? ORDER BY id", [run.int(0)]).map { ["kind": $0.text(0), "key": $0.text(1), "count": $0.int(2), "status": $0.text(3)] as Json }
+			return ["id": run.int(0), "at": dates.date(from: run.text(1))?.timeIntervalSince1970 ?? 0, "since": run.real(2), "seconds": run.real(3), "dropped": run.int(4), "review": run.int(5), "findings": findings]
+		}
 	}
 
-	static func accepted(_ plan: String) -> Set<String> {
-		guard let id = Int(plan), let store = Index.open() else { return [] }
-		let changes = Review.read(store, id)["changes"] as? [Json] ?? []
+	static func accepted(_ review: Int) -> Set<String> {
+		guard review > 0, let store = Index.open() else { return [] }
+		let changes = Review.read(store, review)["changes"] as? [Json] ?? []
 		var out = Set<String>()
 		for change in changes {
 			let comments = change["comments"] as? [Json] ?? []
@@ -195,16 +189,21 @@ enum Improve {
 		return out
 	}
 
-	static func history(_ root: String) -> Int32 {
+	static func history(_ root: String, _ args: [String]) -> Int32 {
 		let all = runs(root)
 		guard !all.isEmpty else { return Base.fail("improve: no runs for \(root)", 1) }
+		if !args.isEmpty {
+			guard args.count == 1, let id = Int(args[0]), all.contains(where: { $0["id"] as? Int == id }), let report = Index.open()?.rows("SELECT report FROM improve_runs WHERE id = ?", [id]).first?.text(0) else { return Base.fail("improve: no run \(args.joined(separator: " ")) for \(root)", 1) }
+			Base.say(report)
+			return 0
+		}
 		let form = DateFormatter()
 		form.dateFormat = "yyyy-MM-dd HH:mm"
 		for run in all {
 			let findings = run["findings"] as? [Json] ?? []
-			let taken = accepted(run["plan"] as? String ?? "")
+			let taken = accepted(run["review"] as? Int ?? 0)
 			let still = findings.filter { $0["status"] as? String != "new" }.count
-			let line = [form.string(from: Date(timeIntervalSince1970: run["at"] as? Double ?? 0)), "\(Int(run["since"] as? Double ?? 0))d", "\(findings.count) findings", "\(still) still repeating", "\(run["dropped"] as? Int ?? 0) dropped", "\(taken.count) accepted", String(format: "%.1fs", run["seconds"] as? Double ?? 0), run["report"] as? String ?? ""]
+			let line = [form.string(from: Date(timeIntervalSince1970: run["at"] as? Double ?? 0)), "\(Int(run["since"] as? Double ?? 0))d", "\(findings.count) findings", "\(still) still repeating", "\(run["dropped"] as? Int ?? 0) dropped", "\(taken.count) accepted", String(format: "%.1fs", run["seconds"] as? Double ?? 0), "run \(run["id"] as? Int ?? 0)"]
 			Base.say(line.joined(separator: "\t"))
 		}
 		return 0
@@ -216,7 +215,7 @@ enum Improve {
 			guard let key = entry["key"] as? String else { return nil }
 			return (key, entry["count"] as? Int ?? 0)
 		}, uniquingKeysWith: { a, _ in a })
-		let taken = accepted(previous["plan"] as? String ?? "")
+		let taken = accepted(previous["review"] as? Int ?? 0)
 		for at in analysis.findings.indices {
 			let key = analysis.findings[at].key
 			guard let count = before[key] else { continue }
@@ -894,24 +893,6 @@ enum Improve {
 			}
 		}
 		return out
-	}
-
-	static func serialise(_ analysis: Analysis, seconds: Double, report: String, plan: String, brief: Bool = false) -> Json {
-		let real = analysis.findings.filter { $0.kind != "dropped" }
-		let findings: [Json] = real.map { finding in
-			var entry: Json = ["kind": finding.kind, "key": finding.key, "count": finding.count, "status": finding.status]
-			if !brief {
-				entry["title"] = finding.title
-				entry["sessions"] = finding.sessions
-				entry["seconds"] = finding.seconds
-				entry["tokens"] = finding.tokens
-				entry["examples"] = finding.examples
-				entry["extra"] = finding.extra
-				entry["proposal"] = ["kind": finding.proposal.kind, "name": finding.proposal.name, "path": finding.proposal.path, "code": finding.proposal.code]
-			}
-			return entry
-		}
-		return ["at": Base.now, "root": analysis.root, "since": analysis.since, "seconds": seconds, "transcripts": analysis.transcripts, "calls": analysis.calls, "report": report, "plan": plan, "dropped": analysis.findings.first { $0.kind == "dropped" }?.count ?? 0, "findings": findings]
 	}
 
 	static func proposals(_ analysis: Analysis) -> Json {

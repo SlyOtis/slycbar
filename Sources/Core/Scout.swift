@@ -28,7 +28,7 @@ public enum Scout {
 	static func due() -> Bool {
 		guard let store = store() else { return false }
 		let last = store.rows("SELECT at FROM scout_runs ORDER BY id DESC LIMIT 1").first.flatMap { ISO8601DateFormatter().date(from: $0.text(0))?.timeIntervalSince1970 } ?? 0
-		return Base.now - max(last, Base.modified(folder + "/started")) >= Improve.day
+		return Base.now - max(last, State.feed("scout.started").at) >= Improve.day
 	}
 
 	static func repos(_ text: String) -> [String] {
@@ -167,8 +167,7 @@ public enum Scout {
 			Base.say("scout: fetched within the last day, slybar scout fetch --force runs it again")
 			return 0
 		}
-		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-		Base.write(folder + "/started", String(Base.now))
+		State.put("scout.started", "")
 		let started = Date()
 		var counts: [String: Int] = [:]
 		var failed: [String] = []

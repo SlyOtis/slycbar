@@ -1863,6 +1863,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 				return Concept(id: one["id"] as? Int ?? 0, name: one["name"] as? String ?? "", chosen: one["chosen"] as? Bool ?? false, palette: one["palette"] as? [String] ?? [], look: Look(one["spec"] as? [String: Any] ?? [:]), takes: takes)
 			}
+			let drawn = Studio.read(dir, shots, boards)
 			DispatchQueue.main.async {
 				studio.busy = ""
 				guard let found else {
@@ -1873,6 +1874,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				studio.boards = boards
 				studio.shots = shots
 				studio.concepts = concepts
+				if studio.root != drawn.root {
+					studio.placed = [:]
+					studio.root = drawn.root
+				}
+				studio.sketches = drawn.sketches
+				studio.strands = drawn.strands
+				studio.laid = drawn.laid
+				studio.hint = drawn.hint
 				if !boards.contains(where: { $0.id == studio.board }) {
 					studio.board = boards.first?.id ?? 0
 				}
@@ -1978,6 +1987,18 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		model.pulse.draft = ""
 		addDesign([text])
+	}
+
+	func captureDesign(_ sketch: Sketch) {
+		let given = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard given.hasPrefix("http://") || given.hasPrefix("https://") || given.hasPrefix("file://") || given.hasSuffix(".html") else {
+			model.status = "write the url or the .html file of " + sketch.label + " in the field first"
+			return
+		}
+		model.pulse.draft = ""
+		let studio = model.studio
+		studio.busy = "capturing " + sketch.label
+		design(["shot", given, "--note", sketch.label]) { _ in self.loadDesign() }
 	}
 
 	func askDesign() {
@@ -4918,6 +4939,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.studio.round = { [unowned self] in self.roundDesign() }
 		model.studio.keep = { [unowned self] in self.keepDesign() }
 		model.studio.remove = { [unowned self] in self.removeDesign() }
+		model.studio.capture = { [unowned self] in self.captureDesign($0) }
 		model.openScout = { [unowned self] in self.scoutPanel(nil) }
 		model.openProject = { [unowned self] in self.projectPanel(nil) }
 		model.grove.load = { [unowned self] in self.loadWorktrees() }

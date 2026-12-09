@@ -4,6 +4,7 @@ import SwiftUI
 struct DesignSection: View {
 	@ObservedObject var model: Model
 	@ObservedObject var studio: Studio
+	@StateObject private var sight = Sight()
 
 	func chip(_ text: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
 		Text(text).font(.system(size: 9.5, weight: .medium)).foregroundStyle(on ? Color.white : Ink.dim)
@@ -309,20 +310,31 @@ struct DesignSection: View {
 				case "findings": findings
 				case "concepts": concepts
 				case "spec": ScrollView { spec }.scrollIndicators(.visible)
-				default:
+				case "grid":
 					if studio.opened > 0 { large } else { grid }
+				default:
+					Outline(model: model, studio: studio, sight: sight)
+						.onDrop(of: [.fileURL, .url, .image], isTargeted: nil) { providers in
+							studio.drop(providers)
+							return true
+						}
 				}
 			}
 			.frame(maxHeight: .infinity)
 			.frame(minHeight: studio.opened > 0 && studio.part == "grid" ? 260 : nil)
+			VStack(alignment: .trailing, spacing: 6) {
+			if studio.part == "canvas" {
+				Enlarger(sight: sight, model: model, step: { sight.zoom = $0 == 0 ? 1 : min(4, max(0.25, sight.zoom * (1 + $0 * 4))) }, noun: "canvas")
+			}
 			VStack(spacing: 4) {
-				Draft(pulse: model.pulse, hint: studio.part == "spec" ? "Edit the spec above and keep it" : studio.opened > 0 ? "Drag a rectangle on the image, write the finding here and pin it" : shot != nil ? "A note on image \(studio.at + 1), it goes with accept or reject; or a url to add, or a name for a new concept" : pin != nil ? "A comment on finding \(pin?.n ?? 0), it goes with its status" : "A name for a new concept, or a url to add", deep: 0)
+				Draft(pulse: model.pulse, hint: studio.part == "spec" ? "Edit the spec above and keep it" : studio.opened > 0 ? "Drag a rectangle on the image, write the finding here and pin it" : shot != nil ? "A note on image \(studio.at + 1), it goes with accept or reject; or a url to add, or a name for a new concept" : pin != nil ? "A comment on finding \(pin?.n ?? 0), it goes with its status" : studio.part == "canvas" ? "A url or .html file to capture a screen, an image url to add, or a name for a new concept" : "A name for a new concept, or a url to add", deep: 0)
 				HStack(spacing: 2) {
-					if studio.part != "spec" {
+					if studio.part != "spec", studio.part != "canvas" {
 						Icon(name: "chevron.up", tip: "Previous, ⌥↑") { model.stepDesign(false) }
 						Icon(name: "chevron.down", tip: "Next, ⌥↓") { model.stepDesign(true) }
 					}
 					Toggles {
+						Icon(name: "point.3.connected.trianglepath.dotted", on: studio.part == "canvas", tip: "The canvas: the screens and components of this project as a graph, with the inspiration images beside it") { studio.part = "canvas"; studio.at = -1; studio.opened = 0 }
 						Icon(name: "square.grid.3x3", on: studio.part == "grid", tip: "The images of the board") { studio.part = "grid"; studio.at = studio.shown.isEmpty ? -1 : 0 }
 						Icon(name: "pin", on: studio.part == "findings", tip: "The findings pinned on the board, numbered across rounds") { studio.part = "findings"; studio.at = studio.pins.isEmpty ? -1 : 0 }
 						Icon(name: "rectangle.split.3x1", on: studio.part == "concepts", tip: "The concepts side by side, two to four compared") { studio.part = "concepts"; studio.at = studio.concepts.isEmpty ? -1 : 0 }
@@ -373,8 +385,10 @@ struct DesignSection: View {
 			}
 			.modifier(Composer(deep: 0))
 			.frame(width: min(560, max(380, (box.size.width + (model.bare ? 0 : model.width + 16) + 20) * 0.36)) - 20)
+			}
 		}
 		}
+		.onChange(of: model.indexed) { studio.load() }
 		.modifier(Screen(model: model))
 	}
 }

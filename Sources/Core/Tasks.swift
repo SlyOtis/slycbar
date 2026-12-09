@@ -521,10 +521,10 @@ enum Tasks {
 			Base.say("clear: no task is doing, in review or in testing, the board holds every task")
 		}
 		if Consent.allows(main, "scout"), Scout.due() {
-			Base.say(Improve.start(main, ["scout", "fetch"], Scout.folder) ? "scout: the daily fetch of the sources started in the background, slybar scout search reads it" : "scout: due and did not start")
+			Base.say(Improve.start(main, ["scout", "fetch"], "scout") ? "scout: the daily fetch of the sources started in the background, slybar scout search reads it" : "scout: due and did not start")
 		}
 		if Improve.due(main) {
-			Base.say(Improve.start(main, ["improve"], Improve.state(main)) ?"improve: started in the background for \(name), the report lands in \(Improve.state(main))/<time>.txt, slybar improve history lists it" : "improve: due for \(name) and did not start")
+			Base.say(Improve.start(main, ["improve"], Improve.feed(main)) ? "improve: started in the background for \(name), the run is stored, slybar improve history lists it" : "improve: due for \(name) and did not start")
 		}
 		return 0
 	}
@@ -2787,25 +2787,28 @@ enum Tasks {
 	static var gating: String { facts["gate"] as? String ?? "" }
 
 	static func locked<T>(_ what: String, _ body: () -> T) -> T? {
+		guard let store = Index.open() else { return nil }
 		let common = git(["rev-parse", "--git-common-dir"]).out
-		let stem = (common.hasPrefix("/") ? common : main + "/" + common) + "/slycbar-gate-"
+		let stem = "gate " + (common.hasPrefix("/") ? common : main + "/" + common) + " "
 		let slots = max(facts["slots"] as? Int ?? 1, 1)
 		var waited = 0
 		while true {
 			for slot in 0..<slots {
-				let lock = stem + "\(slot).lock"
-				var made = (try? FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)) != nil
-				if !made, let pid = Int32(Base.read(lock + "/pid").trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0, kill(pid, 0) != 0 {
-					try? FileManager.default.removeItem(atPath: lock)
-					made = (try? FileManager.default.createDirectory(atPath: lock, withIntermediateDirectories: false)) != nil
+				let name = stem + "\(slot)"
+				let mine = "\(getpid())\n" + what
+				var made = store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?)", [name, mine, stamp()])
+				if !made {
+					let held = State.feed(name).body
+					if let pid = Int32(held.split(separator: "\n").first ?? ""), pid > 0, kill(pid, 0) != 0 {
+						store.exec("DELETE FROM feeds WHERE name = ? AND body = ?", [name, held])
+						made = store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?)", [name, mine, stamp()])
+					}
 				}
 				guard made else { continue }
-				Base.write(lock + "/pid", String(getpid()))
-				Base.write(lock + "/what", what)
-				defer { try? FileManager.default.removeItem(atPath: lock) }
+				defer { store.exec("DELETE FROM feeds WHERE name = ?", [name]) }
 				return body()
 			}
-			if waited == 0 { Base.say("waiting for one of \(slots) slots, held by " + (0..<slots).map { Base.read(stem + "\($0).lock/what").trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "; ")) }
+			if waited == 0 { Base.say("waiting for one of \(slots) slots, held by " + (0..<slots).map { State.feed(stem + "\($0)").body.split(separator: "\n").dropFirst().joined(separator: " ") }.filter { !$0.isEmpty }.joined(separator: "; ")) }
 			waited += 1
 			if waited >= 1800 { return nil }
 			sleep(1)
