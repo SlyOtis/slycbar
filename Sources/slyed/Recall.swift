@@ -51,6 +51,7 @@ final class Recall: ObservableObject {
 	var save: () -> Void = {}
 	var drop: () -> Void = {}
 	var align: () -> Void = {}
+	var extract: () -> Void = {}
 	var decide: (String, String) -> Void = { _, _ in }
 	var auto: (Bool) -> Void = { _ in }
 	var turn: () -> Void = {}

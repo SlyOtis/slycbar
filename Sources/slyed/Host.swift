@@ -2251,6 +2251,24 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
+	func extractMemory() {
+		let recall = model.recall
+		let logs = NSHomeDirectory() + "/.claude/projects"
+		let dirs = ((try? FileManager.default.contentsOfDirectory(atPath: logs)) ?? []).map { logs + "/" + $0 }
+		let alert = NSAlert()
+		alert.messageText = "Extract from every session log?"
+		alert.informativeText = "The judge reads the exchanges of \(dirs.count) project folders it has not read before and writes what is worth keeping as drafts. It runs a model over each batch."
+		alert.addButton(withTitle: "Extract")
+		alert.addButton(withTitle: "Cancel")
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		recall.busy = "extracting from the session logs"
+		slybar(["memory", "harvest"] + dirs) { code, out in
+			recall.busy = ""
+			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory harvest did not finish"
+			self.loadMemory()
+		}
+	}
+
 	func alignMemory() {
 		let recall = model.recall
 		guard let store = recall.stores.first(where: { $0.id == recall.store }) else {
@@ -4612,6 +4630,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.recall.save = { [unowned self] in self.saveMemory() }
 		model.recall.drop = { [unowned self] in self.dropMemory() }
 		model.recall.align = { [unowned self] in self.alignMemory() }
+		model.recall.extract = { [unowned self] in self.extractMemory() }
 		model.recall.decide = { [unowned self] in self.decideLesson($0, $1) }
 		model.recall.auto = { [unowned self] in self.autoMemory($0) }
 		model.recall.turn = { [unowned self] in self.openTurn() }

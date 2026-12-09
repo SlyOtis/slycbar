@@ -347,6 +347,30 @@ struct Shell: View {
 				if easel {
 					CanvasBar(lectern: model.lectern)
 				}
+				if model.memoryOpen {
+					Menu {
+						Button("every domain") { model.recall.domain = "" }
+						ForEach(Recall.domains, id: \.self) { name in
+							Button(name) { model.recall.domain = name }
+						}
+					} label: {
+						Image(systemName: "scope").font(.system(size: 13)).foregroundStyle(model.recall.domain.isEmpty ? Ink.dim : Ink.accent)
+						if !model.recall.domain.isEmpty {
+							Text(model.recall.domain).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent)
+						}
+					}
+					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip(model.recall.domain.isEmpty ? "Every domain; pick one to see only its records" : "Only the records of " + model.recall.domain)
+					Menu {
+						ForEach(Recall.orders, id: \.0) { order in
+							Button((model.recall.order == order.0 ? "✓ " : "") + order.2) { model.recall.order = order.0 }
+						}
+					} label: {
+						Image(systemName: "arrow.up.arrow.down").font(.system(size: 12)).foregroundStyle(Ink.dim)
+					}
+					.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("Sort the records")
+					Icon(name: "tray.and.arrow.down", tip: "Extract: the judge reads every session log not read before and drafts what is worth keeping") { model.recall.extract() }
+					Icon(name: "wand.and.stars", tip: "Clean up the repo picked on the left: the judge rewrites every row by its rules and drops what is uncertain, contradicted, restated or about another repo") { model.recall.align() }
+				}
 				if model.paged || model.memoryOpen {
 					Icon(name: "magnifyingglass", tip: "Search this page, words or /regexp/") { model.seek() }
 				}

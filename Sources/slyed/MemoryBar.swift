@@ -7,24 +7,6 @@ struct MemoryBar: View {
 
 	var body: some View {
 		HStack(spacing: 2) {
-			Menu {
-				Button("every domain") { recall.domain = "" }
-				ForEach(Recall.domains, id: \.self) { name in
-					Button(name) { recall.domain = name }
-				}
-			} label: {
-				Image(systemName: "scope").font(.system(size: 13)).foregroundStyle(recall.domain.isEmpty ? Ink.dim : Ink.accent)
-				if !recall.domain.isEmpty {
-					Text(recall.domain).font(.system(size: 11, weight: .medium)).foregroundStyle(Ink.accent)
-				}
-			}
-			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip(recall.domain.isEmpty ? "Every domain; pick one to see only its records" : "Only the records of " + recall.domain)
-			Toggles {
-				ForEach(Recall.orders, id: \.0) { order in
-					Icon(name: order.1, on: recall.order == order.0, tip: order.2) { recall.order = order.0 }
-				}
-			}
-			.padding(.leading, 6)
 			if recall.drafts || !recall.told.isEmpty {
 				Icon(name: "tray.and.arrow.down", on: recall.drafts, tip: recall.drafts ? "Back to the records" : "Drafts: the lessons the judge proposed, waiting and auto approved, to accept, reject, edit or supersede") { recall.drafts.toggle() }
 					.overlay(alignment: .topTrailing) { Tally(count: recall.told.filter { $0.status == "waiting" }.count) }
@@ -44,7 +26,6 @@ struct MemoryBar: View {
 				recall.q = text
 				model.pulse.draft = ""
 			}
-			Icon(name: "wand.and.stars", tip: "Align and clean the repo picked on the left: the judge rewrites every row by its rules and drops what is uncertain, contradicted, restated or about another repo") { recall.align() }
 			Icon(name: "arrow.clockwise", tip: "Read every store again") { recall.load() }
 		}
 	}

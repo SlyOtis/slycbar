@@ -139,8 +139,8 @@ struct MemoryPanel: View {
 					Spacer(minLength: 8)
 					Text(String(memo.t.prefix(10))).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 				}
-				Mentioned(model: model, text: memo.q, base: memo.p, semibold: true, lines: 2, lazy: true)
-				Mentioned(model: model, text: memo.a, base: memo.p, size: 11, color: Ink.dim, lines: 2, lazy: true)
+				Mentioned(model: model, text: memo.q, base: memo.p, semibold: true, lines: 2, lazy: true).allowsHitTesting(false)
+				Mentioned(model: model, text: memo.a, base: memo.p, size: 11, color: Ink.dim, lines: 2, lazy: true).allowsHitTesting(false)
 				HStack(spacing: 10) {
 					if recall.store.isEmpty || recall.project == nil {
 						Label(recall.short(memo.p), systemImage: "folder")
