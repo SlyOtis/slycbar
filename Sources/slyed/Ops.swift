@@ -20,7 +20,7 @@ struct Ops: View {
 				}
 			}
 			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
-			Button(model.screen == "changelog" ? "Close Changelog" : "Changelog") { model.openChangelog() }
+			Button(model.screen == "changelog" ? "Close Changelog" : "Generate Changelog") { model.openChangelog() }
 			Button(model.screen == "design" ? "Close Designer" : "Designer") { model.openDesign() }
 			Button(model.screen == "scout" ? "Close Inspiration" : "Inspiration") { model.openScout() }
 			Button(model.screen == "project" ? "Close Project Settings" : "Project Settings") { model.openProject() }

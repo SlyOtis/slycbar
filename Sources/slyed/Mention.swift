@@ -140,6 +140,7 @@ final class Mention: NSTextView {
 	var area: NSTrackingArea?
 	static weak var over: Mention?
 	static var face = ""
+	static var symbols: [String: Bool] = [:]
 	static let watch = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
 		Mention.over?.pointer()
 		return event

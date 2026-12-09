@@ -99,6 +99,22 @@ struct Markdown: View {
 			short.link = link.url
 			out.replaceSubrange(lower..<upper, with: short)
 		}
+		let worded = String(out.characters)
+		for found in worded.matches(of: #/\b(?:[A-Z][a-z0-9]+){2,}\b|\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/#) {
+			let name = String(found.output)
+			if Mention.symbols[name] == nil {
+				var known = false
+				each("SELECT 1 FROM symbols WHERE name = ? LIMIT 1", [name]) { _ in known = true }
+				Mention.symbols[name] = known
+			}
+			guard Mention.symbols[name] == true else { continue }
+			let lower = out.index(out.startIndex, offsetByCharacters: worded.distance(from: worded.startIndex, to: found.range.lowerBound))
+			let upper = out.index(lower, offsetByCharacters: name.count)
+			guard out[lower..<upper].runs.allSatisfy({ $0.link == nil && $0.inlinePresentationIntent?.contains(.code) != true }) else { continue }
+			out[lower..<upper].foregroundColor = Ink.warn
+			out[lower..<upper].font = Mention.face.isEmpty ? .system(size: 11.5 * scale, design: .monospaced) : .custom(Mention.face, size: 11.5 * scale)
+			out[lower..<upper].backgroundColor = Ink.well
+		}
 		let plain = String(out.characters)
 		for found in plain.matches(of: #/\b[Qq]\d+\b/#) {
 			let lower = out.index(out.startIndex, offsetByCharacters: plain.distance(from: plain.startIndex, to: found.range.lowerBound))

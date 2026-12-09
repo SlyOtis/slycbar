@@ -8,11 +8,10 @@ struct QuestionsPanel: View {
 	@ObservedObject var pulse: Pulse
 	let window: CGSize
 	@ObservedObject var depot: Depot
-	@State private var unfolded: Set<String> = []
+	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices"]
 	@State private var lit = ""
 	@State private var risen = false
 	@State private var shown = ""
-	@State private var outline = Outline()
 
 	init(model: Model, pulse: Pulse, window: CGSize) {
 		self.model = model
@@ -232,7 +231,7 @@ struct QuestionsPanel: View {
 		let lines = asked.context.replacingOccurrences(of: #"(?<=[.:;]) - "#, with: "\n• ", options: .regularExpression).split(separator: "\n").map(String.init)
 		return VStack(alignment: .leading, spacing: 4) {
 			HStack(spacing: 6) {
-				head("Came from")
+				fold("Came from", "").fixedSize()
 				Text(model.named(asked.session)).font(.system(size: 11)).foregroundStyle(Ink.accent).lineLimit(1)
 					.contentShape(Rectangle())
 					.cursor(.pointingHand).onTapGesture {
@@ -247,25 +246,10 @@ struct QuestionsPanel: View {
 					Text("on " + asked.point).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 				}
 			}
+			if unfolded.contains("Came from") {
 			ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
 				Mentioned(model: model, text: line, base: model.folder, color: Ink.dim)
 			}
-		}
-	}
-
-	func outlined() -> some View {
-		VStack(alignment: .leading, spacing: 4) {
-			head("Outline")
-			ForEach(outline.files, id: \.self) { text in
-				Mentioned(model: model, text: text, base: model.folder, color: Ink.dim)
-			}
-			ForEach(outline.symbols, id: \.self) { text in
-				Mentioned(model: model, text: text, base: model.folder, color: Ink.dim)
-			}
-			if let earlier = outline.earlier {
-				Text("Follows " + earlier.label).font(.system(size: 11)).foregroundStyle(Ink.accent)
-				Mentioned(model: model, text: earlier.text, base: model.folder, color: Ink.dim)
-				Mentioned(model: model, text: earlier.answer, base: model.folder)
 			}
 		}
 	}
@@ -280,13 +264,17 @@ struct QuestionsPanel: View {
 			}
 			if !asked.why.isEmpty {
 				rule()
-				head(asked.todo ? "What refused it" : "Why it was asked")
-				Mentioned(model: model, text: asked.why, base: model.folder, color: Ink.dim)
+				fold(asked.todo ? "What refused it" : "Why it was asked", "")
+				if unfolded.contains(asked.todo ? "What refused it" : "Why it was asked") {
+					Mentioned(model: model, text: asked.why, base: model.folder, color: Ink.dim)
+				}
 			}
 			if asked.status != "answered", !asked.picks.isEmpty {
 				rule()
-				head("Choices")
-				ForEach(Array(asked.picks.enumerated()), id: \.offset) { at, text in option(asked, at, text) }
+				fold("Choices", "\(asked.picks.count)")
+				if unfolded.contains("Choices") {
+					ForEach(Array(asked.picks.enumerated()), id: \.offset) { at, text in option(asked, at, text) }
+				}
 			}
 			if asked.status == "answered" {
 				rule()
@@ -327,10 +315,6 @@ struct QuestionsPanel: View {
 				rule()
 				origin(asked)
 			}
-			if !outline.empty {
-				rule()
-				outlined()
-			}
 		}
 		.padding(10).frame(maxWidth: .infinity, alignment: .leading)
 	}
@@ -357,20 +341,6 @@ struct QuestionsPanel: View {
 		}
 		.modifier(Composer(deep: 0))
 		.padding(10)
-	}
-
-	var held: String {
-		guard let asked = model.listed.first(where: { $0.id == model.question }) else { return "" }
-		return [model.folder, asked.label, asked.task, asked.text].joined(separator: "\u{1f}")
-	}
-
-	func outlining() async {
-		guard let asked = model.listed.first(where: { $0.id == model.question }) else {
-			outline = Outline()
-			return
-		}
-		let root = model.folder
-		outline = await Task.detached { Outline.load(root, asked) }.value
 	}
 
 	var detail: some View {
@@ -421,7 +391,6 @@ struct QuestionsPanel: View {
 		}
 		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
 		.onAppear { pulse.focus += 1 }
-		.task(id: held) { await outlining() }
 		.onChange(of: model.question) { _, _ in pulse.focus += 1 }
 		.overlay(alignment: .top) {
 			if !shown.isEmpty {
