@@ -302,7 +302,8 @@ struct DesignSection: View {
 		let shot = studio.part == "grid" && studio.at >= 0 && studio.at < studio.shown.count ? studio.shown[studio.at] : nil
 		let pin = studio.part == "findings" && studio.at >= 0 && studio.at < studio.pins.count ? studio.pins[studio.at] : nil
 		let concept = studio.part == "concepts" && studio.at >= 0 && studio.at < studio.concepts.count ? studio.concepts[studio.at] : nil
-		VStack(alignment: .leading, spacing: 6) {
+		GeometryReader { box in
+		ZStack(alignment: .bottomTrailing) {
 			Group {
 				switch studio.part {
 				case "findings": findings
@@ -371,6 +372,8 @@ struct DesignSection: View {
 				}
 			}
 			.modifier(Composer(deep: 0))
+			.frame(width: min(560, max(380, (box.size.width + (model.bare ? 0 : model.width + 16) + 20) * 0.36)) - 20)
+		}
 		}
 		.modifier(Screen(model: model))
 	}

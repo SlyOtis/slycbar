@@ -108,15 +108,12 @@ struct QuestionsPanel: View {
 		return VStack(alignment: .leading, spacing: 8) {
 			ScrollView(.horizontal) {
 				HStack(spacing: 0) {
-					ForEach(model.askers, id: \.root) { one in
+					ForEach(model.askers.filter { model.items == "todo" ? $0.todos > 0 : model.items == "question" ? $0.open > 0 : model.items.isEmpty }, id: \.root) { one in
 						let current = one.root == model.inquiry
 						Hover { over in
 							HStack(spacing: 5) {
 								Text((one.root as NSString).lastPathComponent).font(.system(size: 11.5, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : over ? Ink.fg : Ink.dim)
-								Text("\(one.open)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(current ? Ink.accent : Ink.dim)
-								if one.decided > 0 {
-									Text("\(one.decided) decided").font(.system(size: 10)).foregroundStyle(Ink.dim)
-								}
+								Text("\(model.items == "todo" ? one.todos : model.items == "question" ? one.open : one.open + one.todos)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(current ? Ink.accent : Ink.dim)
 							}
 							.lineLimit(1)
 							.padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 7)
@@ -137,7 +134,26 @@ struct QuestionsPanel: View {
 			ScrollViewReader { proxy in
 				ScrollView {
 					VStack(alignment: .leading, spacing: 4) {
-						if model.listed.isEmpty {
+						if model.items == "review" {
+							ForEach(model.waiting) { review in
+								Hover { over in
+									HStack(spacing: 8) {
+										Image(systemName: "checklist").font(.system(size: 11)).foregroundStyle(Ink.dim)
+										Text(review.title).font(.system(size: 12)).lineLimit(2)
+										Spacer(minLength: 6)
+										Text(review.agent).font(.system(size: 10.5)).foregroundStyle(Ink.accent).lineLimit(1)
+										Text("\(review.pending)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
+									}
+									.padding(.horizontal, 8).padding(.vertical, 6)
+									.frame(maxWidth: .infinity, alignment: .leading)
+									.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
+									.contentShape(Rectangle())
+									.cursor(.pointingHand).onTapGesture { model.reopen(review.id) }
+								}
+								.tip("Open the review " + review.agent + " waits on, \(review.pending) to decide")
+							}
+						}
+						if model.items != "review", model.listed.isEmpty {
 							Text(model.settled ? "Nothing is answered or skipped yet." : "No open questions.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 						}
 						ForEach(model.listed) { asked in
@@ -384,8 +400,8 @@ struct QuestionsPanel: View {
 				Text("Questions").font(.system(size: 13, weight: .semibold))
 				Text((model.folder as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 				Spacer(minLength: 8)
-				ForEach([("question", "Questions"), ("todo", "Todos"), ("decision", "Decisions")], id: \.0) { kind in
-					Pill(title: kind.1 + " \(model.questions.filter { $0.status == "pending" && $0.item == kind.0 }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
+				ForEach([("question", "Questions"), ("todo", "Todos"), ("review", "Reviews")], id: \.0) { kind in
+					Pill(title: kind.1 + " \(kind.0 == "review" ? model.waiting.count : model.questions.filter { $0.status == "pending" && (kind.0 == "todo") == $0.todo }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
 						.fixedSize()
 						.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
 				}
@@ -396,7 +412,9 @@ struct QuestionsPanel: View {
 				VStack(spacing: 0) {
 					list.frame(minHeight: 120, maxHeight: .infinity)
 					Rectangle().fill(Ink.line).frame(height: 1)
-					detail.frame(maxHeight: box.size.height * 0.62, alignment: .bottom).fixedSize(horizontal: false, vertical: true)
+					if model.items != "review" {
+						detail.frame(maxHeight: box.size.height * 0.62, alignment: .bottom).fixedSize(horizontal: false, vertical: true)
+					}
 				}
 			}
 			.frame(height: max(window.height - 130, 380))

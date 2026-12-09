@@ -390,18 +390,6 @@ struct Shell: View {
 						if !model.plan.isEmpty, model.questions.isEmpty {
 							Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
 						}
-						if !model.waiting.isEmpty {
-							Menu {
-								ForEach(model.waiting) { review in
-									Button(review.agent + ": " + review.title + " (\(review.pending) to decide)") { model.reopen(review.id) }
-								}
-							} label: {
-								Image(systemName: "tray.full").font(.system(size: 13.2)).foregroundStyle(Board.asked).frame(width: 22.2, height: 20.2).contentShape(Rectangle())
-							}
-							.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand)
-							.overlay(alignment: .topTrailing) { Tally(count: model.waiting.count) }
-							.tip("Reviews a running session waits on; pick one to open it")
-						}
 						Icon(name: "arrow.triangle.branch", on: model.screen == "git", tip: "Git: the branches with their worktrees, the changes, stage, commit, merge, cherry-pick, stash and the history, ⌘9, ⌘3") { model.openGit() }
 						Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
 						Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8" + (model.drafted > 0 ? "; \(model.drafted) drafts of this repo wait for accept or reject" : "")) { model.openMemory() }

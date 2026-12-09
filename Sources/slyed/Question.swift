@@ -43,7 +43,7 @@ struct Question: Identifiable {
 	}
 
 	var badge: String {
-		todo ? "square" : shape == "decision" ? "signpost.right" : "questionmark.circle"
+		todo ? "circle" : shape == "decision" ? "signpost.right" : "questionmark.circle"
 	}
 
 	var picks: [String] {

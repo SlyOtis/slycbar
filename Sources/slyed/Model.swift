@@ -474,7 +474,7 @@ final class Model: ObservableObject {
 	var loadQuestions: () -> Void = {}
 	var respond: (Int, String) -> Void = { _, _ in }
 	@Published var settled = false
-	@Published var askers: [(root: String, open: Int, decided: Int)] = []
+	@Published var askers: [(root: String, open: Int, todos: Int)] = []
 	@Published var items = ""
 	var drafts: [String: String] = [:]
 	@Published var flash = 0
@@ -484,7 +484,7 @@ final class Model: ObservableObject {
 	var verify: (Int) -> Void = { _ in }
 
 	var listed: [Question] {
-		questions.filter { $0.status != "deleted" && ($0.status == "pending") != settled && (items.isEmpty || $0.item == items) }
+		questions.filter { $0.status != "deleted" && ($0.status == "pending") != settled && (items.isEmpty || (items == "todo") == $0.todo) }
 	}
 
 	func named(_ session: String) -> String {

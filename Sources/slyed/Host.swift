@@ -510,8 +510,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func loadQuestions() {
 		hush = true
-		var found: [(root: String, open: Int, decided: Int)] = []
-		each("SELECT p.root, count(DISTINCT CASE WHEN q.shape != 'decision' THEN q.label || char(31) || lower(trim(q.text)) END), count(DISTINCT CASE WHEN q.shape = 'decision' THEN q.label || char(31) || lower(trim(q.text)) END) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
+		var found: [(root: String, open: Int, todos: Int)] = []
+		each("SELECT p.root, count(DISTINCT CASE WHEN q.shape != 'todo' THEN q.label || char(31) || lower(trim(q.text)) END), count(DISTINCT CASE WHEN q.shape = 'todo' THEN q.label || char(31) || lower(trim(q.text)) END) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
 			found.append((row[0], Int(row[1]) ?? 0, Int(row[2]) ?? 0))
 		}
 		model.askers = found
