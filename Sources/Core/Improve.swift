@@ -9,6 +9,7 @@ enum Improve {
 	static let builders: Set<String> = ["go", "pnpm", "swift", "docker", "vue-tsc", "npx", "cargo", "make", "air", "vite", "tsc", "eslint", "gofmt", "golangci-lint", "tygo"]
 	static let browsing: Set<String> = ["grep", "rg", "sed", "cat", "ls", "find", "fd", "wc", "head", "tail", "awk", "jq", "stat", "file", "du", "tree", "pwd", "which", "nl", "diff", "git status", "git diff", "git log", "git show", "git branch", "git rev-parse", "git ls-files", "git blame"]
 	static let readers: Set<String> = ["Read", "Grep", "Glob"]
+	static let searching: Set<String> = ["grep", "rg", "find", "fd", "ls"]
 
 	static func browse(_ shape: String) -> Bool {
 		shape == "(shell)" || shape.components(separatedBy: " && ").allSatisfy { part in
@@ -31,6 +32,9 @@ enum Improve {
 		var seconds = 0.0
 		var tokens = 0.0
 		var refused = ""
+		var failed = false
+		var empty = false
+		var error = ""
 	}
 
 	struct Said {
@@ -39,6 +43,7 @@ enum Improve {
 		var session = ""
 		var text = ""
 		var answer = ""
+		var at = 0.0
 	}
 
 	struct Parsed {
@@ -78,6 +83,7 @@ enum Improve {
 		var bytes = 0
 		var calls = 0
 		var findings: [Finding] = []
+		var title = ""
 	}
 
 	static func run(_ args: [String]) -> Int32 {
@@ -120,15 +126,20 @@ enum Improve {
 				text += "\nplan: \(review.map(String.init) ?? "")\n"
 			}
 		}
+		guard let id = record(store, project, found, seconds: seconds, text: text, review: review) else { return Base.fail("improve: the run was not stored, \(store.error)") }
+		Base.say(text)
+		Base.say("run: \(id)")
+		return 0
+	}
+
+	static func record(_ store: Store, _ project: Int, _ found: Analysis, seconds: Double, text: String, review: Int?) -> Int? {
 		var id = 0
 		guard store.transaction({
 			store.exec("INSERT INTO improve_runs (project_id, since, seconds, transcripts, calls, dropped, review_id, report, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, found.since, seconds, found.transcripts, found.calls, found.findings.first { $0.kind == "dropped" }?.count ?? 0, review, text, Tasks.stamp()])
 			id = store.last
 			store.many("INSERT INTO improve_findings (run_id, kind, key, title, count, sessions, seconds, tokens, examples, extra, status, proposal_kind, proposal_name, proposal_path, proposal_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", found.findings.filter { $0.kind != "dropped" }.map { [id, $0.kind, $0.key, $0.title, $0.count, $0.sessions, $0.seconds, $0.tokens, Base.text($0.examples), $0.extra, $0.status, $0.proposal.kind, $0.proposal.name, $0.proposal.path, $0.proposal.code] })
-		}) else { return Base.fail("improve: the run was not stored, \(store.error)") }
-		Base.say(text)
-		Base.say("run: \(id)")
-		return 0
+		}) else { return nil }
+		return id
 	}
 
 	static func feed(_ root: String) -> String {
@@ -171,7 +182,7 @@ enum Improve {
 	static func runs(_ root: String) -> [Json] {
 		guard let store = Index.open(), let project = Index.project(store, root) else { return [] }
 		let dates = ISO8601DateFormatter()
-		return store.rows("SELECT id, at, since, seconds, dropped, review_id FROM improve_runs WHERE project_id = ? ORDER BY id", [project]).map { run in
+		return store.rows("SELECT id, at, since, seconds, dropped, review_id FROM improve_runs WHERE project_id = ? AND since > 0 ORDER BY id", [project]).map { run in
 			let findings = store.rows("SELECT kind, key, count, status FROM improve_findings WHERE run_id = ? ORDER BY id", [run.int(0)]).map { ["kind": $0.text(0), "key": $0.text(1), "count": $0.int(2), "status": $0.text(3)] as Json }
 			return ["id": run.int(0), "at": dates.date(from: run.text(1))?.timeIntervalSince1970 ?? 0, "since": run.real(2), "seconds": run.real(3), "dropped": run.int(4), "review": run.int(5), "findings": findings]
 		}
@@ -306,7 +317,7 @@ enum Improve {
 						case "AskUserQuestion":
 							call.shape = name
 							for question in input["questions"] as? [Json] ?? [] {
-								out.questions.append(Said(file: label, line: n, session: session, text: question["question"] as? String ?? ""))
+								out.questions.append(Said(file: label, line: n, session: session, text: question["question"] as? String ?? "", at: at))
 								waiting.append(out.questions.count - 1)
 							}
 						default:
@@ -318,7 +329,7 @@ enum Improve {
 					case "text":
 						for line in (item["text"] as? String ?? "").split(separator: "\n") {
 							if let asked = question(String(line)) {
-								out.questions.append(Said(file: label, line: n, session: session, text: asked))
+								out.questions.append(Said(file: label, line: n, session: session, text: asked, at: at))
 								waiting.append(out.questions.count - 1)
 							}
 						}
@@ -333,14 +344,24 @@ enum Improve {
 				let words = String(trimmed.prefix(600))
 				for at in waiting { out.questions[at].answer = words }
 				waiting = []
-				out.prompts.append(Said(file: label, line: n, session: session, text: words))
+				out.prompts.append(Said(file: label, line: n, session: session, text: words, at: at))
 				return
 			}
 			for item in message["content"] as? [Json] ?? [] where item["type"] as? String == "tool_result" {
 				guard let id = item["tool_use_id"] as? String, let index = byId[id] else { continue }
 				out.calls[index].seconds = max(0, at - out.calls[index].at)
+				let call = out.calls[index]
 				if item["is_error"] as? Bool == true {
-					out.calls[index].refused = refusal(text(item["content"]))
+					let body = text(item["content"])
+					out.calls[index].refused = refusal(body)
+					out.calls[index].failed = true
+					out.calls[index].error = String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+				} else if readers.contains(call.tool) || call.tool == "Bash" && searching.contains(String(call.shape.split(separator: " ").first ?? "")) {
+					let body = text(item["content"]).trimmingCharacters(in: .whitespacesAndNewlines)
+					if body.isEmpty || body.hasPrefix("No files found") || body.hasPrefix("No matches found") || body == "(Bash completed with no output)" {
+						out.calls[index].empty = true
+						out.calls[index].error = body.isEmpty ? "no output" : body
+					}
 				}
 			}
 		}
@@ -873,9 +894,9 @@ enum Improve {
 	}
 
 	static func render(_ analysis: Analysis, seconds: Double) -> String {
-		var out = "improve: \(analysis.root), last \(Int(analysis.since)) days, \(analysis.transcripts) transcripts (\(analysis.bytes / 1_048_576) MB), \(analysis.calls) tool calls, \(String(format: "%.1f", seconds))s\n"
+		var out = analysis.title.isEmpty ? "improve: \(analysis.root), last \(Int(analysis.since)) days, \(analysis.transcripts) transcripts (\(analysis.bytes / 1_048_576) MB), \(analysis.calls) tool calls, \(String(format: "%.1f", seconds))s\n" : analysis.title + "\n"
 		var n = 0
-		for kind in ["sequence", "command", "browse", "chain", "refusal", "question", "ruling", "slow", "polling", "redone", "reopened", "gate", "repo", "dropped"] {
+		for kind in ["sequence", "command", "browse", "chain", "refusal", "question", "ruling", "slow", "polling", "redone", "reopened", "gate", "missing", "weak", "repo", "dropped"] {
 			let list = analysis.findings.filter { $0.kind == kind }
 			guard !list.isEmpty else { continue }
 			out += "\n" + kind + "\n"

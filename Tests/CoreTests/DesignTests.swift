@@ -137,8 +137,8 @@ private let entry: Json = ["family": "material-print-craft", "palette": "ink and
 	#expect(Design.small(try png(0, 1))?.check == "holds")
 	#expect(Design.small(try png(0.5, 0.5))?.check == "lost")
 	let held = Design.board(store, "inspiration")
-	#expect(Design.hold(store, held, (try png(0.5, 0.5), "flat.png", "flat.png"), "inspiration", "", [:])?.hasSuffix("lost at tab size") == true)
-	#expect(Design.hold(store, held, (try png(0, 1), "split.png", "split.png"), "inspiration", "", [:])?.hasSuffix("lost at tab size") == false)
+	#expect(Design.hold(store, held, (try png(0.5, 0.5), "flat.png", "flat.png"), "inspiration", "", [:])?.said.hasSuffix("lost at tab size") == true)
+	#expect(Design.hold(store, held, (try png(0, 1), "split.png", "split.png"), "inspiration", "", [:])?.said.hasSuffix("lost at tab size") == false)
 	let tab = try #require(store.rows("SELECT tab FROM design_images WHERE name = 'split.png'").first?.data(0))
 	let source = try #require(CGImageSourceCreateWithData(tab as CFData, nil))
 	let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
@@ -293,4 +293,219 @@ private let header = "No,UI_Category,Recommended_Pattern,Style_Priority,Color_Mo
 	defer { try? FileManager.default.removeItem(atPath: file) }
 	#expect(Design.address(file)?.hasPrefix("file:///") == true)
 	#expect(Design.address(file)?.hasSuffix(".html") == true)
+}
+
+private let homeScreen = "Sources/App/HomeView.swift#HomeView"
+
+private func code(_ store: Store) {
+	let views = [(1, "Sources/App/HomeView.swift", "HomeView"), (2, "Sources/App/CardView.swift", "CardView"), (3, "Sources/App/ButtonView.swift", "ButtonView"), (4, "Sources/App/SettingsView.swift", "SettingsView")]
+	for (id, path, name) in views {
+		#expect(store.exec("INSERT INTO files (id, project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, 0, ?, 'swift', 'h', 1, 0, 9, 't')", [id, path]))
+		#expect(store.exec("INSERT INTO symbols (id, file_id, kind, name, container, line, end_line, exported, signature) VALUES (?, ?, 'type', ?, NULL, 1, 9, 1, ?)", [id, id, name, "struct \(name): View"]))
+	}
+	for (caller, target) in [(1, 2), (1, 3), (2, 3), (4, 3)] {
+		#expect(store.exec("INSERT INTO refs (file_id, line, name, qualified, symbol_id, caller_id) VALUES (?, 2, 'x', 0, ?, ?)", [caller, target, caller]))
+	}
+}
+
+private func edges(_ graph: GraphStore, _ rels: [String]) -> Set<String> {
+	Set(graph.rows("SELECT source_kind || ':' || source || ' ' || rel || ' ' || target_kind || ':' || target FROM edges WHERE project = 0 AND rel = ANY($1::text[])", ["{" + rels.joined(separator: ",") + "}"]).map { $0.text(0) })
+}
+
+@Suite(.serialized) struct DesignGraphTests {
+	@Test func theDesignIsImportedOnceAsScreensComponentsImagesAndFindings() throws {
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
+		let (store, dir) = try fresh()
+		defer { try? FileManager.default.removeItem(atPath: dir) }
+		code(store)
+		let graph = try #require(GraphStore(home, remote: false))
+		let bytes = try png(0, 1)
+		let screen = try #require(Design.hold(store, Design.board(store, Design.screens, project: 0), (bytes, "home.png", "home.png"), Design.screens, "", [:], project: 0))
+		let mood = try #require(Design.hold(store, Design.board(store, "inspiration", project: 0), (try png(1, 0), "mood.png", "mood.png"), "inspiration", "", [:], project: 0))
+		#expect(Design.pinned(store, screen.image, "the margin is too tight", "present", [0.1, 0.1, 0.2, 0.2]) == 1)
+		#expect((Design.imports(graph, store) ?? 0) > 0)
+
+		#expect(Design.drawn(graph, 0, "screen").keys.sorted() == ["Sources/App/HomeView.swift#HomeView", "Sources/App/SettingsView.swift#SettingsView"])
+		#expect(Design.drawn(graph, 0, "component").keys.sorted() == ["Sources/App/ButtonView.swift#ButtonView", "Sources/App/CardView.swift#CardView"])
+		let built = edges(graph, ["built from", "drawn by"])
+		#expect(built.contains("screen:\(homeScreen) built from component:Sources/App/CardView.swift#CardView"))
+		#expect(built.contains("screen:\(homeScreen) built from component:Sources/App/ButtonView.swift#ButtonView"))
+		#expect(built.contains("component:Sources/App/CardView.swift#CardView built from component:Sources/App/ButtonView.swift#ButtonView"))
+		#expect(built.contains("screen:Sources/App/SettingsView.swift#SettingsView built from component:Sources/App/ButtonView.swift#ButtonView"))
+		#expect(built.contains("screen:\(homeScreen) drawn by symbol:\(homeScreen)") && built.contains("component:Sources/App/CardView.swift#CardView drawn by symbol:Sources/App/CardView.swift#CardView"))
+		#expect(edges(graph, ["shows"]) == ["screen:\(homeScreen) shows image:\(screen.image)"])
+		#expect(graph.rows("SELECT path FROM edges WHERE rel = 'shows'").first?.text(0) == "1")
+		#expect(edges(graph, ["on"]) == ["image:\(screen.image) on board:screens", "image:\(mood.image) on board:inspiration", "finding:1 on image:\(screen.image)"])
+		let hash = try #require(store.rows("SELECT hash FROM design_images WHERE id = ?", [screen.image]).first?.text(0))
+		#expect(graph.rows("SELECT content FROM blobs WHERE hash = $1::text", [hash]).first?.data(0) == bytes)
+		#expect(graph.rows("SELECT count(*) FROM blobs").first?.int(0) == 2)
+		#expect(Design.drawn(graph, 0, "finding")["1"]?["status"] as? String == "present")
+		#expect(Design.drawn(graph, 0, "screen")[homeScreen]?["image"] as? Int == screen.image)
+		let text = try #require(Boxes.text(graph, 0, "design", "1"))
+		#expect(text.contains("screen \(homeScreen) shows image \(screen.image), round 1") && text.contains("finding screens 1 present, image \(screen.image): the margin is too tight"))
+		#expect(graph.rows("SELECT count(*) FROM revisions WHERE kind = 'design' AND change ->> 'box' = 'put' AND who = 'import'").first?.int(0) == 1)
+		let counts = graph.counts()
+		#expect(Design.imports(graph, store) == 0)
+		#expect(graph.counts().revisions == counts.revisions && graph.counts().edges == counts.edges)
+	}
+
+	@Test func aSecondCaptureOfAScreenIsARevisionOfItAndTieCorrectsTheMatch() throws {
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
+		let (store, dir) = try fresh()
+		defer { try? FileManager.default.removeItem(atPath: dir) }
+		code(store)
+		let graph = try #require(GraphStore(home, remote: false))
+		let held = Design.board(store, Design.screens, project: 0)
+		let first = try #require(Design.hold(store, held, (try png(0, 1), "home.png", "home.png"), Design.screens, "", [:], project: 0))
+		#expect(Design.mirror(graph, store, 0, dir, who: "agent-a") != nil)
+		func shown() throws -> Json {
+			try #require(Design.tree(graph, 0).first { $0["screen"] as? String == homeScreen })
+		}
+		#expect(try shown()["image"] as? Int == first.image && shown()["revisions"] as? Int == 1 && shown()["images"] as? Int == 1)
+		#expect(Set(try shown()["components"] as? [String] ?? []) == ["CardView", "ButtonView"])
+
+		let second = try #require(Design.hold(store, held, (try png(0.2, 0.9), "home.png", "home.png"), Design.screens, "", [:], project: 0))
+		#expect(second.image != first.image)
+		#expect(Design.mirror(graph, store, 0, dir, who: "agent-a") != nil)
+		#expect(try shown()["image"] as? Int == second.image && shown()["revisions"] as? Int == 2 && shown()["images"] as? Int == 2)
+		#expect(edges(graph, ["shows"]) == ["screen:\(homeScreen) shows image:\(first.image)", "screen:\(homeScreen) shows image:\(second.image)"])
+		let drawn = graph.rows("SELECT change -> 'attrs' ->> 'image', change -> 'was' ->> 'image' FROM revisions WHERE project = 0 AND kind = 'screen' AND id = $1::text AND change -> 'attrs' ->> 'image' IS NOT NULL ORDER BY rev", [homeScreen])
+		#expect(drawn.map { "\($0.text(0)) \($0.has(1) ? $0.text(1) : "-")" } == ["\(first.image) -", "\(second.image) \(first.image)"])
+		#expect(Design.follow(graph, store, 0, dir, who: "agent-a").first?.hasPrefix("design: box revision") == true)
+		#expect(Boxes.text(graph, 0, "design", "1")?.contains("screen \(homeScreen) shows image \(second.image), round 1") == true)
+
+		let stray = try #require(Design.hold(store, held, (try png(0.5, 0.1), "other.png", "other.png"), Design.screens, "", [:], project: 0))
+		#expect(Design.mirror(graph, store, 0, dir, who: "agent-a") != nil)
+		#expect(edges(graph, ["shows"]).contains("screen:other shows image:\(stray.image)"))
+		#expect(Design.tie(graph, store, 0, stray.image, Design.screen(Design.drawing(store, 0).parts, "HomeView"), who: "user"))
+		#expect(!Design.tie(graph, store, 0, 99, homeScreen, who: "user"))
+		#expect(Design.mirror(graph, store, 0, dir, who: "user") != nil)
+		#expect(edges(graph, ["shows"]) == ["screen:\(homeScreen) shows image:\(first.image)", "screen:\(homeScreen) shows image:\(second.image)", "screen:\(homeScreen) shows image:\(stray.image)"])
+		#expect(try shown()["image"] as? Int == stray.image && shown()["images"] as? Int == 3 && shown()["revisions"] as? Int == 3)
+		#expect(Design.drawn(graph, 0, "screen")["other"]?["image"] == nil)
+		#expect(!Design.tree(graph, 0).contains { $0["screen"] as? String == "other" })
+		let counts = graph.counts()
+		#expect(Design.mirror(graph, store, 0, dir, who: "user") != nil)
+		#expect(graph.counts().revisions == counts.revisions && graph.counts().edges == counts.edges)
+	}
+
+	@Test func aDescribedFrontendTaskGetsItsScreensCapturedAndOneWithoutATargetIsRecorded() throws {
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
+		let (store, dir) = try fresh()
+		let browsers = Design.browsers
+		defer {
+			Design.browsers = browsers
+			try? FileManager.default.removeItem(atPath: dir)
+		}
+		code(store)
+		let graph = try #require(GraphStore(home, remote: false))
+		for n in 1...3 {
+			try png(Double(n) / 10, 1 - Double(n) / 10).write(to: URL(fileURLWithPath: dir + "/shot-\(n).png"))
+		}
+		let stub = dir + "/chrome.sh"
+		try "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --screenshot=*) out=\"${a#--screenshot=}\";; esac; done\nn=$(cat '\(dir)/count' 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > '\(dir)/count'\ncp '\(dir)/shot-'$n'.png' \"$out\"\n".write(toFile: stub, atomically: true, encoding: .utf8)
+		try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub)
+		Design.browsers = [stub]
+		try "<html></html>".write(toFile: dir + "/home.html", atomically: true, encoding: .utf8)
+		let target = try #require(Design.address(dir + "/home.html"))
+
+		let first = Design.shot(store, graph, [target], Design.screens, "", ["screen": "HomeView", "who": "agent-a"])
+		let before = try #require(first.first?.image)
+		#expect(first.first?.said.hasSuffix("shows \(homeScreen)") == true)
+		#expect(Design.drawn(graph, 0, "screen")[homeScreen]?["target"] as? String == target)
+		#expect(edges(graph, ["shows"]) == ["screen:\(homeScreen) shows image:\(before)"])
+
+		let columns = Tasks.fields.filter { $0 != "id" && $0 != "created_at" }
+		for (id, began) in [(1, "2999-01-01T00:00:00Z"), (2, "2999-01-01T00:00:00Z"), (3, "2000-01-01T00:00:00Z"), (4, "2999-01-01T00:00:00Z")] {
+			#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (0, ?, ?, '', ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [id, "t\(id)", began] + columns.map { _ in "" as Any? }))
+			#expect(store.exec("UPDATE tasks SET domain = 'frontend', images = '[]', status = 'doing' WHERE project_id = 0 AND id = ?", [id]))
+		}
+		for (task, path) in [(1, "Sources/App/CardView.swift"), (2, "Sources/App/SettingsView.swift"), (3, "Sources/App/HomeView.swift"), (4, "Sources/App/Other.swift")] {
+			#expect(store.exec("INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (0, ?, 'c', 'a', 't', 's', ?, 1, 0)", [task, path]))
+		}
+
+		let done = Design.capture(store, graph, 0, dir, 1, who: "agent-a")
+		let after = try #require(store.rows("SELECT images FROM tasks WHERE project_id = 0 AND id = 1").first?.text(0))
+		let made = try #require(Int(after.filter { !"[] ".contains($0) }))
+		#expect(made != before && done.contains { $0.hasSuffix("shows \(homeScreen)") }, "\(done)")
+		#expect(edges(graph, ["produced"]) == ["task:1 produced image:\(made)"])
+		#expect(edges(graph, ["shows"]).contains("screen:\(homeScreen) shows image:\(made)"))
+		#expect(Design.tree(graph, 0).first { $0["screen"] as? String == homeScreen }?["revisions"] as? Int == 2)
+		#expect(Boxes.text(graph, 0, "design", "1")?.contains("screen \(homeScreen) shows image \(made), round 1") == true)
+		#expect(Design.capture(store, graph, 0, dir, 1, who: "agent-a") == ["design: task 1 holds an image, nothing is captured"])
+
+		let bare = Design.capture(store, graph, 0, dir, 2, who: "agent-a")
+		#expect(bare == ["design: task 2 touched 1 screens with no capture target, Sources/App/SettingsView.swift#SettingsView"])
+		#expect(store.rows("SELECT body FROM task_sections WHERE project_id = 0 AND task_id = 2 AND heading = 'Screens without a capture target'").first?.text(0).hasPrefix("Sources/App/SettingsView.swift#SettingsView, ") == true)
+		#expect(store.rows("SELECT images FROM tasks WHERE project_id = 0 AND id = 2").first?.text(0) == "[]")
+		#expect(Design.capture(store, graph, 0, dir, 2, who: "agent-a").count == 1 && store.rows("SELECT count(*) FROM task_sections WHERE task_id = 2").first?.int(0) == 1)
+
+		#expect(Design.capture(store, graph, 0, dir, 3, who: "agent-a") == ["design: task 3 has an image on a screen it touched since it began, nothing is captured"])
+		#expect(Design.capture(store, graph, 0, dir, 4, who: "agent-a") == ["design: the files task 4 changed draw no screen"])
+		#expect(Design.capture(store, graph, 0, dir, 9, who: "agent-a") == ["design: no task 9"])
+		#expect(FileManager.default.contents(atPath: dir + "/count").map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } == "2")
+	}
+
+	@Test func aChangeOfTheDesignByTheUserRevisesTheBoxAndMarksTheFrontendTasksStale() throws {
+		let pg = clusterHome()
+		let x = Served(pg: pg)
+		defer {
+			clusterDiscard(pg)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{}"))
+		try #require(x.must(["project", "on"]) != nil)
+		try #require(x.must(["tasks", "take", "Style the page", "style-page", "feature", "frontend"]) != nil)
+		try #require(x.must(["tasks", "take", "Add the table", "add-table", "feature", "backend"]) != nil)
+		let file = x.root + "/home.png"
+		try png(0, 1).write(to: URL(fileURLWithPath: file))
+		try #require(x.must(["design", "add", file, "--board", "screens"]) != nil)
+
+		let store = try #require(Store(x.root + "/store/slycbar.db"))
+		let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
+		let graph = try #require(GraphStore(pg, remote: false))
+		func stale() -> Set<String> {
+			Set(graph.rows("SELECT source_kind || ':' || source || ' ' || target_kind || ':' || target || ' ' || path FROM edges WHERE project = $1::int AND rel = 'stale since'", [project]).map { $0.text(0) })
+		}
+		func revision(_ out: String) -> Int {
+			out.firstMatch(of: #/box revision (\d+) by/#).flatMap { Int($0.1) } ?? 0
+		}
+		#expect(graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'design' AND rel = 'governs'", [project]).map { $0.text(0) } == ["1"])
+		let made = Boxes.latest(graph, project, "design", "1")
+		#expect(made != nil && made?.who != "user" && Boxes.text(graph, project, "design", "1")?.contains("shows image 1, round 1") == true)
+		#expect(stale().isEmpty)
+
+		#expect(store.exec("UPDATE tasks SET status = 'doing', session = 'sess-1' WHERE project_id = ? AND id = 1", [project]))
+		let pinned = x.slybar(["design", "pin", "1", "--x", "0.1", "--y", "0.1", "--w", "0.2", "--h", "0.2", "--text", "the margin is too tight"], from: "slyed")
+		let one = revision(pinned.out)
+		#expect(pinned.code == 0 && one > (made?.rev ?? 0), "\(pinned)")
+		#expect(pinned.out.contains("design: box revision \(one) by user") && pinned.out.contains("stale task 1 since revision \(one)") && !pinned.out.contains("stale task 2"))
+		#expect(Boxes.latest(graph, project, "design", "1")?.who == "user" && Boxes.latest(graph, project, "design", "1")?.rev == one)
+		#expect(Boxes.text(graph, project, "design", "1")?.contains("finding screens 1 present, image 1: the margin is too tight") == true)
+		#expect(graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'design' AND rel = 'governs'", [project]).map { $0.text(0) } == ["1"])
+		#expect(stale() == ["task:1 design:1 \(one)"])
+
+		let settled = x.slybar(["design", "finding", "--n", "1", "--status", "resolved"], from: "slyed")
+		let two = revision(settled.out)
+		#expect(settled.code == 0 && two > one && settled.out.contains("stale task 1 since revision \(two)"), "\(settled)")
+		#expect(Boxes.text(graph, project, "design", "1")?.contains("finding screens 1 resolved, image 1: the margin is too tight") == true)
+		#expect(graph.rows("SELECT status FROM (SELECT attrs ->> 'status' AS status FROM nodes WHERE project = $1::int AND kind = 'finding') f", [project]).first?.text(0) == "resolved")
+		let moved = graph.rows("SELECT change -> 'attrs' ->> 'status', change -> 'was' ->> 'status' FROM revisions WHERE project = $1::int AND kind = 'finding' AND change ? 'attrs' ORDER BY rev", [project])
+		#expect(moved.map { "\($0.text(0)) \($0.has(1) ? $0.text(1) : "-")" } == ["present -", "resolved present"])
+
+		let agent = x.slybar(["design", "finding", "--n", "1", "--status", "present"])
+		#expect(agent.code == 0 && agent.out.contains("stale task 1 since revision") && !agent.out.contains("message sent") && !agent.out.contains("no session took"), "\(agent)")
+		let shown = x.slybar(["design", "graph", "--json"])
+		#expect(shown.code == 0 && shown.out.contains("\"screen\":\"home\"") && shown.out.contains("\"revisions\":1"), "\(shown)")
+		let tied = x.slybar(["design", "tie", "1", "login"], from: "slyed")
+		#expect(tied.code == 0 && tied.out.contains("design: image 1 shows login") && tied.out.contains("design: box revision"), "\(tied)")
+		let listed = x.slybar(["design", "graph", "--json"])
+		#expect(listed.out.contains("\"screen\":\"login\"") && listed.out.contains("\"image\":1") && listed.out.contains("\"width\":64") && !listed.out.contains("home"), "\(listed)")
+		#expect(x.slybar(["design", "tie", "9", "login"]).code == 1 && x.slybar(["design", "tie", "1"]).code == 2)
+		#expect(x.slybar(["design", "capture", "1"]).out.contains("design: the files task 1 changed draw no screen"))
+		#expect(x.slybar(["design", "capture", "2"]).out.isEmpty && x.slybar(["design", "capture", "9"]).code == 1)
+	}
 }

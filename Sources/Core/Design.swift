@@ -6,7 +6,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 public enum Design {
-	static let usage = "usage: slybar design [--json]|add <file|url>... [--board name] [--note text] [--source where] [--licence l] [--author a]|shot <url|file.html>... [--board name] [--note text] [--width px] [--height px]|note <image> <text>|drop <image>...|pin <image> --x f --y f --w f --h f --text t|finding <pin>|--n <number> [--board name] [--status resolved|present|partial|unverified] [--text t]|finding import <report.json> [--image id]|fix [<number>...] [--board name]|round [--board name] [--findings n,n]|concept <name> [--add id,id] [--remove id,id] [--take <image>=palette,type,layout,motion,components] [--entry <json|file>] [--choose] [--drop]|spec <concept> --set <json|tokens file>|--build [--tokens file] [--rule id,id]|get [--concept name]|ledger [image|font|icon [<subject>] [--source s] [--licence l] [--author a]]|ledger drop <font|icon> <subject>|ledger check|rules|rules import <file.csv|file.json>|rules search <word>... [--limit n]|rules check; json in a pipe"
+	static let usage = "usage: slybar design [--json]|add <file|url>... [--board name] [--note text] [--source where] [--licence l] [--author a]|shot <url|file.html>... [--board name] [--note text] [--width px] [--height px] [--screen symbol|name]|tie <image> <screen>|capture <task>|graph [--json]|note <image> <text>|drop <image>...|pin <image> --x f --y f --w f --h f --text t|finding <pin>|--n <number> [--board name] [--status resolved|present|partial|unverified] [--text t]|finding import <report.json> [--image id]|fix [<number>...] [--board name]|round [--board name] [--findings n,n]|concept <name> [--add id,id] [--remove id,id] [--take <image>=palette,type,layout,motion,components] [--entry <json|file>] [--choose] [--drop]|spec <concept> --set <json|tokens file>|--build [--tokens file] [--rule id,id]|get [--concept name]|ledger [image|font|icon [<subject>] [--source s] [--licence l] [--author a]]|ledger drop <font|icon> <subject>|ledger check|rules|rules import <file.csv|file.json>|rules search <word>... [--limit n]|rules check; json in a pipe"
 	static let takes = ["palette", "type", "layout", "motion", "components"]
 	static let statuses = ["resolved", "present", "partial", "unverified"]
 	static let screens = "screens"
@@ -20,7 +20,7 @@ public enum Design {
 	static let verdicts = ["pass": "resolved", "passed": "resolved", "resolved": "resolved", "fixed": "resolved", "fail": "present", "failed": "present", "violation": "present", "present": "present", "open": "present", "partial": "partial", "warn": "partial", "warning": "partial", "unverified": "unverified", "unknown": "unverified", "incomplete": "unverified", "skipped": "unverified"]
 	static let sections = ["violations": "present", "passes": "resolved", "incomplete": "unverified"]
 	static let fields = [("UI_Category", "category"), ("Recommended_Pattern", "pattern"), ("Style_Priority", "style"), ("Color_Mood", "colour"), ("Typography_Mood", "type"), ("Key_Effects", "effects"), ("Decision_Rules", "decision"), ("Anti_Patterns", "anti"), ("Severity", "severity"), ("Reasoning", "reason"), ("Confidence", "confidence")]
-	static let browsers = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+	static var browsers = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
 	static let tabsize = 32
 
 	static func board(_ store: Store, _ name: String, project: Int = Tasks.project) -> (id: Int, round: Int) {
@@ -129,14 +129,14 @@ public enum Design {
 		}
 	}
 
-	static func hold(_ store: Store, _ held: (id: Int, round: Int), _ found: (data: Data, name: String, source: String), _ board: String, _ note: String, _ given: [String: String], project: Int = Tasks.project) -> String? {
+	static func hold(_ store: Store, _ held: (id: Int, round: Int), _ found: (data: Data, name: String, source: String), _ board: String, _ note: String, _ given: [String: String], project: Int = Tasks.project) -> (said: String, image: Int)? {
 		guard let made = picture(found.data) else { return nil }
 		let hash = Insecure.SHA1.hash(data: found.data).map { String(format: "%02x", $0) }.joined()
 		store.exec("INSERT OR IGNORE INTO design_images (board_id, name, source, hash, width, height, image, thumb, tab, small, palette, note, round, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			[held.id, found.name, found.source, hash, made.width, made.height, found.data, made.thumb, made.tab, made.check, made.palette.joined(separator: ","), note, held.round, Tasks.stamp()])
 		let id = store.rows("SELECT id FROM design_images WHERE board_id = ? AND hash = ?", [held.id, hash]).first?.int(0) ?? 0
 		record(store, "image", String(id), id, found.source, given, project: project)
-		return "design: image \(id) \(found.name) on \(board), \(made.width)x\(made.height), " + made.palette.joined(separator: " ") + (made.check == "lost" ? ", lost at tab size" : "")
+		return ("design: image \(id) \(found.name) on \(board), \(made.width)x\(made.height), " + made.palette.joined(separator: " ") + (made.check == "lost" ? ", lost at tab size" : ""), id)
 	}
 
 	static func add(_ store: Store, _ sources: [String], _ name: String, _ note: String, _ given: [String: String] = [:], project: Int = Tasks.project) -> [String] {
@@ -147,7 +147,7 @@ public enum Design {
 				said.append("design: could not read \(source)")
 				continue
 			}
-			said.append(hold(store, held, found, name, note, given, project: project) ?? "design: \(source) is not an image")
+			said.append(hold(store, held, found, name, note, given, project: project)?.said ?? "design: \(source) is not an image")
 		}
 		return said
 	}
@@ -158,15 +158,17 @@ public enum Design {
 		return FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path).absoluteString : nil
 	}
 
-	static func shot(_ store: Store, _ targets: [String], _ name: String, _ note: String, _ named: [String: String]) -> [String] {
-		guard let browser = browsers.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return ["design: no Chromium browser in /Applications, install Chrome, Edge, Brave or Chromium to capture pages"] }
+	static func shot(_ store: Store, _ graph: GraphStore?, _ targets: [String], _ name: String, _ note: String, _ named: [String: String]) -> [(said: String, image: Int?)] {
+		guard let browser = browsers.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return [("design: no Chromium browser in /Applications, install Chrome, Edge, Brave or Chromium to capture pages", nil)] }
 		let folder = Base.cache + "/design"
 		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
 		let held = board(store, name)
-		var said: [String] = []
+		let given = named["screen"].flatMap { $0.isEmpty ? nil : $0 }
+		let code = graph == nil ? [] : drawing(store, Tasks.project).parts
+		var said: [(said: String, image: Int?)] = []
 		for target in targets {
 			guard let link = address(target) else {
-				said.append("design: could not read \(target)")
+				said.append(("design: could not read \(target)", nil))
 				continue
 			}
 			let file = folder + "/shot-" + Memory.sha(link, 16) + ".png"
@@ -175,14 +177,325 @@ public enum Design {
 			Base.run(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--allow-file-access-from-files", "--user-data-dir=" + folder + "/browser", "--window-size=\(size.0),\(size.1)", "--virtual-time-budget=8000", "--screenshot=" + file, link])
 			defer { try? FileManager.default.removeItem(atPath: file) }
 			guard let data = FileManager.default.contents(atPath: file) else {
-				said.append("design: \((browser as NSString).lastPathComponent) captured nothing of \(target)")
+				said.append(("design: \((browser as NSString).lastPathComponent) captured nothing of \(target)", nil))
 				continue
 			}
 			let url = URL(string: link)
 			let stem = url?.isFileURL == true ? url?.deletingPathExtension().lastPathComponent ?? "" : ((url?.host ?? "") + (url?.path ?? "")).replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-			said.append(hold(store, held, (data, stem + ".png", link), name, note, named.filter { ["licence", "author"].contains($0.key) }) ?? "design: \(target) did not render as an image")
+			guard let kept = hold(store, held, (data, stem + ".png", link), name, note, named.filter { ["licence", "author"].contains($0.key) }) else {
+				said.append(("design: \(target) did not render as an image", nil))
+				continue
+			}
+			var line = kept.said
+			if given != nil || name == screens {
+				if let graph {
+					let id = given.map { screen(code, $0) } ?? match(code, stem + ".png", note)?.id ?? stem
+					line += tie(graph, store, Tasks.project, kept.image, id, target: link, who: Boxes.who(named)) ? ", shows " + id : ", the link to \(id) was not stored: " + graph.error
+				} else {
+					line += ", the graph store is not kept, the link to a screen was not stored"
+				}
+			}
+			said.append((line, kept.image))
 		}
 		return said
+	}
+
+	struct Part {
+		let key: String
+		let name: String
+		let path: String
+		let line: Int
+		let symbol: Bool
+		var id: String { path + "#" + name }
+	}
+
+	static func view(_ signature: String) -> Bool {
+		guard let colon = signature.firstIndex(of: ":") else { return false }
+		return signature[signature.index(after: colon)...].split(whereSeparator: { ", {".contains($0) }).contains("View")
+	}
+
+	static func key(_ text: String) -> String {
+		text.lowercased().filter { $0.isLetter || $0.isNumber }
+	}
+
+	static func core(_ text: String) -> String {
+		let whole = key(text)
+		for tail in ["section", "screen", "panel", "view", "page"] where whole.hasSuffix(tail) && whole.count > tail.count + 3 {
+			return String(whole.dropLast(tail.count))
+		}
+		return whole
+	}
+
+	static func drawing(_ store: Store, _ project: Int) -> (parts: [Part], ties: [(from: String, to: String)]) {
+		var parts: [Part] = []
+		for row in store.rows("SELECT s.id, s.name, f.path, s.line, s.signature FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind = 'type' AND f.path LIKE '%.swift' AND s.signature LIKE '%View%' ORDER BY f.path, s.line", [project]) where view(row.text(4)) {
+			parts.append(Part(key: "v:\(row.int(0))", name: row.text(1), path: row.text(2), line: row.int(3), symbol: true))
+		}
+		let named = Dictionary(grouping: parts, by: \.name)
+		let swift = Set(parts.map(\.key))
+		var ties: [(from: String, to: String)] = []
+		for row in store.rows("SELECT DISTINCT coalesce(c.container, c.name), cf.path, t.id FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files cf ON cf.id = c.file_id JOIN symbols t ON t.id = r.symbol_id WHERE cf.project_id = ? AND cf.path LIKE '%.swift' AND t.kind = 'type' AND t.signature LIKE '%View%'", [project]) {
+			let to = "v:\(row.int(2))"
+			let owners = named[row.text(0)] ?? []
+			if let from = owners.count == 1 ? owners.first : owners.first(where: { $0.path == row.text(1) }), from.key != to, swift.contains(to) {
+				ties.append((from.key, to))
+			}
+		}
+		let marked = Dictionary(grouping: store.rows("SELECT f.id, s.name, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind = 'component' ORDER BY s.line", [project]), by: { $0.int(0) })
+		for row in store.rows("SELECT id, path FROM files WHERE project_id = ? AND (path LIKE '%.svelte' OR path LIKE '%.vue' OR path LIKE '%.tsx' OR path LIKE '%.jsx') ORDER BY path", [project]) {
+			let stem = ((row.text(1) as NSString).lastPathComponent as NSString).deletingPathExtension
+			let folder = ((row.text(1) as NSString).deletingLastPathComponent as NSString).lastPathComponent
+			let found = marked[row.int(0)]?.first
+			parts.append(Part(key: "f:\(row.int(0))", name: found?.text(1) ?? (stem.hasPrefix("+") || ["index", "page", "layout"].contains(stem.lowercased()) ? folder + "/" + stem : stem), path: row.text(1), line: found?.int(2) ?? 1, symbol: found != nil))
+		}
+		let files = Set(parts.filter { $0.key.hasPrefix("f:") }.map(\.key))
+		for row in store.rows("SELECT from_id, to_id FROM file_links WHERE project_id = ? AND (refs > 0 OR imports > 0)", [project]) where row.int(0) != row.int(1) && files.contains("f:\(row.int(0))") && files.contains("f:\(row.int(1))") {
+			ties.append(("f:\(row.int(0))", "f:\(row.int(1))"))
+		}
+		var seen: Set<String> = []
+		return (parts, ties.filter { seen.insert($0.from + ">" + $0.to).inserted })
+	}
+
+	static func match(_ parts: [Part], _ name: String, _ note: String) -> Part? {
+		let words = [key(note), key((name as NSString).deletingPathExtension)].filter { !$0.isEmpty }
+		var best: Part?
+		var score = 0
+		for one in parts {
+			let whole = key(one.name)
+			let stem = core(one.name)
+			let found = words.contains(whole) ? 100 + whole.count : stem.count >= 4 && words.contains { $0.contains(stem) } ? stem.count : 0
+			if found > score {
+				best = one
+				score = found
+			}
+		}
+		return best
+	}
+
+	static func screen(_ parts: [Part], _ given: String) -> String {
+		parts.first { $0.id == given }?.id ?? parts.first { key($0.name) == key(given) }?.id ?? given
+	}
+
+	static func drawn(_ graph: GraphStore, _ project: Int, _ kind: String) -> [String: Json] {
+		Dictionary(graph.rows("SELECT id, attrs::text FROM nodes WHERE project = $1::int AND kind = $2::text", [project, kind]).map { ($0.text(0), Base.parse($0.text(1)) ?? [:]) }, uniquingKeysWith: { first, _ in first })
+	}
+
+	static func shows(_ graph: GraphStore, _ project: Int) -> [(screen: String, image: Int, round: Int, at: String)] {
+		graph.rows("SELECT source, target, path, \(Boxes.stamp) FROM edges WHERE project = $1::int AND source_kind = 'screen' AND rel = 'shows' ORDER BY seq", [project]).map { ($0.text(0), Int($0.text(1)) ?? 0, Int($0.text(2)) ?? 0, $0.text(3)) }
+	}
+
+	@discardableResult
+	static func mirror(_ graph: GraphStore, _ store: Store, _ project: Int, _ root: String, who: String) -> Int? {
+		let (parts, ties) = drawing(store, project)
+		let into = Set(ties.map(\.to))
+		let out = Set(ties.map(\.from))
+		let roots = Set(parts.filter { out.contains($0.key) && !into.contains($0.key) }.map(\.key))
+		let byKey = Dictionary(uniqueKeysWithValues: parts.map { ($0.key, $0) })
+		let byId = Dictionary(parts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+		let boards = store.rows("SELECT id, name, kind, round FROM design_boards WHERE project_id = ? ORDER BY id", [project]).filter { !Consent.ruled(root, "board", $0.text(1), "design") }
+		let called = Dictionary(uniqueKeysWithValues: boards.map { ($0.int(0), $0) })
+		let images = store.rows("SELECT i.id, i.board_id, i.name, i.source, i.hash, i.width, i.height, i.palette, i.note, i.round, i.at FROM design_images i JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ? ORDER BY i.id", [project]).filter { called[$0.int(1)] != nil && !Consent.ruled(root, "image", String($0.int(0)), "design") }
+		let kept = Set(graph.rows("SELECT id FROM nodes WHERE project = $1::int AND kind = 'image' AND attrs ->> 'hash' IS NOT NULL", [project]).map { $0.text(0) })
+		for image in images where !kept.contains(String(image.int(0))) {
+			let data = store.rows("SELECT image FROM design_images WHERE id = ?", [image.int(0)]).first?.data(0) ?? Data()
+			guard graph.exec("INSERT INTO blobs (hash, content) VALUES ($1::text, $2::bytea) ON CONFLICT DO NOTHING", [image.text(4), data]) else { return nil }
+		}
+		var shown = shows(graph, project)
+		let tied = Set(shown.map(\.image))
+		var edges: [GraphEdge] = []
+		for image in images where called[image.int(1)]?.text(2) == screens && !tied.contains(image.int(0)) {
+			let id = match(parts, image.text(2), image.text(8))?.id ?? (image.text(2) as NSString).deletingPathExtension
+			shown.append((id, image.int(0), image.int(9), image.text(10)))
+			edges.append(GraphEdge(project, "screen", id, "shows", "image", image.int(0), path: String(image.int(9)), at: image.text(10)))
+		}
+		var newest: [String: (image: Int, at: String)] = [:]
+		for one in shown where !(newest[one.screen].map { ($0.at, $0.image) >= (one.at, one.image) } ?? false) {
+			newest[one.screen] = (one.image, one.at)
+		}
+		let current = drawn(graph, project, "screen")
+		let places = Set(current.keys).union(roots.compactMap { byKey[$0]?.id }).union(newest.keys)
+		var nodes: [GraphNode] = []
+		for id in places.sorted() {
+			var attrs = current[id] ?? [:]
+			if let part = byId[id] {
+				attrs["name"] = part.name
+				attrs["path"] = part.path
+				attrs["line"] = part.line
+			} else if attrs["name"] == nil {
+				attrs["name"] = id
+			}
+			if let image = newest[id]?.image { attrs["image"] = image } else { attrs["image"] = nil }
+			nodes.append(GraphNode(project, "screen", id, attrs: Base.text(attrs)))
+		}
+		for part in parts where !roots.contains(part.key) {
+			nodes.append(GraphNode(project, "component", part.id, attrs: Base.text(["name": part.name, "path": part.path, "line": part.line] as Json)))
+		}
+		func kinds(_ part: Part) -> [String] {
+			(places.contains(part.id) ? ["screen"] : []) + (roots.contains(part.key) ? [] : ["component"])
+		}
+		var built: [String: Set<String>] = [:]
+		for part in parts {
+			for kind in kinds(part) {
+				edges.append(part.symbol ? GraphEdge(project, kind, part.id, "drawn by", "symbol", part.name, path: part.path) : GraphEdge(project, kind, part.id, "drawn by", "file", part.path, path: part.path))
+			}
+		}
+		for link in ties {
+			guard let from = byKey[link.from], let to = byKey[link.to] else { continue }
+			for kind in kinds(from) {
+				edges.append(GraphEdge(project, kind, from.id, "built from", "component", to.id))
+				built[kind + ":" + from.id, default: []].insert(to.id)
+			}
+		}
+		let stale = Dictionary(grouping: graph.rows("SELECT source_kind, source, target FROM edges WHERE project = $1::int AND rel = 'built from'", [project]).filter { !(built[$0.text(0) + ":" + $0.text(1)]?.contains($0.text(2)) ?? false) }, by: { $0.text(0) + "\u{1f}" + $0.text(1) })
+		let drops = stale.values.compactMap { (rows: [Row]) -> Drop? in
+			guard let first = rows.first else { return nil }
+			return Drop(project, sourceKind: first.text(0), sources: [first.text(1)], rels: ["built from"], targetKind: "component", targets: rows.map { $0.text(2) })
+		}
+		for board in boards {
+			nodes.append(GraphNode(project, "board", board.text(1), attrs: Base.text(["kind": board.text(2), "round": board.int(3)] as Json)))
+		}
+		for image in images {
+			let id = String(image.int(0))
+			nodes.append(GraphNode(project, "image", id, attrs: Base.text(["name": image.text(2), "board": called[image.int(1)]?.text(1) ?? "", "source": image.text(3), "hash": image.text(4), "width": image.int(5), "height": image.int(6), "palette": image.text(7).split(separator: ",").map(String.init), "note": image.text(8), "round": image.int(9), "at": image.text(10)] as Json)))
+			edges.append(GraphEdge(project, "image", id, "on", "board", called[image.int(1)]?.text(1) ?? ""))
+		}
+		let inside = Set(images.map { $0.int(0) })
+		for pin in store.rows("SELECT p.id, p.image_id, p.n, p.x, p.y, p.w, p.h, p.text, p.status, p.round FROM design_pins p JOIN design_images i ON i.id = p.image_id JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ? ORDER BY p.id", [project]) where inside.contains(pin.int(1)) {
+			nodes.append(GraphNode(project, "finding", String(pin.int(0)), attrs: Base.text(["n": pin.int(2), "x": pin.real(3), "y": pin.real(4), "w": pin.real(5), "h": pin.real(6), "text": pin.text(7), "status": pin.text(8), "round": pin.int(9)] as Json)))
+			edges.append(GraphEdge(project, "finding", pin.int(0), "on", "image", pin.int(1)))
+		}
+		guard graph.write(drop: drops, add: edges, put: nodes, who: who) else { return nil }
+		return nodes.count
+	}
+
+	@discardableResult
+	static func tie(_ graph: GraphStore, _ store: Store, _ project: Int, _ image: Int, _ screen: String, target: String = "", who: String) -> Bool {
+		guard let row = store.rows("SELECT i.round, i.at FROM design_images i JOIN design_boards b ON b.id = i.board_id WHERE i.id = ? AND b.project_id = ?", [image, project]).first else { return false }
+		let same = graph.rows("SELECT source FROM edges WHERE project = $1::int AND source_kind = 'screen' AND rel = 'shows' AND target_kind = 'image' AND target = $2::text", [project, String(image)]).map { $0.text(0) } == [screen]
+		var attrs = drawn(graph, project, "screen")[screen] ?? [:]
+		let noted = !target.isEmpty && attrs["target"] as? String != target
+		if noted { attrs["target"] = target }
+		return graph.write(drop: same ? [] : [Drop(project, sourceKind: "screen", rels: ["shows"], targetKind: "image", targets: [image])], add: same ? [] : [GraphEdge(project, "screen", screen, "shows", "image", image, path: String(row.int(0)), at: row.text(1))], put: noted ? [GraphNode(project, "screen", screen, attrs: Base.text(attrs))] : [], who: who)
+	}
+
+	static func box(_ graph: GraphStore, _ store: Store, _ project: Int, _ root: String) -> String {
+		var out = spec(store, project, nil).map(lines) ?? []
+		out += graph.rows("SELECT DISTINCT ON (source) source, target, path FROM edges WHERE project = $1::int AND source_kind = 'screen' AND rel = 'shows' ORDER BY source, at DESC, target::int DESC", [project]).filter { !Consent.ruled(root, "image", $0.text(1), "design") }.map { "screen \($0.text(0)) shows image \($0.text(1)), round \($0.text(2))" }
+		for pin in store.rows("SELECT b.name, p.n, p.status, i.id, p.text FROM design_pins p JOIN design_images i ON i.id = p.image_id JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ? ORDER BY b.id, p.n", [project]) where !Consent.ruled(root, "image", String(pin.int(3)), "design") && !Consent.ruled(root, "board", pin.text(0), "design") {
+			out.append("finding \(pin.text(0)) \(pin.int(1)) \(pin.text(2)), image \(pin.int(3)): " + pin.text(4).replacingOccurrences(of: "\n", with: " "))
+		}
+		return out.joined(separator: "\n")
+	}
+
+	@discardableResult
+	static func follow(_ graph: GraphStore, _ store: Store, _ project: Int, _ root: String, who: String) -> [String] {
+		let text = box(graph, store, project, root)
+		guard !text.isEmpty else { return [] }
+		let commit = Boxes.head(root)
+		let frontend = Set(store.rows("SELECT id FROM tasks WHERE project_id = ? AND domain = 'frontend'", [project]).map { String($0.int(0)) })
+		let governed = Set(graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'design' AND source = $2::text AND rel = 'governs' AND target_kind = 'task'", [project, Boxes.only]).map { $0.text(0) })
+		let gone = governed.subtracting(frontend).sorted()
+		guard graph.write(drop: gone.isEmpty ? [] : [Drop(project, sourceKind: "design", sources: [Boxes.only], rels: ["governs"], targetKind: "task", targets: gone)], add: frontend.subtracting(governed).sorted().map { GraphEdge(project, "design", Boxes.only, "governs", "task", $0) }, who: who) else { return ["design: the graph store did not take the design box: " + graph.error] }
+		guard let made = Boxes.put(graph, project, "design", Boxes.only, text, who: who, commit: commit) else { return ["design: the graph store did not take the design box: " + graph.error] }
+		guard made.changed else { return [] }
+		return ["design: box revision \(made.rev) by \(who)"] + (made.created || who == "import" ? [] : Boxes.nudge(graph, store, project, "design", Boxes.only, made, who: who, commit: commit))
+	}
+
+	@discardableResult
+	static func imports(_ graph: GraphStore, _ store: Store) -> Int? {
+		guard graph.rows("SELECT 1 FROM imports WHERE name = 'design'").isEmpty else { return 0 }
+		var count = 0
+		for held in store.rows("SELECT id, root FROM projects WHERE id IN (SELECT project_id FROM design_boards UNION SELECT project_id FROM design_concepts) ORDER BY id") {
+			guard let made = mirror(graph, store, held.int(0), held.text(1), who: "import") else { return nil }
+			follow(graph, store, held.int(0), held.text(1), who: "import")
+			count += made
+		}
+		guard graph.exec("INSERT INTO imports (name, rows) VALUES ('design', $1::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", [count]) else { return nil }
+		return count
+	}
+
+	static func capture(_ store: Store, _ graph: GraphStore, _ project: Int, _ root: String, _ task: Int, who: String) -> [String] {
+		guard let row = store.rows("SELECT images, created_at FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first else { return ["design: no task \(task)"] }
+		let held = row.text(0).filter { !"[]\"' ".contains($0) }.split(separator: ",").compactMap { Int($0) }
+		guard held.isEmpty else { return ["design: task \(task) holds an image, nothing is captured"] }
+		guard mirror(graph, store, project, root, who: who) != nil else { return ["design: the graph store did not take the design: " + graph.error] }
+		let began = store.rows("SELECT min(at) FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = 'status' AND to_value = 'doing'", [project, task]).first.flatMap { $0.has(0) ? $0.text(0) : nil } ?? row.text(1)
+		let changed = Set(store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ?", [project, task]).map { $0.text(0) })
+		let known = drawn(graph, project, "screen")
+		var up: [String: [String]] = [:]
+		for edge in graph.rows("SELECT source_kind, source, target FROM edges WHERE project = $1::int AND rel = 'built from'", [project]) {
+			up["component:" + edge.text(2), default: []].append(edge.text(0) + ":" + edge.text(1))
+		}
+		var queue = (known.map { ("screen:" + $0.key, $0.value) } + drawn(graph, project, "component").map { ("component:" + $0.key, $0.value) }).filter { changed.contains($0.1["path"] as? String ?? "") }.map { $0.0 }.sorted()
+		var seen = Set(queue)
+		var at = 0
+		while at < queue.count {
+			for next in up[queue[at], default: []] where seen.insert(next).inserted { queue.append(next) }
+			at += 1
+		}
+		let touched = queue.filter { $0.hasPrefix("screen:") }.map { String($0.dropFirst(7)) }.sorted()
+		guard !touched.isEmpty else { return ["design: the files task \(task) changed draw no screen"] }
+		guard shows(graph, project).allSatisfy({ !touched.contains($0.screen) || $0.at < began }) else { return ["design: task \(task) has an image on a screen it touched since it began, nothing is captured"] }
+		var lines: [String] = []
+		var made: [Int] = []
+		var lacking: [String] = []
+		for id in touched {
+			guard let target = known[id]?["target"] as? String, !target.isEmpty else {
+				lacking.append(id)
+				continue
+			}
+			for one in shot(store, graph, [target], screens, "task \(task)", ["screen": id, "who": who]) {
+				lines.append(one.said)
+				if let image = one.image { made.append(image) }
+			}
+		}
+		if !made.isEmpty {
+			let value = "[" + Array(Set(made)).sorted().map(String.init).joined(separator: ", ") + "]"
+			store.exec("UPDATE tasks SET images = ? WHERE project_id = ? AND id = ?", [value, project, task])
+			graph.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: ["images"])], add: Set(made).sorted().flatMap { [GraphEdge(project, "task", task, "images", "image", $0), GraphEdge(project, "task", task, "produced", "image", $0)] }, who: who)
+		}
+		if !lacking.isEmpty {
+			let body = lacking.map { "\($0), slybar design shot <url|file.html> --screen \($0) records the target of its capture" }.joined(separator: "\n")
+			if store.rows("SELECT 1 FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Screens without a capture target' AND body = ?", [project, task, body]).isEmpty {
+				store.exec("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, 'Screens without a capture target', ?, ?, ?)", [project, task, body, who, Tasks.stamp()])
+			}
+			lines.append("design: task \(task) touched \(lacking.count) screens with no capture target, " + lacking.joined(separator: ", "))
+		}
+		guard mirror(graph, store, project, root, who: who) != nil else { return lines + ["design: the graph store did not take the design: " + graph.error] }
+		return lines + follow(graph, store, project, root, who: who)
+	}
+
+	static func tree(_ graph: GraphStore, _ project: Int) -> [Json] {
+		let known = drawn(graph, project, "screen")
+		let parts = drawn(graph, project, "component")
+		let pictures = drawn(graph, project, "image")
+		let shown = Dictionary(grouping: shows(graph, project), by: \.screen)
+		let built = Dictionary(grouping: graph.rows("SELECT source_kind, source, target FROM edges WHERE project = $1::int AND rel = 'built from' ORDER BY seq", [project]), by: { $0.text(0) + ":" + $0.text(1) })
+		let changes = Dictionary(uniqueKeysWithValues: graph.rows("SELECT id, count(*) FROM revisions WHERE project = $1::int AND kind = 'screen' AND change -> 'attrs' ->> 'image' IS DISTINCT FROM change -> 'was' ->> 'image' GROUP BY id", [project]).map { ($0.text(0), $0.int(1)) })
+		return known.keys.sorted().compactMap { id in
+			guard shown[id] != nil || built["screen:" + id] != nil else { return nil }
+			var queue = (built["screen:" + id] ?? []).map { $0.text(2) }
+			var seen: Set<String> = []
+			var order: [String] = []
+			var at = 0
+			while at < queue.count {
+				let one = queue[at]
+				at += 1
+				if seen.insert(one).inserted {
+					order.append(one)
+					queue += (built["component:" + one] ?? []).map { $0.text(2) }
+				}
+			}
+			var found: Json = ["screen": id, "name": known[id]?["name"] as? String ?? id, "path": known[id]?["path"] as? String ?? "", "target": known[id]?["target"] as? String ?? "", "images": shown[id]?.count ?? 0, "revisions": changes[id] ?? 0, "components": order.map { parts[$0]?["name"] as? String ?? $0 }]
+			if let image = known[id]?["image"] as? Int, let one = shown[id]?.first(where: { $0.image == image }) {
+				found["image"] = image
+				found["round"] = one.round
+				found["at"] = one.at
+				found["width"] = pictures[String(image)]?["width"] as? Int ?? 0
+				found["height"] = pictures[String(image)]?["height"] as? Int ?? 0
+			}
+			return found
+		}
 	}
 
 	static func number(_ value: Double) -> String {
@@ -805,8 +1118,22 @@ public enum Design {
 		guard let store = Tasks.store(true) else { return Base.fail("design: no store at \(Index.database)") }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)
-		let changing = ["add", "shot", "note", "drop", "pin", "finding", "round", "concept", "spec", "ledger", "rules"].contains(args.first ?? "")
-		defer { if changing { Base.notify("design", Tasks.main) } }
+		let changing = ["add", "shot", "note", "drop", "pin", "finding", "round", "concept", "spec", "ledger", "rules", "tie", "capture"].contains(args.first ?? "")
+		let graph = changing || args.first == "graph" ? Index.graph() : nil
+		if let graph { imports(graph, store) }
+		defer {
+			if changing {
+				if let graph, args.first != "capture" {
+					let by = Boxes.who(named)
+					if mirror(graph, store, Tasks.project, Tasks.main, who: by) == nil {
+						Base.say("design: the graph store did not take the design: " + graph.error)
+					} else {
+						follow(graph, store, Tasks.project, Tasks.main, who: by).forEach(Base.say)
+					}
+				}
+				Base.notify("design", Tasks.main)
+			}
+		}
 		let piped = named["json"] != nil || isatty(1) == 0
 		switch args.first ?? "" {
 		case "add":
@@ -816,9 +1143,35 @@ public enum Design {
 			return said.contains { $0.hasPrefix("design: image ") } ? 0 : 1
 		case "shot":
 			guard !words.isEmpty else { return Base.fail(usage, 2) }
-			let said = shot(store, words, named["board"].flatMap { $0.isEmpty ? nil : $0 } ?? screens, named["note"] ?? "", named)
-			said.forEach(Base.say)
-			return said.contains { $0.hasPrefix("design: image ") } ? 0 : 1
+			let said = shot(store, graph, words, named["board"].flatMap { $0.isEmpty ? nil : $0 } ?? screens, named["note"] ?? "", named)
+			said.forEach { Base.say($0.said) }
+			return said.contains { $0.image != nil } ? 0 : 1
+		case "tie":
+			guard words.count == 2, let image = Int(words[0]) else { return Base.fail(usage, 2) }
+			guard let graph else { return Base.fail("design: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
+			let id = screen(drawing(store, Tasks.project).parts, words[1])
+			guard tie(graph, store, Tasks.project, image, id, who: Boxes.who(named)) else { return Base.fail("design: no image \(image) in this project, or the graph store did not take the link: " + graph.error) }
+			Base.say("design: image \(image) shows \(id)")
+			return 0
+		case "capture":
+			guard words.count == 1, let task = Int(words[0]) else { return Base.fail(usage, 2) }
+			guard let found = store.rows("SELECT domain FROM tasks WHERE project_id = ? AND id = ?", [Tasks.project, task]).first else { return Base.fail("design: no task \(task)") }
+			guard found.text(0) == "frontend" else { return 0 }
+			guard let graph else { return Base.fail("design: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
+			capture(store, graph, Tasks.project, Tasks.main, task, who: Boxes.who(named)).forEach(Base.say)
+			return 0
+		case "graph":
+			guard let graph else { return Base.fail("design: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
+			guard mirror(graph, store, Tasks.project, Tasks.main, who: Boxes.who(named)) != nil else { return Base.fail("design: the graph store did not take the design: " + graph.error) }
+			let found = tree(graph, Tasks.project)
+			if piped {
+				Base.say(Base.text(found))
+			} else {
+				for one in found {
+					Base.say("\(one["screen"] as? String ?? "")\t" + (one["image"].map { "image \($0)  \(one["width"] ?? 0)x\(one["height"] ?? 0)" } ?? "no image") + "\t\(one["revisions"] ?? 0) revisions\t\(one["images"] ?? 0) images\t" + (one["components"] as? [String] ?? []).joined(separator: ", "))
+				}
+			}
+			return 0
 		case "note":
 			guard let id = words.first.flatMap({ Int($0) }) else { return Base.fail(usage, 2) }
 			store.exec("UPDATE design_images SET note = ? WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [words.dropFirst().joined(separator: " "), id, Tasks.project])
@@ -832,7 +1185,7 @@ public enum Design {
 					store.exec("DELETE FROM links WHERE project_id = ? AND target_kind = 'image' AND target IN (SELECT CAST(id AS TEXT) FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?))", [Tasks.project, id, Tasks.project])
 					store.exec("DELETE FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [id, Tasks.project])
 				}
-				Index.graph()?.write(drop: [Drop(Tasks.project, targetKind: "image", targets: [id])])
+				Index.graph()?.write(drop: [Drop(Tasks.project, targetKind: "image", targets: [id]), Drop(Tasks.project, sourceKind: "image", sources: [id])])
 			}
 			Base.say("design: \(ids.count) images dropped")
 			return 0

@@ -28,7 +28,7 @@ enum Tools {
 
 	static let defaults: Json = ["font": "Liga Roboto Mono", "ligatures": true, "smoothing": true, "traces": true, "accent": "#b4632f", "read": "#56a8f5", "edited": "#ef8221", "wrote": "#6aab73",
 		"context.compact": 400000.0, "context.clear": 150000.0, "agents": true, "meters": true, "stats": true, "warp": true, "chat": true, "graph": false, "drawing": false, "hide.answered": true, "sounds": true, "idle.ask": 30.0, "width": 214.0, "scale": 1.1, "split.preview": 0.5, "split.sides": 0.5, "split.review": 0.5, "split.board": 0.5, "zoom": 1.2, "accept": "cmd+return", "reject": "opt+return", "ask": "ctrl+return",
-		"bare": false, "workers": 3.0, "claude.program": "claude", "model.judge": "haiku", "model.planner": "", "model.worker": "", "model.reviewer": "",
+		"bare": false, "workers": 3.0, "claude.program": "claude", "model.judge": "haiku", "model.planner": "haiku,sonnet,opus", "model.lead": "haiku,sonnet,opus", "model.tester": "haiku,sonnet,opus", "model.worker": "haiku,sonnet,opus", "model.reviewer": "haiku,sonnet,opus", "ollama.address": "http://127.0.0.1:11434", "ollama.context": 32768.0,
 		"memory.owner": "Martin Ottersland", "memory.jobs": 6.0, "memory.batch": 12.0, "memory.roots": Base.home + "/Projects", "memory.state": Base.claude + "/state/memory", "memory.table": false,
 		"vectors": true, "vectors.address": "http://127.0.0.1:11434", "vectors.model": "nomic-embed-text", "vectors.memory": true, "vectors.tasks": false, "vectors.symbols": false, "vectors.design": false]
 

@@ -1,0 +1,330 @@
+import Foundation
+import Store
+import Testing
+@testable import Core
+
+private final class Anchor {}
+
+private func held(_ id: String, _ role: String, task: String = "1", plan: String = "1", rung: Int = 0, outcome: String = "ok", after: String = "", criteria: [Json] = [], causes: [String] = []) -> Run {
+	Run(id: id, project: 1, attrs: ["role": role, "task": task, "plan": plan, "rung": rung, "outcome": outcome, "after": after, "criteria": criteria, "causes": causes, "end": "e"])
+}
+
+private func rung(_ role: String, _ task: String, _ plan: String, _ held: [Run]) -> (index: Int, escalated: Bool) {
+	Loop.rung(role, task, plan, held, rungs: 3)
+}
+
+private func failing(_ id: String, _ cause: String) -> Json {
+	["id": id, "pass": false, "cause": cause, "note": "n"]
+}
+
+private func stubbed(_ x: Served) throws {
+	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
+	func tasks(_ slug: String, _ number: Int) -> Json {
+		["title": "Make " + slug, "slug": slug, "kind": "feature", "domain": "backend", "size": "s", "words": "Add task-\(number).txt", "scope": ["task-\(number).txt"], "trace": "Sources/Core/Tasks.swift:456 holds take", "look": "slybar index find take, Sources/Core/Tasks.swift", "depends": []]
+	}
+	func reply(_ name: String, _ object: Json) {
+		let said = Base.text(["type": "assistant", "message": ["role": "assistant", "content": [["type": "tool_use", "id": "t1", "name": "Read", "input": [:] as Json] as Json]] as Json] as Json)
+		let result = Base.text(["type": "result", "subtype": "success", "is_error": false, "num_turns": 3, "result": "Done.\n" + Base.text(object), "usage": ["input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 20] as Json] as Json)
+		Base.write(x.root + "/reply-" + name, said + "\n" + result + "\n")
+	}
+	reply("lead-divide", ["tasks": [tasks("one", 1), tasks("two", 2)], "parts": [] as [Json]])
+	reply("lead-revise", ["revise": ["look": "read task-1.txt and the reviewer's note"] as Json, "criteria": "keep", "note": "the first try was too weak, the same task goes to a stronger model"] as Json)
+	reply("tester", ["criteria": [["run": "test -f task-1.txt", "expect": "exit 0"] as Json, ["confirm": "the diff adds one file"] as Json]])
+	reply("reviewer-fail", ["criteria": [["id": "C1", "pass": true, "note": "exit 0"] as Json, ["id": "C2", "pass": false, "cause": "model", "note": "the file holds nothing"] as Json]])
+	reply("reviewer-pass", ["criteria": [["id": "C1", "pass": true, "note": "exit 0"] as Json, ["id": "C2", "pass": true, "note": "one file"] as Json]])
+	let script = """
+	#!/bin/sh
+	ROOT='\(x.root)'
+	role=""; model=""; agents=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--agent) role="$2"; shift ;;
+			--model) model="$2"; shift ;;
+			--agents) agents="$2"; shift ;;
+		esac
+		shift
+	done
+	cat > "$ROOT/in-$$"
+	id=$(sed -n 's/^task \\([0-9][0-9]*\\)[[:space:]].*/\\1/p' "$ROOT/in-$$" | head -1)
+	echo "$role|$model|$id|$agents" >> "$ROOT/calls.log"
+	cp "$ROOT/in-$$" "$ROOT/prompt-$role-$id"
+	case "$role" in
+		lead)
+			plan=$(sed -n 's/^PLAN \\([0-9][0-9]*\\):.*/\\1/p' "$ROOT/in-$$" | head -1)
+			f="$ROOT/reply-lead-divide-$plan"; [ -e "$f" ] || f="$ROOT/reply-lead-divide"
+			if grep -q 'You divide one plan' "$ROOT/in-$$"; then cat "$f"; else cat "$ROOT/reply-lead-revise"; fi ;;
+		planner) cat "$ROOT/reply-planner" ;;
+		tester) cat "$ROOT/reply-tester" ;;
+		worker)
+			while [ -e "$ROOT/hold" ]; do sleep 0.2; done
+			echo built > "task-$id.txt"
+			git add "task-$id.txt" && git commit -q -m "task $id"
+			echo "what changed" | '\(products)/slybar' tasks report "$id" put worker done "$(git rev-parse HEAD)" "built task $id" > /dev/null
+			cat "$ROOT/reply-lead-revise" ;;
+		reviewer)
+			n=$(cat "$ROOT/seen-$id" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$ROOT/seen-$id"
+			if [ "$id" = 1 ] && [ "$n" = 1 ]; then cat "$ROOT/reply-reviewer-fail"; else cat "$ROOT/reply-reviewer-pass"; fi ;;
+	esac
+	rm -f "$ROOT/in-$$"
+	"""
+	Base.write(x.root + "/fake-claude.sh", script + "\n")
+	try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: x.root + "/fake-claude.sh")
+}
+
+@Suite(.serialized) struct LoopTests {
+	@Test func aDefinitionEditedByHandIsNeverOverwrittenByAnAutomaticChangeAndTheChangeWaitsAsAProposal() throws {
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
+		let root = NSTemporaryDirectory() + "slycbar-roles-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
+		defer { try? FileManager.default.removeItem(atPath: root) }
+		try FileManager.default.createDirectory(atPath: root + "/.claude/agents", withIntermediateDirectories: true)
+		Base.write(root + "/.claude/agents/task.md", "---\nname: task\ndescription: the repo's own worker\n---\nBuild it the way the repo does.\n")
+		Base.write(root + "/.claude/agents/swift.md", "---\nname: swift\ndescription: Swift specialist\n---\nOwns Sources.\n")
+		Base.write(root + "/.claude/agents/tester.md", "---\nname: tester\ndescription: writes tests\n---\nWrites the test.\n")
+		let graph = try #require(GraphStore(home, remote: false))
+		#expect(Roles.open(graph, 1, root))
+		for role in Roles.names {
+			#expect(Boxes.text(graph, 1, "agent", role) != nil && Boxes.latest(graph, 1, "agent", role)?.who == "slycbar", "\(role)")
+		}
+		#expect(Boxes.text(graph, 1, "agent", "worker")?.contains("Build it the way the repo does.") == true)
+		#expect(Boxes.text(graph, 1, "agent", "tester")?.contains("You are the tester.") == true)
+		#expect(Boxes.text(graph, 1, "agent", "swift") == "---\nname: swift\ndescription: Swift specialist\n---\nOwns Sources.\n" && Boxes.latest(graph, 1, "agent", "swift")?.who == "import")
+		#expect(Boxes.text(graph, 1, "agent", "task") == nil)
+		let counts = graph.counts()
+		#expect(Roles.open(graph, 1, root) && graph.counts().revisions == counts.revisions)
+		Base.write(root + "/.claude/agents/late.md", "late\n")
+		#expect(Roles.open(graph, 1, root) && Boxes.text(graph, 1, "agent", "late") == nil)
+
+		let seeded = try #require(Boxes.latest(graph, 1, "agent", "lead"))
+		let machine = try #require(Roles.change(graph, 1, "lead", "the loop made this\n", who: "loop", commit: "c1"))
+		#expect(!machine.proposed && machine.rev > seeded.rev && Boxes.text(graph, 1, "agent", "lead") == "the loop made this\n")
+		let hand = try #require(Roles.change(graph, 1, "lead", "the user wrote this\n", who: "user", commit: "c2"))
+		#expect(!hand.proposed && Boxes.text(graph, 1, "agent", "lead") == "the user wrote this\n")
+		let waiting = try #require(Roles.change(graph, 1, "lead", "the loop wants this\n", who: "loop", commit: "c3"))
+		#expect(waiting.proposed && waiting.rev == hand.rev)
+		#expect(Boxes.text(graph, 1, "agent", "lead") == "the user wrote this\n" && Boxes.latest(graph, 1, "agent", "lead")?.who == "user")
+		#expect(Roles.proposals(graph, 1, "lead") == ["lead~1"] && Boxes.text(graph, 1, "agent", "lead~1") == "the loop wants this\n")
+		#expect(graph.rows("SELECT source_kind || ':' || source || ' ' || rel || ' ' || target_kind || ':' || target FROM edges WHERE rel = 'proposed'").map { $0.text(0) } == ["agent:lead proposed agent:lead~1"])
+		_ = try #require(Roles.change(graph, 1, "lead", "and this\n", who: "loop", commit: "c4"))
+		#expect(Roles.proposals(graph, 1, "lead") == ["lead~1", "lead~2"] && Boxes.text(graph, 1, "agent", "lead") == "the user wrote this\n")
+		let taken = try #require(Roles.accept(graph, 1, "lead", who: "user", commit: "c5"))
+		#expect(Boxes.text(graph, 1, "agent", "lead") == "and this\n" && Boxes.latest(graph, 1, "agent", "lead")?.rev == taken && Roles.proposals(graph, 1, "lead") == ["lead~1"])
+		let revisions = graph.rows("SELECT who FROM revisions WHERE project = 1 AND kind = 'agent' AND id = 'lead' AND change ->> 'box' = 'put' ORDER BY rev").map { $0.text(0) }
+		#expect(revisions == ["slycbar", "loop", "user", "user"])
+
+		let run = ["role": "worker", "task": "4", "plan": "1", "model": "haiku", "rung": 0, "definition": 7, "start": "2026-12-09T10:00:00.000Z", "end": "", "outcome": "", "after": "run-a", "pid": 1] as Json
+		#expect(Roles.begin(graph, 1, "run-b", run, of: ("task", "4")))
+		#expect(Roles.begin(graph, 1, "run-a", run.merging(["after": ""]) { $1 }, of: ("task", "4")))
+		let ties = Set(graph.rows("SELECT source_kind || ':' || source || ' ' || rel || ' ' || target_kind || ':' || target || ' ' || path FROM edges WHERE source_kind = 'run'").map { $0.text(0) })
+		#expect(ties == ["run:run-b of task:4 ", "run:run-b by agent:worker 7", "run:run-b after run:run-a ", "run:run-a of task:4 ", "run:run-a by agent:worker 7"])
+		let open = try #require(Roles.runs(graph, 1).first { $0.id == "run-b" })
+		#expect(open.open && open.role == "worker" && open.after == "run-a" && open.pid == 1)
+		#expect(Roles.finish(graph, open, ["end": "2026-12-09T10:01:00.000Z", "outcome": "ok", "tokens_in": 30, "tokens_out": 5]))
+		let closed = try #require(Roles.runs(graph, 1).first { $0.id == "run-b" })
+		#expect(!closed.open && closed.outcome == "ok" && closed.number("tokens_in") == 30 && Roles.runs(graph, 2).isEmpty)
+		#expect(graph.rows("SELECT count(*) FROM revisions WHERE kind = 'run' AND id = 'run-b' AND change ->> 'attrs' IS NOT NULL").first?.int(0) == 2)
+		let line = Roles.statistics([closed]).first
+		#expect(line?.role == "worker" && line?.model == "haiku" && line?.runs == 1 && line?.passed == 1 && line?.seconds == 60 && line?.tokensIn == 30)
+	}
+
+	@Test func aWorkerMovesOneRungUpWhenAReviewNamesTheModelOrTheSameCriterionFailsTwiceWithCodeOnOneRung() throws {
+		#expect(rung("worker", "1", "1", []) == (0, false))
+		let first = held("w1", "worker")
+		#expect(rung("worker", "1", "1", [first]) == (0, false))
+		let model = [first, held("r1", "reviewer", after: "w1", criteria: [failing("C2", "model")], causes: ["model"])]
+		#expect(rung("worker", "1", "1", model) == (1, true))
+		let one = [first, held("r1", "reviewer", after: "w1", criteria: [failing("C1", "code")], causes: ["code"])]
+		#expect(rung("worker", "1", "1", one) == (0, false))
+		let twice = one + [held("w2", "worker"), held("r2", "reviewer", after: "w2", criteria: [failing("C1", "code")], causes: ["code"])]
+		#expect(rung("worker", "1", "1", twice) == (1, true))
+		let other = one + [held("w2", "worker"), held("r2", "reviewer", after: "w2", criteria: [failing("C2", "code")], causes: ["code"])]
+		#expect(rung("worker", "1", "1", other) == (0, false))
+		let moved = twice + [held("w3", "worker", rung: 1)]
+		#expect(rung("worker", "1", "1", moved) == (1, false))
+		let top = [held("w1", "worker", rung: 2), held("r1", "reviewer", after: "w1", criteria: [failing("C2", "model")], causes: ["model"])]
+		#expect(rung("worker", "1", "1", top) == (2, false))
+		#expect(rung("worker", "2", "1", model) == (0, false))
+		let parsed = [held("t1", "tester", outcome: "unparsed")]
+		#expect(rung("tester", "1", "1", parsed) == (0, false))
+		#expect(rung("tester", "1", "1", parsed + [held("t2", "tester", outcome: "unparsed")]) == (1, false))
+		#expect(rung("tester", "1", "1", parsed + [held("t2", "tester", outcome: "unparsed"), held("t3", "tester", rung: 1)]) == (1, false))
+		#expect(rung("reviewer", "1", "1", [held("v1", "reviewer", outcome: "fail"), held("v2", "reviewer", outcome: "unparsed")]) == (0, false))
+		#expect(rung("worker", "1", "1", [held("w1", "worker", rung: 1), held("r1", "reviewer", after: "w1", criteria: [failing("C2", "model")], causes: ["model"])]) == (2, true))
+	}
+
+	@Test func oneLoopTakesAPlanFromTheLeadThroughTheTesterTheWorkerAndTheReviewerAndMovesAFailedTaskARungUp() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+
+		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
+		#expect(x.slybar(["box", "new", "plan", "Two files"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+		#expect(x.slybar(["loop", "step"]).out.contains("loop: off"))
+		#expect(x.slybar(["loop", "tick"], in: x.root).code == 0 && every().isEmpty)
+		let on = x.slybar(["loop", "on"])
+		#expect(on.code == 0 && on.out.contains("loop: on for app"), "\(on)")
+		#expect(x.slybar(["loop", "agent", "list"]).out.components(separatedBy: "\n").filter { !$0.isEmpty }.map { String($0.prefix(while: { $0 != "\t" })) } == ["lead", "planner", "reviewer", "tester", "worker"])
+		#expect(x.slybar(["loop", "tick"], in: x.root).code == 0 && every().isEmpty)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt, one task each.\n").code == 0)
+
+		func waited() {
+			for _ in 0..<300 where Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 {
+				Thread.sleep(forTimeInterval: 0.1)
+			}
+		}
+		func states() -> [String] { ["1", "2"].map { x.slybar(["tasks", "get", $0, "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) } }
+		var steps = 0
+		while steps < 30, states() != ["done", "done"] {
+			let ran = x.slybar(["loop", "tick"], in: x.root)
+			#expect(ran.code == 0, "\(ran)")
+			waited()
+			steps += 1
+		}
+		#expect(states() == ["done", "done"], "after \(steps) steps: \(x.slybar(["loop", "status"], in: x.root).out)")
+		#expect(Base.read(x.app + "/task-1.txt") == "built\n" && Base.read(x.app + "/task-2.txt") == "built\n")
+
+		let runs = every()
+		func of(_ role: String, _ task: String? = nil) -> [Run] { runs.filter { $0.role == role && (task == nil || $0.task == task) } }
+		#expect(of("lead").map { $0.text("mode") } == ["divide", "revise"] && of("tester").count == 2 && of("worker").count == 3 && of("reviewer").count == 3)
+		#expect(runs.allSatisfy { !$0.open && $0.number("turns") == 3 && $0.number("tokens_in") == 30 && $0.number("tokens_out") == 5 && $0.number("tool_calls") == 1 })
+		#expect(of("worker", "1").map { $0.model } == ["haiku", "sonnet"] && of("worker", "1").map { $0.rung } == [0, 1] && of("worker", "1").map { $0.escalated } == [false, true])
+		#expect(of("worker", "2").map { $0.model } == ["haiku"] && of("worker", "2").map { $0.escalated } == [false])
+		#expect(of("reviewer", "1").map { $0.outcome } == ["fail", "pass"] && of("reviewer", "1").first?.causes == ["model"] && of("reviewer", "2").map { $0.outcome } == ["pass"])
+		#expect(of("lead").first?.model == "haiku" && of("tester").allSatisfy { $0.model == "haiku" } && of("reviewer").allSatisfy { $0.model == "haiku" && !$0.escalated })
+		let graph = try #require(GraphStore(home, remote: false))
+		for run in runs {
+			#expect(run.number("definition") == Boxes.latest(graph, run.project, "agent", run.role)?.rev && run.number("definition") > 0, "\(run.role)")
+		}
+		let chain = of("worker", "1")
+		#expect(chain[1].after == of("lead")[1].id && of("lead")[1].after == of("reviewer", "1")[0].id && of("reviewer", "1")[0].after == chain[0].id && chain[0].after == of("tester", "1")[0].id && of("tester", "1")[0].after == of("lead")[0].id)
+		let ties = Set(graph.rows("SELECT source || ' ' || rel || ' ' || target_kind || ':' || target || ' ' || path FROM edges WHERE source_kind = 'run'").map { $0.text(0) })
+		#expect(ties.contains("\(chain[1].id) of task:1 ") && ties.contains("\(chain[1].id) by agent:worker \(chain[1].number("definition"))") && ties.contains("\(chain[1].id) after run:\(of("lead")[1].id) ") && ties.contains("\(of("lead")[0].id) of plan:1 "))
+		let calls = Base.read(x.root + "/calls.log").components(separatedBy: "\n").filter { !$0.isEmpty }.map { $0.components(separatedBy: "|").prefix(3).joined(separator: "|") }
+		#expect(calls.filter { $0.hasPrefix("worker|") }.sorted() == ["worker|haiku|1", "worker|haiku|2", "worker|sonnet|1"])
+		let written = Base.read(x.root + "/cache/runs/\(chain[1].id)/agents.json")
+		#expect((Base.parse(written)?["worker"] as? Json)?["prompt"] as? String == Boxes.text(graph, chain[1].project, "agent", "worker").map { Tasks.front($0).body.trimmingCharacters(in: .whitespacesAndNewlines) })
+		let worker = Base.read(x.root + "/prompt-worker-1")
+		#expect(worker.contains("criteria, what the reviewer tests the task against") && worker.contains("C1 run: test -f task-1.txt") && worker.contains("look, the tools to use and where to look") && worker.contains("revision, what the project lead changed after the last review") && worker.contains("the first try was too weak"))
+		#expect(worker.contains("review rejections") && worker.contains("C2 (model) the file holds nothing"))
+		let review = Base.read(x.root + "/prompt-reviewer-1")
+		#expect(review.contains("DIFF:") && review.contains("+built") && review.contains("CRITERIA:\nC1 run: test -f task-1.txt") && review.contains("gate passed") && review.contains("WORKER NOTE:\nworker done"))
+		#expect(Base.read(x.root + "/prompt-lead-").contains("PLAN 1:") && Base.read(x.root + "/prompt-lead-").contains("Add task-1.txt and task-2.txt, one task each."))
+
+		let status = x.slybar(["loop", "status"], in: x.root).out
+		#expect(status.contains("loop\tapp\ton\tworkers 3") && status.contains("plan 1\tTwo files\tclosed\tdone 2"))
+		#expect(status.contains("worker\tsonnet\ttask 1\tok\thanded back with a note\ta rung up") && status.contains("reviewer\thaiku\ttask 1\tfail\tC2 model"))
+		#expect(status.contains("  worker\thaiku\t2\t2\t0\t60\t10\t") && status.contains("  worker\tsonnet\t1\t1\t1\t30\t5\t"))
+		#expect(x.slybar(["loop", "off"]).out.contains("loop: off for app") && x.slybar(["loop", "step"]).out.contains("loop: off"))
+	}
+
+	@Test func aUserChangeToTheSpecStopsTheRunningWorkersAndEachTaskIsBriefedAgainAndStartedAgain() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+		Base.write(x.root + "/hold", "")
+		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
+		func ticked(_ done: () -> Bool) {
+			var rounds = 0
+			while rounds < 90, !done() {
+				_ = x.slybar(["loop", "tick"], in: x.root)
+				Thread.sleep(forTimeInterval: 1)
+				rounds += 1
+			}
+		}
+		#expect(x.slybar(["box", "new", "plan", "Two files"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt, one task each.\n").code == 0)
+		ticked { every().filter { $0.role == "worker" && $0.open && Base.alive($0.pid) }.count == 2 }
+		#expect(every().filter { $0.role == "worker" && $0.open }.count == 2)
+		let changed = x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt, one task each.\nEach file holds the word built.\n", from: "slyed")
+		#expect(changed.code == 0 && changed.out.contains("stale task 1 since revision") && changed.out.contains("stale task 2 since revision"), "\(changed)")
+		#expect(x.slybar(["loop", "tick"], in: x.root).code == 0)
+		let stopped = every().filter { $0.role == "worker" }
+		#expect(stopped.count == 2 && stopped.allSatisfy { !$0.open && $0.outcome == "stale" && $0.reason == "a box this task hangs on changed" })
+		#expect(["1", "2"].map { x.slybar(["tasks", "get", $0, "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) } == ["draft", "draft"])
+		try? FileManager.default.removeItem(atPath: x.root + "/hold")
+		ticked { every().filter { $0.role == "worker" && $0.outcome == "ok" }.count == 2 }
+		let again = every().filter { $0.role == "worker" }
+		#expect(again.count == 4 && again.filter { $0.outcome == "ok" }.allSatisfy { $0.rung == 0 && !$0.escalated && stopped.map(\.id).contains($0.after) })
+		let prompt = Base.read(x.root + "/prompt-worker-1")
+		#expect(prompt.contains("changed\tspec 1 since revision") && prompt.contains("+Each file holds the word built."))
+	}
+
+	@Test func aLeadHandsAPartThatIsTooLargeToAPlannerWhichMakesAChildPlanTheLeadThenDivides() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+		func task(_ slug: String, _ number: Int) -> Json {
+			["title": "Make " + slug, "slug": slug, "kind": "feature", "domain": "backend", "size": "s", "words": "Add task-\(number).txt", "scope": ["task-\(number).txt"], "trace": "Sources/Core/Tasks.swift:456 holds take", "look": "slybar index find take", "depends": []]
+		}
+		func reply(_ name: String, _ object: Json) {
+			let result = Base.text(["type": "result", "subtype": "success", "is_error": false, "num_turns": 1, "result": Base.text(object), "usage": ["input_tokens": 1, "output_tokens": 1] as Json] as Json)
+			Base.write(x.root + "/reply-" + name, result + "\n")
+		}
+		reply("lead-divide-1", ["tasks": [task("one", 1)], "parts": [["title": "The second half", "order": "Add task-2.txt on its own"] as Json]])
+		reply("planner", ["spec": "Add task-2.txt holding the word built, and nothing else."])
+		reply("lead-divide-2", ["tasks": [task("two", 2)], "parts": [] as [Json]])
+		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
+		#expect(x.slybar(["box", "new", "plan", "Two files"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt.\n").code == 0)
+		var rounds = 0
+		while rounds < 60, every().filter({ $0.role == "lead" && $0.text("mode") == "divide" && $0.outcome == "ok" }).count < 2 {
+			_ = x.slybar(["loop", "tick"], in: x.root)
+			Thread.sleep(forTimeInterval: 1)
+			rounds += 1
+		}
+		let runs = every()
+		let graph = try #require(GraphStore(home, remote: false))
+		#expect(runs.filter { $0.role == "planner" }.map { $0.plan } == ["2"] && runs.filter { $0.role == "planner" }.first?.outcome == "ok")
+		#expect(runs.filter { $0.role == "lead" }.map { $0.plan } == ["1", "2"] && runs.filter { $0.role == "lead" }.allSatisfy { $0.outcome == "ok" })
+		#expect(graph.rows("SELECT source_kind || ':' || source || ' ' || rel || ' ' || target_kind || ':' || target FROM edges WHERE rel = 'derived from' AND source_kind = 'plan'").map { $0.text(0) }.sorted() == ["plan:1 derived from architecture:1", "plan:2 derived from architecture:1", "plan:2 derived from plan:1"])
+		#expect(Boxes.text(graph, 1, "spec", "2") == "Add task-2.txt holding the word built, and nothing else." && Boxes.latest(graph, 1, "spec", "2")?.who == "planner")
+		#expect(Boxes.text(graph, 1, "plan", "2")?.hasPrefix("# The second half") == true)
+		let tasks = graph.rows("SELECT source_kind || ':' || source || ' ' || rel || ' ' || target_kind || ':' || target FROM edges WHERE rel = 'planned' ORDER BY seq").map { $0.text(0) }
+		#expect(tasks == ["plan:1 planned task:1", "plan:2 planned task:2"])
+		let planner = Base.read(x.root + "/prompt-planner-")
+		#expect(planner.contains("PLAN 2: # The second half") && planner.contains("Add task-2.txt on its own"))
+	}
+
+	@Test func aLocalRungThatDoesNotAnswerStartsNoRunAndSaysWhatTheRoleWaitsOn() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{}"))
+		try stubbed(x)
+		let local = Roles.rung(spec: "ollama:qwen3.5:9b")
+		#expect(local.model == "qwen3.5:9b" && local.spec == "ollama:qwen3.5:9b")
+		#expect(Roles.rung(spec: "haiku").model == "haiku" && Roles.rung(spec: "haiku").env["ANTHROPIC_AUTH_TOKEN"] == Base.tools()["ANTHROPIC_AUTH_TOKEN"])
+		#expect(x.slybar(["settings", "model.lead", "ollama:qwen3.5:9b,haiku"]).code == 0)
+		#expect(x.slybar(["settings", "ollama.address", "http://127.0.0.1:1"]).code == 0)
+		#expect(x.slybar(["box", "new", "plan", "Two files"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt.\n").code == 0)
+		let ran = x.slybar(["loop", "step"])
+		#expect(ran.out.contains("waits: lead on ollama:qwen3.5:9b, ollama at http://127.0.0.1:1 does not answer"), "\(ran)")
+		#expect(GraphStore(home, remote: false).map { Roles.runs($0).isEmpty } == true)
+		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("lead ollama:qwen3.5:9b>haiku"))
+	}
+}

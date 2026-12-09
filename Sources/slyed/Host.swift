@@ -1139,9 +1139,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
-	@discardableResult func plan(_ words: String) -> Bool {
+	@discardableResult func plan(_ words: String, in repo: String = "") -> Bool {
 		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-		let dir = top.isEmpty ? model.root : top
+		let dir = !repo.isEmpty ? repo : top.isEmpty ? model.root : top
 		guard !text.isEmpty, !dir.isEmpty else { return false }
 		guard planning.isEmpty else {
 			model.status = "a plan is being made, its review opens when it returns"
@@ -1735,14 +1735,38 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let wanted = model.set["vectors.model"] as? String ?? ""
 		let known = insight.tallies
 		let found = insight.located
+		let boxed = insight.boxes
+		let here = top.isEmpty ? model.root : top
 		let runs = (cache as NSString).deletingLastPathComponent + "/runs"
 		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
 		DispatchQueue.global().async {
-			let read = Insight.read(agents, project, wanted, known, found, NSHomeDirectory() + "/.local/bin/slybar", runs, home)
+			let read = Insight.read(agents, project, wanted, known, found, boxed, NSHomeDirectory() + "/.local/bin/slybar", runs, home)
 			DispatchQueue.main.async {
 				insight.reading = false
 				insight.tallies = read.tallies
 				insight.located = read.located
+				if !insight.chosen {
+					insight.chosen = true
+					if project.isEmpty, let own = read.projects.first(where: { here == $0 || here.hasPrefix($0 + "/") }) {
+						insight.project = own
+						return
+					}
+				}
+				if insight.boxes != read.boxes {
+					insight.boxes = read.boxes
+				}
+				if insight.trouble != read.trouble {
+					insight.trouble = read.trouble
+				}
+				if insight.stale != read.stale {
+					insight.stale = read.stale
+				}
+				if insight.phases != read.phases {
+					insight.phases = read.phases
+				}
+				if insight.pass != read.pass {
+					insight.pass = read.pass
+				}
 				if insight.hands != read.hands {
 					insight.hands = read.hands
 				}
@@ -1765,6 +1789,94 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					self.loadInsight()
 				}
 			}
+		}
+	}
+
+	func loadRevisions(_ box: Insight.Box) {
+		let insight = model.insight
+		slybar(["box", "revisions"] + Insight.args(box.kind, box.number) + ["--json"], in: insight.project) { code, out in
+			guard insight.opened == box.id else { return }
+			insight.revisions = code == 0 ? Insight.listing(out) : []
+		}
+	}
+
+	func openBox(_ box: Insight.Box) {
+		let insight = model.insight
+		insight.opened = box.id
+		insight.draft = box.text
+		insight.revisions = []
+		insight.picked = []
+		insight.diffed = ""
+		loadRevisions(box)
+	}
+
+	func saveBox() {
+		let insight = model.insight
+		guard let box = insight.boxes.first(where: { $0.id == insight.opened }) else { return }
+		let root = insight.project
+		let text = Data(insight.draft.utf8)
+		DispatchQueue.global().async {
+			let ran = call(NSHomeDirectory() + "/.local/bin/slybar", ["box", "put"] + Insight.args(box.kind, box.number), dir: root, input: text)
+			DispatchQueue.main.async {
+				self.model.status = ran.code == 0 ? String(decoding: ran.out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "slybar box put printed nothing" : "slybar box put did not take " + box.name
+				self.loadInsight()
+				self.loadRevisions(box)
+			}
+		}
+	}
+
+	func diffBox() {
+		let insight = model.insight
+		guard insight.picked.count == 2, let box = insight.boxes.first(where: { $0.id == insight.opened }) else {
+			insight.diffed = ""
+			return
+		}
+		slybar(["box", "diff"] + Insight.args(box.kind, box.number) + insight.picked.sorted().map(String.init), in: insight.project) { code, out in
+			insight.diffed = code == 0 ? out : "slybar box diff did not answer"
+		}
+	}
+
+	func planBox() {
+		let insight = model.insight
+		let title = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !insight.project.isEmpty else {
+			model.status = "pick a project first, a plan belongs to one"
+			return
+		}
+		guard !title.isEmpty else {
+			model.status = "write the title of the plan in the field first"
+			return
+		}
+		model.pulse.draft = ""
+		slybar(["box", "new", "plan", title], in: insight.project) { code, _ in
+			self.model.status = code == 0 ? "plan made: " + title : "slybar box new plan did not make the plan"
+			self.loadInsight()
+		}
+	}
+
+	func reviewPass() {
+		guard let pass = model.insight.pass else { return }
+		slybar(pass.review > 0 ? ["review", String(pass.review)] : ["improve", "--plan"], in: pass.root) { code, out in
+			self.model.status = code == 0 ? (pass.review > 0 ? "review \(pass.review) opened" : out.split(separator: "\n").last.map(String.init) ?? "slybar improve printed nothing") : pass.review > 0 ? "slybar review did not open review \(pass.review)" : "slybar improve --plan did not run"
+			self.loadInsight()
+		}
+	}
+
+	func takeFinding(_ finding: Insight.Finding) {
+		guard let pass = model.insight.pass else { return }
+		if plan("Take in the " + finding.proposal + " that slybar improve proposed for the " + finding.kind + " finding \"" + finding.title + "\": " + finding.name + " at " + finding.path + ". Proposed text:\n" + finding.code, in: pass.root) {
+			model.insight.taken.insert(finding.id)
+		}
+	}
+
+	func inspireFinding(_ finding: Insight.Finding) {
+		let insight = model.insight
+		if insight.asked.remove(finding.id) != nil { return }
+		insight.asked.insert(finding.id)
+		guard insight.inspired[finding.id] == nil else { return }
+		slybar(["scout", "search", "--json", "--top", "5", Insight.words(finding)]) { _, out in
+			let hits = out.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+			insight.inspired[finding.id] = self.finds(hits)
 		}
 	}
 
@@ -5060,7 +5172,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
 		add("View", [("Hide Sidebar", #selector(sidebar(_:)), "s", [.command, .shift]), ("Enter Full Screen", #selector(fullScreen(_:)), "f", [.command, .control]), ("-", nil, "", []),
-			("Board", #selector(boardPanel(_:)), "1", .command), ("Questions", #selector(questionsPanel(_:)), "2", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command), ("Insight", #selector(insightPanel(_:)), "i", .command),
+			("Board", #selector(boardPanel(_:)), "1", .command), ("Questions", #selector(questionsPanel(_:)), "2", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command), ("Process", #selector(insightPanel(_:)), "i", .command),
 			("Project", #selector(kitPanel(_:)), "p", [.command, .shift]), ("Code Graph", #selector(graphPanel(_:)), "g", [.command, .control]), ("Show Architecture", #selector(inspectPanel(_:)), "a", [.command, .control]), ("-", nil, "", []),
 			("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("Side by Side Diff", #selector(flipSides(_:)), "d", [.command, .control, .shift]), ("Next Change", #selector(nextStep(_:)), "]", [.command, .control]), ("Previous Change", #selector(previousStep(_:)), "[", [.command, .control]), ("-", nil, "", []),
 			("Open Side by Side…", #selector(sideBySide(_:)), "b", [.command, .option]), ("Close Side by Side", #selector(closeSide(_:)), "b", [.command, .option, .control]), ("-", nil, "", []),
@@ -5418,6 +5530,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.openScout = { [unowned self] in self.scoutPanel(nil) }
 		model.openInsight = { [unowned self] in self.insightPanel(nil) }
 		model.insight.load = { [unowned self] in self.loadInsight() }
+		model.insight.open = { [unowned self] in self.openBox($0) }
+		model.insight.save = { [unowned self] in self.saveBox() }
+		model.insight.compare = { [unowned self] in self.diffBox() }
+		model.insight.plan = { [unowned self] in self.planBox() }
+		model.insight.review = { [unowned self] in self.reviewPass() }
+		model.insight.take = { [unowned self] in self.takeFinding($0) }
+		model.insight.inspire = { [unowned self] in self.inspireFinding($0) }
 		model.openProject = { [unowned self] in self.projectPanel(nil) }
 		model.grove.load = { [unowned self] in self.loadWorktrees() }
 		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }

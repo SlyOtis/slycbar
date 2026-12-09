@@ -1137,6 +1137,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var diagnosing: Process?
 	var doctorWin: NSPanel?
 	var polling: Process?
+	var looping: Process?
 	var heeding: NSObjectProtocol?
 	var ending: NSObjectProtocol?
 	var ticks = 0
@@ -1548,6 +1549,9 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	func tick() {
 		ticks += 1
 		graph?.tick()
+		if ticks % 3 == 0, looping?.isRunning != true {
+			looping = shell(["loop", "tick"])
+		}
 		if win.isVisible || ticks % 3 == 0 {
 			load()
 		}

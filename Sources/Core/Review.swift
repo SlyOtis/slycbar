@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 public enum Review {
-	static let usage = "usage: slybar review <id|-> [status|wait [seconds]|verify|put|judge|cut], slybar review live with a live review on stdin; a review carries watch {name: path} that wakes a wait and head, the commit it was put up on; .claude/slyed.json labels true or {open, sent, approved} mirrors the state on the pull request of the branch; judge and cut take json on stdin from Slyed"
+	static let usage = "usage: slybar review <id|-> [status|wait [seconds]|verify|put|judge|cut], slybar review live with a live review on stdin; a review carries watch {name: path} that wakes a wait and head, the commit it was put up on; .claude/slyed.json labels true or {open, sent, approved} mirrors the state on the pull request of the branch; judge and cut take json on stdin from Slyed, process task|plan <id> [--json]|--list [--json]|--accept <proposal>|--reject <proposal> reviews the process of a closed task or plan"
 	static let longest = 3600
 
 	static func parent(_ pid: Int32) -> Int32 {
@@ -413,6 +413,7 @@ public enum Review {
 		let verb = args.count > 1 ? args[1] : ""
 		let id = Int(first)
 		let input = { String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
+		if first == "process" { return ProcessReview.run(Array(args.dropFirst())) }
 		if first == "live" {
 			guard var given = Base.parse(input()), let sid = given["session"] as? String, !sid.isEmpty else { return Base.fail("the live review on stdin is not a json object with a session") }
 			given["kind"] = "live"

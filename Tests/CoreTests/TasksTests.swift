@@ -552,8 +552,8 @@ private func stored(_ x: Served) -> Store? {
 	x.commit(x.app, "a.txt")
 	let said = Base.parse(x.hook(["hook_event_name": "SessionStart", "session_id": "s1", "cwd": x.checkout]).out)
 	let text = (said?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String ?? ""
-	#expect(text.contains("put one question to the user, here in the terminal"))
-	#expect(text.contains("is slycbar on or off in " + x.checkout))
+	#expect(text.contains("Put one question to the user with the AskUserQuestion tool"))
+	#expect(text.contains("Is slycbar on or off in " + x.checkout))
 	#expect(text.contains("slybar project on --root " + x.checkout))
 	#expect(text.contains("slybar project off --root " + x.checkout))
 	#expect(text.contains("never edit .claude/settings.local.json yourself"))
@@ -1275,8 +1275,8 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	let polling: Json = ["tool_name": "Bash", "tool_input": ["command": "sleep 30"] as Json]
 	for event in ["SessionStart", "UserPromptSubmit"] {
 		let text = told(event)
-		#expect(text.contains("put one question to the user, here in the terminal"))
-		#expect(text.contains("is slycbar on or off in " + plain))
+		#expect(text.contains("Put one question to the user with the AskUserQuestion tool"))
+		#expect(text.contains("Is slycbar on or off in " + plain))
 		#expect(text.contains("slybar project on --root " + plain))
 		#expect(text.contains("slybar project off --root " + plain))
 	}

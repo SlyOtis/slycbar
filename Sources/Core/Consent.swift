@@ -74,7 +74,7 @@ public enum Consent {
 
 	static func question(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		return "slycbar has not been set up for \(root). Before any other work, put one question to the user, here in the terminal as your own message and through no tool: is slycbar on or off in \(root)? Put that question and nothing else, with no options and no Q label. Then run slybar project on --root \(root) when the answer is on, or slybar project off --root \(root) when it is off, never edit .claude/settings.local.json yourself. On off, tell the user that slycbar is switched off for this folder and that it takes effect when the session is restarted. Until the answer, slycbar does nothing in this folder and creates nothing here."
+		return "slycbar has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Is slycbar on or off in \(root)?\", the header \"slycbar\", and exactly two options, \"On\" (slycbar works in this folder: memory, tasks, the guard and the review of written files) and \"Off\" (slycbar stays silent in this folder). Then run slybar project on --root \(root) when the answer is on, or slybar project off --root \(root) when it is off, never edit .claude/settings.local.json yourself. On off, tell the user that slycbar is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, slycbar does nothing in this folder and creates nothing here."
 	}
 
 	static func show(_ root: String, _ piped: Bool) {

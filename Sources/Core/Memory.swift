@@ -4,7 +4,7 @@ import Foundation
 import Store
 
 public enum Memory {
-	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|judge --drafts [--store repo|--all]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|vectorize|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
+	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|judge --drafts [--store repo|--all]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|vectorize|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|challenged [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product", "glossary"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
 	static let decisions = ["product", "design", "code", "architecture"]
@@ -279,6 +279,10 @@ public enum Memory {
 
 	static func vectorize(_ store: Store, _ bank: Bank, patient: Bool = false, _ step: (Int) -> Void = { _ in }) {
 		guard Tools.flag("vectors"), Tools.flag("vectors.memory") else { return }
+		if let graph = Index.graph(), graph.vectors {
+			step(Retrieve.vectorize(graph, kinds: ["record"], project: bank.project, patient: patient).made)
+			return
+		}
 		let deadline = Date().addingTimeInterval(patient ? 3600 : 3)
 		let model = embedModel
 		let held = Set(store.rows("SELECT hash FROM vectors WHERE model = ?", [model]).map { $0.text(0) })
@@ -303,8 +307,20 @@ public enum Memory {
 	}
 
 	static func revectorize() -> Int32 {
-		guard Tools.flag("vectors"), Tools.flag("vectors.memory") else { return Base.fail("memory: vectors are switched off in the settings") }
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		if let graph = Index.graph(), graph.vectors {
+			let kinds = Retrieve.wanted()
+			guard !kinds.isEmpty else { return Base.fail("memory: vectors are switched off in the settings") }
+			guard embed(["ready"], "search_document: ", 30) != nil else { return Base.fail("memory: \(embedModel) did not answer at \(embedURL)") }
+			imported(store, graph)
+			for project in store.rows("SELECT id FROM projects ORDER BY id").map({ $0.int(0) }) {
+				Retrieve.index(store, graph, project, limit: Int.max)
+			}
+			let done = Retrieve.vectorize(graph, kinds: kinds, patient: true, say: Base.say)
+			Base.say("vectors: \(done.made) embedded, \(done.held) already current, \(done.failed) failed, kinds \(kinds.joined(separator: ", "))")
+			return done.failed == 0 ? 0 : 1
+		}
+		guard Tools.flag("vectors"), Tools.flag("vectors.memory") else { return Base.fail("memory: vectors are switched off in the settings") }
 		guard embed(["ready"], "search_document: ", 30) != nil else { return Base.fail("memory: \(embedModel) did not answer at \(embedURL)") }
 		let banks = everywhere(store)
 		let total = Set(banks.flatMap { rows(store, $0).map { digest($0.passage) } }).count
@@ -321,9 +337,252 @@ public enum Memory {
 		return 0
 	}
 
+	static func imported(_ store: Store, _ graph: GraphStore) {
+		guard graph.rows("SELECT 1 FROM imports WHERE name = 'records'").isEmpty else { return }
+		var count = 0
+		for bank in everywhere(store) {
+			let all = rows(store, bank, replaced: true)
+			mirror(store, graph, all)
+			count += all.count
+		}
+		graph.exec("INSERT INTO imports (name, rows) VALUES ('records', $1::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", [count])
+	}
+
+	static func mirror(_ store: Store, _ rows: [Row], gone: Bool = false, at linked: Int? = nil, turns: [Int: (uuid: String, transcript: String)] = [:]) {
+		guard !rows.isEmpty, let graph = Index.graph() else { return }
+		mirror(store, graph, rows, gone: gone, at: linked, turns: turns)
+	}
+
+	static func mirror(_ store: Store, _ graph: GraphStore, _ rows: [Row], gone: Bool = false, at linked: Int? = nil, turns: [Int: (uuid: String, transcript: String)] = [:]) {
+		guard !rows.isEmpty else { return }
+		let everyone = Set(graph.rows("SELECT DISTINCT project FROM nodes WHERE kind = 'record'").map { $0.int(0) }).union(linked.map { [$0] } ?? [])
+		var entries: [Retrieve.Entry] = []
+		var edges: [GraphEdge] = []
+		var started: Set<Int> = []
+		for row in rows {
+			let status = gone ? "dropped" : row.replaced == nil ? "active" : "replaced"
+			let projects = row.project.map { [$0] } ?? everyone.sorted()
+			let candidate = store.rows("SELECT turn, transcript FROM memory_candidates WHERE ref = ? AND turn != '' ORDER BY id DESC LIMIT 1", [row.ref]).first
+			let turn = turns[row.id] ?? candidate.map { (uuid: $0.text(0), transcript: $0.text(1)) }
+			let attrs = Base.text(["question": row.q, "answer": row.a, "domain": row.c ?? "", "tags": row.k, "status": status, "ref": row.ref, "graph": row.graph, "decision": row.decision, "at": row.t] as Json)
+			let body = row.q + "\n" + row.a + (row.k.isEmpty ? "" : "\n" + row.k.joined(separator: " "))
+			for project in projects {
+				entries.append(Retrieve.Entry(project: project, kind: "record", id: String(row.id), attrs: attrs, body: body, names: [row.ref, row.q], live: status == "active"))
+				if started.insert(project).inserted { baseline(store, graph, project) }
+				guard !gone else { continue }
+				let id = String(row.id)
+				if let session = row.s, !session.isEmpty {
+					edges.append(GraphEdge(project, "record", id, "from", "session", session))
+				}
+				if let turn, !turn.uuid.isEmpty {
+					edges.append(GraphEdge(project, "record", id, "from", "turn", turn.uuid))
+					entries.append(Retrieve.Entry(project: project, kind: "turn", id: turn.uuid, attrs: Base.text(["transcript": turn.transcript, "session": row.s ?? ""] as Json), body: nil, names: []))
+				}
+				if let next = row.replaced {
+					edges.append(GraphEdge(project, "record", String(next), "replaces", "record", id))
+				}
+			}
+		}
+		for from in stride(from: 0, to: entries.count, by: 300) {
+			Retrieve.write(graph, Array(entries[from..<Swift.min(from + 300, entries.count)]))
+		}
+		for from in stride(from: 0, to: edges.count, by: 500) {
+			Retrieve.write(graph, [], add: Array(edges[from..<Swift.min(from + 500, edges.count)]))
+		}
+		if !gone, Tools.flag("vectors"), Tools.flag("vectors.memory") {
+			Retrieve.vectorize(graph, kinds: ["record"])
+		}
+	}
+
+	static func baseline(_ store: Store, _ graph: GraphStore, _ project: Int) {
+		graph.batch([
+			("INSERT INTO imports (name, rows) SELECT $2::text, coalesce(max(seq), 0)::int FROM file_revisions WHERE project = $1::int ON CONFLICT DO NOTHING", [project, "challenge:\(project):file"]),
+			("INSERT INTO imports (name, rows) SELECT $2::text, coalesce(max(rev), 0)::int FROM revisions WHERE project = $1::int AND change ->> 'box' = 'put' ON CONFLICT DO NOTHING", [project, "challenge:\(project):box"]),
+			("INSERT INTO imports (name, rows) VALUES ($1::text, $2::int) ON CONFLICT DO NOTHING", ["challenge:\(project):task", store.rows("SELECT coalesce(max(id), 0) FROM task_revisions WHERE project_id = ?", [project]).first?.int(0) ?? 0])
+		])
+	}
+
+	static func edited(_ log: String, _ uuid: String, _ root: String) -> [String] {
+		var found: [String] = []
+		for line in Base.read(log).split(separator: "\n") {
+			if line.contains(uuid), let entry = Base.parse(String(line)), entry["uuid"] as? String == uuid {
+				return Array(Set(found)).sorted()
+			}
+			if line.contains("\"type\":\"user\""), let turn = said(line), turn.genuine {
+				found = []
+			}
+			guard line.contains("\"file_path\""), let entry = Base.parse(String(line)), entry["type"] as? String == "assistant" else { continue }
+			for part in ((entry["message"] as? Json)?["content"] as? [Json]) ?? [] where part["type"] as? String == "tool_use" {
+				guard let path = (part["input"] as? Json)?["file_path"] as? String, path.hasPrefix(root + "/") else { continue }
+				found.append(String(path.dropFirst(root.count + 1)))
+			}
+		}
+		return []
+	}
+
+	struct Challenge {
+		var row: Row
+		var by: [(kind: String, id: String, path: String, at: String, what: String)]
+	}
+
+	static func challenge(_ store: Store, _ graph: GraphStore, _ project: Int) -> [Challenge] {
+		let newest = [
+			"file": graph.rows("SELECT coalesce(max(seq), 0) FROM file_revisions WHERE project = $1::int", [project]).first?.int(0) ?? 0,
+			"box": graph.rows("SELECT coalesce(max(rev), 0) FROM revisions WHERE project = $1::int AND change ->> 'box' = 'put'", [project]).first?.int(0) ?? 0,
+			"task": store.rows("SELECT coalesce(max(id), 0) FROM task_revisions WHERE project_id = ?", [project]).first?.int(0) ?? 0
+		]
+		var since: [String: Int] = [:]
+		for name in newest.keys {
+			since[name] = graph.rows("SELECT rows FROM imports WHERE name = $1::text", ["challenge:\(project):\(name)"]).first?.int(0) ?? newest[name]
+		}
+		let live = "r.project = $1::int AND r.kind = 'record' AND r.attrs ->> 'status' = 'active'"
+		let stamp = { (column: String) in "to_char(\(column) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')" }
+		var found: [Int: [(kind: String, id: String, path: String, at: String, what: String)]] = [:]
+		for row in graph.rows("""
+			SELECT DISTINCT r.id, f.path, f.commit_sha, \(stamp("f.at")), coalesce(c.attrs ->> 'subject', ''), f.hash, coalesce((SELECT p.hash FROM file_revisions p WHERE p.project = f.project AND p.path = f.path AND (p.at, p.seq) < (f.at, f.seq) ORDER BY p.at DESC, p.seq DESC LIMIT 1), '')
+			FROM nodes r
+			JOIN edges t ON t.project = r.project AND t.source_kind = 'record' AND t.source = r.id AND t.rel = 'touches' AND t.target_kind IN ('file', 'symbol')
+			JOIN file_revisions f ON f.project = r.project AND f.path = split_part(t.target, '#', 1)
+			LEFT JOIN nodes c ON c.project = f.project AND c.kind = 'commit' AND c.id = f.commit_sha
+			WHERE \(live) AND f.seq > $2::bigint AND f.at > (r.attrs ->> 'at')::timestamptz
+				AND NOT EXISTS (SELECT 1 FROM edges k WHERE k.project = r.project AND k.source_kind = 'record' AND k.source = r.id AND k.rel = 'challenged by' AND k.target_kind = 'commit' AND k.target = f.commit_sha AND k.path = f.path)
+			""", [project, since["file"] ?? 0]) {
+			func held(_ hash: String) -> String {
+				hash.isEmpty ? "" : String(decoding: graph.rows("SELECT content FROM blobs WHERE hash = $1::text", [hash]).first?.data(0) ?? Data(), as: UTF8.self)
+			}
+			let change = row.text(5).isEmpty ? "deleted" : Boxes.diff(held(row.text(6)), held(row.text(5))).components(separatedBy: "\n").prefix(40).joined(separator: "\n")
+			found[Int(row.text(0)) ?? 0, default: []].append(("commit", row.text(2), row.text(1), row.text(3), (row.text(4).isEmpty ? "" : row.text(4) + "\n") + change))
+		}
+		for row in graph.rows("""
+			SELECT DISTINCT r.id, t.target_kind, t.target, v.rev, \(stamp("v.at")), v.who, v.change ->> 'diff'
+			FROM nodes r
+			JOIN edges t ON t.project = r.project AND t.source_kind = 'record' AND t.source = r.id AND t.rel = 'touches' AND t.target_kind IN ('plan', 'spec', 'architecture', 'design')
+			JOIN revisions v ON v.project = r.project AND v.kind = t.target_kind AND v.id = t.target AND v.change ->> 'box' = 'put'
+			WHERE \(live) AND v.rev > $2::bigint AND v.at > (r.attrs ->> 'at')::timestamptz
+				AND NOT EXISTS (SELECT 1 FROM edges k WHERE k.project = r.project AND k.source_kind = 'record' AND k.source = r.id AND k.rel = 'challenged by' AND k.target_kind = t.target_kind AND k.target = t.target AND k.path = v.rev::text)
+			""", [project, since["box"] ?? 0]) {
+			found[Int(row.text(0)) ?? 0, default: []].append((row.text(1), row.text(2), String(row.int(3)), row.text(4), "revision \(row.int(3)) by \(row.text(5))\n" + row.text(6).components(separatedBy: "\n").prefix(40).joined(separator: "\n")))
+		}
+		let records = graph.rows("SELECT r.id, t.target, (r.attrs ->> 'at') FROM nodes r JOIN edges t ON t.project = r.project AND t.source_kind = 'record' AND t.source = r.id AND t.rel = 'touches' AND t.target_kind = 'task' WHERE \(live)", [project])
+		for row in records {
+			let id = Int(row.text(0)) ?? 0
+			let task = Int(row.text(1)) ?? 0
+			for change in store.rows("SELECT id, at, agent, key, from_value, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? AND id > ? AND at > ? AND key IN ('title', 'description', 'scope', 'depends', 'relations', 'type', 'domain', 'tags', 'repos')", [project, task, since["task"] ?? 0, row.text(2)]) {
+				let seen = !graph.rows("SELECT 1 FROM edges WHERE project = $1::int AND source_kind = 'record' AND source = $2::text AND rel = 'challenged by' AND target_kind = 'task' AND target = $3::text AND path = $4::text", [project, row.text(0), row.text(1), String(change.int(0))]).isEmpty
+				if !seen {
+					found[id, default: []].append(("task", row.text(1), String(change.int(0)), change.text(1), "\(change.text(3)) changed by \(change.text(2)): \(String(change.text(4).prefix(200))) -> \(String(change.text(5).prefix(200)))"))
+				}
+			}
+		}
+		let held = fetch(store, Array(found.keys))
+		var edges: [GraphEdge] = []
+		for (id, by) in found {
+			for one in by {
+				edges.append(GraphEdge(project, "record", String(id), "challenged by", one.kind, one.id, path: one.path, commit: one.kind == "commit" ? one.id : "", at: one.at))
+			}
+		}
+		if !edges.isEmpty { graph.write(add: edges, who: "challenge") }
+		for (name, value) in newest {
+			graph.exec("INSERT INTO imports (name, rows) VALUES ($1::text, $2::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", ["challenge:\(project):\(name)", value])
+		}
+		return found.keys.sorted().compactMap { id in held[id].map { Challenge(row: $0, by: found[id] ?? []) } }
+	}
+
+	static func challenging(_ store: Store, _ graph: GraphStore, _ project: Int) -> [Int] {
+		let found = challenge(store, graph, project)
+		guard !found.isEmpty else { return [] }
+		let top = place(store, project)
+		let lines = found.map { one in
+			"{\"id\":\(one.row.id),\"q\":" + enc(one.row.q) + ",\"a\":" + enc(one.row.a) + ",\"changes\":[" + one.by.map { "{\"what\":" + enc("\($0.kind) \($0.id.prefix(9)) \($0.path)") + ",\"detail\":" + enc($0.what) + "}" }.joined(separator: ",") + "]}"
+		}
+		var verdicts: [Int: Json] = [:]
+		let held = NSLock()
+		parallel(chunks(lines, 4).map { "TASK: CHALLENGES\nPROJECT: \(repo(top))\n\nRECORDS:\n" + $0.joined(separator: "\n") + "\n" }) { _, out in
+			held.lock()
+			for verdict in array(out) {
+				if let id = verdict["id"] as? Int { verdicts[id] = verdict }
+			}
+			held.unlock()
+		}
+		var waiting: [Int] = []
+		for one in found {
+			let row = one.row
+			let verdict = verdicts[row.id]
+			let why = (verdict?["why"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+			let by = one.by.map { "\($0.kind) \($0.id.prefix(9)) \($0.path)" }.joined(separator: ", ")
+			let certain = verdict?["certain"] as? Bool == true
+			let q = (verdict?["q"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? row.q
+			let a = (verdict?["a"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? row.a
+			let near = "{\"ref\":" + enc(row.ref) + ",\"q\":" + enc(row.q) + "}"
+			let at = place(store, row.project)
+			func close(_ status: String, _ reason: String) {
+				store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'challenge', '', '', ?, ?, ?, ?, ?, ?)", [project, q, a, row.c ?? "", row.k.joined(separator: ","), row.graph, row.decision, near, status, row.ref, reason, now(), status == "waiting" ? nil : now()])
+			}
+			var done = false
+			if certain {
+				switch verdict?["verdict"] as? String {
+				case "keep":
+					close("rejected", "kept, challenged by " + by + ": " + why)
+					done = true
+				case "revise" where verdict?["q"] != nil && verdict?["a"] != nil:
+					if update([row.ref, "--store", at, "--q", q, "--a", a], top) == 0 {
+						close("accepted", "revised, challenged by " + by + ": " + why)
+						done = true
+					}
+				case "retire":
+					if drop([row.ref, "--store", at, "--why", "annulled by " + by + ": " + why], top) == 0 {
+						close("accepted", "retired, challenged by " + by + ": " + why)
+						done = true
+					}
+				default: break
+				}
+			}
+			guard !done else { continue }
+			close("waiting", "challenged by " + by + ": " + (why.isEmpty ? (verdict == nil ? "the model gave no answer" : "the model was not certain") : why))
+			waiting.append(store.last)
+		}
+		return waiting
+	}
+
+	static func challenged(_ args: [String], _ dir: String) -> Int32 {
+		let (named, _) = options(args)
+		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		guard let top = target(named, dir), top != "global", let project = Index.project(store, top) else { return Base.fail("memory: not in a git repo; pass --store <repo root>") }
+		let graph = Index.graph()
+		for draft in store.rows("SELECT id, q, a, ref, reason FROM memory_candidates WHERE project_id = ? AND session = 'challenge' AND status = 'waiting' ORDER BY id", [project]) {
+			let held = locate(store, draft.text(3), [Bank(project), Bank(nil)])
+			let by = held.flatMap { row in graph?.rows("SELECT target_kind, target, path, \(Boxes.stamp) FROM edges WHERE project = $1::int AND source_kind = 'record' AND source = $2::text AND rel = 'challenged by' ORDER BY seq", [project, String(row.id)]) } ?? []
+			if named["json"] != nil {
+				let proposed: Json = ["q": draft.text(1), "a": draft.text(2)]
+				let changes: [Json] = by.map { ["kind": $0.text(0), "id": $0.text(1), "path": $0.text(2), "at": $0.text(3)] }
+				Base.say(Base.text(["ref": draft.text(3), "draft": "d\(draft.int(0))", "q": held?.q ?? "", "a": held?.a ?? "", "proposed": proposed, "reason": draft.text(4), "by": changes] as Json))
+				continue
+			}
+			Base.say("\(draft.text(3))  d\(draft.int(0))  waiting\n  Q  \(held?.q ?? draft.text(1))\n  A  \(held?.a ?? draft.text(2))\n  why  \(draft.text(4))" + by.map { "\n  by  \($0.text(0)) \($0.text(1).prefix(9)) \($0.text(2))  \($0.text(3))" }.joined() + "\n")
+		}
+		return 0
+	}
+
+	static func recall(_ store: Store, _ banks: [Bank], _ words: String, _ dir: String, c: String, top: Int) -> [Hit]? {
+		guard let graph = Index.graph(), let found = root(dir), let project = Index.project(store, found) else { return nil }
+		imported(store, graph)
+		let vector = graph.vectors ? embed([String(words.prefix(2000))], "search_query: ", 0.4)?.first : nil
+		let owners = Set(banks.map(\.project))
+		let hits = Retrieve.ask(graph, project, words, kinds: ["record"], top: top * 3, meaning: vector)
+		let held = fetch(store, hits.compactMap { Int($0.id) })
+		var out: [Hit] = []
+		for hit in hits {
+			guard let row = Int(hit.id).flatMap({ held[$0] }), row.replaced == nil, owners.contains(row.project), c.isEmpty || row.c == c else { continue }
+			out.append(Hit(row: row, score: (hit.score * 10).rounded() / 10, via: nil))
+		}
+		return Array(out.prefix(top))
+	}
+
 	static func append(_ store: Store, _ bank: Bank, _ records: [Json], _ p: String?, _ session: String?) -> [String] {
 		let stamp = now()
 		var said: [String] = []
+		var made: [Int] = []
+		var turns: [Int: (uuid: String, transcript: String)] = [:]
 		let done = store.transaction {
 			for record in records {
 				guard var q = record["q"] as? String, let a = record["a"] as? String, !q.isEmpty, !a.isEmpty else { continue }
@@ -340,12 +599,18 @@ public enum Memory {
 				let graph = (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge"
 				let decision = (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? ""
 				guard store.exec("INSERT INTO memory_records (project_id, n, t, p, c, k, q, a, s, graph, decision) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM memory_records WHERE project_id IS ?1 AND n = ?2)", [bank.project, n, t, own, c, k, q, a, by, graph, decision]) else { continue }
-				store.exec("INSERT INTO search (kind, ref, title, body) VALUES ('record', ?, ?, ?)", [String(store.last), q, a + "\n" + k.replacingOccurrences(of: ",", with: " ")])
+				let id = store.last
+				made.append(id)
+				if let uuid = record["turn"] as? String, !uuid.isEmpty {
+					turns[id] = (uuid, record["transcript"] as? String ?? "")
+				}
+				store.exec("INSERT INTO search (kind, ref, title, body) VALUES ('record', ?, ?, ?)", [String(id), q, a + "\n" + k.replacingOccurrences(of: ",", with: " ")])
 				said.append("Recorded: " + bank.mark + n + " " + q)
 			}
 			touch(store, bank.project)
 		}
 		guard done, !said.isEmpty else { return [] }
+		mirror(store, Array(fetch(store, made).values), turns: turns)
 		vectorize(store, bank)
 		if let project = bank.project {
 			_ = link(place(store, project), store, project)
@@ -457,7 +722,16 @@ public enum Memory {
 				}
 			}
 		}
-		if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, ceiling > 0 {
+		if Tools.flag("vectors"), !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, ceiling > 0, let graph = Index.graph(), graph.vectors {
+			if let query = embed([String(words.prefix(2000))], "search_query: ", 0.4)?.first {
+				let near = Retrieve.cosines(graph, "record", pool.map { String($0.id) }, query)
+				for (at, item) in pool.enumerated() {
+					if let cosine = near[String(item.id)], cosine > affinity {
+						extra[at, default: 0] += ceiling * (cosine - affinity) / (1 - affinity)
+					}
+				}
+			}
+		} else if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, ceiling > 0 {
 			let digests = pool.map { digest($0.passage) }
 			var held: [String: [Float]] = [:]
 			for from in stride(from: 0, to: digests.count, by: 500) {
@@ -543,7 +817,8 @@ public enum Memory {
 				hits = rank(store, banks, words, patterns: patterns, c: named["c"] ?? "", depth: 1, top: 500, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12, strong: named["strong"] != nil).filter { refs.contains($0.ref) }.prefix(Int(named["top"] ?? "") ?? 8).map { $0 }
 			}
 		} else {
-			hits = rank(store, banks, words, patterns: patterns, c: named["c"] ?? "", depth: Int(named["depth"] ?? "") ?? 2, top: Int(named["top"] ?? "") ?? 8, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12, strong: named["strong"] != nil)
+			let plain = patterns.isEmpty && named["strong"] == nil && named["min"] == nil
+			hits = (plain ? recall(store, banks, words, dir, c: named["c"] ?? "", top: Int(named["top"] ?? "") ?? 8) : nil) ?? rank(store, banks, words, patterns: patterns, c: named["c"] ?? "", depth: Int(named["depth"] ?? "") ?? 2, top: Int(named["top"] ?? "") ?? 8, min: Double(named["min"] ?? "") ?? 0, limit: Int(Base.env["TERMS"] ?? "") ?? 12, strong: named["strong"] != nil)
 		}
 		if named["json"] != nil {
 			hits.forEach { Base.say(json(store, $0)) }
@@ -787,6 +1062,7 @@ public enum Memory {
 			touch(store, row.project)
 		}
 		guard done else { return Base.fail("memory: cannot update \(ref)") }
+		mirror(store, [row])
 		vectorize(store, at)
 		Base.say("Updated: " + at.mark + found.n + " -> " + at.mark + row.n + " " + row.q)
 		return 0
@@ -818,6 +1094,7 @@ public enum Memory {
 		}
 		guard done else { return Base.fail("memory: cannot drop") }
 		Index.graph()?.write(drop: [Drop(sourceKind: "record", sources: picked.map(\.id))])
+		mirror(store, picked, gone: true)
 		Base.write(state + "/dropped.jsonl", kept)
 		picked.forEach { Base.say("Dropped: " + $0.ref + " " + $0.q) }
 		return 0
@@ -974,7 +1251,10 @@ public enum Memory {
 			if !q.hasSuffix("?") { q += "?" }
 			guard store.rows("SELECT 1 FROM memory_records WHERE project_id = ? AND n = ?", [repoId, hash(q, a)]).isEmpty, store.rows("SELECT 1 FROM memory_candidates WHERE project_id = ? AND q = ? AND a = ? AND status IN ('waiting', 'rejected')", [repoId, q, a]).isEmpty else { continue }
 			if on {
-				said += append(store, Bank(repoId), [record], tag(top), owned)
+				var given = record
+				given["turn"] = turn.uuid
+				given["transcript"] = path
+				said += append(store, Bank(repoId), [given], tag(top), owned)
 			}
 			store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
 				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", seeded(tags(record["k"], keep), record["sem"], q).joined(separator: ","), (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge", (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? "", owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil])
@@ -1005,8 +1285,9 @@ public enum Memory {
 
 	static func deciding(_ store: Store, _ project: Int) -> [Int] {
 		let top = place(store, project)
+		let annulled = Index.graph().map { challenging(store, $0, project) } ?? []
 		let waiting = drafted(store, project, "waiting").filter { $0.row.text(11).isEmpty }
-		guard !waiting.isEmpty else { return [] }
+		guard !waiting.isEmpty else { return annulled }
 		var near: [Int: [Hit]] = [:]
 		var lines: [String] = []
 		for found in waiting {
@@ -1027,7 +1308,7 @@ public enum Memory {
 			}
 			held.unlock()
 		}
-		var left: [Int] = []
+		var left = annulled
 		for found in waiting {
 			let id = found.row.int(0)
 			guard !store.rows("SELECT 1 FROM memory_candidates WHERE project_id = ? AND id = ? AND status = 'waiting'", [project, id]).isEmpty else { continue }
@@ -1106,7 +1387,7 @@ public enum Memory {
 
 	static func decide(_ verb: String, _ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard let id = rest.first.flatMap({ Int($0.hasPrefix("d") ? String($0.dropFirst()) : $0) }), let found = pending(named, dir), let held = found.store.rows("SELECT q, a, c, k, session, status, ref, graph, decision FROM memory_candidates WHERE project_id = ? AND id = ?", [found.project, id]).first else { return Base.fail("usage: slybar memory accept|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref> [--store repo]", 2) }
+		guard let id = rest.first.flatMap({ Int($0.hasPrefix("d") ? String($0.dropFirst()) : $0) }), let found = pending(named, dir), let held = found.store.rows("SELECT q, a, c, k, session, status, ref, graph, decision, turn, transcript FROM memory_candidates WHERE project_id = ? AND id = ?", [found.project, id]).first else { return Base.fail("usage: slybar memory accept|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref> [--store repo]", 2) }
 		if let c = named["c"], !c.isEmpty, !domains.contains(c) { return Base.fail("memory: the domain is one of " + domains.joined(separator: ", ")) }
 		if let graph = named["graph"], !graphs.contains(graph) { return Base.fail("memory: the graph is one of " + graphs.joined(separator: ", ")) }
 		if let decision = named["decision"], !decision.isEmpty, !decisions.contains(decision) { return Base.fail("memory: the decision is one of " + decisions.joined(separator: ", ")) }
@@ -1124,8 +1405,22 @@ public enum Memory {
 		let written = !ref.isEmpty && ["auto", "accepted", "superseded"].contains(status)
 		var record: Json = ["q": q, "a": a, "k": k, "graph": graph, "decision": decision]
 		if !c.isEmpty { record["c"] = c }
+		if !held.text(9).isEmpty {
+			record["turn"] = held.text(9)
+			record["transcript"] = held.text(10)
+		}
 		func settle(_ status: String, _ ref: String, _ reason: String) {
 			store.exec("UPDATE memory_candidates SET q = ?, a = ?, c = ?, k = ?, graph = ?, decision = ?, status = ?, ref = ?, reason = ?, decided_at = ? WHERE project_id = ? AND id = ?", [q, a, c, k.joined(separator: ","), graph, decision, status, ref, reason, now(), project, id])
+		}
+		if held.text(4) == "challenge", status == "waiting", verb == "accept" || verb == "reject" {
+			guard verb == "accept" else {
+				settle("rejected", ref, named["why"] ?? "")
+				Base.say("Rejected: d\(id) " + q)
+				return 0
+			}
+			guard update([ref, "--store", ref.hasPrefix("g") ? "global" : top, "--q", q, "--a", a, "--c", c, "--graph", graph, "--decision", decision, "--k", k.joined(separator: ",")], dir) == 0 else { return 1 }
+			settle("accepted", String(ref.prefix(1)) + hash(q, a), "")
+			return 0
 		}
 		switch verb {
 		case "accept", "edit":
@@ -1165,6 +1460,9 @@ public enum Memory {
 				touch(store, project)
 			}
 			guard done else { return Base.fail("memory: cannot mark \(old.ref) as replaced") }
+			var gone = old
+			gone.replaced = new.id
+			mirror(store, [gone, new])
 			settle("superseded", new.ref, "supersedes " + old.ref)
 			Base.say("Superseded: " + old.ref + " -> " + new.ref)
 			return 0
@@ -1273,6 +1571,8 @@ public enum Memory {
 		Base.write(folder + "/dropped.jsonl", dropped)
 		guard done else { return 1 }
 		Index.graph()?.write(drop: [Drop(sourceKind: "record", sources: current.filter { !ids.contains($0.id) }.map(\.id))])
+		mirror(store, current.filter { !ids.contains($0.id) }, gone: true)
+		mirror(store, Array(changed))
 		vectorize(store, at)
 		Base.say("review: \(current.count) rows before, \(unique.count) after, \(dropped.split(separator: "\n").count) dropped into \(folder)/dropped.jsonl, \(unanswered) batches unanswered")
 		return 0
@@ -1294,6 +1594,7 @@ public enum Memory {
 			held.unlock()
 		}
 		var left = 0
+		var sorted: [Row] = []
 		let done = store.transaction {
 			for row in rows(store, at) where row.c == nil {
 				guard let entry = found[row.n] else {
@@ -1305,6 +1606,7 @@ public enum Memory {
 				next.k = tags(entry["k"])
 				store.exec("UPDATE memory_records SET c = ?, k = ? WHERE id = ?", [next.c ?? "", next.k.joined(separator: ","), next.id])
 				reindex(store, next)
+				sorted.append(next)
 				if next.c == nil {
 					left += 1
 				}
@@ -1312,6 +1614,7 @@ public enum Memory {
 			touch(store, at.project)
 		}
 		guard done else { return 1 }
+		mirror(store, sorted)
 		Base.say("classify: \(left) rows still without a domain")
 		return 0
 	}
@@ -1459,7 +1762,7 @@ public enum Memory {
 		let path: String
 	}
 
-	static func mentions(_ text: String, _ root: String) -> (paths: [String], routes: [String], names: [(name: String, container: String?, code: Bool)], tasks: [Int], shas: [String]) {
+	static func mentions(_ text: String, _ root: String) -> (paths: [String], routes: [String], names: [(name: String, container: String?, code: Bool)], tasks: [Int], shas: [String], boxes: [(kind: String, id: String)]) {
 		var quoted: Set<String> = []
 		for (at, part) in text.components(separatedBy: "`").enumerated() where at % 2 == 1 {
 			quoted.insert(part.trimmingCharacters(in: .whitespaces))
@@ -1475,6 +1778,14 @@ public enum Memory {
 		var names: [(name: String, container: String?, code: Bool)] = []
 		var tasks: [Int] = []
 		var shas: [String] = []
+		let lower = text.lowercased()
+		var boxes: [(kind: String, id: String)] = []
+		for found in lower.matches(of: #/\b(plan|spec)\s+#?(\d+)\b/#) {
+			boxes.append((String(found.1), String(found.2)))
+		}
+		for found in lower.matches(of: #/\b(architecture|design) box\b/#) {
+			boxes.append((String(found.1), Boxes.only))
+		}
 		let split = CharacterSet(charactersIn: "`'\"()[],;<>|=*!?&+").union(.whitespacesAndNewlines)
 		for sentence in text.replacingOccurrences(of: "[.?!:]\\s+", with: "\n", options: .regularExpression).components(separatedBy: "\n") {
 			for raw in sentence.components(separatedBy: split) where !raw.isEmpty {
@@ -1518,7 +1829,7 @@ public enum Memory {
 				}
 			}
 		}
-		return (paths, routes, names, tasks, shas)
+		return (paths, routes, names, tasks, shas, boxes)
 	}
 
 	static func link(_ root: String, _ store: Store, _ project: Int, all: Bool = false) -> (records: Int, linked: Int, kinds: [String: Int]) {
@@ -1543,6 +1854,13 @@ public enum Memory {
 		var sessions: [String: [Int]] = [:]
 		for row in store.rows("SELECT session, id FROM tasks WHERE project_id = ? AND session != ''", [project]) {
 			sessions[row.text(0), default: []].append(row.int(1))
+		}
+		let graph = Index.graph()
+		let boxed = Set(graph?.rows("SELECT kind || ':' || id FROM nodes WHERE project = $1::int AND kind IN ('architecture', 'design', 'plan', 'spec') AND attrs ->> 'text' IS NOT NULL", [project]).map { $0.text(0) } ?? [])
+		var turned: [Int: [String]] = [:]
+		for row in todo where graph != nil {
+			guard let turn = store.rows("SELECT transcript, turn FROM memory_candidates WHERE ref = ? AND turn != '' AND transcript != '' ORDER BY id DESC LIMIT 1", [row.ref]).first, exists(turn.text(0)) else { continue }
+			turned[row.id] = edited(turn.text(0), turn.text(1), root)
 		}
 		var cache: [String: [Link]] = [:]
 		func held(_ key: String, _ make: () -> [Link]) -> [Link] {
@@ -1587,6 +1905,7 @@ public enum Memory {
 		var linked = 0
 		let stamp = now()
 		var edges: [GraphEdge] = []
+		var touches: [GraphEdge] = []
 		store.transaction {
 			for row in todo {
 				let seen = found[row.id]!
@@ -1604,12 +1923,21 @@ public enum Memory {
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'record' AND source_id = ?", [project, row.id])
 				store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, at) VALUES (?, 'record', ?, 'mentions', ?, ?, ?, ?)", links.map { [project, row.id, $0.kind, $0.target, $0.path, stamp] })
 				edges += links.map { GraphEdge(project, "record", row.id, "mentions", $0.kind, $0.target, path: $0.path, at: stamp) }
+				var touched = links.filter { ["file", "symbol", "task", "commit"].contains($0.kind) }
+				for path in turned[row.id] ?? [] {
+					touched.formUnion(file(path).filter { $0.kind == "file" })
+				}
+				touches += touched.map { GraphEdge(project, "record", row.id, "touches", $0.kind, $0.target, path: $0.path, at: stamp) }
+				touches += seen.boxes.filter { boxed.contains($0.kind + ":" + $0.id) }.map { GraphEdge(project, "record", row.id, "touches", $0.kind, $0.id, at: stamp) }
 				store.exec("UPDATE memory_records SET linked_at = ? WHERE id = ?", [stamp, row.id])
 				if !links.isEmpty { linked += 1 }
 				Set(links.map(\.kind)).forEach { kinds[$0, default: 0] += 1 }
 			}
 		}
-		Index.graph()?.write(drop: [Drop(project, sourceKind: "record", sources: todo.map(\.id))], add: edges)
+		if let graph {
+			graph.write(drop: [Drop(project, sourceKind: "record", sources: todo.map(\.id), rels: ["mentions", "touches"])], add: edges + touches)
+			mirror(store, graph, todo, at: project)
+		}
 		return (read, linked, kinds)
 	}
 
@@ -1719,6 +2047,7 @@ public enum Memory {
 		store.exec("UPDATE memory_records SET k = ? WHERE id = ?", [row.k.joined(separator: ","), id])
 		reindex(store, row)
 		touch(store, row.project)
+		mirror(store, [row])
 	}
 
 	static func verify(_ args: [String], _ dir: String) -> Int32 {
@@ -1806,6 +2135,7 @@ public enum Memory {
 		case "restore": return restore(rest, dir)
 		case "open": return open(rest)
 		case "candidates": return candidates(rest, dir)
+		case "challenged": return challenged(rest, dir)
 		case "accept", "edit", "reject", "supersede": return decide(args[0], rest, dir)
 		case "auto": return auto(rest, dir)
 		case "glossary": return glossary(rest, dir)
@@ -1948,6 +2278,7 @@ public enum Memory {
 	3. `TASK: CLASSIFY`: one JSON row per line, `{n, q, a}`. Return `[{"n": "...", "c": "...", "k": [...]}]` with one entry per row and write nothing else.
 	4. `TASK: REVIEW`: rows already in memory, one per line, `{n, t, q, a}`, oldest first, grouped by subject. Return one entry per row and nothing else: `{"n": "...", "q": "...", "a": "...", "c": "...", "k": [...], "graph": "...", "decision": "...", "certain": true}` for a row that stays, rewritten by the rules under Writing a record, or `{"n": "...", "drop": "<reason in a few words>"}`. `PROJECT` names the one repository this memory belongs to. Drop a row that is about another repository or product than `PROJECT`; `components-nimtech` and claimius with the samna_auth middleware count as the project, see Writing a record 5. Drop a row that the Never list covers, that is uncertain, that reads as one session's finding rather than something the user ruled or confirmed, or that a row with a later `t` in the same input contradicts or restates: the later word stands and the earlier one goes. Never merge two rows into one and never invent what a row does not say.
 	5. `TASK: DRAFTS`: lessons waiting for the user, one JSON object per line, `{id, q, a, c, near}`, where `near` lists the records of the store nearest the draft, each `{ref, q, a}`, and `PROJECT` names the repository. Return one entry per draft and nothing else: `{"id": 12, "verdict": "accept", "ref": "", "why": "<a few words>", "certain": true}`. `verdict` is `accept` when the draft is something the user ruled or confirmed, the Never list does not cover it and no record in `near` already says it; `reject` when a record in `near` already says it in other words or the Never list covers it, with the reason in `why`; `supersede` when the draft is a later word that contradicts or replaces exactly one record in `near`, with that record's `ref`; `undecided` for everything else, with one sentence in `why` naming what the user must settle. `certain` is `true` only when the draft and `near` show the verdict beyond doubt; anything less is `undecided`. Never invent a `ref` that `near` does not hold.
+	6. `TASK: CHALLENGES`: records in memory that name code, a plan, a spec, an architecture or a task which has a new revision since the record was written, one JSON object per line, `{id, q, a, changes}`, where each change is `{what, detail}` with the revision and its diff, and `PROJECT` names the repository. Decide for each record whether the change annuls what it says. Return one entry per record and nothing else: `{"id": 12, "verdict": "keep", "why": "<a few words>", "certain": true}`. `verdict` is `keep` when the record still holds after the change; `revise` when it holds in part, with the whole corrected `q` and `a` written by the rules under Writing a record and changing only what the diff made untrue; `retire` when the change makes the record false or pointless. `certain` is `true` only when the record and the diff show the verdict beyond doubt; anything less is `false` and waits for the user. A record is never revised with a fact the diff does not show.
 
 
 	## Worth keeping

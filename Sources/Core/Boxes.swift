@@ -261,8 +261,9 @@ enum Boxes {
 				guard plan(graph, project, old.int(0), old.text(1), spec, tasks: tasks, who: "import", commit: commit) else { return nil }
 				count += 2
 			}
-			if let design = Design.spec(store, project, nil) {
-				guard put(graph, project, "design", only, Design.lines(design).joined(separator: "\n"), who: "import", commit: commit) != nil else { return nil }
+			let design = Design.box(graph, store, project, held.text(1))
+			if !design.isEmpty {
+				guard put(graph, project, "design", only, design, who: "import", commit: commit) != nil else { return nil }
 				count += 1
 			}
 		}
