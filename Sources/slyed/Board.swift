@@ -235,11 +235,10 @@ struct Board: View {
 		.contentShape(Rectangle())
 		.cursor(.pointingHand).onTapGesture {
 			let agent = model.tick.agents.first { $0.name == card.session } ?? workers.first.flatMap { feed in model.tick.agents.first { $0.sid == feed.group } }
-			model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
+			model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", taskText(card.repo, card.number))
 		}
 		.tip(card.id + (card.session.isEmpty ? "" : " · " + card.session))
 		.contextMenu {
-			Button("Copy Path") { copy(card.id) }
 			Button("Draft Changelog Item") { model.chronicle.draft("#" + card.number) }
 			Gate(model: model, kind: "task", target: card.number, title: "task #" + card.number)
 			Gate(model: model, kind: "session", target: model.tick.agents.first { $0.name == card.session }?.sid ?? "", title: "its session")

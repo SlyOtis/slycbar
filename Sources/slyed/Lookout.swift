@@ -16,7 +16,7 @@ final class Lookout: ObservableObject {
 	@Published var analysis = "" { didSet { at = -1 } }
 	@Published var stars = 0 { didSet { at = -1 } }
 	@Published var rising = false { didSet { at = -1 } }
-	@Published var order = "relevance" { didSet { at = -1 } }
+	@Published var order = "week" { didSet { at = -1 } }
 	@Published var at = -1
 	@Published var busy = ""
 	@Published var taken: Set<String> = []
@@ -64,8 +64,8 @@ final class Lookout: ObservableObject {
 			switch analysis {
 			case "analysed": return !item.note.isEmpty
 			case "open": return item.note.isEmpty
-			case "taking": return !item.points("worth taking").isEmpty
-			case "nothing": return !item.note.isEmpty && item.points("worth taking").isEmpty
+			case "taking": return item.taking > 0
+			case "nothing": return !item.note.isEmpty && item.taking == 0
 			default: return true
 			}
 		}
@@ -73,9 +73,8 @@ final class Lookout: ObservableObject {
 			return list.sorted { (ranks[$0.id] ?? 0) > (ranks[$1.id] ?? 0) }
 		}
 		switch order {
-		case "relevance":
-			let taking = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.points("worth taking").count) })
-			return list.sorted { (taking[$0.id] ?? 0 > 0 ? 1 : 0, $0.score, $0.growth) > (taking[$1.id] ?? 0 > 0 ? 1 : 0, $1.score, $1.growth) }
+		case "week": return list.sorted { ($0.week, $0.score) > ($1.week, $1.score) }
+		case "relevance": return list.sorted { ($0.taking > 0 ? 1 : 0, $0.score, $0.growth) > ($1.taking > 0 ? 1 : 0, $1.score, $1.growth) }
 		case "rising": return list.sorted { ($0.growth, $0.score) > ($1.growth, $1.score) }
 		case "top": return list.sorted { $0.score > $1.score }
 		default: return list.sorted { ($0.first, $0.score) > ($1.first, $1.score) }

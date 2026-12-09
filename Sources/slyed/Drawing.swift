@@ -423,7 +423,7 @@ struct Drawing: View {
 	func pick(_ id: String) {
 		guard let node = nodes.first(where: { $0.id == id }) else { return }
 		let inside = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
-		let places = node.path.hasPrefix("/") ? [node.path] : [inside + "/" + node.path, inside + "/.claude/tasks/" + node.path]
+		let places = node.path.hasPrefix("/") ? [node.path] : [inside + "/" + node.path]
 		let file = node.path.isEmpty ? nil : places.first { place in
 			var folder: ObjCBool = false
 			return FileManager.default.fileExists(atPath: place, isDirectory: &folder) && !folder.boolValue

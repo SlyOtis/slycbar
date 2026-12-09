@@ -124,14 +124,21 @@ func taskRows(_ main: String, _ keys: [String] = ["parent", "depends", "relation
 	guard known else { return [] }
 	var order: [String] = []
 	var found: [String: [String: String]] = [:]
-	each("SELECT t.id, t.file, " + keys.map { "t." + $0 }.joined(separator: ", ") + " FROM tasks t WHERE t.project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY t.id", [main]) { row in
+	each("SELECT t.id, " + keys.map { "t." + $0 }.joined(separator: ", ") + " FROM tasks t WHERE t.project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY t.id", [main]) { row in
 		order.append(row[0])
-		found[row[0]] = ["id": row[0], "path": main + "/.claude/tasks/" + row[1], "asked": "0"].merging(zip(keys, row.dropFirst(2)).map { ($0, $1) }) { _, new in new }
+		found[row[0]] = ["id": row[0], "asked": "0"].merging(zip(keys, row.dropFirst()).map { ($0, $1) }) { _, new in new }
 	}
 	each("SELECT task_id, count(*) FROM questions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND task_id IS NOT NULL AND answer IS NULL GROUP BY task_id", [main]) { row in
 		found[row[0]]?["asked"] = row[1]
 	}
 	return order.compactMap { found[$0] }
+}
+
+func taskText(_ main: String, _ id: String) -> String {
+	var parts: [String] = []
+	each("SELECT '# ' || title, words FROM tasks WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND id = ?", [main, id]) { parts += [$0[0], $0[1]] }
+	each("SELECT '## ' || heading, body FROM task_sections WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND task_id = ? ORDER BY id", [main, id]) { parts += [$0[0], $0[1]] }
+	return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
 }
 
 func taskFocus(_ main: String) -> String {

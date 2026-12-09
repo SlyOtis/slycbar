@@ -421,7 +421,7 @@ struct Shell: View {
 			.padding(.trailing, 8)
 			.frame(height: 38)
 			HStack(spacing: 0) {
-				Group {
+				if !model.bare {
 					VStack(spacing: 0) {
 						let open = (model.roots.contains(model.root) ? model.roots : model.roots + [model.root]).split(separator: model.root, omittingEmptySubsequences: false)
 						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
@@ -459,7 +459,7 @@ struct Shell: View {
 							}
 							.padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
 							ScrollView {
-								review.fixedSize(horizontal: false, vertical: true)
+								review.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.vertical, 5)
 									.background(GeometryReader { box in
 										Color.clear.onAppear { model.lofty = box.size.height }.onChange(of: box.size.height) { _, tall in model.lofty = tall }
 									})
@@ -468,6 +468,7 @@ struct Shell: View {
 							.scrollIndicators(.visible)
 							.frame(height: min(model.span > 0 ? model.span : 300, max(model.lofty, 24)))
 							.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.accent.opacity(0.1)))
+							.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 							.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
 							.padding(.bottom, 4)
 						}
@@ -627,7 +628,9 @@ struct Shell: View {
 		.foregroundStyle(Ink.fg)
 		.background(alignment: .leading) {
 			Group {
-				Ink.accent.opacity(0.14).frame(width: model.width + 9)
+				if !model.bare {
+					Ink.accent.opacity(0.14).frame(width: model.width + 9)
+				}
 			}
 		}
 		.background(Ink.backdrop)

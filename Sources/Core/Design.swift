@@ -23,9 +23,9 @@ public enum Design {
 	static let browsers = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
 	static let tabsize = 32
 
-	static func board(_ store: Store, _ name: String) -> (id: Int, round: Int) {
-		if let found = store.rows("SELECT id, round FROM design_boards WHERE project_id = ? AND name = ?", [Tasks.project, name]).first { return (found.int(0), found.int(1)) }
-		store.exec("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, ?, ?, 1, ?)", [Tasks.project, name, name == screens ? "screens" : "inspiration", Tasks.stamp()])
+	static func board(_ store: Store, _ name: String, project: Int = Tasks.project) -> (id: Int, round: Int) {
+		if let found = store.rows("SELECT id, round FROM design_boards WHERE project_id = ? AND name = ?", [project, name]).first { return (found.int(0), found.int(1)) }
+		store.exec("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, ?, ?, 1, ?)", [project, name, name == screens ? "screens" : "inspiration", Tasks.stamp()])
 		return (store.last, 1)
 	}
 
@@ -122,32 +122,32 @@ public enum Design {
 		return (data, (path as NSString).lastPathComponent, path.hasPrefix(Tasks.main + "/") ? String(path.dropFirst(Tasks.main.count + 1)) : path)
 	}
 
-	static func record(_ store: Store, _ kind: String, _ subject: String, _ image: Int?, _ source: String, _ given: [String: String]) {
-		store.exec("INSERT OR IGNORE INTO design_ledger (project_id, kind, subject, image_id, source, licence, author, at) VALUES (?, ?, ?, ?, ?, '', '', ?)", [Tasks.project, kind, subject, image, source, Tasks.stamp()])
+	static func record(_ store: Store, _ kind: String, _ subject: String, _ image: Int?, _ source: String, _ given: [String: String], project: Int = Tasks.project) {
+		store.exec("INSERT OR IGNORE INTO design_ledger (project_id, kind, subject, image_id, source, licence, author, at) VALUES (?, ?, ?, ?, ?, '', '', ?)", [project, kind, subject, image, source, Tasks.stamp()])
 		for key in ["source", "licence", "author"] {
-			if let value = given[key] { store.exec("UPDATE design_ledger SET \(key) = ?, at = ? WHERE project_id = ? AND kind = ? AND subject = ?", [value, Tasks.stamp(), Tasks.project, kind, subject]) }
+			if let value = given[key] { store.exec("UPDATE design_ledger SET \(key) = ?, at = ? WHERE project_id = ? AND kind = ? AND subject = ?", [value, Tasks.stamp(), project, kind, subject]) }
 		}
 	}
 
-	static func hold(_ store: Store, _ held: (id: Int, round: Int), _ found: (data: Data, name: String, source: String), _ board: String, _ note: String, _ given: [String: String]) -> String? {
+	static func hold(_ store: Store, _ held: (id: Int, round: Int), _ found: (data: Data, name: String, source: String), _ board: String, _ note: String, _ given: [String: String], project: Int = Tasks.project) -> String? {
 		guard let made = picture(found.data) else { return nil }
 		let hash = Insecure.SHA1.hash(data: found.data).map { String(format: "%02x", $0) }.joined()
 		store.exec("INSERT OR IGNORE INTO design_images (board_id, name, source, hash, width, height, image, thumb, tab, small, palette, note, round, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			[held.id, found.name, found.source, hash, made.width, made.height, found.data, made.thumb, made.tab, made.check, made.palette.joined(separator: ","), note, held.round, Tasks.stamp()])
 		let id = store.rows("SELECT id FROM design_images WHERE board_id = ? AND hash = ?", [held.id, hash]).first?.int(0) ?? 0
-		record(store, "image", String(id), id, found.source, given)
+		record(store, "image", String(id), id, found.source, given, project: project)
 		return "design: image \(id) \(found.name) on \(board), \(made.width)x\(made.height), " + made.palette.joined(separator: " ") + (made.check == "lost" ? ", lost at tab size" : "")
 	}
 
-	static func add(_ store: Store, _ sources: [String], _ name: String, _ note: String, _ given: [String: String] = [:]) -> [String] {
-		let held = board(store, name)
+	static func add(_ store: Store, _ sources: [String], _ name: String, _ note: String, _ given: [String: String] = [:], project: Int = Tasks.project) -> [String] {
+		let held = board(store, name, project: project)
 		var said: [String] = []
 		for source in sources {
 			guard let found = fetch(source) else {
 				said.append("design: could not read \(source)")
 				continue
 			}
-			said.append(hold(store, held, found, name, note, given) ?? "design: \(source) is not an image")
+			said.append(hold(store, held, found, name, note, given, project: project) ?? "design: \(source) is not an image")
 		}
 		return said
 	}
@@ -183,20 +183,6 @@ public enum Design {
 			said.append(hold(store, held, (data, stem + ".png", link), name, note, named.filter { ["licence", "author"].contains($0.key) }) ?? "design: \(target) did not render as an image")
 		}
 		return said
-	}
-
-	static func sync(_ store: Store) {
-		let fm = FileManager.default
-		let held = board(store, screens)
-		let known = Set(store.rows("SELECT source FROM design_images WHERE board_id = ?", [held.id]).map { $0.text(0) })
-		var fresh: [String] = []
-		for folder in ((try? fm.contentsOfDirectory(atPath: Tasks.board)) ?? []).filter({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) {
-			for name in ((try? fm.contentsOfDirectory(atPath: Tasks.board + "/" + folder)) ?? []).sorted() where name.lowercased().hasSuffix(".png") {
-				let path = Tasks.board + "/" + folder + "/" + name
-				if !known.contains(String(path.dropFirst(Tasks.main.count + 1))) { fresh.append(path) }
-			}
-		}
-		if !fresh.isEmpty { _ = add(store, fresh, screens, "") }
 	}
 
 	static func number(_ value: Double) -> String {
@@ -888,7 +874,6 @@ public enum Design {
 			Base.say(piped ? Base.text(found) : lines(found).joined(separator: "\n"))
 			return 0
 		case "", "--json", "show":
-			sync(store)
 			let found = dump(store)
 			if piped {
 				Base.say(Base.text(found))

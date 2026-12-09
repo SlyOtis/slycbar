@@ -122,7 +122,7 @@ struct Orbit: View {
 			let move = moves.first { $0.card == card.id }
 			put(Galaxy.Spot(id: id, kind: "task", title: "#" + card.number + " " + card.title, detail: [move.map { ($0.from.isEmpty ? "" : $0.from + " to ") + $0.to + " " + Board.age($0.at) } ?? card.status, card.kind, card.domain, card.tree, card.session].filter { !$0.isEmpty }.joined(separator: " · "),
 				color: card.status == "done" ? base.blended(withFraction: 0.55, of: NSColor(white: 0.3, alpha: 1)) ?? base : base, size: card.status == "doing" ? 0.3 : card.status == "done" ? 0.15 : 0.22,
-				at: SCNVector3(9.2 * cos(around), 1.2 + (lift[card.status] ?? 0), 9.2 * sin(around)), live: card.status == "doing", label: "#" + card.number + (move.map { " " + $0.to + " " + Board.age($0.at) } ?? ""), target: card.id))
+				at: SCNVector3(9.2 * cos(around), 1.2 + (lift[card.status] ?? 0), 9.2 * sin(around)), live: card.status == "doing", label: "#" + card.number + (move.map { " " + $0.to + " " + Board.age($0.at) } ?? ""), target: ""))
 			if let agent = agents.first(where: { $0.name == card.session }) {
 				links.append(("s:" + agent.sid, id))
 			}
@@ -213,7 +213,7 @@ struct Orbit: View {
 		case "t:":
 			if let card = cards.first(where: { $0.id == key }) {
 				let agent = model.tick.agents.first { $0.name == card.session }
-				model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", card.id)
+				model.converse(agent, "#" + card.number + " " + card.title, agent?.logs.first ?? "", taskText(card.repo, card.number))
 			}
 		case "c:":
 			if let commit = live.commits.first(where: { $0.repo + ":" + $0.id == key }) {
@@ -259,10 +259,8 @@ struct Orbit: View {
 		}
 		switch spot.id.prefix(2) {
 		case "t:":
-			let text = head(key, 60)
-			let parts = text.components(separatedBy: "\n---\n")
-			let words = text.hasPrefix("---\n") && parts.count > 1 ? parts.dropFirst().joined(separator: "\n---\n") : text
-			return ([spot.title] + words.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).map(String.init)).joined(separator: "\n")
+			let text = cards.first { $0.id == key }.map { taskText($0.repo, $0.number) } ?? ""
+			return ([spot.title] + text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false).prefix(16).map(String.init)).joined(separator: "\n")
 		case "c:":
 			guard let commit = live.commits.first(where: { $0.repo + ":" + $0.id == key }) else { return spot.title }
 			let message = String(decoding: git(commit.repo, ["log", "-1", "--format=%B", commit.id]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -563,8 +561,8 @@ extension Orbit {
 			for row in texts("SELECT a.dir, b.dir, sum(l.refs + l.imports) FROM file_links l JOIN files a ON a.id = l.from_id JOIN files b ON b.id = l.to_id WHERE l.project_id = (SELECT id FROM projects WHERE root = ?1) AND a.dir != b.dir GROUP BY a.dir, b.dir ORDER BY 3 DESC") {
 				pairs.append((row[0], row[1], Int(row[2]) ?? 0))
 			}
-			for row in texts("SELECT DISTINCT f.dir, t.file FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1)") {
-				work.append((row[0], root + "/.claude/tasks/" + row[1]))
+			for row in texts("SELECT DISTINCT f.dir, t.id FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1)") {
+				work.append((row[0], root + "#" + row[1]))
 			}
 			shown = String(format: "opened in %.0f ms", Date().timeIntervalSince(started) * 1000)
 		}
@@ -619,8 +617,8 @@ extension Orbit {
 				for row in rows("SELECT from_id, to_id FROM file_links WHERE from_id IN (\(joined)) AND to_id IN (\(joined)) ORDER BY refs + imports DESC LIMIT 900") {
 					if let from = files[row[0]], let to = files[row[1]] { links.append((from.id, to.id)) }
 				}
-				for row in texts("SELECT f.path, t.file, c.commit_sha FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND f.id IN (\(joined))") {
-					links.append(("t:" + root + "/.claude/tasks/" + row[1], "f:" + row[0]))
+				for row in texts("SELECT f.path, t.id, c.commit_sha FROM task_changes c JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND f.id IN (\(joined))") {
+					links.append(("t:" + root + "#" + row[1], "f:" + row[0]))
 					links.append(("c?" + row[2], "f:" + row[0]))
 				}
 				labeled = 60
@@ -645,8 +643,8 @@ extension Orbit {
 				for row in rows("SELECT caller_id, symbol_id FROM refs WHERE caller_id IN (\(all)) AND symbol_id IN (\(all)) AND caller_id != symbol_id GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 900") {
 					links.append(("y:\(row[0])", "y:\(row[1])"))
 				}
-				for row in texts("SELECT DISTINCT s.id, t.file FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND s.id IN (\(all))") {
-					links.append(("t:" + root + "/.claude/tasks/" + row[1], "y:" + row[0]))
+				for row in texts("SELECT DISTINCT s.id, t.id FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id JOIN files f ON f.project_id = c.project_id AND f.path = c.path JOIN symbols s ON s.file_id = f.id AND s.name = x.name WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND s.id IN (\(all))") {
+					links.append(("t:" + root + "#" + row[1], "y:" + row[0]))
 				}
 				labeled = 80
 			}

@@ -326,6 +326,55 @@ enum Tools {
 			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [index, stamp])
 			FileHandle.standardError.write(Data("store: \(index) taken in\n  rm \(index)\n".utf8))
 		}
+		for root in roots {
+			let board = root + "/.claude/tasks"
+			guard fm.fileExists(atPath: board), !marked.contains(board), let project = Index.project(store, root, create: true) else { continue }
+			let focus = board + "/focus"
+			let waiting = Set(Tasks.legacy(root).map { Tasks.row(($0 as NSString).lastPathComponent) }.filter { store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND id = ?", [project, $0]).isEmpty })
+			var pictures: [(folder: String, name: String)] = []
+			let folders = ((try? fm.contentsOfDirectory(atPath: board)) ?? []).filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) && !waiting.contains(Tasks.row($0)) }.sorted { Tasks.row($0) < Tasks.row($1) }
+			for folder in folders {
+				for name in ((try? fm.contentsOfDirectory(atPath: board + "/" + folder)) ?? []).sorted() where name.lowercased().hasSuffix(".png") && !marked.contains(board + "/" + folder + "/" + name) {
+					pictures.append((folder, name))
+				}
+			}
+			var said: [String] = []
+			var emptied = false
+			let moved = store.transaction {
+				if fm.fileExists(atPath: focus), !marked.contains(focus) {
+					if store.rows("SELECT 1 FROM task_board_revisions WHERE project_id = ? AND key = 'focus' LIMIT 1", [project]).isEmpty, let held = Base.read(focus).split(separator: "\n").first.map(String.init), Tasks.domains.contains(held) {
+						store.exec("INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) VALUES (?, 'focus', 'upgrade', ?, NULL, ?)", [project, stamp, held])
+						said.append("focus \(held)")
+					}
+					store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [focus, stamp])
+				}
+				let screens = pictures.isEmpty ? nil : Design.board(store, Design.screens, project: project)
+				for picture in pictures {
+					let path = board + "/" + picture.folder + "/" + picture.name
+					let relative = ".claude/tasks/" + picture.folder + "/" + picture.name
+					if let screens {
+						if store.rows("SELECT 1 FROM design_images WHERE board_id = ? AND source = ? LIMIT 1", [screens.id, relative]).isEmpty, let data = fm.contents(atPath: path) {
+							_ = Design.hold(store, screens, (data, picture.name, relative), Design.screens, "", [:], project: project)
+						}
+						if let image = store.rows("SELECT id FROM design_images WHERE board_id = ? AND source = ? ORDER BY id LIMIT 1", [screens.id, relative]).first, let held = store.rows("SELECT images FROM tasks WHERE project_id = ? AND id = ?", [project, Tasks.row(picture.folder)]).first {
+							var listed = held.text(0).filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init)
+							if !listed.contains(String(image.int(0))) { listed.append(String(image.int(0))) }
+							store.exec("UPDATE tasks SET images = ? WHERE project_id = ? AND id = ?", ["[" + listed.joined(separator: ", ") + "]", project, Tasks.row(picture.folder)])
+						}
+					}
+					store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])
+				}
+				if !pictures.isEmpty { said.append("\(pictures.count) images") }
+				if waiting.isEmpty {
+					store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [board, stamp])
+					emptied = true
+				}
+			}
+			if moved, emptied {
+				let counted = said.isEmpty ? "" : ", " + said.joined(separator: ", ")
+				FileHandle.standardError.write(Data("store: \(board) taken in\(counted)\n  rm -r \(board)\n".utf8))
+			}
+		}
 	}
 
 	static func install(_ host: String, _ carried: String) -> Int32 {

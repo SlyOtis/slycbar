@@ -321,6 +321,16 @@ struct DesignSection: View {
 						Icon(name: "chevron.up", tip: "Previous, ⌥↑") { model.stepDesign(false) }
 						Icon(name: "chevron.down", tip: "Next, ⌥↓") { model.stepDesign(true) }
 					}
+					Toggles {
+						Icon(name: "square.grid.3x3", on: studio.part == "grid", tip: "The images of the board") { studio.part = "grid"; studio.at = studio.shown.isEmpty ? -1 : 0 }
+						Icon(name: "pin", on: studio.part == "findings", tip: "The findings pinned on the board, numbered across rounds") { studio.part = "findings"; studio.at = studio.pins.isEmpty ? -1 : 0 }
+						Icon(name: "rectangle.split.3x1", on: studio.part == "concepts", tip: "The concepts side by side, two to four compared") { studio.part = "concepts"; studio.at = studio.concepts.isEmpty ? -1 : 0 }
+						Icon(name: "textformat.size", on: studio.part == "spec", tip: "The spec built from the chosen concept, live") { studio.part = "spec" }
+					}
+					.padding(.leading, 6)
+					if studio.part == "grid" {
+						Slider(value: $studio.zoom, in: 80...360).frame(minWidth: 40, maxWidth: 90).controlSize(.mini).tip("Zoom the grid").padding(.leading, 6)
+					}
 					if studio.part == "grid", !studio.picked.isEmpty {
 						Text("\(studio.picked.count) selected").font(.system(size: 11)).foregroundStyle(Ink.dim).padding(.leading, 6)
 						Icon(name: "trash", tip: "Take the selected images off the board") { studio.remove() }
@@ -329,8 +339,12 @@ struct DesignSection: View {
 						Icon(name: "arrow.clockwise.circle", tip: "New round: every finding not resolved becomes unverified, round \(mood.round + 1)") { studio.round() }
 					}
 					Spacer(minLength: 6)
+					Icon(name: "photo.badge.plus", tip: "Add image files") { studio.files() }
+					Icon(name: "doc.on.clipboard", tip: "Paste an image, files or a url") { studio.paste() }
 					Icon(name: "link.badge.plus", tip: "Add the url in the field to the board") { model.urlDesign() }
 					Icon(name: "plus.rectangle.on.rectangle", tip: "Make a concept named by the field") { studio.make() }
+						.padding(.trailing, 6)
+					Verdict(accept: false, on: false, tip: "Send the text to the Claude Code session of this project, with the board and what is in focus", symbol: "paperplane") { model.askDesign() }
 						.padding(.trailing, 6)
 					if studio.opened > 0, studio.part == "grid" {
 						Verdict(accept: true, on: false, tip: "Pin the rectangle with the text in the field", symbol: "pin") { studio.pin() }
@@ -356,7 +370,7 @@ struct DesignSection: View {
 					}
 				}
 			}
-			.modifier(Dock())
+			.modifier(Composer(deep: 0))
 		}
 		.modifier(Screen(model: model))
 	}

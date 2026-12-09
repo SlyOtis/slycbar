@@ -97,7 +97,7 @@ import Testing
 	let two = Index.project(store, "/tmp/two", create: true)
 	#expect(one != nil && two != nil && one != two)
 	for project in [one, two] {
-		#expect(store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (?, 1, 'a', '1-a.md', '', '')", [project]))
+		#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (?, 1, 'a', '', '')", [project]))
 	}
 	#expect(store.rows("SELECT count(*) FROM tasks WHERE id = 1").first?.int(0) == 2)
 }
@@ -176,7 +176,7 @@ import Testing
 	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
 	#expect(tables.isSuperset(of: ["task_accepts", "task_properties", "task_property_blobs", "task_suites", "task_schedules"]))
 	#expect(store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
-	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 1, 'a', '1-a.md', '', 't')"))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (1, 1, 'a', '', 't')"))
 	#expect(store.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key) VALUES (1, 1, 'me', 't', 'take')"))
 	#expect(!store.exec("UPDATE task_revisions SET agent = 'you'"))
 	#expect(!store.exec("DELETE FROM task_revisions"))
@@ -1066,8 +1066,8 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 @Test func theFillerWhyStepEmptiesTheFillerWhyAndKeepsEveryOtherQuestionColumn() throws {
 	let path = NSTemporaryDirectory() + "slycbar-why-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(4))))
-	#expect(before.version == Store.migrations.count - 4)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(5))))
+	#expect(before.version == Store.migrations.count - 5)
 	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
 	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why, options, summary, unchecked) VALUES (1, 's1', 'Q1', 'a', 't', 'asked in the chat of session s1', 'a\nb\nc', 'two', 'one')"))
 	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why) VALUES (1, 's1', 'Q2', 'b', 't', 'the name is not in the task or the code')"))
@@ -1108,8 +1108,8 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 @Test func theLinksStepFillsTheAsksRowOfEveryStoredQuestionOnATaskAndNothingElse() throws {
 	let path = NSTemporaryDirectory() + "slycbar-links-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3))))
-	#expect(before.version == Store.migrations.count - 3)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(4))))
+	#expect(before.version == Store.migrations.count - 4)
 	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
 	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', '', 't')"))
 	#expect(before.exec("INSERT INTO questions (project_id, task_id, label, text, asked_at) VALUES (1, 7, 'Q1', 'a', '2026-01-02T03:04:05Z')"))
@@ -1152,4 +1152,106 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	let again = x.slybar(["tasks", "links"])
 	#expect(again.out == walked.out)
 	#expect(linked() == both)
+}
+
+@Test func aTaskIsItsIdAndSlugInTheStoreAndTakeWritesNoFile() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let taken = try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend", "the words as said"]))
+	#expect(taken.hasPrefix("task 1: feature, backend, Add the first file\n1-first-file\n"))
+	#expect(!FileManager.default.fileExists(atPath: x.app + "/.claude/tasks"))
+	#expect(x.must(["tasks", "path", "1"])?.trimmingCharacters(in: .whitespacesAndNewlines) == "1-first-file")
+	let store = try #require(stored(x))
+	#expect(!store.rows("SELECT name FROM pragma_table_info('tasks')").map { $0.text(0) }.contains("file"))
+	#expect(store.rows("SELECT words FROM tasks WHERE id = 1").first?.text(0) == "the words as said")
+	#expect(x.must(["tasks", "show", "1"])?.contains("words, 1-first-file\n    the words as said") == true)
+	let held = x.slybar(["tasks", "take", "Another title", "first-file", "feature", "backend"])
+	#expect(held.code == 3)
+	#expect(held.out.contains("1-first-file already holds first-file"))
+	try #require(x.must(["tasks", "take", "Rename the column", "second-file", "feature", "backend"]) != nil)
+	#expect(store.rows("SELECT id, slug FROM tasks ORDER BY id").map { "\($0.int(0)) \($0.text(1))" } == ["1 first-file", "2 second-file"])
+	#expect(!FileManager.default.fileExists(atPath: x.app + "/.claude/tasks"))
+}
+
+@Test func aTaskWithNoImageHoldsBackReadyAndOneWithAnImageIdInItsImagesFieldDoesNot() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare(Base.text(["images": ["web/"], "local": true] as Json)))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	try FileManager.default.createDirectory(atPath: x.app + "/web", withIntermediateDirectories: true)
+	x.git(x.app, ["checkout", "-q", "-b", "feat/1-first-file"])
+	x.commit(x.app, "web/page.txt")
+	x.git(x.app, ["checkout", "-q", "main"])
+	try #require(x.must(["tasks", "put", "1", "status", "done"]) != nil)
+	try #require(x.must(["tasks", "section", "1", "Result"], input: "the page is added\n") != nil)
+	let bare = x.slybar(["tasks", "ready"])
+	#expect(bare.out.contains("holds no image"))
+	try #require(x.must(["tasks", "put", "1", "images", "[7]"]) != nil)
+	#expect(!x.slybar(["tasks", "ready"]).out.contains("holds no image"))
+}
+
+@Test func upgradeIsTheOnlyReaderOfATaskFileAndTheFocusFileGoesToTheStoreWithoutIt() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let board = x.app + "/.claude/tasks"
+	try FileManager.default.createDirectory(atPath: board + "/3/reports", withIntermediateDirectories: true)
+	Base.write(board + "/3-old.md", "---\nid: 3\ntitle: Old\ntype: fix\ndomain: data\n---\nthe old words\n")
+	Base.write(board + "/3/reports/1.md", "---\nagent: swift\nstate: done\ncommit: abc\nline: it was done\ntime: 2026-01-01T00:00:00Z\n---\nfull report\n")
+	Base.write(board + "/focus", "data\n")
+	try #require(x.must(["tasks", "board"]) != nil)
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT count(*) FROM tasks").first?.int(0) == 0)
+	try #require(x.must(["tasks", "upgrade"]) != nil)
+	#expect(store.rows("SELECT id, slug, type, title FROM tasks").map { "\($0.int(0)) \($0.text(1)) \($0.text(2)) \($0.text(3))" } == ["3 old bug Old"])
+	#expect(store.rows("SELECT n, agent, line FROM task_notes WHERE task_id = 3").map { "\($0.int(0)) \($0.text(1)) \($0.text(2))" } == ["1 swift it was done"])
+	#expect(x.must(["tasks", "path", "3"])?.trimmingCharacters(in: .whitespacesAndNewlines) == "3-old")
+	#expect(store.rows("SELECT agent, to_value FROM task_board_revisions WHERE key = 'focus'").map { "\($0.text(0)) \($0.text(1))" } == ["upgrade data"])
+	#expect(FileManager.default.fileExists(atPath: board + "/3-old.md"))
+}
+
+@Test func questionsStatusMakesTheSheetRowWhenNoneWasMadeAndKeepsItsRoundWhenOneWas() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT count(*) FROM reviews WHERE kind = 'questions'").first?.int(0) == 0)
+	let first = x.slybar(["tasks", "questions", "status"])
+	#expect(!first.out.contains("no questions review"))
+	let rows = store.rows("SELECT id, round FROM reviews WHERE kind = 'questions'")
+	#expect(rows.count == 1)
+	_ = x.slybar(["tasks", "questions", "status"])
+	#expect(store.rows("SELECT id, round FROM reviews WHERE kind = 'questions'").map { "\($0.int(0)) \($0.int(1))" } == rows.map { "\($0.int(0)) \($0.int(1))" })
+}
+
+@Test func theLastStepDropsTheFileColumnOfTasksAndTheFileLinksUnderTheTaskFolder() throws {
+	let path = NSTemporaryDirectory() + "slycbar-drop-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
+	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast())))
+	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
+	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', 'w', 't')"))
+	for (target, path) in [("57-a", ".claude/tasks/57-a.md"), ("57-a", "/x/.claude/tasks/57-a.md"), ("a", "Sources/a.swift")] {
+		#expect(before.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (1, 'question', 1, 'names', 'file', ?, ?, '', 't')", [target, path]))
+	}
+	let after = try #require(Store(path))
+	#expect(after.version == Store.migrations.count)
+	#expect(!after.rows("SELECT name FROM pragma_table_info('tasks')").map { $0.text(0) }.contains("file"))
+	#expect(after.rows("SELECT words FROM tasks WHERE id = 7").first?.text(0) == "w")
+	#expect(after.rows("SELECT path FROM links").map { $0.text(0) } == ["Sources/a.swift"])
+}
+
+@Test func aQuestionNamingATaskFileRecordsNoFileLinkOnlyItsTask() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try FileManager.default.createDirectory(atPath: x.app + "/.claude/tasks", withIntermediateDirectories: true)
+	Base.write(x.app + "/.claude/tasks/1-first-file.md", "# first\n")
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let words = "does the plan in .claude/tasks/1-first-file.md name the column of a.txt:1 or not at all"
+	#expect(x.slybar(["tasks", "ask", "1", "Q1", words, "--why", "the name is not in the task or the code", "--about", "contract"] + Served.given).code == 0)
+	let store = try #require(stored(x))
+	let held = store.rows("SELECT rel, target_kind, path FROM links WHERE source_kind = 'question' ORDER BY rel, target_kind, path").map { "\($0.text(0)) \($0.text(1)) \($0.text(2))" }
+	#expect(held.contains("asks task "))
+	#expect(!held.contains { $0.contains(".claude/tasks/") })
 }

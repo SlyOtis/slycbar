@@ -18,6 +18,8 @@ struct Find: Identifiable, Equatable {
 	let first: String
 	let history: [Int]
 	let growth: Double
+	let week: Int
+	var taking = 0
 }
 
 extension Find {

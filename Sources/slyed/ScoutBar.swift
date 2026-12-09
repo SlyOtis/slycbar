@@ -83,6 +83,7 @@ struct ScoutBar: View {
 			}
 			divider
 			Toggles {
+				Icon(name: "flame", on: lookout.order == "week", tip: "Sort by this week: the most stars or points gained in the last seven days first") { lookout.order = "week" }
 				Icon(name: "scope", on: lookout.order == "relevance", tip: "Sort by relevance: analysed with a point worth taking first, then the highest score and growth") { lookout.order = "relevance" }
 				Icon(name: "sparkle", on: lookout.order == "new", tip: "Sort by newest first") { lookout.order = "new" }
 				Icon(name: "chart.line.uptrend.xyaxis", on: lookout.order == "rising", tip: "Sort by rising: the most growth per day first") { lookout.order = "rising" }

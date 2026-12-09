@@ -268,11 +268,9 @@ struct QuestionsPanel: View {
 				Mentioned(model: model, text: asked.why, base: model.folder, color: Ink.dim)
 			}
 			if asked.status != "answered", !asked.picks.isEmpty {
-				HStack(spacing: 6) {
-					ForEach(asked.picks, id: \.self) { pick in
-						Button(pick) { model.respond(asked.id, pick) }.buttonStyle(.bordered).controlSize(.small).cursor(.pointingHand)
-					}
-				}
+				rule()
+				head("Choices")
+				ForEach(Array(asked.picks.enumerated()), id: \.offset) { at, text in option(asked, at, text) }
 			}
 			if asked.status == "answered" {
 				rule()

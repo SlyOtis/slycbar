@@ -228,7 +228,6 @@ enum Guard {
 			let target = word.filter { !"\"'`".contains($0) }
 			guard target.hasSuffix(".md") || target.contains("/.nimpress/") || target.hasPrefix(".nimpress/") else { continue }
 			let full = target.hasPrefix("/") || target.hasPrefix("~") || cwd.isEmpty ? target : cwd + "/" + target
-			if full.contains("/.claude/tasks/") || full.hasPrefix(".claude/tasks/") { continue }
 			return full
 		}
 		return nil
@@ -239,7 +238,7 @@ enum Guard {
 			guard let command = fields["command"] as? String, let target = shelled(command, cwd) else { return nil }
 			return (false, "slybar guard: this command writes \(target), a markdown or documentation file, from the shell. A .md file is written only with the Write or Edit tool and exactly the contents accepted in a Slyed review: put the full proposed contents up with review_open or `slybar review -`, wait with review_wait, and write once the change is accepted. The md-review agent does this for a batch of files.")
 		}
-		if path.isEmpty || ["/.claude/tasks/", "/.claude/state/", "/.claude/projects/"].contains(where: { path.contains($0) }) || path.hasSuffix("/.claude/md_open") { return nil }
+		if path.isEmpty || ["/.claude/state/", "/.claude/projects/"].contains(where: { path.contains($0) }) || path.hasSuffix("/.claude/md_open") { return nil }
 		let settings = path.range(of: "/.claude/settings").map { path.hasSuffix(".json") && path.distance(from: $0.upperBound, to: path.endIndex) >= 5 } ?? false
 		if !settings, path.contains("/.claude/") || path.hasSuffix("/CLAUDE.md") || path == "CLAUDE.md" {
 			var folder: ObjCBool = false

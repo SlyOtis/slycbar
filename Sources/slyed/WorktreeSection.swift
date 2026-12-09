@@ -19,7 +19,7 @@ struct WorktreeSection: View {
 			return
 		}
 		let agent = model.tick.agents.first { $0.name == (row["session"] ?? "") }
-		model.converse(agent, "#\(tree.task) " + (row["title"] ?? ""), agent?.logs.first ?? "", row["path"] ?? "")
+		model.converse(agent, "#\(tree.task) " + (row["title"] ?? ""), agent?.logs.first ?? "", taskText(tree.repo, String(tree.task)))
 	}
 
 	func tag(_ text: String, _ tint: Color) -> some View {

@@ -1263,6 +1263,10 @@ public final class Store {
 			body TEXT NOT NULL,
 			at TEXT NOT NULL
 		) WITHOUT ROWID;
+		""",
+		"""
+		ALTER TABLE tasks DROP COLUMN file;
+		DELETE FROM links WHERE target_kind = 'file' AND (path LIKE '.claude/tasks/%' OR path LIKE '%/.claude/tasks/%');
 		"""
 	]
 

@@ -26,7 +26,7 @@ import Testing
 	#expect(parsed.body == "\nwords\n\n## Trace\n\nx\n")
 	let store = try #require(Store(fx + "/x.db"))
 	#expect(store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
-	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 12, 'a', '12-a.md', 'words', 't')"))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (1, 12, 'a', 'words', 't')"))
 	#expect(store.exec("INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) VALUES (1, 12, 1, 'go', 'done', '', 'one', 'full', 't')"))
 	#expect(!store.exec("INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) VALUES (1, 12, 1, 'go', 'done', '', 'one', 'full', 't')"))
 }

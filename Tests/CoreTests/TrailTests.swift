@@ -37,7 +37,7 @@ func trailProject(_ files: [String: String]) throws -> (root: String, store: Sto
 }
 
 func trailTask(_ store: Store, _ project: Int, _ id: Int, session: String = "", status: String = "doing") {
-	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at, session, status, title) VALUES (?, ?, ?, ?, '', '', ?, ?, 'trail')", [project, id, "trail-\(id)", "\(id)-trail-\(id).md", session, status]))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, session, status, title) VALUES (?, ?, ?, '', '', ?, ?, 'trail')", [project, id, "trail-\(id)", session, status]))
 }
 
 func trailTexts(_ source: String, _ language: String) -> [String] {

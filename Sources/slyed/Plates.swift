@@ -31,7 +31,10 @@ final class Plates {
 
 	func read(_ url: URL) -> NSImage? {
 		let path = cache + "/scout/" + String(url.absoluteString.filter { $0.isLetter || $0.isNumber }.suffix(180))
-		if let kept = NSImage(contentsOfFile: path) { return kept }
+		let small = { (source: CGImageSource?) -> NSImage? in
+			source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary) }.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+		}
+		if let kept = small(CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)) { return kept }
 		var request = URLRequest(url: url, timeoutInterval: 20)
 		request.setValue("slyed", forHTTPHeaderField: "User-Agent")
 		for attempt in 0..<4 {
@@ -44,7 +47,7 @@ final class Plates {
 				done.signal()
 			}.resume()
 			done.wait()
-			if status == 200, let data, let image = NSImage(data: data) {
+			if status == 200, let data, let image = small(CGImageSourceCreateWithData(data as CFData, nil)) {
 				try? FileManager.default.createDirectory(atPath: cache + "/scout", withIntermediateDirectories: true)
 				try? data.write(to: URL(fileURLWithPath: path))
 				return image

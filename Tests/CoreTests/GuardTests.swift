@@ -262,3 +262,9 @@ private func repo(_ files: [String: String], facts: Json = [:]) -> String {
 	#expect(reason?.contains("under **Questions**") == false)
 	#expect(Guard.unheld("**Done**\n\nAll of it.\n") == nil)
 }
+
+@Test func aMarkdownFileUnderTheTaskFolderIsHeldLikeAnyOtherAndTheFocusFileIsNotAMarkdownPath() {
+	#expect(Guard.shelled("echo x > .claude/tasks/1-a.md", "/app") == "/app/.claude/tasks/1-a.md")
+	#expect(Guard.docs("Bash", ["command": "echo x > .claude/tasks/1-a.md"], "", "/app", "")?.reason.contains("/app/.claude/tasks/1-a.md") == true)
+	#expect(Guard.shelled("echo frontend > .claude/tasks/focus", "/app") == nil)
+}

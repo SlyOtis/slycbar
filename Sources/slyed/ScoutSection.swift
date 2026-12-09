@@ -81,11 +81,11 @@ struct ScoutSection: View {
 						.tip("Growth per day since it was first seen")
 				}
 				Spacer(minLength: 0)
-				if !item.points("worth taking").isEmpty {
-					Label("\(item.points("worth taking").count)", systemImage: "sparkle")
+				if item.taking > 0 {
+					Label("\(item.taking)", systemImage: "sparkle")
 						.labelStyle(.titleAndIcon).font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.accent)
 						.padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Ink.accent.opacity(0.16)))
-						.tip("The analysis found \(item.points("worth taking").count) to take")
+						.tip("The analysis found \(item.taking) to take")
 				}
 			}
 			.lineLimit(1)

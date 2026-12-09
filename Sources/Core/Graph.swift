@@ -230,9 +230,9 @@ enum Graph {
 	static func task(_ store: Store, _ project: Int, _ model: inout Model, _ id: Int) -> String {
 		let key = "task:\(id)"
 		guard !model.has(key) else { return key }
-		let row = store.rows("SELECT t.file, coalesce(nullif(t.title, ''), t.slug), t.status FROM tasks t WHERE t.project_id = ? AND t.id = ?", [project, id]).first
+		let row = store.rows("SELECT coalesce(nullif(t.title, ''), t.slug), t.status FROM tasks t WHERE t.project_id = ? AND t.id = ?", [project, id]).first
 		let up = model.top()
-		model.node(key, "task", ("#\(id) " + (row?.text(1) ?? "")).trimmingCharacters(in: .whitespaces), parent: up, note: row?.text(2) ?? "", path: row?.text(0) ?? "")
+		model.node(key, "task", ("#\(id) " + (row?.text(0) ?? "")).trimmingCharacters(in: .whitespaces), parent: up, note: row?.text(1) ?? "")
 		for solved in store.rows("SELECT s.id, s.commit_sha, s.contexts, s.tools, p.id, p.title FROM solutions s LEFT JOIN plans p ON p.id = s.plan_id WHERE s.project_id = ? AND s.task_id = ? ORDER BY s.id", [project, id]) {
 			let made = "solution:\(solved.int(0))"
 			model.node(made, "solution", String(solved.text(1).prefix(9)), parent: up, note: "\(solved.int(2)) lookups " + solved.text(3))
@@ -296,9 +296,6 @@ enum Graph {
 		case "dependency":
 			guard let row = store.rows("SELECT m.path, d.line FROM dependencies d JOIN files m ON m.id = d.file_id WHERE m.project_id = ? AND d.name = ? ORDER BY m.path, d.line LIMIT 1", [project, target]).first else { return ("", nil) }
 			return (row.text(0), row.int(1))
-		case "task":
-			guard let row = store.rows("SELECT file FROM tasks WHERE project_id = ? AND id = ?", [project, Int(target) ?? 0]).first else { return ("", nil) }
-			return (row.text(0), nil)
 		default:
 			return ("", nil)
 		}

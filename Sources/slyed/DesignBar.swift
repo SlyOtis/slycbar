@@ -33,17 +33,6 @@ struct DesignBar: View {
 				ProgressView().controlSize(.small)
 				Text(studio.busy).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).layoutPriority(-1)
 			}
-			if studio.part == "grid" {
-				Slider(value: $studio.zoom, in: 80...360).frame(minWidth: 40, maxWidth: 90).controlSize(.mini).tip("Zoom the grid")
-			}
-			Toggles {
-				Icon(name: "square.grid.3x3", on: studio.part == "grid", tip: "The images of the board") { studio.part = "grid"; studio.at = studio.shown.isEmpty ? -1 : 0 }
-				Icon(name: "pin", on: studio.part == "findings", tip: "The findings pinned on the board, numbered across rounds") { studio.part = "findings"; studio.at = studio.pins.isEmpty ? -1 : 0 }
-				Icon(name: "rectangle.split.3x1", on: studio.part == "concepts", tip: "The concepts side by side, two to four compared") { studio.part = "concepts"; studio.at = studio.concepts.isEmpty ? -1 : 0 }
-				Icon(name: "textformat.size", on: studio.part == "spec", tip: "The spec built from the chosen concept, live") { studio.part = "spec" }
-			}
-			Icon(name: "photo.badge.plus", tip: "Add image files") { studio.files() }
-			Icon(name: "doc.on.clipboard", tip: "Paste an image, files or a url") { studio.paste() }
 		}
 	}
 }

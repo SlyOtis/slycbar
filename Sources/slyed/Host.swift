@@ -768,7 +768,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func retalk() {
-		guard let talk = model.talk, let agent = talk.agent, talk.file.isEmpty, let log = model.tick.agents.first(where: { $0.id == agent.id })?.logs.first else {
+		guard let talk = model.talk, let agent = talk.agent, talk.text.isEmpty, let log = model.tick.agents.first(where: { $0.id == agent.id })?.logs.first else {
 			heard = ("", 0, [])
 			return
 		}
@@ -1019,19 +1019,18 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		return (begin + cut, Array(found.suffix(90)))
 	}
 
-	func converse(_ agent: Agent?, _ title: String, _ log: String, _ file: String) {
+	func converse(_ agent: Agent?, _ title: String, _ log: String, _ text: String) {
 		model.reply = ""
-		model.talk = Model.Talk(agent: agent, title: title, detail: file.isEmpty ? model.short(agent?.dir ?? "") : model.short(file), file: file, lines: [])
+		model.talk = Model.Talk(agent: agent, title: title, detail: text.isEmpty ? model.short(agent?.dir ?? "") : "", text: text, lines: [])
 		DispatchQueue.global().async {
 			var lines: [String] = []
-			if !file.isEmpty {
-				let parts = self.decode(file).components(separatedBy: "\n---\n")
-				lines.append(parts.count > 1 ? parts.dropFirst().joined(separator: "\n---\n") : parts[0])
+			if !text.isEmpty {
+				lines.append(text)
 			}
 			let (read, said) = log.isEmpty ? (0, []) : self.statements(log, 0, [])
 			lines += said
 			DispatchQueue.main.async {
-				if file.isEmpty {
+				if text.isEmpty {
 					self.heard = (log, read, said)
 				}
 				guard self.model.talk?.title == title else { return }
@@ -1191,7 +1190,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			var kit = Model.Kit()
 			kit.top = base
 			for task in taskRows(base).reversed() {
-				kit.tasks.append((task["path"] ?? "", task["id"] ?? "", task["title"] ?? "", task["status"] ?? ""))
+				kit.tasks.append((task["id"] ?? "", task["title"] ?? "", task["status"] ?? ""))
 			}
 			kit.agents = ((try? fm.contentsOfDirectory(atPath: dir + "/agents")) ?? []).filter { $0.hasSuffix(".md") }.sorted().map { dir + "/agents/" + $0 }
 			kit.skills = ((try? fm.contentsOfDirectory(atPath: dir + "/skills")) ?? []).sorted().map { dir + "/skills/" + $0 + "/SKILL.md" }.filter { fm.fileExists(atPath: $0) }
@@ -1546,9 +1545,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	func finds(_ out: [[String: Any]]) -> [Find] {
 		out.map { one in
-			Find(id: one["id"] as? Int ?? 0, source: one["source"] as? String ?? "", kind: one["kind"] as? String ?? "", title: one["title"] as? String ?? "", url: one["url"] as? String ?? "", link: one["link"] as? String ?? "",
+			var found = Find(id: one["id"] as? Int ?? 0, source: one["source"] as? String ?? "", kind: one["kind"] as? String ?? "", title: one["title"] as? String ?? "", url: one["url"] as? String ?? "", link: one["link"] as? String ?? "",
 				image: one["image"] as? String ?? "", score: one["score"] as? Int ?? 0, description: one["description"] as? String ?? "", language: one["language"] as? String ?? "", topics: one["topics"] as? [String] ?? [],
-				mark: one["mark"] as? String ?? "", note: one["note"] as? String ?? "", first: one["first_seen"] as? String ?? "", history: one["history"] as? [Int] ?? [], growth: (one["growth"] as? NSNumber)?.doubleValue ?? 0)
+				mark: one["mark"] as? String ?? "", note: one["note"] as? String ?? "", first: one["first_seen"] as? String ?? "", history: one["history"] as? [Int] ?? [], growth: (one["growth"] as? NSNumber)?.doubleValue ?? 0, week: one["week"] as? Int ?? 0)
+			found.taking = found.points("worth taking").count
+			return found
 		}
 	}
 
@@ -1944,6 +1945,31 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		model.pulse.draft = ""
 		addDesign([text])
+	}
+
+	func askDesign() {
+		let asked = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !asked.isEmpty else {
+			model.status = "write the message first"
+			return
+		}
+		let studio = model.studio
+		let shot = studio.part == "grid" && studio.at >= 0 && studio.at < studio.shown.count ? studio.shown[studio.at] : nil
+		var message = "Message from Slyed on the design board \"" + (studio.mood?.name ?? "") + "\" of " + model.root + ", " + studio.part + ". " + asked
+		if let shot {
+			message += "\nImage in focus: \(shot.id) " + shot.name + ", read with slybar design show."
+		}
+		if let current = studio.current {
+			message += "\nConcept in focus: " + current.name
+		}
+		slyed.copy(message)
+		guard let agent = model.tick.agents.first(where: { !$0.dir.isEmpty && (model.root + "/").hasPrefix($0.dir + "/") }), !agent.socket.isEmpty else {
+			model.status = "no Claude Code session on this project, the message is copied"
+			return
+		}
+		model.pulse.draft = ""
+		model.status = post(agent.socket, message) ? "sent to " + agent.name : "not sent to " + agent.name + ", the message is copied"
+		converse(agent, agent.name, agent.logs.first ?? "", "")
 	}
 
 	func makeConcept() {
@@ -3709,9 +3735,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					continue
 				}
 				for task in taskRows(repo, ["title", "type", "domain", "status", "tree", "session", "updated_at"]) {
-					let path = task["path"] ?? ""
+					let number = task["id"] ?? ""
 					let updated = stamp.date(from: task["updated_at"] ?? "") ?? .distantPast
-					cards.append(Card(id: path, repo: repo, number: task["id"] ?? "", title: task["title"] ?? (path as NSString).lastPathComponent, kind: task["type"] ?? "", domain: task["domain"] ?? "", status: task["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
+					cards.append(Card(id: repo + "#" + number, repo: repo, number: number, title: task["title"] ?? "", kind: task["type"] ?? "", domain: task["domain"] ?? "", status: task["status"].flatMap { $0.isEmpty ? nil : $0 } ?? "draft",
 						tree: task["tree"] ?? "", session: task["session"] ?? "", updated: updated, questions: Int(task["asked"] ?? "") ?? 0))
 				}
 				focus[repo] = taskFocus(repo)
@@ -4405,6 +4431,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.win.makeFirstResponder(self.model.media.isEmpty && !self.model.file.isEmpty ? self.pad : self.web)
 		}
 		NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [unowned self] event in
+			if event.keyCode == 1, [[.command, .shift], [.control, .shift]].contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) {
+				withAnimation(.easeOut(duration: 0.2)) { self.model.bare.toggle() }
+				UserDefaults.standard.set(self.model.bare, forKey: "bare")
+				return nil
+			}
 			if let slate = self.sheet.slate, self.win.firstResponder === slate {
 				if self.struck("accept", event) {
 					self.sheet.settle(true)
@@ -4597,6 +4628,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.stepDesign = { [unowned self] in self.stepDesign($0) }
 		model.judgeDesign = { [unowned self] in self.judgeDesign($0) }
 		model.urlDesign = { [unowned self] in self.urlDesign() }
+		model.askDesign = { [unowned self] in self.askDesign() }
 		model.studio.load = { [unowned self] in self.loadDesign() }
 		model.studio.add = { [unowned self] in self.addDesign($0) }
 		model.studio.drop = { [unowned self] in self.dropDesign($0) }

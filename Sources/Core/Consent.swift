@@ -87,7 +87,7 @@ public enum Consent {
 	static let moved = [
 		{ () -> String in
 			let columns = Tasks.fields.filter { $0 != "id" && $0 != "created_at" }
-			return "INSERT INTO tasks (project_id, id, slug, file, words, created_at, " + columns.joined(separator: ", ") + ") SELECT ?1, t.id, t.slug, t.file, t.words, t.created_at, " + columns.map { "coalesce((SELECT f.value FROM old.task_fields f WHERE f.task_id = t.id AND f.key = '\($0)'), '')" }.joined(separator: ", ") + " FROM old.tasks t"
+			return "INSERT INTO tasks (project_id, id, slug, words, created_at, " + columns.joined(separator: ", ") + ") SELECT ?1, t.id, t.slug, t.words, t.created_at, " + columns.map { "coalesce((SELECT f.value FROM old.task_fields f WHERE f.task_id = t.id AND f.key = '\($0)'), '')" }.joined(separator: ", ") + " FROM old.tasks t"
 		}(),
 		"INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) SELECT ?1, task_id, agent, at, key, from_value, to_value FROM old.task_revisions ORDER BY id",
 		"INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) SELECT ?1, key, agent, at, from_value, to_value FROM old.task_board_revisions ORDER BY id",

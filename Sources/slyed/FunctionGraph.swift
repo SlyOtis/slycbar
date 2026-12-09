@@ -143,7 +143,19 @@ struct FunctionGraph: View {
 							}
 						}
 						head("tasks \(seen.tasks.count)")
-						ForEach(seen.tasks) { link("#", $0) }
+						ForEach(seen.tasks) { item in
+							HStack(spacing: 6) {
+								Text("#").font(.system(size: 10)).foregroundStyle(Ink.dim).frame(width: 12)
+								Button {
+									model.inspected = ""
+									model.converse(nil, "#" + item.id + " " + item.title, "", taskText(seen.root, item.id))
+								} label: {
+									Text(item.title).font(.system(size: 12)).foregroundStyle(Ink.fg).lineLimit(1)
+								}
+								.buttonStyle(.plain).cursor(.pointingHand)
+							}
+							.padding(.leading, 22)
+						}
 					}
 					.padding(.bottom, 12)
 				}

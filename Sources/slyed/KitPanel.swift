@@ -15,7 +15,7 @@ struct KitPanel: View {
 		model.jump(path, line)
 	}
 
-	func row(_ title: String, _ detail: String, _ path: String) -> some View {
+	func row(_ title: String, _ detail: String, _ tip: String, _ action: @escaping () -> Void) -> some View {
 		Hover { over in
 			HStack(spacing: 6) {
 				Text(title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
@@ -25,9 +25,9 @@ struct KitPanel: View {
 			.padding(.horizontal, 4).padding(.vertical, 3)
 			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
 			.contentShape(Rectangle())
-			.cursor(.pointingHand).onTapGesture { open(path, nil) }
+			.cursor(.pointingHand).onTapGesture { action() }
 		}
-		.tip(path)
+		.tip(tip)
 	}
 
 	var body: some View {
@@ -39,7 +39,11 @@ struct KitPanel: View {
 					ScrollView {
 						VStack(spacing: 0) {
 							ForEach(Array(kit.tasks.enumerated()), id: \.offset) { _, task in
-								row("#" + task.id + " " + task.title, task.status, task.path)
+								row("#" + task.id + " " + task.title, task.status, "#" + task.id) {
+									model.kitOpen = false
+									model.boardOpen = false
+									model.converse(nil, "#" + task.id + " " + task.title, "", taskText(kit.top, task.id))
+								}
 							}
 						}
 					}
@@ -50,13 +54,13 @@ struct KitPanel: View {
 				VStack(alignment: .leading, spacing: 3) {
 					head("Agents · \(kit.agents.count)")
 					ForEach(kit.agents, id: \.self) { path in
-						row(((path as NSString).lastPathComponent as NSString).deletingPathExtension, "", path)
+						row(((path as NSString).lastPathComponent as NSString).deletingPathExtension, "", path) { open(path, nil) }
 					}
 					head("Skills · \(kit.skills.count)")
 					ScrollView {
 						VStack(spacing: 0) {
 							ForEach(kit.skills, id: \.self) { path in
-								row(((path as NSString).deletingLastPathComponent as NSString).lastPathComponent, "", path)
+								row(((path as NSString).deletingLastPathComponent as NSString).lastPathComponent, "", path) { open(path, nil) }
 							}
 						}
 					}

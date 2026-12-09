@@ -96,6 +96,7 @@ final class Model: ObservableObject {
 	@Published var graph = false
 	@Published var drawing = false
 	@Published var whole = false
+	@Published var bare = UserDefaults.standard.bool(forKey: "bare")
 	@Published var atlas = ""
 	@Published var inspected = ""
 	@Published var graphAim = ""
@@ -256,14 +257,14 @@ final class Model: ObservableObject {
 		let agent: Agent?
 		let title: String
 		let detail: String
-		let file: String
+		let text: String
 		var lines: [String]
 	}
 
 	struct Kit {
 		var top = ""
 		var file = ""
-		var tasks: [(path: String, id: String, title: String, status: String)] = []
+		var tasks: [(id: String, title: String, status: String)] = []
 		var agents: [String] = []
 		var skills: [String] = []
 		var memory: [(line: Int, kind: String, asked: String, answer: String)] = []
@@ -305,6 +306,7 @@ final class Model: ObservableObject {
 	var stepDesign: (Bool) -> Void = { _ in }
 	var judgeDesign: (String) -> Void = { _ in }
 	var urlDesign: () -> Void = {}
+	var askDesign: () -> Void = {}
 	@Published var standing = Standing()
 	@Published var worktrees: [Worktree] = []
 	var untree: ([String]) -> Void = { _ in }

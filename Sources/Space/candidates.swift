@@ -272,7 +272,6 @@ extension Work {
 				var a = stat(), i = stat()
 				let logs = git(t, ["rev-parse", "--git-dir"]).out + "/logs/HEAD"
 				if stat(logs, &a) == 0, stat(recent, &i) != 0 || a.st_mtimespec.tv_sec > i.st_mtimespec.tv_sec { continue }
-				if folder(main + "/.claude/tasks"), pending(main + "/.claude/tasks", t) { continue }
 				let n = git(main, ["rev-list", "--count", "HEAD..\(b)"])
 				let ahead = n.code == 0 ? n.out : n.out + "1"
 				if ahead == "0" {
@@ -402,20 +401,6 @@ extension Work {
 			guard whole(k) > 102400, !loaded(d), !opened(d), !tracked(d) else { continue }
 			emit(row("cache", k, "rm", d, "\(basename(d)) in \(basename(dirname(d))) is marked CACHEDIR.TAG, no process holds a file in it, rebuilt by its tool", "tool caches"))
 		}
-	}
-
-	func pending(_ tasks: String, _ tree: String) -> Bool {
-		var found = false
-		for file in glob(tasks, ".md") {
-			guard let d = FileManager.default.contents(atPath: file) else { return false }
-			var s = "", r = ""
-			for l in lines(String(decoding: d, as: UTF8.self)) {
-				if l.hasPrefix("state:") { s = at(words(l), 1) }
-				if l.hasPrefix("tree:") { r = at(words(l), 1) }
-				if r == tree, !s.isEmpty, s != "served", s != "review", s != "done" { found = true }
-			}
-		}
-		return found
 	}
 
 	func redundant(_ emit: Emit) {

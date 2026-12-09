@@ -121,13 +121,6 @@ struct Talking: View {
 					Mentioned(model: model, text: talk.title, base: model.base, size: 13, semibold: true, lines: 1, lazy: true)
 					Mentioned(model: model, text: talk.detail, base: model.base, size: 11, color: Ink.dim, lines: 1, lazy: true)
 					Spacer(minLength: 8)
-					if !talk.file.isEmpty {
-						Icon(name: "square.and.pencil", tip: "Open the task file in the editor") {
-							model.talk = nil
-							model.boardOpen = false
-							model.jump(talk.file, nil)
-						}
-					}
 					Icon(name: "xmark", tip: "Close, esc") { model.talk = nil }
 				}
 				.padding(.horizontal, 14).padding(.vertical, 10)

@@ -98,10 +98,6 @@ enum Tasks {
 		return (ran.code, ran.out.trimmingCharacters(in: .whitespacesAndNewlines))
 	}
 
-	static func number(_ name: String) -> Int {
-		Int(name.prefix { $0.isNumber }) ?? 0
-	}
-
 	static let fields = ["id", "parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images", "fanout"]
 	private static var held: Int?
 	static var project: Int { held ?? 0 }
@@ -117,23 +113,23 @@ enum Tasks {
 	}
 
 	static func row(_ file: String) -> Int {
-		number((file as NSString).lastPathComponent)
+		Int(file.prefix { $0.isNumber }) ?? 0
 	}
 
-	static func disk() -> [String] {
-		((try? FileManager.default.contentsOfDirectory(atPath: board)) ?? []).filter { name in
+	static func legacy(_ root: String) -> [String] {
+		let folder = root + "/.claude/tasks"
+		return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { name in
 			let digits = name.prefix { $0.isNumber }
 			return !digits.isEmpty && name.dropFirst(digits.count).hasPrefix("-") && name.hasSuffix(".md")
-		}.sorted { number($0) < number($1) }.map { board + "/" + $0 }
+		}.sorted { row($0) < row($1) }.map { folder + "/" + $0 }
 	}
 
 	static func files() -> [String] {
-		(store()?.rows("SELECT file FROM tasks WHERE project_id = ? ORDER BY id", [project]) ?? []).map { board + "/" + $0.text(0) }
+		(store()?.rows("SELECT id, slug FROM tasks WHERE project_id = ? ORDER BY id", [project]) ?? []).map { "\($0.int(0))-\($0.text(1))" }
 	}
 
 	static func find(_ id: String) -> String? {
-		let task = id.hasPrefix("/") ? row(id) : Int(id) ?? -1
-		return store()?.rows("SELECT file FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first.map { board + "/" + $0.text(0) }
+		store()?.rows("SELECT id, slug FROM tasks WHERE project_id = ? AND id = ?", [project, Int(id) ?? -1]).first.map { "\($0.int(0))-\($0.text(1))" }
 	}
 
 	static func missing(_ id: String) -> Int32 {
@@ -170,8 +166,7 @@ enum Tasks {
 	}
 
 	static func slug(_ file: String) -> String {
-		let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
-		return String(stem.drop { $0.isNumber }.dropFirst())
+		String(file.drop { $0.isNumber }.dropFirst())
 	}
 
 	static func issue(_ file: String) -> String {
@@ -260,7 +255,7 @@ enum Tasks {
 
 	static func queue() -> [(at: Int, file: String)] {
 		files().filter { get($0, "status") != "done" }.map { file in
-			(place(file), get(file, "type") == "bug" ? 0 : 1, number((file as NSString).lastPathComponent), file)
+			(place(file), get(file, "type") == "bug" ? 0 : 1, row(file), file)
 		}.sorted { ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2) }.map { ($0.0, $0.3) }
 	}
 
@@ -557,16 +552,15 @@ enum Tasks {
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		guard let made = create(store, title, slug, kind, domain, size, args.dropFirst(4).joined(separator: " "), anyway: anyway) else { return 3 }
 		Base.say("task \(made.id): \(kind), \(domain), \(title)")
-		Base.say(made.file)
+		Base.say(made.handle)
 		made.follows.forEach(Base.say)
 		release()
 		return next()
 	}
 
-	static func create(_ store: Store, _ title: String, _ slug: String, _ kind: String, _ domain: String, _ size: String, _ words: String, anyway: Bool) -> (id: Int, file: String, follows: [String])? {
-		try? FileManager.default.createDirectory(atPath: board, withIntermediateDirectories: true)
-		if let held = (files() + disk()).first(where: { Tasks.slug($0) == slug }) {
-			Base.say("task: \((held as NSString).lastPathComponent) already holds \(slug)")
+	static func create(_ store: Store, _ title: String, _ slug: String, _ kind: String, _ domain: String, _ size: String, _ words: String, anyway: Bool) -> (id: Int, handle: String, follows: [String])? {
+		if let held = files().first(where: { Tasks.slug($0) == slug }) {
+			Base.say("task: \(held) already holds \(slug)")
 			return nil
 		}
 		if !anyway {
@@ -586,17 +580,14 @@ enum Tasks {
 		}
 		let week = Date().addingTimeInterval(-7 * 86400)
 		let follows = files().filter { alike(title, get($0, "title")) >= 0.6 && (finished($0).map { $0 >= week } ?? false) }.map { "follows #\(get($0, "id")): \(get($0, "title"))" }
-		let id = max(store.rows("SELECT coalesce(max(id), 0) FROM tasks WHERE project_id = ?", [project]).first?.int(0) ?? 0, disk().last.map(row) ?? 0) + 1
-		let name = "\(id)-\(slug).md"
-		let file = board + "/" + name
+		let id = (store.rows("SELECT coalesce(max(id), 0) FROM tasks WHERE project_id = ?", [project]).first?.int(0) ?? 0) + 1
 		let now = stamp()
 		let values = ["depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)", "session": Review.session()["sessionId"] as? String ?? "",
 			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "updated_at": now, "images": "[]"]
 		let columns = fields.filter { $0 != "id" && $0 != "created_at" }
-		Base.write(file, (["# " + title] + (words.isEmpty ? [] : ["", words])).joined(separator: "\n") + "\n")
-		store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, name, words, now] + columns.map { (values[$0] ?? "") as Any? })
+		store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, words, now] + columns.map { (values[$0] ?? "") as Any? })
 		revise(id, "take", nil, title)
-		return (id, file, follows)
+		return (id, "\(id)-\(slug)", follows)
 	}
 
 	static var program: String { Base.env["SLYCBAR_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude" }
@@ -627,7 +618,7 @@ enum Tasks {
 			let needs = one["depends"] as? [String] ?? []
 			guard !said(one, "title").isEmpty, !said(one, "words").isEmpty, !said(one, "trace").isEmpty else { return Base.fail("plan: task \(at + 1) lacks a title, words or trace") }
 			guard slug.firstMatch(of: #/^[a-z0-9]+(-[a-z0-9]+)*$/#) != nil, slugs.filter({ $0 == slug }).count == 1 else { return Base.fail("plan: task \(at + 1) slug \"\(slug)\" is not lowercase words joined by hyphens, or is named twice") }
-			if let held = (files() + disk()).first(where: { Tasks.slug($0) == slug }) { return Base.fail("plan: \((held as NSString).lastPathComponent) already holds \(slug)") }
+			if let held = files().first(where: { Tasks.slug($0) == slug }) { return Base.fail("plan: \(held) already holds \(slug)") }
 			if let code = named(said(one, "kind"), said(one, "domain")) { return code }
 			guard sized(said(one, "size")) != nil else { return Base.fail("plan: task \(at + 1) size \(said(one, "size")) is none of " + sizes.joined(separator: " "), 2) }
 			guard !scope.isEmpty else { return Base.fail("plan: task \(at + 1) owns no path", 2) }
@@ -641,8 +632,8 @@ enum Tasks {
 		for (at, one) in given.enumerated() {
 			guard let made = create(store, said(one, "title"), slugs[at], said(one, "kind"), said(one, "domain"), said(one, "size"), said(one, "words"), anyway: true) else { return Base.fail("plan: task \(at + 1) was not taken") }
 			ids[slugs[at]] = made.id
-			filed[slugs[at]] = made.file
-			put(made.file, "scope", "[" + (one["scope"] as? [String] ?? []).joined(separator: ", ") + "]")
+			filed[slugs[at]] = made.handle
+			put(made.handle, "scope", "[" + (one["scope"] as? [String] ?? []).joined(separator: ", ") + "]")
 			store.exec("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, 'Trace', ?, 'plan', ?)", [project, made.id, said(one, "trace"), stamp()])
 			revise(made.id, "section", nil, "Trace", by: "plan")
 		}
@@ -1566,7 +1557,7 @@ enum Tasks {
 		for found in said.matches(of: #/[\w.@\-\/]+\.[A-Za-z][A-Za-z0-9]{0,5}(?::(\d+))?/#) {
 			let written = String(found.0).split(separator: ":", maxSplits: 1)[0]
 			let relative = written.hasPrefix(main + "/") ? String(written.dropFirst(main.count + 1)) : String(written)
-			guard !relative.hasPrefix("/"), let path = Resolver.normal(relative), !path.isEmpty else { continue }
+			guard !relative.hasPrefix("/"), let path = Resolver.normal(relative), !path.isEmpty, !path.contains(".claude/tasks/") else { continue }
 			var folder: ObjCBool = false
 			var at: String?
 			if FileManager.default.fileExists(atPath: main + "/" + path, isDirectory: &folder), !folder.boolValue {
@@ -1879,7 +1870,7 @@ enum Tasks {
 		switch args.first ?? "" {
 		case "status", "wait":
 			if args.first == "wait", args.count > 1, !(1...longest).contains(Int(args[1]) ?? 0) { return Base.fail("questions wait: seconds is a whole number from 1 to \(longest), 600 by default", 2) }
-			guard let id = store()?.rows("SELECT id FROM reviews WHERE kind = 'questions' AND dir = ?", [main]).first?.int(0) else { return Base.fail("no questions review on \(name)") }
+			guard let store = store(), let id = store.rows("SELECT id FROM reviews WHERE kind = 'questions' AND dir = ?", [main]).first?.int(0) ?? Review.sheet(store, main, Review.session()["sessionId"] as? String ?? "") else { return Base.fail("tasks: the questions review was not stored", 4) }
 			return Review.review([String(id)] + args)
 		case "":
 			let asked = store().map { listed($0, main) } ?? []
@@ -1937,9 +1928,8 @@ enum Tasks {
 				lacking = true
 			}
 			let base = get(file, "base")
-			let images = ((try? FileManager.default.contentsOfDirectory(atPath: board + "/" + id)) ?? []).filter { $0.hasSuffix(".png") }
-			if !shown.isEmpty, images.isEmpty, !git(["diff", "--name-only", base.isEmpty ? "origin/main" : base, work, "--"] + shown).out.isEmpty {
-				Base.say("task \(id): touches \(shown.joined(separator: " ")) and has no image under .claude/tasks/\(id)/")
+			if !shown.isEmpty, items(file, "images").isEmpty, !git(["diff", "--name-only", base.isEmpty ? "origin/main" : base, work, "--"] + shown).out.isEmpty {
+				Base.say("task \(id): touches \(shown.joined(separator: " ")) and holds no image, slybar design add <file> --board screens, then slybar tasks put \(id) images [<image id>]")
 				lacking = true
 			}
 			if !local, number.isEmpty {
@@ -2487,9 +2477,9 @@ enum Tasks {
 		var taken = 0
 		var held = 0
 		var renamed = 0
-		for path in disk() {
+		for path in legacy(main) {
 			let name = (path as NSString).lastPathComponent
-			let task = number(name)
+			let task = row(name)
 			guard store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND id = ?", [project, task]).isEmpty else {
 				held += 1
 				continue
@@ -2542,7 +2532,7 @@ enum Tasks {
 			}
 			let columns = fields.filter { column in column != "id" && column != "created_at" && values.contains { $0.key == column } }
 			store.transaction {
-				store.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at\(columns.map { ", " + $0 }.joined())) VALUES (?, ?, ?, ?, ?, ?\(columns.map { _ in ", ?" }.joined()))", [project, task, slug(path), name, words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), values.first { $0.key == "created_at" }?.value ?? at] + columns.map { column in (values.first { $0.key == column }?.value ?? "") as Any? })
+				store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at\(columns.map { ", " + $0 }.joined())) VALUES (?, ?, ?, ?, ?\(columns.map { _ in ", ?" }.joined()))", [project, task, slug((name as NSString).deletingPathExtension), words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), values.first { $0.key == "created_at" }?.value ?? at] + columns.map { column in (values.first { $0.key == column }?.value ?? "") as Any? })
 				store.many("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at) VALUES (?, ?, ?, ?, 'upgrade', ?)", open.map { [project, task, $0.0, $0.1, at] })
 				store.many("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at) VALUES (?, ?, ?, ?, 'upgrade', ?, ?, 'upgrade', ?)", answered.map { [project, task, $0.label, $0.text, at, $0.answer, at] })
 				store.many("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, 'upgrade', ?)", kept.map { [project, task, $0.heading, $0.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at] })
@@ -2566,10 +2556,6 @@ enum Tasks {
 		Base.say("kind: \(renamed) tasks moved from fix to bug in the store")
 		Base.say("no domain: \(bare.count) open, each takes slybar tasks label <id> <feature|bug|check> <domain>")
 		bare.forEach(Base.say)
-		if store.rows("SELECT 1 FROM task_board_revisions WHERE project_id = ? AND key = 'focus' LIMIT 1", [project]).isEmpty, let held = Base.read(board + "/focus").split(separator: "\n").first.map(String.init), domains.contains(held) {
-			putFocus(held, by: "upgrade")
-			Base.say("focus: \(held) taken from .claude/tasks/focus into the store, the file is read no more")
-		}
 		return backfill()
 	}
 
@@ -2737,7 +2723,7 @@ enum Tasks {
 		for name in ((try? fm.contentsOfDirectory(atPath: main + "/.claude")) ?? []).sorted() where name.hasSuffix(".tmp") || name == "board.jsonl" || name == "lcp.json" {
 			left.append("  .claude/\(name)\t" + (name.hasSuffix(".tmp") ? "temporary file" : "file of the old system"))
 		}
-		for path in disk() where find(path) == nil { left.append("  .claude/tasks/\((path as NSString).lastPathComponent)\ttask file not in the store, slybar tasks upgrade takes it in") }
+		for path in legacy(main) where find(String(row((path as NSString).lastPathComponent))) == nil { left.append("  .claude/tasks/\((path as NSString).lastPathComponent)\ttask file not in the store, slybar tasks upgrade takes it in") }
 		if facts.isEmpty { left.append("  .claude/slyed.json\tmissing, the slyed-init skill writes it") }
 		(left.isEmpty ? ["  nothing"] : left).forEach(Base.say)
 		return 0
@@ -3176,9 +3162,8 @@ enum Tasks {
 			}
 		}
 		let names = Set(named(file))
-		let stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
 		for log in logs where log.id == session || names.contains(log.type) && (from.map { log.to >= $0 } ?? true) && (to.map { log.from <= $0 } ?? true) {
-			guard log.id == session || log.head.contains(stem) || log.head.range(of: "(task |#|tasks/)\(id)([^0-9]|$)", options: .regularExpression) != nil else { continue }
+			guard log.id == session || log.head.contains(file) || log.head.range(of: "(task |#|tasks/)\(id)([^0-9]|$)", options: .regularExpression) != nil else { continue }
 			made.used += usage(log.log).map { (log.type, $0.key, $0.value) }
 		}
 		let gates = store.rows("SELECT status FROM task_gates WHERE project_id = ? AND task_id = ? AND ran = ? ORDER BY id", [project, task, gating])

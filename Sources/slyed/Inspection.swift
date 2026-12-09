@@ -138,8 +138,8 @@ struct Inspection {
 		for row in rows("SELECT i.to_module, i.uses, (SELECT count(DISTINCT o.file_id) FROM imports o JOIN files p ON p.id = o.file_id WHERE p.project_id = (SELECT id FROM projects WHERE root = ?1) AND o.to_module = i.to_module), (SELECT coalesce(sum(o.uses), 0) FROM imports o JOIN files p ON p.id = o.file_id WHERE p.project_id = (SELECT id FROM projects WHERE root = ?1) AND o.to_module = i.to_module) FROM imports i WHERE i.file_id = ?2 AND i.to_module IS NOT NULL AND i.dependency_id IS NULL", [file]) {
 			out.dependencies.append(Dependency(id: "std:" + row[0], name: row[0], version: "", manifest: "", line: 0, here: n(row[1]), files: n(row[2]), uses: n(row[3])))
 		}
-		for row in rows("SELECT DISTINCT t.slug, t.file FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND c.path = ?2 ORDER BY t.id DESC", [out.relative]) {
-			out.tasks.append(Link(id: row[1], title: row[0], path: ".claude/tasks/" + row[1], line: 1, count: 0, symbol: 0))
+		for row in rows("SELECT DISTINCT t.slug, t.id FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND c.path = ?2 ORDER BY t.id DESC", [out.relative]) {
+			out.tasks.append(Link(id: row[1], title: row[0], path: "", line: 1, count: 0, symbol: 0))
 		}
 		out.commits = weeks(commits(out.root, out.relative))
 		out.changes = weeks(rows("SELECT at FROM task_changes WHERE project_id = (SELECT id FROM projects WHERE root = ?1) AND path = ?2", [out.relative]).compactMap { stamp($0[0]) })

@@ -1,5 +1,8 @@
 import Foundation
 import Testing
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import Store
 @testable import Core
 
@@ -281,8 +284,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
 	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(2))))
-	#expect(before.version == Store.migrations.count - 2)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3))))
+	#expect(before.version == Store.migrations.count - 3)
 	#expect(before.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
@@ -294,12 +297,67 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
 	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast())))
-	#expect(before.version == Store.migrations.count - 1)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(2))))
+	#expect(before.version == Store.migrations.count - 2)
 	#expect(before.rows("SELECT name FROM sqlite_master WHERE name = 'feeds'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.rows("SELECT name FROM pragma_table_info('feeds')").map { $0.text(0) } == ["name", "body", "at"])
 	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{}', 't') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
 	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{\"a\":1}', 'u') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
 	#expect(after.rows("SELECT name, body FROM feeds").map { [$0.text(0), $0.text(1)] } == [["state", "{\"a\":1}"]])
+}
+
+private func picture() throws -> Data {
+	let context = try #require(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+	context.setFillColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)
+	context.fill(CGRect(x: 0, y: 0, width: 32, height: 64))
+	let out = NSMutableData()
+	let target = try #require(CGImageDestinationCreateWithData(out as CFMutableData, UTType.png.identifier as CFString, 1, nil))
+	CGImageDestinationAddImage(target, try #require(context.makeImage()), nil)
+	#expect(CGImageDestinationFinalize(target))
+	return out as Data
+}
+
+@Test func aTasksFolderGivesItsFocusAndImagesToTheStoreOnceItsFilesAreInAndNamesItsRemoval() throws {
+	let x = Scratch()
+	defer { x.remove() }
+	let app = facted(x)
+	let board = app + "/.claude/tasks"
+	try FileManager.default.createDirectory(atPath: board + "/1", withIntermediateDirectories: true)
+	Base.write(board + "/focus", "frontend\n")
+	Base.write(board + "/1-first.md", "# First\n\nwords\n")
+	try picture().write(to: URL(fileURLWithPath: board + "/1/shot.png"))
+	let store = try x.store()
+	let first = x.complained(["project", "facts", "--root", app])
+	let project = try #require(store.rows("SELECT id FROM projects WHERE root = ?", [app]).first?.int(0))
+	#expect(!first.contains("rm -r"))
+	#expect(store.rows("SELECT to_value FROM task_board_revisions WHERE project_id = ? AND key = 'focus'", [project]).map { $0.text(0) } == ["frontend"])
+	#expect(store.rows("SELECT count(*) FROM design_images").first?.int(0) == 0)
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (?, 1, 'first', 'words', 't')", [project]))
+	let second = x.complained(["project", "facts", "--root", app])
+	#expect(second.contains("  rm -r \(board)\n"))
+	#expect(second.contains("1 images"))
+	let image = try #require(store.rows("SELECT id FROM design_images").first?.int(0))
+	#expect(store.rows("SELECT images FROM tasks WHERE project_id = ? AND id = 1", [project]).first?.text(0) == "[\(image)]")
+	#expect(store.rows("SELECT count(*) FROM design_boards WHERE project_id = ? AND kind = 'screens'", [project]).first?.int(0) == 1)
+	#expect(x.complained(["project", "facts", "--root", app]).isEmpty)
+	#expect(store.rows("SELECT count(*) FROM design_images").first?.int(0) == 1)
+	#expect(FileManager.default.fileExists(atPath: board + "/1-first.md"))
+}
+
+@Test func aFocusAlreadyInTheStoreIsKeptAndTheTaskFilesNotInTheStoreHoldBackTheRemovalLine() throws {
+	let x = Scratch()
+	defer { x.remove() }
+	let app = facted(x)
+	let board = app + "/.claude/tasks"
+	try FileManager.default.createDirectory(atPath: board, withIntermediateDirectories: true)
+	Base.write(board + "/focus", "frontend\n")
+	Base.write(board + "/2-second.md", "# Second\n")
+	let store = try x.store()
+	let project = try #require(Index.project(store, app, create: true))
+	#expect(store.exec("INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) VALUES (?, 'focus', 'me', 't', NULL, 'data')", [project]))
+	let said = x.complained(["project", "facts", "--root", app])
+	#expect(!said.contains("rm -r"))
+	#expect(store.rows("SELECT to_value FROM task_board_revisions WHERE project_id = ? AND key = 'focus' ORDER BY id DESC", [project]).first?.text(0) == "data")
+	#expect(store.rows("SELECT count(*) FROM legacy_files WHERE path = ?", [board + "/focus"]).first?.int(0) == 1)
 }
