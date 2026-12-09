@@ -72,6 +72,7 @@ public struct Cluster {
 	static func run(_ tool: String, _ args: [String]) -> (code: Int32, out: String) {
 		let task = Process()
 		task.executableURL = URL(fileURLWithPath: prefix + "/bin/" + tool)
+		task.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": "C", "LANG": "C"]) { _, new in new }
 		task.arguments = args
 		let pipe = Pipe()
 		task.standardOutput = pipe
