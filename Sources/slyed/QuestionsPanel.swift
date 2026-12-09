@@ -9,7 +9,7 @@ struct QuestionsPanel: View {
 	let window: CGSize
 	@ObservedObject var depot: Depot
 	@ObservedObject var recall: Recall
-	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices", "Answer", "Why it is waiting"]
+	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices", "Answer", "Why it is waiting", "Challenged record"]
 	@State private var lit = ""
 	@State private var risen = false
 	@State private var shown = ""
@@ -335,6 +335,17 @@ struct QuestionsPanel: View {
 	func lesson(_ one: Lesson) -> some View {
 		let done = recall.decided.filter { $0.store == one.store }
 		return VStack(alignment: .leading, spacing: 10) {
+			if let held = recall.challenged[one.id] {
+				rule()
+				fold("Challenged record", held.ref + " · challenged by \(held.by.count)")
+				if unfolded.contains("Challenged record") {
+					Mentioned(model: model, text: held.q, base: model.folder, size: 12.5)
+					Mentioned(model: model, text: held.a, base: model.folder, color: Ink.dim)
+					ForEach(held.by, id: \.self) { line in
+						Mentioned(model: model, text: line, base: model.folder, size: 11, color: Ink.dim)
+					}
+				}
+			}
 			rule()
 			fold("Edit before accepting", "")
 			if unfolded.contains("Edit before accepting") {

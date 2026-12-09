@@ -96,7 +96,7 @@ public enum Consent {
 
 	static let moved = [
 		{ () -> String in
-			let columns = Tasks.fields.filter { $0 != "id" && $0 != "created_at" }
+			let columns = Tasks.columns.filter { $0 != "id" && $0 != "created_at" }
 			return "INSERT INTO tasks (project_id, id, slug, words, created_at, " + columns.joined(separator: ", ") + ") SELECT ?1, t.id, t.slug, t.words, t.created_at, " + columns.map { "coalesce((SELECT f.value FROM old.task_fields f WHERE f.task_id = t.id AND f.key = '\($0)'), '')" }.joined(separator: ", ") + " FROM old.tasks t"
 		}(),
 		"INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) SELECT ?1, task_id, agent, at, key, from_value, to_value FROM old.task_revisions ORDER BY id",
@@ -137,14 +137,16 @@ public enum Consent {
 		],
 	]
 
-	static func take(_ store: Store, _ path: String, _ statements: [String], _ project: Int?) -> Bool {
+	static func take(_ store: Store, _ path: String, _ statements: [String], _ project: Int?, after: (() -> Void)? = nil) -> Bool {
 		guard store.exec("ATTACH DATABASE ? AS old", [path]) else { return false }
 		defer { store.run("DETACH DATABASE old") }
-		return store.transaction {
+		let done = store.transaction {
 			for sql in statements {
 				store.exec(sql, project.map { [$0] } ?? [])
 			}
 		}
+		if done { after?() }
+		return done
 	}
 
 	static func adopt(_ store: Store, _ roots: [String]) -> Int32 {
@@ -164,7 +166,12 @@ public enum Consent {
 				continue
 			}
 			if store.rows("SELECT 1 FROM tasks WHERE project_id = ?1 UNION ALL SELECT 1 FROM design_boards WHERE project_id = ?1 UNION ALL SELECT 1 FROM changelog_entries WHERE project_id = ?1 LIMIT 1", [project]).isEmpty {
-				guard take(store, path, moved, project) else {
+				guard take(store, path, moved, project, after: {
+					let keys = GraphStore.relational.keys.sorted().map { "'" + $0 + "'" }.joined(separator: ", ")
+					for held in store.rows("SELECT task_id, key, value FROM old.task_fields WHERE key IN (\(keys))") {
+						Tasks.related(project, held.int(0), [held.text(1): held.text(2)])
+					}
+				}) else {
 					failed = true
 					Base.say("project: \(root) failed, \(store.error)")
 					continue

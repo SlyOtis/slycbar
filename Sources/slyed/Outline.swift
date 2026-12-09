@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 
 struct Outline: View {
 	@ObservedObject var model: Model
@@ -96,6 +97,9 @@ struct Outline: View {
 			.overlay(alignment: .bottomLeading) {
 				if one.image > 0 { tag(one.label) }
 			}
+			.overlay(alignment: .topTrailing) {
+				if one.captures > 0 { tag("\(one.revisions) rev").tip("\(one.revisions) revisions of \(one.label): the image it shows changed \(one.revisions) times, \(one.captures) captures are kept") }
+			}
 			.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(lit ? Ink.accent : one.kind == "screen" ? Ink.dim : Ink.line, lineWidth: lit ? 2 : 1))
 		}
 	}
@@ -112,8 +116,11 @@ struct Outline: View {
 				drop(one, drag, size, level)
 			})
 			.onTapGesture(count: 2) { open(one) }
+			.onTapGesture {
+				if one.captures > 0 { studio.listed = studio.listed == one.id ? "" : one.id }
+			}
 			.cursor(.pointingHand)
-			.tip(one.kind == "component" ? one.label + "\n" + one.path + (one.line > 0 ? ":\(one.line)" : "") : one.image > 0 ? one.label + "  \(one.width)×\(one.height)" : one.label)
+			.tip(one.kind == "component" ? one.label + "\n" + one.path + (one.line > 0 ? ":\(one.line)" : "") : one.image > 0 ? one.label + "  \(one.width)×\(one.height)" + (one.captures > 0 ? "\nClick lists its \(one.captures) captures over time, double click opens the newest" : "") : one.label)
 			.position(at)
 	}
 
@@ -201,22 +208,71 @@ struct Outline: View {
 		pan = CGSize(width: x - (x - pan.width) * next / was, height: y - (y - pan.height) * next / was)
 	}
 
+	func capture(_ one: Capture, _ label: String, _ size: CGSize) -> some View {
+		let when: String = String(one.at.prefix(16)).replacingOccurrences(of: "T", with: " ")
+		let line: String = when + " · image \(one.id) · round \(one.round)"
+		return VStack(alignment: .leading, spacing: 2) {
+			Plate(db: studio.store, id: one.id).frame(height: size.width * 0.62).frame(maxWidth: .infinity).clipped()
+				.clipShape(RoundedRectangle(cornerRadius: Ink.row))
+				.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.line, lineWidth: 1))
+			Text(line).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+		}
+		.contentShape(Rectangle())
+		.cursor(.pointingHand).onTapGesture {
+			studio.part = "grid"
+			studio.opened = one.id
+			studio.region = nil
+		}
+		.tip("Open this capture of " + label + " taken " + one.at + ", image \(one.id)")
+	}
+
+	func captures(_ held: [Capture], _ size: CGSize) -> some View {
+		let label: String = studio.sketches.first { $0.id == studio.listed }?.label ?? ""
+		let head: String = label + " · \(held.count) captures, newest first"
+		return VStack(alignment: .leading, spacing: 4) {
+			HStack(spacing: 4) {
+				Text(head).font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				Spacer(minLength: 2)
+				Icon(name: "xmark", size: 10, tip: "Close the list of captures") { studio.listed = "" }
+			}
+			.padding(.horizontal, 8).padding(.top, 8)
+			ScrollView {
+				LazyVStack(alignment: .leading, spacing: 8) {
+					ForEach(held) { capture($0, label, size) }
+				}
+				.padding(.horizontal, 8).padding(.bottom, 8)
+				.background(Thin())
+			}
+			.scrollIndicators(.visible)
+		}
+		.frame(width: size.width, height: size.height, alignment: .topLeading)
+		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.slab))
+	}
+
 	var body: some View {
 		GeometryReader { box in
-			stage(box.size)
-				.onContinuousHover { phase in
-					if case .active = phase { inside = true } else { inside = false }
+			let held = studio.captured[studio.listed] ?? []
+			let share: CGFloat = held.isEmpty ? 0 : 0.28
+			let cut = CGSize(width: box.size.width * (1 - share), height: box.size.height)
+			HStack(spacing: 0) {
+				stage(cut)
+					.onContinuousHover { phase in
+						if case .active = phase { inside = true } else { inside = false }
+					}
+					.onAppear {
+						area = cut
+						wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { wheeled($0) }
+					}
+					.onDisappear {
+						wheel.map(NSEvent.removeMonitor)
+						wheel = nil
+					}
+					.onChange(of: cut) { _, now in area = now }
+					.onChange(of: sight.zoom) { old, now in refit(old, now) }
+				if !held.isEmpty {
+					captures(held, CGSize(width: box.size.width * share, height: box.size.height))
 				}
-				.onAppear {
-					area = box.size
-					wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { wheeled($0) }
-				}
-				.onDisappear {
-					wheel.map(NSEvent.removeMonitor)
-					wheel = nil
-				}
-				.onChange(of: box.size) { _, now in area = now }
-				.onChange(of: sight.zoom) { old, now in refit(old, now) }
+			}
 		}
 	}
 }

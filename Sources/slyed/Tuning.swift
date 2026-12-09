@@ -8,14 +8,17 @@ struct Tuning: View {
 		case field(String)
 		case dial(String, ClosedRange<Double>, Double)
 		case path(String, String)
+		case rungs(String)
 		case models
 		case again
+		case loops
 
 		var key: String {
 			switch self {
-			case .flag(let key), .field(let key), .dial(let key, _, _), .path(let key, _): return key
+			case .flag(let key), .field(let key), .dial(let key, _, _), .path(let key, _), .rungs(let key): return key
 			case .models: return "vectors.model"
 			case .again: return "vectors.again"
+			case .loops: return "loop"
 			}
 		}
 	}
@@ -24,8 +27,13 @@ struct Tuning: View {
 	@State private var typed: [String: String] = [:]
 	@State private var offered: [String] = []
 	@State private var reach = ""
+	@State private var installed: [String] = []
+	@State private var local = ""
+	@State private var looped: [String: String] = [:]
 
-	static let about = ["font": ("Font", "the editor's typeface"), "ligatures": ("Ligatures", "joined glyphs such as => and !="), "smoothing": ("Smoothing", "font smoothing in the editor"),
+	static let ladder = "a comma list of rungs such as haiku,sonnet,opus: a role starts each task on the first rung and moves up when the reviewer marks the model as the cause, a local rung is written ollama:<model name>"
+
+	static let about: [String: (String, String)] = ["font": ("Font", "the editor's typeface"), "ligatures": ("Ligatures", "joined glyphs such as => and !="), "smoothing": ("Smoothing", "font smoothing in the editor"),
 		"traces": ("Traces", "gutter marks on the lines an agent read, edited or wrote"), "zoom": ("Zoom", "the editor's text size"),
 		"accent": ("Accent", "the one colour of what is on, chosen or yours"), "read": ("Read", "the trace of lines an agent read"), "edited": ("Edited", "the trace of lines an agent edited"),
 		"wrote": ("Wrote", "the trace of lines an agent wrote"),
@@ -41,9 +49,14 @@ struct Tuning: View {
 		"context.compact": ("Compact at", "tokens at which a session is told to compact"), "context.clear": ("Clear at", "tokens at which an idle session on a task board is told to clear"),
 		"claude.program": ("Claude command", "the program slybar runs for plans, workers and the judge, SLYCBAR_CLAUDE wins when it is set"),
 		"model.judge": ("Judge model", "the model that judges what memory keeps, MEMORY_JUDGE_MODEL wins when it is set"),
-		"model.planner": ("Planner model", "the model slybar tasks plan runs on, empty is the claude default"),
-		"model.worker": ("Worker model", "the model a task worker runs on, empty is the claude default"),
-		"model.reviewer": ("Reviewer model", "the model a reviewer runs on, empty is the claude default; no reviewer run takes it yet"),
+		"model.planner": ("Planner model", "the rungs of the planner, " + ladder),
+		"model.lead": ("Lead model", "the rungs of the project lead, " + ladder),
+		"model.tester": ("Tester model", "the rungs of the tester, " + ladder),
+		"model.worker": ("Worker model", "the rungs of a task worker, " + ladder),
+		"model.reviewer": ("Reviewer model", "the rungs of the reviewer, " + ladder),
+		"ollama.address": ("Ollama address", "where Ollama listens for the local rungs, ollama:<model name>"),
+		"ollama.context": ("Ollama context", "tokens of context a local rung runs with, Claude Code needs 32768 at least"),
+		"loop": ("Loop", "on, the loop starts agents on its own within the worker limit, slybar loop on|off in this project"),
 		"memory.owner": ("Owner", "the git user whose sessions the judge reads, MEMORY_OWNER wins when it is set"),
 		"memory.roots": ("Roots", "folders searched for repos, joined by colons, MEMORY_ROOTS wins when it is set"),
 		"memory.state": ("State folder", "where the judge keeps what it has read, MEMORY_STATE wins when it is set"),
@@ -66,9 +79,10 @@ struct Tuning: View {
 		("Sidebar", [.flag("bare"), .dial("width", 140...900, 10), .dial("scale", 0.7...2, 0.05), .flag("agents"), .flag("meters"), .flag("stats"), .flag("warp"), .flag("hide.answered"), .flag("sounds"),
 			.dial("split.preview", 0.2...0.8, 0.05), .dial("split.sides", 0.2...0.8, 0.05), .dial("split.review", 0.2...0.8, 0.05), .dial("split.board", 0.2...0.8, 0.05)]),
 		("Agents", [.dial("workers", 1...12, 1), .dial("idle.ask", 5...240, 5), .dial("context.compact", 50000...1000000, 10000), .dial("context.clear", 50000...1000000, 10000), .field("claude.program"),
-			.field("model.judge"), .field("model.planner"), .field("model.worker"), .field("model.reviewer")]),
+			.loops, .field("model.judge"), .rungs("model.planner"), .rungs("model.lead"), .rungs("model.tester"), .rungs("model.worker"), .rungs("model.reviewer")]),
 		("Memory", [.field("memory.owner"), .field("memory.roots"), .field("memory.state"), .dial("memory.jobs", 1...16, 1), .dial("memory.batch", 1...64, 1), .flag("memory.table")]),
 		("Vectors", [.flag("vectors"), .field("vectors.address"), .models, .flag("vectors.memory"), .flag("vectors.tasks"), .flag("vectors.symbols"), .flag("vectors.design"), .again]),
+		("Local models", [.field("ollama.address"), .dial("ollama.context", 4096...131072, 4096)]),
 		("Store", [.path("database", database), .path("cache", (cache as NSString).deletingLastPathComponent)]),
 		("Keys", [.field("accept"), .field("reject"), .field("ask")])]
 
@@ -88,10 +102,10 @@ struct Tuning: View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10).padding(.bottom, 2)
 	}
 
-	func tile<Control: View>(_ key: String, _ detail: String? = nil, @ViewBuilder _ control: () -> Control) -> some View {
+	func tile<Control: View>(_ key: String, _ detail: String? = nil, title: String? = nil, @ViewBuilder _ control: () -> Control) -> some View {
 		HStack(spacing: 6) {
 			VStack(alignment: .leading, spacing: 1) {
-				Text(Tuning.about[key]?.0 ?? key).font(.system(size: 12, weight: .medium)).lineLimit(1)
+				Text(title ?? Tuning.about[key]?.0 ?? key).font(.system(size: 12, weight: .medium)).lineLimit(1)
 				Text(detail ?? Tuning.about[key]?.1 ?? "").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail)
 			}
 			.tip(hint(key))
@@ -107,10 +121,25 @@ struct Tuning: View {
 		}
 	}
 
-	func field(_ key: String, _ wide: CGFloat) -> some View {
+	func field(_ key: String, _ wide: CGFloat, climb: Bool = false) -> some View {
 		let stored = model.set[key] as? String ?? ""
 		let rgb = stored.hasPrefix("#") ? Int(stored.dropFirst(), radix: 16) : nil
 		return tile(key) {
+			if climb {
+				Menu {
+					ForEach(installed, id: \.self) { name in
+						Button("ollama:" + name) {
+							let held = stored.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "ollama:" + name }
+							typed[key] = nil
+							model.store(key, (["ollama:" + name] + held).joined(separator: ","))
+						}
+					}
+				} label: {
+					Image(systemName: "cpu").font(.system(size: 11)).foregroundStyle(Ink.dim)
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).disabled(installed.isEmpty)
+				.tip("Insert a local rung at the front, ollama:<model name>, from the models Ollama reports: " + local)
+			}
 			if let rgb {
 				RoundedRectangle(cornerRadius: Ink.chip).fill(Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)).frame(width: 16, height: 16)
 			}
@@ -159,6 +188,45 @@ struct Tuning: View {
 		}
 	}
 
+	func loops() -> some View {
+		VStack(spacing: 0) {
+			ForEach(model.roots, id: \.self) { root in
+				let line = looped[root] ?? ""
+				let fields = line.components(separatedBy: "\t")
+				tile("loop", fields.joined(separator: " · "), title: (root as NSString).lastPathComponent) {
+					Toggle("", isOn: Binding(get: { fields.count > 2 && fields[2] == "on" }, set: { switchLoop(root, $0) })).labelsHidden().toggleStyle(.switch).cursor(.pointingHand).controlSize(.mini)
+						.tip("Loop of " + model.short(root) + ": " + hint("loop"))
+				}
+			}
+		}
+	}
+
+	func switchLoop(_ root: String, _ on: Bool) {
+		let script = Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? ""
+		Task.detached {
+			let ran = call(script, ["loop", on ? "on" : "off"], dir: root)
+			let said = Tuning.said(script, root)
+			await MainActor.run {
+				looped[root] = said
+				if ran.code != 0 {
+					model.status = "slybar loop " + (on ? "on" : "off") + " refused in " + model.short(root) + ", exit \(ran.code)"
+				}
+			}
+		}
+	}
+
+	static func said(_ script: String, _ root: String) -> String {
+		String(decoding: call(script, ["loop", "status", "--here"], dir: root).out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
+	}
+
+	static func tags(_ asked: String) async -> [String]? {
+		await Task.detached { () -> [String]? in
+			guard let url = URL(string: asked + "/api/tags"), let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 3)),
+				let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+			return (body["models"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.sorted()
+		}.value
+	}
+
 	var again: some View {
 		tile("vectors.again", model.vectoring.isEmpty ? nil : model.vectoring) {
 			Pill(title: model.vectoring.isEmpty ? "Embed all again" : "Embedding…", on: !model.vectoring.isEmpty) { model.embed() }
@@ -171,10 +239,12 @@ struct Tuning: View {
 			switch row {
 			case .flag(let key): flag(key)
 			case .field(let key): field(key, wide)
+			case .rungs(let key): field(key, wide, climb: true)
 			case .dial(let key, let range, let step): dial(key, range, step)
 			case .path(let key, let path): place(key, path, wide)
 			case .models: models()
 			case .again: again
+			case .loops: loops()
 			}
 		}
 		.disabled(row.key.hasPrefix("vectors.") && !vectors)
@@ -215,13 +285,23 @@ struct Tuning: View {
 			}
 			let asked = address
 			reach = "asking Ollama"
-			let found = await Task.detached { () -> [String]? in
-				guard let url = URL(string: asked + "/api/tags"), let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 3)),
-					let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-				return (body["models"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.sorted()
-			}.value
+			let found = await Tuning.tags(asked)
 			offered = found ?? []
 			reach = found == nil ? "Ollama does not answer at " + asked : found?.isEmpty == true ? "Ollama answers and holds no model, ollama pull nomic-embed-text" : "Ollama answers, \(found?.count ?? 0) models"
+		}
+		.task(id: model.set["ollama.address"] as? String ?? "") {
+			let asked = model.set["ollama.address"] as? String ?? ""
+			local = "asking Ollama"
+			let found = await Tuning.tags(asked)
+			installed = found ?? []
+			local = found == nil ? "Ollama does not answer at " + asked : found?.isEmpty == true ? "Ollama answers and holds no model" : "Ollama answers, \(found?.count ?? 0) models"
+		}
+		.task(id: model.roots) {
+			let script = Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? ""
+			for root in model.roots {
+				let said = await Task.detached { Tuning.said(script, root) }.value
+				looped[root] = said
+			}
 		}
 		.modifier(Screen(model: model))
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.slab))

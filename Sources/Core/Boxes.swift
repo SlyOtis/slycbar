@@ -179,8 +179,10 @@ enum Boxes {
 	static func nudge(_ graph: GraphStore, _ store: Store, _ project: Int, _ kind: String, _ id: String, _ made: Written, who: String, commit: String) -> [String] {
 		var tasks: [(id: Int, session: String)] = []
 		for task in graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = $2::text AND source = $3::text AND rel IN ('planned', 'governs') AND target_kind = 'task'", [project, kind, id]).compactMap({ Int($0.text(0)) }) {
-			guard let row = store.rows("SELECT session FROM tasks WHERE project_id = ? AND id = ? AND status IN ('doing', 'review')", [project, task]).first, row.text(0) != who else { continue }
-			tasks.append((task, row.text(0)))
+			guard !store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND id = ? AND status IN ('doing', 'review')", [project, task]).isEmpty else { continue }
+			let session = Tasks.edges(project, task, "session").first ?? ""
+			guard session != who else { continue }
+			tasks.append((task, session))
 		}
 		let near = graph.rows("SELECT source_kind, source FROM edges WHERE project = $1::int AND rel = 'derived from' AND target_kind = $2::text AND target = $3::text UNION SELECT target_kind, target FROM edges WHERE project = $1::int AND rel = 'derived from' AND source_kind = $2::text AND source = $3::text", [project, kind, id]).map { ($0.text(0), $0.text(1)) }
 		let held = Set(graph.rows("SELECT source_kind || ':' || source FROM edges WHERE project = $1::int AND rel = 'stale since' AND target_kind = $2::text AND target = $3::text", [project, kind, id]).map { $0.text(0) })
@@ -191,14 +193,23 @@ enum Boxes {
 		let words = message(kind, id, made.rev, made.diff)
 		let live = Agents.all()
 		for task in tasks {
-			let session = live.first { !task.session.isEmpty && ($0.id == task.session || $0.name == task.session) }
-			let sent = session.map { !$0.socket.isEmpty && Agents.post($0.socket, words) } ?? false
-			lines.append("stale task \(task.id) since revision \(made.rev), " + (sent ? "message sent to the session \(session?.name ?? "")" : "no session took the message"))
+			lines.append("stale task \(task.id) since revision \(made.rev), " + tell(live, task.session, words))
 		}
 		return lines
 	}
 
-	static func brief(_ graph: GraphStore, _ project: Int, _ task: Int, _ room: Int) -> [String] {
+	static func tell(_ live: [Agents.One], _ session: String, _ words: String) -> String {
+		let found = live.first { !session.isEmpty && ($0.id == session || $0.name == session) }
+		return found.map { !$0.socket.isEmpty && Agents.post($0.socket, words) } == true ? "message sent to the session \(found?.name ?? "")" : "no session took the message"
+	}
+
+	static func mark(_ graph: GraphStore, _ project: Int, _ task: Int, _ session: String, _ target: (kind: String, id: String, path: String), commit: String, who: String, since: String, words: String) -> String {
+		let held = !graph.rows("SELECT 1 FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND rel = 'stale since' AND target_kind = $3::text AND target = $4::text LIMIT 1", [project, task, target.kind, target.id]).isEmpty
+		guard held || graph.write(add: [GraphEdge(project, "task", task, "stale since", target.kind, target.id, path: target.path, commit: commit)], who: who) else { return "stale task \(task): the stale edge was not written: " + graph.error }
+		return "stale task \(task) since \(since), " + tell(Agents.all(), session, words)
+	}
+
+	static func brief(_ graph: GraphStore, _ store: Store, _ project: Int, _ task: Int, _ room: Int) -> [String] {
 		var out: [String] = []
 		func shown(_ kind: String, _ id: String) {
 			guard let body = text(graph, project, kind, id), let made = latest(graph, project, kind, id) else { return }
@@ -220,8 +231,39 @@ enum Boxes {
 		if !graph.rows("SELECT 1 FROM edges WHERE project = $1::int AND source_kind = 'architecture' AND source = $2::text AND rel = 'governs' AND target_kind = 'task' AND target = $3::text", [project, only, task]).isEmpty, text(graph, project, "architecture", only) != purpose {
 			shown("architecture", only)
 		}
-		let stale = graph.rows("SELECT target_kind, target, path FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND rel = 'stale since' ORDER BY seq", [project, task])
-		for edge in stale {
+		let stale = graph.rows("SELECT target_kind, target, path, commit_sha FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND rel = 'stale since' ORDER BY seq", [project, task])
+		for edge in stale where edge.text(0) == "task" {
+			out.append("changed\ttask \(edge.text(1)) since revision \(edge.text(2)), work from the latest")
+			var size = 0
+			for held in store.rows("SELECT at, agent, key, from_value, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? AND id >= ? ORDER BY id", [project, task, Int(edge.text(2)) ?? 0]) {
+				let line = "  \(held.text(0)) \(held.text(1)) \(held.text(2)): " + (held.has(3) ? String(held.text(3).prefix(160)) : "-") + " -> " + (held.has(4) ? String(held.text(4).prefix(160)) : "-")
+				guard size + line.utf8.count + 1 <= room else {
+					out.append("  cut here, slybar tasks activity \(task) holds the rest")
+					break
+				}
+				out.append(line)
+				size += line.utf8.count + 1
+			}
+		}
+		for edge in stale where edge.text(0) == "file" {
+			out.append("changed\tfile \(edge.text(1)) since commit \(edge.text(3).prefix(9)), work from the latest")
+			var size = 0
+			for put in graph.rows("SELECT f.commit_sha, coalesce((SELECT p.hash FROM file_revisions p WHERE p.project = f.project AND p.path = f.path AND (p.at, p.seq) < (f.at, f.seq) ORDER BY p.at DESC, p.seq DESC LIMIT 1), ''), f.hash FROM file_revisions f WHERE f.project = $1::int AND f.path = $2::text AND (f.at, f.seq) >= (SELECT s.at, s.seq FROM file_revisions s WHERE s.project = $1::int AND s.path = $2::text AND s.commit_sha = $3::text LIMIT 1) ORDER BY f.at, f.seq", [project, edge.text(1), edge.text(3)]) {
+				func held(_ hash: String) -> String {
+					hash.isEmpty ? "" : String(decoding: graph.rows("SELECT content FROM blobs WHERE hash = $1::text", [hash]).first?.data(0) ?? Data(), as: UTF8.self)
+				}
+				out.append("  commit \(put.text(0).prefix(9))")
+				for line in diff(held(put.text(1)), held(put.text(2))).components(separatedBy: "\n") {
+					guard size + line.utf8.count + 5 <= room else {
+						out.append("    cut here, slybar index revisions \(edge.text(1)) holds the rest")
+						break
+					}
+					out.append("    " + line)
+					size += line.utf8.count + 5
+				}
+			}
+		}
+		for edge in stale where edge.text(0) != "task" && edge.text(0) != "file" {
 			out.append("changed\t\(name(edge.text(0), edge.text(1))) since revision \(edge.text(2)), work from the latest")
 			var size = 0
 			for put in graph.rows("SELECT rev, who, change ->> 'diff' FROM revisions WHERE project = $1::int AND kind = $2::text AND id = $3::text AND change ->> 'box' = 'put' AND rev >= $4::bigint ORDER BY rev", [project, edge.text(0), edge.text(1), edge.text(2)]) {
@@ -255,8 +297,8 @@ enum Boxes {
 				let spec = store.rows("SELECT note FROM plan_nodes WHERE plan_id = ? AND kind = 'spec' ORDER BY id LIMIT 1", [old.int(0)]).first?.text(0) ?? ""
 				var tasks: [(id: Int, title: String, after: [Int])] = []
 				for node in store.rows("SELECT target FROM plan_nodes WHERE plan_id = ? AND target_kind = 'task' ORDER BY id", [old.int(0)]) {
-					guard let id = Int(node.text(0)), let task = store.rows("SELECT title, depends FROM tasks WHERE project_id = ? AND id = ?", [project, id]).first else { continue }
-					tasks.append((id, task.text(0), task.text(1).filter { !"[]\"' ".contains($0) }.split(separator: ",").compactMap { Int($0) }))
+					guard let id = Int(node.text(0)), let task = store.rows("SELECT title FROM tasks WHERE project_id = ? AND id = ?", [project, id]).first else { continue }
+					tasks.append((id, task.text(0), Tasks.edges(project, id, "depends", graph: graph).compactMap { Int($0) }))
 				}
 				guard plan(graph, project, old.int(0), old.text(1), spec, tasks: tasks, who: "import", commit: commit) else { return nil }
 				count += 2
@@ -345,10 +387,11 @@ enum Boxes {
 			let at = named["at"].flatMap { Int($0) }
 			guard named["at"] == nil || at != nil else { return Base.fail(usage, 2) }
 			guard let body = text(graph, project, kind, id, at: at), let made = latest(graph, project, kind, id, at: at) else { return Base.fail("box: \(name(kind, id)) has no revision" + (at.map { " at \($0) or before" } ?? ""), 1) }
+			let landed = kind == "plan" ? graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'plan' AND source = $2::text AND rel = 'landed in' AND target_kind = 'commit' ORDER BY seq", [project, id]).map { $0.text(0) } : []
 			if json {
-				Base.say(Base.text(["kind": kind, "id": id, "revision": made.rev, "at": made.at, "who": made.who, "commit": made.commit, "text": body] as Json))
+				Base.say(Base.text(["kind": kind, "id": id, "revision": made.rev, "at": made.at, "who": made.who, "commit": made.commit, "text": body].merging(kind == "plan" ? ["landed": landed] : [:]) { $1 } as Json))
 			} else {
-				FileHandle.standardOutput.write(Data(body.utf8))
+				FileHandle.standardOutput.write(Data((body + (landed.isEmpty ? "" : (body.hasSuffix("\n") ? "" : "\n") + "landed: " + landed.map { String($0.prefix(9)) }.joined(separator: " ") + "\n")).utf8))
 			}
 			return 0
 		}

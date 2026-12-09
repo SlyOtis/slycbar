@@ -111,6 +111,9 @@ private func stubbed(_ x: Served) throws {
 		#expect(Boxes.text(graph, 1, "agent", "lead") == "and this\n" && Boxes.latest(graph, 1, "agent", "lead")?.rev == taken && Roles.proposals(graph, 1, "lead") == ["lead~1"])
 		let revisions = graph.rows("SELECT who FROM revisions WHERE project = 1 AND kind = 'agent' AND id = 'lead' AND change ->> 'box' = 'put' ORDER BY rev").map { $0.text(0) }
 		#expect(revisions == ["slycbar", "loop", "user", "user"])
+		let reviewed = try #require(Roles.change(graph, 1, "lead", "by the process review\n", who: "process review", commit: "c6", propose: true))
+		#expect(reviewed.proposed && reviewed.id == "lead~3" && reviewed.rev == taken && Boxes.text(graph, 1, "agent", "lead") == "and this\n")
+		#expect(graph.rows("SELECT path FROM edges WHERE rel = 'proposed' AND target = 'lead~3'").map { $0.text(0) } == [String(taken)])
 
 		let run = ["role": "worker", "task": "4", "plan": "1", "model": "haiku", "rung": 0, "definition": 7, "start": "2026-12-09T10:00:00.000Z", "end": "", "outcome": "", "after": "run-a", "pid": 1] as Json
 		#expect(Roles.begin(graph, 1, "run-b", run, of: ("task", "4")))

@@ -5,7 +5,7 @@ enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
 	static let kinds = ["feature", "bug", "check"]
 	static let askable = ["frontend": ["name", "component"], "data": ["name", "drop"], "access": ["holder", "level"], "backend": ["contract"]]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|rows [--keys <key,key>] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static func primary(_ dir: String? = nil) -> String {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: dir).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -98,7 +98,8 @@ enum Tasks {
 		return (ran.code, ran.out.trimmingCharacters(in: .whitespacesAndNewlines))
 	}
 
-	static let fields = ["id", "parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images", "fanout"]
+	static let fields = ["id", "parent", "depends", "relations", "plan", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images", "fanout"]
+	static let columns = fields.filter { GraphStore.relational[$0] == nil && $0 != "plan" }
 	private static var held: Int?
 	static var project: Int { held ?? 0 }
 
@@ -138,34 +139,83 @@ enum Tasks {
 
 	static func get(_ file: String, _ key: String) -> String {
 		guard fields.contains(key) else { return "" }
+		if GraphStore.relational[key] != nil || key == "plan" {
+			let held = edges(project, row(file), key)
+			return GraphStore.single.contains(key) || key == "plan" ? held.first ?? "" : "[" + held.joined(separator: ", ") + "]"
+		}
 		return store()?.rows("SELECT CAST(\(key) AS TEXT) FROM tasks WHERE project_id = ? AND id = ?", [project, row(file)]).first?.text(0) ?? ""
+	}
+
+	static func edges(_ project: Int, _ task: Int, _ key: String, graph: GraphStore? = Index.graph()) -> [String] {
+		guard let graph else { return [] }
+		if key == "plan" {
+			return graph.rows("SELECT source FROM edges WHERE project = $1::int AND source_kind = 'plan' AND rel = 'planned' AND target_kind = 'task' AND target = $2::text ORDER BY seq", [project, task]).map { $0.text(0) }
+		}
+		return graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND rel = $3::text AND target_kind = $4::text ORDER BY seq", [project, task, key, GraphStore.relational[key]]).map { $0.text(0) }
+	}
+
+	static func members(_ project: Int, _ plan: Int) -> [Int] {
+		(Index.graph()?.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'plan' AND source = $2::text AND rel = 'planned' AND target_kind = 'task' ORDER BY seq", [project, plan]) ?? []).compactMap { Int($0.text(0)) }
+	}
+
+	static func sessions(_ project: Int, _ only: [String]? = nil) -> [(task: Int, session: String)] {
+		(Index.graph()?.rows("SELECT source, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel = 'session' AND target_kind = 'session' AND ($2::jsonb IS NULL OR target IN (SELECT jsonb_array_elements_text($2::jsonb))) ORDER BY source::int", [project, only.map { Base.text($0) }]) ?? []).compactMap { held in Int(held.text(0)).map { ($0, held.text(1)) } }
 	}
 
 	static func stamp() -> String {
 		ISO8601DateFormatter().string(from: Date())
 	}
 
-	static func revise(_ task: Int, _ key: String, _ from: String?, _ to: String?, by: String = agent) {
-		store()?.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?, ?)", [project, task, by, stamp(), key, from, to])
+	@discardableResult
+	static func revise(_ task: Int, _ key: String, _ from: String?, _ to: String?, by: String = agent) -> Int {
+		guard let store = store(), store.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?, ?)", [project, task, by, stamp(), key, from, to]) else { return 0 }
+		return store.last
+	}
+
+	static func governed(_ task: Int, _ domain: String) {
+		let held = domain == "frontend"
+		Index.graph()?.write(drop: held ? [] : [Drop(project, sourceKind: "design", sources: [Boxes.only], rels: ["governs"], targetKind: "task", targets: [task])], add: held ? [GraphEdge(project, "design", Boxes.only, "governs", "task", task)] : [])
 	}
 
 	static func set(_ store: Store, _ task: Int, _ key: String, _ value: String) {
 		guard fields.contains(key), key != "id" else { return }
+		guard columns.contains(key) else {
+			related(project, task, [key: value])
+			return
+		}
 		store.exec("UPDATE tasks SET \(key) = ? WHERE project_id = ? AND id = ?", [value, project, task])
-		related(project, task, [key: value])
+		if key == "domain" { governed(task, value) }
 	}
 
-	static let relational = ["parent": "task", "depends": "task", "relations": "task", "session": "session", "review": "review", "commits": "commit", "images": "image", "repos": "repo", "assignee": "person"]
-
-	static func related(_ project: Int, _ task: Int, _ values: [String: String]) {
-		let held = values.filter { relational[$0.key] != nil }
-		guard !held.isEmpty, let graph = Index.graph() else { return }
+	static func related(_ project: Int, _ task: Int, _ values: [String: String], graph: GraphStore? = Index.graph()) {
+		let held = values.filter { GraphStore.relational[$0.key] != nil || $0.key == "plan" }
+		guard !held.isEmpty, let graph else { return }
 		var edges: [GraphEdge] = []
+		var gone: [Drop] = []
 		for (key, value) in held {
-			let targets = ["session", "review", "assignee"].contains(key) ? [value.trimmingCharacters(in: .whitespaces)] : value.filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init)
-			edges += targets.filter { !$0.isEmpty }.map { GraphEdge(project, "task", task, key, relational[key] ?? "", $0) }
+			let named = value.trimmingCharacters(in: .whitespaces)
+			if key == "plan" {
+				gone.append(Drop(project, sourceKind: "plan", rels: ["planned"], targetKind: "task", targets: [task]))
+				if !named.isEmpty { edges.append(GraphEdge(project, "plan", named, "planned", "task", task)) }
+			} else {
+				edges += GraphStore.relation(project, task, key, value)
+			}
 		}
-		graph.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: Array(held.keys))], add: edges)
+		let rels = held.keys.filter { $0 != "plan" }
+		if !rels.isEmpty { gone.append(Drop(project, sourceKind: "task", sources: [task], rels: Array(rels))) }
+		graph.write(drop: gone, add: edges)
+	}
+
+	static let watched = ["title", "description", "scope"]
+
+	static func changed(_ file: String, _ revision: Int, _ what: String) {
+		guard ["doing", "review"].contains(get(file, "status")), let graph = Index.graph() else { return }
+		let task = row(file)
+		let session = get(file, "session")
+		let sid = Review.session()["sessionId"] as? String ?? ""
+		guard session.isEmpty || session != sid else { return }
+		let words = "Task \(task) changed in revision \(revision): \(what). Stop what you are doing, re-read it with slybar tasks brief \(task) and work from the latest."
+		Base.say(Boxes.mark(graph, project, task, session, ("task", String(task), String(revision)), commit: "", who: agent, since: "revision \(revision)", words: words))
 	}
 
 	static func put(_ file: String, _ key: String, _ value: String) {
@@ -175,8 +225,15 @@ enum Tasks {
 		guard was != value else { return }
 		set(store, task, key, value)
 		set(store, task, "updated_at", stamp())
-		revise(task, key, was, value)
-		if key == "status" { settle(file); if value == "done" { ProcessReview.closed(file) } }
+		let revision = revise(task, key, was, value)
+		if watched.contains(key) { changed(file, revision, key + " is now " + String(value.prefix(160))) }
+		if key == "status" {
+			settle(file)
+			if value == "done" {
+				ProcessReview.closed(file)
+				if get(file, "domain") == "frontend", Consent.allows(main, "design") { _ = Design.run(["capture", get(file, "id")]) }
+			}
+		}
 	}
 
 	static func slug(_ file: String) -> String {
@@ -282,6 +339,8 @@ enum Tasks {
 	static func run(_ args: [String]) -> Int32 {
 		guard !main.isEmpty else { return Base.fail("tasks: not inside a git repository", 2) }
 		guard args.first == "answer" || Consent.allows(main, "tasks") else { return Base.fail("tasks: tasks are off for \(main); slybar project on tasks turns them on", 3) }
+		guard let graph = Index.graph() else { return Base.fail("tasks: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
+		if let store = store() { imports(graph, store) }
 		let rest = Array(args.dropFirst())
 		switch args.first ?? "" {
 		case "board": return showBoard()
@@ -300,6 +359,7 @@ enum Tasks {
 		case "pass": return rest.isEmpty ? pass() : schedule(rest)
 		case "accept": return accept(rest)
 		case "activity": return activity(rest)
+		case "rows": return rows(rest)
 		case "ledger": return Ledger.run(rest)
 		case "ask": return ask(rest)
 		case "answer": return answer(rest)
@@ -445,6 +505,7 @@ enum Tasks {
 		let before = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -86400))
 		for held in store.rows("SELECT id, session, label FROM questions WHERE project_id = ? AND task_id IS NULL AND answer IS NULL AND shape NOT IN ('todo', 'decision') AND asked_at < ? ORDER BY id", [project, before]) where !live.contains(held.text(1)) {
 			store.exec("UPDATE questions SET answer = 'withdrawn', answered_by = ?, answered_at = ?, outcome = 'withdrawn' WHERE project_id = ? AND id = ?", [agent, stamp(), project, held.int(0)])
+			recorded(store, "question", held.int(0))
 			Base.say("withdrawn: \(held.text(2)) of \(held.text(1).isEmpty ? "no session" : held.text(1)), its session is gone and no task waits on it")
 		}
 	}
@@ -608,10 +669,11 @@ enum Tasks {
 		let now = stamp()
 		let values = ["depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)", "session": Review.session()["sessionId"] as? String ?? "",
 			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "updated_at": now, "images": "[]"]
-		let columns = fields.filter { $0 != "id" && $0 != "created_at" }
-		store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, words, now] + columns.map { (values[$0] ?? "") as Any? })
+		let inserted = columns.filter { $0 != "id" && $0 != "created_at" }
+		store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(inserted.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(inserted.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, words, now] + inserted.map { (values[$0] ?? "") as Any? })
 		related(project, id, values)
 		Index.graph()?.write(add: [GraphEdge(project, "architecture", Boxes.only, "governs", "task", id)])
+		if domain == "frontend" { governed(id, domain) }
 		revise(id, "take", nil, title)
 		return (id, "\(id)-\(slug)", follows)
 	}
@@ -729,9 +791,9 @@ enum Tasks {
 		}
 		guard let graph else { return true }
 		let title = store.rows("SELECT title FROM plans WHERE id = ? AND project_id = ?", [plan, project]).first?.text(0) ?? ""
-		let outline = store.rows("SELECT target FROM plan_nodes WHERE plan_id = ? AND target_kind = 'task' ORDER BY id", [plan]).compactMap { node -> (id: Int, title: String, after: [Int])? in
-			guard let id = Int(node.text(0)), let held = store.rows("SELECT title, depends FROM tasks WHERE project_id = ? AND id = ?", [project, id]).first else { return nil }
-			return (id, held.text(0), held.text(1).filter { !"[]\"' ".contains($0) }.split(separator: ",").compactMap { Int($0) })
+		let held = members(project, plan)
+		let outline = (held + given.compactMap { ids[said($0, "slug")] }.filter { !held.contains($0) }).compactMap { id -> (id: Int, title: String, after: [Int])? in
+			store.rows("SELECT title FROM tasks WHERE project_id = ? AND id = ?", [project, id]).first.map { (id, $0.text(0), edges(project, id, "depends").compactMap { Int($0) }) }
 		}
 		return Boxes.plan(graph, project, plan, title, spec, tasks: outline, who: who, commit: Boxes.head(main))
 	}
@@ -751,7 +813,7 @@ enum Tasks {
 		guard !chosen.isEmpty else { return Base.fail(args.isEmpty ? "run: no plan on \(name)" : "run: no plan \(args[0]) on \(name)", 2) }
 		var drafts: [(id: String, depends: [String], scope: [String])] = []
 		for plan in chosen {
-			let ids = store.rows("SELECT target FROM plan_nodes WHERE plan_id = ? AND target_kind = 'task' ORDER BY id", [plan]).map { $0.text(0) }
+			let ids = members(project, plan).map(String.init)
 			guard Review.approved(store, plan) else {
 				Base.say("plan \(plan): not approved in Slyed, slybar review \(store.rows("SELECT id FROM reviews WHERE plan_id = ? ORDER BY id DESC", [plan]).first?.int(0) ?? 0) status")
 				continue
@@ -1405,6 +1467,7 @@ enum Tasks {
 			let base = get(file, "base")
 			let made = changes(file, [(base.isEmpty ? "origin/main" : base) + ".." + work], work)
 			graph(file, head)
+			landed(file, ids)
 			Base.say("task \(id): \(made) changed files recorded, graph at \(head.prefix(9))")
 		}
 		_ = pass()
@@ -1514,6 +1577,7 @@ enum Tasks {
 			id = store.last
 		}
 		linked(store, id)
+		recorded(store, "question", id)
 		if !session.isEmpty, let named = text.firstMatch(of: #/(?i)^\s*this replaces (Q\d+)\b/#).map({ String($0.1).uppercased() }), named != label {
 			for held in store.rows("SELECT task_id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND answer IS NULL", [project, session, named]) {
 				reply(store, held.has(0) ? held.int(0) : nil, session, named, "withdrawn", by: agent, outcome: "withdrawn")
@@ -1678,6 +1742,7 @@ enum Tasks {
 		guard let task else {
 			guard let asked = store.rows("SELECT id, text, shape FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, session, label]).first else { return nil }
 			store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, outcome = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), outcome ?? (asked.text(2) == "todo" ? "done" : nil), project, asked.int(0)])
+			recorded(store, "question", asked.int(0))
 			for same in store.rows("SELECT task_id, session FROM questions WHERE project_id = ? AND label = ? AND answer IS NULL AND id != ? AND lower(trim(text)) = lower(trim(?))", [project, label, asked.int(0), asked.text(1)]) {
 				reply(store, same.has(0) ? same.int(0) : nil, same.text(1), label, words, by: by, outcome: outcome)
 			}
@@ -1685,7 +1750,9 @@ enum Tasks {
 		}
 		guard let asked = store.rows("SELECT id, answer IS NULL, text, shape FROM questions WHERE project_id = ? AND task_id = ? AND label = ? AND (answer IS NULL OR (answer = 'you decide' AND answered_by = 'session'))", [project, task, label]).first, let file = find(String(task)) else { return nil }
 		store.exec("UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, outcome = ? WHERE project_id = ? AND id = ?", [words, by, stamp(), outcome ?? (asked.text(3) == "todo" ? "done" : nil), project, asked.int(0)])
-		revise(task, "answer", nil, label + ": " + words, by: by)
+		recorded(store, "question", asked.int(0))
+		let revision = revise(task, "answer", nil, label + ": " + words, by: by)
+		changed(file, revision, "the answer to \(label) is " + String(words.prefix(160)))
 		if asked.int(1) == 1, !["todo", "decision"].contains(asked.text(3)), outcome != "deleted", store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id = ? AND answer IS NULL AND shape NOT IN ('todo', 'decision')", [project, task]).isEmpty {
 			put(file, "blocked_from", "")
 			put(file, "status", "draft")
@@ -1730,6 +1797,7 @@ enum Tasks {
 		}
 		found = found.isEmpty ? (task == nil ? "kept on the question" : "kept on the task") : found
 		store.exec("UPDATE questions SET delivered = ? WHERE project_id = ? AND id = ?", [found, project, id])
+		recorded(store, "question", id)
 		return found
 	}
 
@@ -1848,6 +1916,9 @@ enum Tasks {
 			} else {
 				store.exec("UPDATE questions SET answer = ? WHERE project_id = ? AND task_id IS NULL AND session = ? AND label = ? AND answer = 'you decide'", [words, project, session, label])
 			}
+			for question in store.rows("SELECT id FROM questions WHERE project_id = ? AND label = ? AND answer = ?", [project, label, words]) {
+				recorded(store, "question", question.int(0))
+			}
 		}
 	}
 
@@ -1875,6 +1946,7 @@ enum Tasks {
 				continue
 			}
 			store.exec("UPDATE questions SET context = ?, turn = ? WHERE id = ?", [found.context, found.uuid, held.int(0)])
+			recorded(store, "question", held.int(0))
 			if found.context.isEmpty { bare += 1 } else { filled += 1 }
 		}
 		Base.say("points: \(filled) filled, \(lost) not found" + (bare > 0 ? ", \(bare) found their reply without the points it names" : ""))
@@ -1929,8 +2001,8 @@ enum Tasks {
 		func state(_ answer: String, _ skipped: Bool) -> String {
 			answer.isEmpty ? (skipped ? "skipped" : "pending") : "answered"
 		}
-		for open in store.rows("SELECT q.task_id, q.label, q.text, q.why, q.shape, q.choices, coalesce(q.answer, ''), q.point, coalesce(q.options, ''), coalesce(q.summary, ''), coalesce(q.unchecked, ''), q.session, q.asked_by, q.asked_at, q.command, q.link, coalesce(q.outcome, ''), coalesce(q.delivered, ''), q.context, q.turn, t.type, t.domain, t.title, t.session, q.skipped_at FROM questions q JOIN tasks t ON t.project_id = q.project_id AND t.id = q.task_id WHERE q.project_id = ? AND (q.answer IS NULL OR (q.answered_at >= ? AND coalesce(q.outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY q.answer IS NOT NULL, q.task_id, q.id", [project, since]) {
-			asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": String(open.int(0)), "kind": open.text(20), "domain": open.text(21), "title": open.text(22), "text": open.text(2), "point": open.text(7), "context": open.text(18), "turn": open.text(19), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": state(open.text(6), open.has(24)), "answer": open.text(6), "options": open.text(8).split(separator: "\n").map(String.init), "summary": open.text(9), "unchecked": open.text(10).split(separator: "\n").map(String.init), "project": name, "session": open.text(11).isEmpty ? open.text(23) : open.text(11), "agent": open.text(12), "at": open.text(13), "command": open.text(14), "link": open.text(15), "outcome": open.text(16), "delivered": open.text(17)]))
+		for open in store.rows("SELECT q.task_id, q.label, q.text, q.why, q.shape, q.choices, coalesce(q.answer, ''), q.point, coalesce(q.options, ''), coalesce(q.summary, ''), coalesce(q.unchecked, ''), q.session, q.asked_by, q.asked_at, q.command, q.link, coalesce(q.outcome, ''), coalesce(q.delivered, ''), q.context, q.turn, t.type, t.domain, t.title, q.skipped_at FROM questions q JOIN tasks t ON t.project_id = q.project_id AND t.id = q.task_id WHERE q.project_id = ? AND (q.answer IS NULL OR (q.answered_at >= ? AND coalesce(q.outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY q.answer IS NOT NULL, q.task_id, q.id", [project, since]) {
+			asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": String(open.int(0)), "kind": open.text(20), "domain": open.text(21), "title": open.text(22), "text": open.text(2), "point": open.text(7), "context": open.text(18), "turn": open.text(19), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": state(open.text(6), open.has(23)), "answer": open.text(6), "options": open.text(8).split(separator: "\n").map(String.init), "summary": open.text(9), "unchecked": open.text(10).split(separator: "\n").map(String.init), "project": name, "session": open.text(11).isEmpty ? Tasks.edges(project, open.int(0), "session").first ?? "" : open.text(11), "agent": open.text(12), "at": open.text(13), "command": open.text(14), "link": open.text(15), "outcome": open.text(16), "delivered": open.text(17)]))
 		}
 		for open in store.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, ''), shape, choices, command, link, coalesce(outcome, ''), coalesce(delivered, ''), context, turn, skipped_at FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR (answered_at >= ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) {
 			asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": open.text(2), "point": open.text(3), "context": open.text(15), "turn": open.text(16), "why": "", "shape": open.text(9), "choices": open.text(10).split(separator: "|").map(String.init), "status": state(open.text(4), open.has(17)), "answer": open.text(4), "options": open.text(6).split(separator: "\n").map(String.init), "summary": open.text(7), "unchecked": open.text(8).split(separator: "\n").map(String.init), "project": name, "session": open.text(0), "agent": "", "at": open.text(5), "command": open.text(11), "link": open.text(12), "outcome": open.text(13), "delivered": open.text(14)]))
@@ -2069,6 +2141,7 @@ enum Tasks {
 			}
 			git(["push", "-q", "origin", "--delete", branch])
 		}
+		landed(file, [id])
 		put(file, "tree", "")
 		put(file, "session", "")
 		put(file, "status", "done")
@@ -2205,7 +2278,8 @@ enum Tasks {
 
 	static func sectioned(_ task: Int, _ heading: String, _ body: String, by: String) {
 		store()?.exec("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, ?, ?)", [project, task, heading, body, by, stamp()])
-		revise(task, "section", nil, heading, by: by)
+		let revision = revise(task, "section", nil, heading, by: by)
+		if heading == "Criteria", let file = find(String(task)) { changed(file, revision, "the criteria were written") }
 	}
 
 	static func section(_ args: [String]) -> Int32 {
@@ -2231,7 +2305,7 @@ enum Tasks {
 			text.components(separatedBy: "\n").map { "    " + $0 }.joined(separator: "\n")
 		}
 		let cut = exists(get(file, "tree")) || !get(file, "base").isEmpty
-		list("definition", store.rows("SELECT \(fields.map { "CAST(\($0) AS TEXT)" }.joined(separator: ", ")) FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first.map { held in fields.enumerated().map { "  \($0.element): \($0.element == "tree" && !cut ? "" : held.text($0.offset))" } } ?? [])
+		list("definition", fields.map { "  \($0): \($0 == "tree" && !cut ? "" : get(file, $0))" })
 		list("words, " + file, store.rows("SELECT words FROM tasks WHERE project_id = ? AND id = ?", [project, task]).map { indent($0.text(0)) })
 		list("questions", store.rows("SELECT label, text, asked_by, asked_at, answer, answered_by, answered_at FROM questions WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { q in
 			"  \(q.text(0))\t\(q.text(2))\t\(q.text(3))\t\(q.text(1))" + (q.has(4) ? "\n    answered by \(q.text(5)) at \(q.text(6)): \(q.text(4))" : "\n    open")
@@ -2243,7 +2317,9 @@ enum Tasks {
 		list("changes", store.rows("SELECT id, commit_sha, at, author, path, added, removed, subject FROM task_changes WHERE project_id = ? AND task_id = ? ORDER BY at, id", [project, task]).map { c in
 			(["  \(c.text(1).prefix(9))\t\(c.text(2))\t\(c.text(3))\t\(c.text(4))\t+\(c.int(5)) -\(c.int(6))\t\(c.text(7))"] + store.rows("SELECT kind, name, line, end_line FROM task_change_symbols WHERE change_id = ? ORDER BY line", [c.int(0)]).map { "    \($0.text(0)) \($0.text(1))\t\(c.text(4)):\($0.int(2))-\($0.int(3))" }).joined(separator: "\n")
 		})
-		list("graph", store.rows("SELECT CASE rel WHEN 'changes' THEN 'file' ELSE rel END, target, commit_sha, at FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ? ORDER BY 1, 2", [project, task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2).prefix(9))\t\($0.text(3))" })
+		let graph = Index.graph()
+		list("graph", (graph?.rows("SELECT CASE rel WHEN 'changes' THEN 'file' ELSE rel END, target, commit_sha, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND rel IN ('parent', 'depends', 'relations', 'changes') ORDER BY 1, 2", [project, task]) ?? []).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2).prefix(9))\t\($0.text(3))" })
+		list("landed", (graph?.rows("SELECT e.target, coalesce(c.attrs ->> 'subject', ''), coalesce(c.attrs ->> 'at', '') FROM edges e LEFT JOIN nodes c ON c.project = e.project AND c.kind = 'commit' AND c.id = e.target WHERE e.project = $1::int AND e.source_kind = 'task' AND e.source = $2::text AND e.rel = 'landed in' AND e.target_kind = 'commit' ORDER BY e.seq", [project, task]) ?? []).map { "  \($0.text(0).prefix(9))\t\($0.text(2))\t\($0.text(1))" })
 		list("revisions", store.rows("SELECT at, agent, key, from_value, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2))\t\($0.has(3) ? $0.text(3) : "-") -> \($0.has(4) ? $0.text(4) : "-")" })
 		return 0
 	}
@@ -2339,7 +2415,7 @@ enum Tasks {
 		say("words")
 		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(12).forEach { say("  " + $0) }
 		if let graph {
-			Boxes.brief(graph, project, task, (limit - size) / 4).forEach(say)
+			Boxes.brief(graph, store, project, task, (limit - size) / 4).forEach(say)
 		}
 		let open = asked.filter { !$0.has(2) }
 		if !open.isEmpty {
@@ -2430,7 +2506,7 @@ enum Tasks {
 			}
 		}
 		var related: [(id: Int, why: String)] = []
-		for link in store.rows("SELECT rel, target FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ? AND target_kind = 'task' AND rel IN ('parent', 'depends', 'relations') UNION SELECT rel, CAST(source_id AS TEXT) FROM links WHERE project_id = ? AND source_kind = 'task' AND target_kind = 'task' AND target = ? AND rel IN ('parent', 'depends', 'relations')", [project, task, project, String(task)]) {
+		for link in graph?.rows("SELECT rel, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND target_kind = 'task' AND rel IN ('parent', 'depends', 'relations') UNION SELECT rel, source FROM edges WHERE project = $1::int AND source_kind = 'task' AND target_kind = 'task' AND target = $2::text AND rel IN ('parent', 'depends', 'relations')", [project, task]) ?? [] {
 			if let other = Int(link.text(1)), other != task, !related.contains(where: { $0.id == other }) { related.append((other, link.text(0))) }
 		}
 		if !related.isEmpty {
@@ -2524,18 +2600,12 @@ enum Tasks {
 		guard let store = store() else { return }
 		let task = row(file)
 		let now = stamp()
-		var links: [[Any?]] = []
-		for rel in ["parent", "depends", "relations"] {
-			for target in items(file, rel) where !target.isEmpty {
-				links.append([project, task, rel, "task", target, "", head, now])
-			}
-		}
-		links += store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ?", [project, task]).map { [project, task, "changes", "file", $0.text(0), $0.text(0), head, now] }
+		let links: [[Any?]] = store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ?", [project, task]).map { [project, task, "changes", "file", $0.text(0), $0.text(0), head, now] }
 		store.transaction {
 			store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ?", [project, task])
 			store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'task', ?, ?, ?, ?, ?, ?, ?)", links)
 		}
-		Index.graph()?.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: ["parent", "depends", "relations", "changes"])], add: links.map { GraphEdge(project, "task", task, $0[2] as? String ?? "", $0[3] as? String ?? "", $0[4] as? String ?? "", path: $0[5] as? String ?? "", commit: head, at: now) })
+		Index.graph()?.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: ["changes"])], add: links.map { GraphEdge(project, "task", task, $0[2] as? String ?? "", $0[3] as? String ?? "", $0[4] as? String ?? "", path: $0[5] as? String ?? "", commit: head, at: now) })
 	}
 
 	static func upgrade() -> Int32 {
@@ -2596,9 +2666,9 @@ enum Tasks {
 				func field(_ key: String) -> String { note.fields.first { $0.key == key }?.value ?? "" }
 				return [project, task, n, field("agent"), field("state"), field("commit"), field("line"), note.body.trimmingCharacters(in: .whitespacesAndNewlines), field("time")]
 			}
-			let columns = fields.filter { column in column != "id" && column != "created_at" && values.contains { $0.key == column } }
+			let inserted = columns.filter { column in column != "id" && column != "created_at" && values.contains { $0.key == column } }
 			store.transaction {
-				store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at\(columns.map { ", " + $0 }.joined())) VALUES (?, ?, ?, ?, ?\(columns.map { _ in ", ?" }.joined()))", [project, task, slug((name as NSString).deletingPathExtension), words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), values.first { $0.key == "created_at" }?.value ?? at] + columns.map { column in (values.first { $0.key == column }?.value ?? "") as Any? })
+				store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at\(inserted.map { ", " + $0 }.joined())) VALUES (?, ?, ?, ?, ?\(inserted.map { _ in ", ?" }.joined()))", [project, task, slug((name as NSString).deletingPathExtension), words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), values.first { $0.key == "created_at" }?.value ?? at] + inserted.map { column in (values.first { $0.key == column }?.value ?? "") as Any? })
 				store.many("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at) VALUES (?, ?, ?, ?, 'upgrade', ?)", open.map { [project, task, $0.0, $0.1, at] })
 				store.many("INSERT INTO questions (project_id, task_id, label, text, asked_by, asked_at, answer, answered_by, answered_at) VALUES (?, ?, ?, ?, 'upgrade', ?, ?, 'upgrade', ?)", answered.map { [project, task, $0.label, $0.text, at, $0.answer, at] })
 				store.many("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, 'upgrade', ?)", kept.map { [project, task, $0.heading, $0.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at] })
@@ -3351,5 +3421,106 @@ enum Tasks {
 		}
 		Base.say("wait: nothing changed for \(target) in \(seconds) s")
 		return 1
+	}
+
+	static func rows(_ args: [String]) -> Int32 {
+		let (named, rest) = Memory.options(args)
+		guard rest.isEmpty, let store = store() else { return Base.fail("usage: slybar tasks rows [--keys <key,key>] [--json]", 2) }
+		let keys = named["keys"].map { $0.split(separator: ",").map(String.init) } ?? fields.filter { $0 != "id" }
+		guard keys.allSatisfy({ fields.contains($0) && $0 != "id" }) else { return Base.fail("rows: --keys names none of the keys of a task: " + fields.joined(separator: " "), 2) }
+		let kept = keys.filter { columns.contains($0) }
+		var held: [Int: [String: [String]]] = [:]
+		let ties = keys.filter { GraphStore.relational[$0] != nil }
+		if let graph = Index.graph() {
+			if !ties.isEmpty {
+				for edge in graph.rows("SELECT source, rel, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY seq", [project, Base.text(ties)]) {
+					if let task = Int(edge.text(0)) { held[task, default: [:]][edge.text(1), default: []].append(edge.text(2)) }
+				}
+			}
+			if keys.contains("plan") {
+				for edge in graph.rows("SELECT target, source FROM edges WHERE project = $1::int AND source_kind = 'plan' AND rel = 'planned' AND target_kind = 'task' ORDER BY seq", [project]) {
+					if let task = Int(edge.text(0)) { held[task, default: [:]]["plan", default: []].append(edge.text(1)) }
+				}
+			}
+		}
+		let asked = Dictionary(store.rows("SELECT task_id, count(*) FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND answer IS NULL GROUP BY task_id", [project]).map { ($0.int(0), $0.int(1)) }, uniquingKeysWith: { first, _ in first })
+		var found: [Json] = []
+		for one in store.rows("SELECT id" + kept.map { ", CAST(\($0) AS TEXT)" }.joined() + " FROM tasks WHERE project_id = ? ORDER BY id", [project]) {
+			var made: Json = ["id": String(one.int(0)), "asked": String(asked[one.int(0)] ?? 0)]
+			for (at, key) in kept.enumerated() { made[key] = one.text(at + 1) }
+			for key in keys where columns.contains(key) == false {
+				let targets = held[one.int(0)]?[key] ?? []
+				made[key] = GraphStore.single.contains(key) || key == "plan" ? targets.first ?? "" : "[" + targets.joined(separator: ", ") + "]"
+			}
+			found.append(made)
+		}
+		if named["json"] != nil {
+			Base.say(Base.text(found))
+			return 0
+		}
+		Base.say((["id", "asked"] + keys).joined(separator: "\t"))
+		for made in found {
+			Base.say((["id", "asked"] + keys).map { (made[$0] as? String ?? "").replacingOccurrences(of: "\n", with: " ") }.joined(separator: "\t"))
+		}
+		return 0
+	}
+
+	static func recorded(_ store: Store, _ kind: String, _ id: Int) {
+		guard let graph = Index.graph() else { return }
+		var project = 0
+		let node = String(id)
+		var attrs: Json = [:]
+		var body = ""
+		var edges: [GraphEdge] = []
+		switch kind {
+		case "question":
+			guard let one = store.rows("SELECT project_id, task_id, session, label, text, answer, answered_by, answered_at, asked_by, asked_at, shape, outcome, delivered, skipped_at FROM questions WHERE id = ?", [id]).first else { return }
+			project = one.int(0)
+			attrs = ["label": one.text(3), "task": one.has(1) ? String(one.int(1)) : "", "session": one.text(2), "shape": one.text(10), "status": one.has(5) ? "answered" : "open", "outcome": one.text(11), "asked_by": one.text(8), "asked_at": one.text(9), "answered_by": one.text(6), "answered_at": one.text(7), "delivered": one.text(12), "skipped_at": one.text(13)]
+			body = one.text(4) + (one.has(5) ? "\n\n" + one.text(5) : "")
+		case "review":
+			guard let one = store.rows("SELECT kind, title, dir, state, round, plan_id, rev, coalesce(verdict, '') FROM reviews WHERE id = ?", [id]).first, let found = Index.project(store, one.text(2)) else { return }
+			project = found
+			attrs = ["kind": one.text(0), "title": one.text(1), "state": one.text(3), "round": one.int(4), "plan": one.has(5) ? String(one.int(5)) : "", "rev": one.int(6), "verdict": one.text(7)]
+			body = ([one.text(1)] + store.rows("SELECT title, why FROM review_changes WHERE review_id = ? ORDER BY n", [id]).map { $0.text(0) + "\n" + $0.text(1) } + store.rows("SELECT text FROM review_comments WHERE review_id = ? ORDER BY id", [id]).map { $0.text(0) }).joined(separator: "\n")
+			if one.has(5) { edges.append(GraphEdge(found, "review", id, "of", "plan", one.int(5))) }
+		default:
+			guard let one = store.rows("SELECT project_id, task_id, n, agent, state, commit_sha, line, body, at FROM task_notes WHERE id = ?", [id]).first else { return }
+			project = one.int(0)
+			attrs = ["task": String(one.int(1)), "n": one.int(2), "agent": one.text(3), "state": one.text(4), "commit": one.text(5), "line": one.text(6), "at": one.text(8)]
+			body = one.text(7)
+			edges.append(GraphEdge(project, "report", node, "of", "task", one.int(1)))
+		}
+		graph.write(add: edges, put: [GraphNode(project, kind, node, attrs: Base.text(attrs))], with: [("INSERT INTO texts (project, kind, id, body) VALUES ($1::int, $2::text, $3::text, $4::text) ON CONFLICT (project, kind, id) DO UPDATE SET body = excluded.body", [project, kind, node, body])], who: agent)
+	}
+
+	static func imports(_ graph: GraphStore, _ store: Store) {
+		guard graph.rows("SELECT 1 FROM imports WHERE name = 'records'").isEmpty else { return }
+		let questions = store.rows("SELECT id FROM questions ORDER BY id").map { $0.int(0) }
+		let reviews = store.rows("SELECT id FROM reviews ORDER BY id").map { $0.int(0) }
+		let notes = store.rows("SELECT id FROM task_notes ORDER BY id").map { $0.int(0) }
+		questions.forEach { recorded(store, "question", $0) }
+		reviews.forEach { recorded(store, "review", $0) }
+		notes.forEach { recorded(store, "report", $0) }
+		graph.exec("INSERT INTO imports (name, rows) VALUES ('records', $1::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", [questions.count + reviews.count + notes.count])
+	}
+
+	static func landed(_ file: String, _ served: [String]) {
+		guard let store = store(), let graph = Index.graph() else { return }
+		let task = row(file)
+		let shas = store.rows("SELECT commit_sha FROM task_changes WHERE project_id = ? AND task_id = ? GROUP BY commit_sha ORDER BY min(at), min(id)", [project, task]).map { $0.text(0) }
+		guard !shas.isEmpty else { return }
+		if let failed = History.run(store, project, main, shas) { Base.say("history: \(failed.prefix(9)) was not recorded") }
+		let plans = edges(project, task, "plan")
+		graph.write(add: shas.flatMap { sha in [GraphEdge(project, "task", task, "landed in", "commit", sha)] + plans.map { GraphEdge(project, "plan", $0, "landed in", "commit", sha) } }, who: agent)
+		for other in files() where !served.contains(get(other, "id")) && ["doing", "review"].contains(get(other, "status")) {
+			let scope = items(other, "scope")
+			for sha in shas {
+				for path in store.rows("SELECT path FROM task_changes WHERE project_id = ? AND task_id = ? AND commit_sha = ?", [project, task, sha]).map({ $0.text(0) }) where owned(scope, path) {
+					let words = "A file in the scope of task \(get(other, "id")), \(path), changed in commit \(sha.prefix(9)) from task \(get(file, "id")). Stop what you are doing, re-read it with slybar tasks brief \(get(other, "id")) and work from the latest."
+					Base.say(Boxes.mark(graph, project, row(other), get(other, "session"), ("file", path, path), commit: sha, who: agent, since: "commit \(sha.prefix(9))", words: words))
+				}
+			}
+		}
 	}
 }

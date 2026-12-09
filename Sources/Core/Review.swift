@@ -110,6 +110,7 @@ public enum Review {
 				store.many("INSERT INTO review_group_hunks (group_id, n, hunk) VALUES (?, ?, ?)", (group["hunks"] as? [String] ?? []).enumerated().map { [store.last, $0.offset, $0.element] })
 			}
 		}
+		if kept, let made { Tasks.recorded(store, "review", made) }
 		return kept ? made : nil
 	}
 
@@ -371,7 +372,11 @@ public enum Review {
 		let asked = given["questions"] as? [Json] ?? []
 		guard write(store, id, plan) != nil else { return false }
 		for one in asked {
-			store.exec("UPDATE questions SET skipped_at = ? WHERE answer IS NULL AND label = ? AND project_id = (SELECT id FROM projects WHERE root = ?) AND ((task_id IS NOT NULL AND CAST(task_id AS TEXT) = ?) OR (task_id IS NULL AND session = ?))", [one["status"] as? String == "skipped" ? Tasks.stamp() : nil, one["label"] as? String ?? "", plan["dir"] as? String ?? "", one["task"] as? String ?? "", one["task"] as? String ?? ""])
+			let held: [Any?] = [one["label"] as? String ?? "", plan["dir"] as? String ?? "", one["task"] as? String ?? "", one["task"] as? String ?? ""]
+			store.exec("UPDATE questions SET skipped_at = ? WHERE answer IS NULL AND label = ? AND project_id = (SELECT id FROM projects WHERE root = ?) AND ((task_id IS NOT NULL AND CAST(task_id AS TEXT) = ?) OR (task_id IS NULL AND session = ?))", [one["status"] as? String == "skipped" ? Tasks.stamp() : nil] + held)
+			for question in store.rows("SELECT id FROM questions WHERE answer IS NULL AND label = ? AND project_id = (SELECT id FROM projects WHERE root = ?) AND ((task_id IS NOT NULL AND CAST(task_id AS TEXT) = ?) OR (task_id IS NULL AND session = ?))", held) {
+				Tasks.recorded(store, "question", question.int(0))
+			}
 		}
 		return true
 	}
@@ -513,6 +518,7 @@ public enum Review {
 		write(store, id, plan)
 		let verdict: Json = ["reviewer": "independent", "round": plan["round"] as? Int ?? 1, "head": plan["head"] ?? "", "status": heard.blockers.isEmpty ? "pass" : "block", "blockers": heard.blockers, "nits": heard.nits, "at": ISO8601DateFormatter().string(from: Date())]
 		store.exec("UPDATE reviews SET verdict = ? WHERE id = ?", [verdict["status"] as? String ?? "", id])
+		Tasks.recorded(store, "review", id)
 		Base.say(Base.text(verdict.merging(["plan": id]) { $1 }, pretty: true))
 		return 0
 	}

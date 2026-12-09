@@ -17,5 +17,10 @@ struct InsightBar: View {
 		}
 		.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand)
 		.tip(insight.project.isEmpty ? "Project: pick one to see the index, memory and the process of that project only" : "Only " + model.short(insight.project) + ", pick every project to see them all")
+		Icon(name: "questionmark.bubble", tip: "Questions, Drafts: \(insight.doubt.challenges) memory records wait as a challenge and \(insight.doubt.proposals) agent definition changes are proposed") {
+			model.items = "draft"
+			model.openQuestions()
+		}
+		.overlay(alignment: .topTrailing) { Tally(count: insight.doubt.count) }
 	}
 }

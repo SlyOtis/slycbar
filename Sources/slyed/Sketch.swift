@@ -11,4 +11,12 @@ struct Sketch: Identifiable, Equatable {
 	var path = ""
 	var line = 0
 	var group = ""
+	var captures = 0
+	var revisions = 0
+}
+
+struct Capture: Identifiable, Equatable {
+	let id: Int
+	let round: Int
+	let at: String
 }

@@ -321,7 +321,7 @@ enum Loop {
 
 	static func plans(_ store: Store) -> [(id: Int, title: String, files: [String])] {
 		store.rows("SELECT id, title FROM plans WHERE project_id = ? ORDER BY id", [Tasks.project]).map { plan in
-			(plan.int(0), plan.text(1), store.rows("SELECT target FROM plan_nodes WHERE plan_id = ? AND target_kind = 'task' ORDER BY id", [plan.int(0)]).compactMap { Tasks.find($0.text(0)) })
+			(plan.int(0), plan.text(1), Tasks.members(Tasks.project, plan.int(0)).compactMap { Tasks.find(String($0)) })
 		}
 	}
 
@@ -455,7 +455,8 @@ enum Loop {
 			var counts: [String: Int] = [:]
 			for file in plan.files { counts[stage(file, held).name, default: 0] += 1 }
 			let order = ["criteria", "work", "running", "review", "revise", "serve", "blocked", "done"]
-			Base.say("plan \(plan.id)\t\(plan.title)\t\(place)\t" + (plan.files.isEmpty ? "no tasks" : order.filter { counts[$0] != nil }.map { "\($0) \(counts[$0] ?? 0)" }.joined(separator: ", ")))
+			let landed = graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'plan' AND source = $2::text AND rel = 'landed in' AND target_kind = 'commit' ORDER BY seq", [Tasks.project, plan.id]).map { String($0.text(0).prefix(9)) }
+			Base.say("plan \(plan.id)\t\(plan.title)\t\(place)\t" + (plan.files.isEmpty ? "no tasks" : order.filter { counts[$0] != nil }.map { "\($0) \(counts[$0] ?? 0)" }.joined(separator: ", ")) + (landed.isEmpty ? "" : "\tlanded " + landed.joined(separator: " ")))
 		}
 		let iso = ISO8601DateFormatter()
 		iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

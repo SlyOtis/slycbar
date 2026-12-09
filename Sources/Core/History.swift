@@ -210,7 +210,9 @@ enum History {
 			weight += made.changes.reduce(0) { $0 + $1.size }
 			if pending.count >= batchCommits || weight >= batchBytes, !flush() { return sha }
 		}
-		return flush() ? nil : shas.last
+		guard flush() else { return shas.last }
+		if let graph, total.commits > 0 { _ = Memory.challenging(store, graph, project) }
+		return nil
 	}
 
 	static func record(_ store: Store, _ project: Int, _ root: String, _ sha: String) -> Recorded? {

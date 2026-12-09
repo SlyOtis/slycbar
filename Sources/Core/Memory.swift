@@ -1852,8 +1852,8 @@ public enum Memory {
 		}
 		let tasks = Set(store.rows("SELECT id FROM tasks WHERE project_id = ?", [project]).map { $0.int(0) })
 		var sessions: [String: [Int]] = [:]
-		for row in store.rows("SELECT session, id FROM tasks WHERE project_id = ? AND session != ''", [project]) {
-			sessions[row.text(0), default: []].append(row.int(1))
+		for held in Tasks.sessions(project) {
+			sessions[held.session, default: []].append(held.task)
 		}
 		let graph = Index.graph()
 		let boxed = Set(graph?.rows("SELECT kind || ':' || id FROM nodes WHERE project = $1::int AND kind IN ('architecture', 'design', 'plan', 'spec') AND attrs ->> 'text' IS NOT NULL", [project]).map { $0.text(0) } ?? [])

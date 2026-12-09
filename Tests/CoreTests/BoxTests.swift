@@ -71,14 +71,17 @@ import Testing
 		let file = NSTemporaryDirectory() + "slycbar-boxes-\(getpid())-\(UInt32.random(in: 0..<1_000_000))/slycbar.db"
 		defer { try? FileManager.default.removeItem(atPath: (file as NSString).deletingLastPathComponent) }
 		let store = try #require(Store(file))
+		let graph = try #require(GraphStore(home, remote: false))
 		let project = try #require(Index.project(store, "/tmp/slycbar-boxes-root", create: true))
-		let columns = Tasks.fields.filter { $0 != "id" && $0 != "created_at" }
+		let columns = Tasks.columns.filter { $0 != "id" && $0 != "created_at" }
 		for id in 1...3 {
 			#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, "t\(id)", "", "t"] + columns.map { _ in "" as Any? }))
 		}
-		#expect(store.exec("UPDATE tasks SET title = 'First', depends = '[]' WHERE project_id = ? AND id = 1", [project]))
-		#expect(store.exec("UPDATE tasks SET title = 'Second', depends = '[1]' WHERE project_id = ? AND id = 2", [project]))
-		#expect(store.exec("UPDATE tasks SET title = 'Third', depends = '[1, 2]' WHERE project_id = ? AND id = 3", [project]))
+		#expect(store.exec("UPDATE tasks SET title = 'First' WHERE project_id = ? AND id = 1", [project]))
+		#expect(store.exec("UPDATE tasks SET title = 'Second' WHERE project_id = ? AND id = 2", [project]))
+		#expect(store.exec("UPDATE tasks SET title = 'Third' WHERE project_id = ? AND id = 3", [project]))
+		Tasks.related(project, 2, ["depends": "[1]"], graph: graph)
+		Tasks.related(project, 3, ["depends": "[1, 2]"], graph: graph)
 		#expect(store.exec("INSERT INTO plans (project_id, title, task_id, commit_sha, at) VALUES (?, 'Ship it', NULL, 'abc', 't')", [project]))
 		let shipped = store.last
 		#expect(store.exec("INSERT INTO plans (project_id, title, task_id, commit_sha, at) VALUES (?, 'Bare plan', NULL, 'abc', 't')", [project]))
@@ -88,7 +91,6 @@ import Testing
 			#expect(store.exec("INSERT INTO plan_nodes (plan_id, kind, name, note, target_kind, target, state) VALUES (?, ?, ?, ?, ?, ?, 'planned')", node))
 		}
 		#expect(store.exec("INSERT INTO design_concepts (project_id, name, chosen, palette, spec, at, entry) VALUES (?, 'paper', 1, 'a,b', '{\"concept\": \"paper\", \"colors\": {\"background\": \"#ffffff\"}}', 't', '')", [project]))
-		let graph = try #require(GraphStore(home, remote: false))
 
 		#expect(Boxes.imports(graph, store) == 6)
 		#expect(Boxes.text(graph, project, "architecture", "1") == Boxes.purpose)
@@ -148,7 +150,8 @@ import Testing
 		#expect(before > 0 && !agent.out.contains("message sent"))
 		#expect(stale() == ["plan:1 spec:1 \(before)"])
 
-		#expect(store.exec("UPDATE tasks SET status = 'doing', session = 'sess-1' WHERE project_id = ? AND id = 1", [project]))
+		#expect(store.exec("UPDATE tasks SET status = 'doing' WHERE project_id = ? AND id = 1", [project]))
+		try #require(x.must(["tasks", "put", "1", "session", "sess-1"]) != nil)
 		let socket = x.root + "/s"
 		let heard = x.root + "/heard.txt"
 		let listener = Process()

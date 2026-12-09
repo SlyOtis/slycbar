@@ -418,18 +418,17 @@ private func edges(_ graph: GraphStore, _ rels: [String]) -> Set<String> {
 		#expect(Design.drawn(graph, 0, "screen")[homeScreen]?["target"] as? String == target)
 		#expect(edges(graph, ["shows"]) == ["screen:\(homeScreen) shows image:\(before)"])
 
-		let columns = Tasks.fields.filter { $0 != "id" && $0 != "created_at" }
+		let columns = Tasks.columns.filter { $0 != "id" && $0 != "created_at" }
 		for (id, began) in [(1, "2999-01-01T00:00:00Z"), (2, "2999-01-01T00:00:00Z"), (3, "2000-01-01T00:00:00Z"), (4, "2999-01-01T00:00:00Z")] {
 			#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (0, ?, ?, '', ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [id, "t\(id)", began] + columns.map { _ in "" as Any? }))
-			#expect(store.exec("UPDATE tasks SET domain = 'frontend', images = '[]', status = 'doing' WHERE project_id = 0 AND id = ?", [id]))
+			#expect(store.exec("UPDATE tasks SET domain = 'frontend', status = 'doing' WHERE project_id = 0 AND id = ?", [id]))
 		}
 		for (task, path) in [(1, "Sources/App/CardView.swift"), (2, "Sources/App/SettingsView.swift"), (3, "Sources/App/HomeView.swift"), (4, "Sources/App/Other.swift")] {
 			#expect(store.exec("INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (0, ?, 'c', 'a', 't', 's', ?, 1, 0)", [task, path]))
 		}
 
 		let done = Design.capture(store, graph, 0, dir, 1, who: "agent-a")
-		let after = try #require(store.rows("SELECT images FROM tasks WHERE project_id = 0 AND id = 1").first?.text(0))
-		let made = try #require(Int(after.filter { !"[] ".contains($0) }))
+		let made = try #require(Tasks.edges(0, 1, "images", graph: graph).first.flatMap { Int($0) })
 		#expect(made != before && done.contains { $0.hasSuffix("shows \(homeScreen)") }, "\(done)")
 		#expect(edges(graph, ["produced"]) == ["task:1 produced image:\(made)"])
 		#expect(edges(graph, ["shows"]).contains("screen:\(homeScreen) shows image:\(made)"))
@@ -440,7 +439,7 @@ private func edges(_ graph: GraphStore, _ rels: [String]) -> Set<String> {
 		let bare = Design.capture(store, graph, 0, dir, 2, who: "agent-a")
 		#expect(bare == ["design: task 2 touched 1 screens with no capture target, Sources/App/SettingsView.swift#SettingsView"])
 		#expect(store.rows("SELECT body FROM task_sections WHERE project_id = 0 AND task_id = 2 AND heading = 'Screens without a capture target'").first?.text(0).hasPrefix("Sources/App/SettingsView.swift#SettingsView, ") == true)
-		#expect(store.rows("SELECT images FROM tasks WHERE project_id = 0 AND id = 2").first?.text(0) == "[]")
+		#expect(Tasks.edges(0, 2, "images", graph: graph).isEmpty)
 		#expect(Design.capture(store, graph, 0, dir, 2, who: "agent-a").count == 1 && store.rows("SELECT count(*) FROM task_sections WHERE task_id = 2").first?.int(0) == 1)
 
 		#expect(Design.capture(store, graph, 0, dir, 3, who: "agent-a") == ["design: task 3 has an image on a screen it touched since it began, nothing is captured"])
@@ -478,7 +477,8 @@ private func edges(_ graph: GraphStore, _ rels: [String]) -> Set<String> {
 		#expect(made != nil && made?.who != "user" && Boxes.text(graph, project, "design", "1")?.contains("shows image 1, round 1") == true)
 		#expect(stale().isEmpty)
 
-		#expect(store.exec("UPDATE tasks SET status = 'doing', session = 'sess-1' WHERE project_id = ? AND id = 1", [project]))
+		#expect(store.exec("UPDATE tasks SET status = 'doing' WHERE project_id = ? AND id = 1", [project]))
+		try #require(x.must(["tasks", "put", "1", "session", "sess-1"]) != nil)
 		let pinned = x.slybar(["design", "pin", "1", "--x", "0.1", "--y", "0.1", "--w", "0.2", "--h", "0.2", "--text", "the margin is too tight"], from: "slyed")
 		let one = revision(pinned.out)
 		#expect(pinned.code == 0 && one > (made?.rev ?? 0), "\(pinned)")

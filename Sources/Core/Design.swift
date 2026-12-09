@@ -415,11 +415,10 @@ public enum Design {
 	}
 
 	static func capture(_ store: Store, _ graph: GraphStore, _ project: Int, _ root: String, _ task: Int, who: String) -> [String] {
-		guard let row = store.rows("SELECT images, created_at FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first else { return ["design: no task \(task)"] }
-		let held = row.text(0).filter { !"[]\"' ".contains($0) }.split(separator: ",").compactMap { Int($0) }
-		guard held.isEmpty else { return ["design: task \(task) holds an image, nothing is captured"] }
+		guard let row = store.rows("SELECT created_at FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first else { return ["design: no task \(task)"] }
+		guard Tasks.edges(project, task, "images", graph: graph).isEmpty else { return ["design: task \(task) holds an image, nothing is captured"] }
 		guard mirror(graph, store, project, root, who: who) != nil else { return ["design: the graph store did not take the design: " + graph.error] }
-		let began = store.rows("SELECT min(at) FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = 'status' AND to_value = 'doing'", [project, task]).first.flatMap { $0.has(0) ? $0.text(0) : nil } ?? row.text(1)
+		let began = store.rows("SELECT min(at) FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = 'status' AND to_value = 'doing'", [project, task]).first.flatMap { $0.has(0) ? $0.text(0) : nil } ?? row.text(0)
 		let changed = Set(store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ?", [project, task]).map { $0.text(0) })
 		let known = drawn(graph, project, "screen")
 		var up: [String: [String]] = [:]
@@ -451,8 +450,8 @@ public enum Design {
 		}
 		if !made.isEmpty {
 			let value = "[" + Array(Set(made)).sorted().map(String.init).joined(separator: ", ") + "]"
-			store.exec("UPDATE tasks SET images = ? WHERE project_id = ? AND id = ?", [value, project, task])
-			graph.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: ["images"])], add: Set(made).sorted().flatMap { [GraphEdge(project, "task", task, "images", "image", $0), GraphEdge(project, "task", task, "produced", "image", $0)] }, who: who)
+			Tasks.related(project, task, ["images": value], graph: graph)
+			graph.write(add: Set(made).sorted().map { GraphEdge(project, "task", task, "produced", "image", $0) }, who: who)
 		}
 		if !lacking.isEmpty {
 			let body = lacking.map { "\($0), slybar design shot <url|file.html> --screen \($0) records the target of its capture" }.joined(separator: "\n")

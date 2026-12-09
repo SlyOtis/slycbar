@@ -23,6 +23,8 @@ final class Studio: ObservableObject {
 	@Published var laid: [String: CGPoint] = [:]
 	@Published var placed: [String: CGPoint] = [:]
 	@Published var hint = ""
+	@Published var captured: [String: [Capture]] = [:]
+	@Published var listed = ""
 	var root = ""
 	var load: () -> Void = {}
 	var add: ([String]) -> Void = { _ in }
@@ -72,18 +74,6 @@ final class Studio: ObservableObject {
 		return signature[signature.index(after: colon)...].split(whereSeparator: { ", {".contains($0) }).contains("View")
 	}
 
-	static func key(_ text: String) -> String {
-		text.lowercased().filter { $0.isLetter || $0.isNumber }
-	}
-
-	static func core(_ text: String) -> String {
-		let whole = key(text)
-		for tail in ["section", "screen", "panel", "view", "page"] where whole.hasSuffix(tail) && whole.count > tail.count + 3 {
-			return String(whole.dropLast(tail.count))
-		}
-		return whole
-	}
-
 	static func lay(_ all: [Sketch], _ ties: [(String, String)]) -> [String: CGPoint] {
 		var out: [String: CGPoint] = [:]
 		let code = all.filter { $0.kind != "inspiration" }
@@ -131,7 +121,7 @@ final class Studio: ObservableObject {
 		return out
 	}
 
-	static func read(_ dir: String, _ shots: [Shot], _ boards: [Mood]) -> (root: String, sketches: [Sketch], strands: [(String, String)], laid: [String: CGPoint], hint: String) {
+	static func read(_ dir: String, _ shots: [Shot], _ boards: [Mood]) -> (root: String, sketches: [Sketch], strands: [(String, String)], laid: [String: CGPoint], captured: [String: [Capture]], hint: String) {
 		let first = String(decoding: git(dir, ["worktree", "list", "--porcelain"]).out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
 		let root = first.hasPrefix("worktree ") ? String(first.dropFirst(9)) : dir
 		let store = library()
@@ -180,32 +170,29 @@ final class Studio: ObservableObject {
 			parts[at] = Sketch(id: one.id, kind: "screen", label: one.label, path: one.path, line: one.line)
 		}
 		let screened = Set(boards.filter { $0.kind == "screens" }.map(\.id))
-		var unmatched: [Sketch] = []
-		for shot in shots.filter({ screened.contains($0.board) }).sorted(by: { $0.id > $1.id }) {
-			let words = [key(shot.note), key(((shot.name as NSString).deletingPathExtension))].filter { !$0.isEmpty }
-			var best = -1
-			var score = 0
-			for (at, one) in parts.enumerated() where parts[at].image == 0 {
-				let whole = key(one.label)
-				let stem = core(one.label)
-				let found = words.contains(whole) ? 100 + whole.count : stem.count >= 4 && words.contains { $0.contains(stem) } ? stem.count : 0
-				if found > score {
-					best = at
-					score = found
-				}
+		let linked = Dictionary(((try? JSONSerialization.jsonObject(with: call(NSHomeDirectory() + "/.local/bin/slybar", ["design", "graph", "--json"], dir: root).out)) as? [[String: Any]] ?? []).map { ($0["screen"] as? String ?? "", $0) }, uniquingKeysWith: { first, _ in first })
+		var shown: [String: [Capture]] = [:]
+		if let project, let graph = Insight.graph() {
+			for row in graph.rows("SELECT source, target, path, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM edges WHERE project = $1::int AND source_kind = 'screen' AND rel = 'shows' AND target_kind = 'image' ORDER BY seq", [project]) {
+				shown[row.text(0), default: []].append(Capture(id: Int(row.text(1)) ?? 0, round: Int(row.text(2)) ?? 0, at: row.text(3)))
 			}
-			if best >= 0 {
-				let one = parts[best]
-				parts[best] = Sketch(id: one.id, kind: "screen", label: one.label, image: shot.id, width: shot.width, height: shot.height, path: one.path, line: one.line)
-			} else {
-				unmatched.append(Sketch(id: "i:\(shot.id)", kind: "screen", label: (shot.name as NSString).deletingPathExtension, image: shot.id, width: shot.width, height: shot.height))
-			}
+		}
+		var captured: [String: [Capture]] = [:]
+		for (at, one) in parts.enumerated() {
+			let name = one.path + "#" + one.label
+			guard let tree = linked[name], let image = tree["image"] as? Int else { continue }
+			parts[at] = Sketch(id: one.id, kind: "screen", label: one.label, image: image, width: tree["width"] as? Int ?? 1, height: tree["height"] as? Int ?? 1, path: one.path, line: one.line, captures: tree["images"] as? Int ?? 0, revisions: tree["revisions"] as? Int ?? 0)
+			captured[one.id] = (shown[name] ?? []).sorted { $0.id > $1.id }
+		}
+		let tied = Set(shown.values.flatMap { $0.map(\.id) })
+		let unmatched = shots.filter { screened.contains($0.board) && !tied.contains($0.id) }.sorted { $0.id < $1.id }.map { shot in
+			Sketch(id: "i:\(shot.id)", kind: "screen", label: (shot.name as NSString).deletingPathExtension, image: shot.id, width: shot.width, height: shot.height)
 		}
 		let ink = shots.filter { !screened.contains($0.board) }.map { shot in
 			Sketch(id: "i:\(shot.id)", kind: "inspiration", label: (shot.name as NSString).deletingPathExtension, image: shot.id, width: shot.width, height: shot.height, group: boards.first { $0.id == shot.board }?.name ?? "")
 		}
-		let all = parts + unmatched.reversed() + ink
+		let all = parts + unmatched + ink
 		let hint = project == nil && shots.isEmpty ? "Nothing to draw: slybar index builds the code index, slybar design shot <url|file.html> adds the first screenshot" : project == nil ? "No code index of this project: slybar index builds it" : shots.isEmpty ? "No screenshot: slybar design shot <url|file.html> captures a screen" : ""
-		return (root, all, ties, lay(all, ties), hint)
+		return (root, all, ties, lay(all, ties), captured, hint)
 	}
 }

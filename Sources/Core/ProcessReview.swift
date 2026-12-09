@@ -80,9 +80,8 @@ enum ProcessReview {
 		guard Consent.allows(Tasks.main, "improve"), Tasks.facts(of: Tasks.main)["improve"] as? Bool == true else { return }
 		let id = Tasks.get(file, "id")
 		Improve.start(Tasks.main, ["review", "process", "task", id], "process.task." + id)
-		guard let store = Tasks.store() else { return }
-		for plan in store.rows("SELECT DISTINCT n.plan_id FROM plan_nodes n JOIN plans p ON p.id = n.plan_id WHERE p.project_id = ? AND n.target_kind = 'task' AND n.target = ?", [Tasks.project, id]) where store.rows("SELECT 1 FROM plan_nodes n JOIN tasks t ON t.project_id = ? AND t.id = CAST(n.target AS INTEGER) WHERE n.plan_id = ? AND n.target_kind = 'task' AND t.status != 'done' LIMIT 1", [Tasks.project, plan.int(0)]).isEmpty {
-			Improve.start(Tasks.main, ["review", "process", "plan", String(plan.int(0))], "process.plan." + String(plan.int(0)))
+		for plan in Tasks.edges(Tasks.project, Tasks.row(file), "plan").compactMap({ Int($0) }) where Tasks.members(Tasks.project, plan).allSatisfy({ Tasks.find(String($0)).map { Tasks.get($0, "status") == "done" } ?? true }) {
+			Improve.start(Tasks.main, ["review", "process", "plan", String(plan)], "process.plan." + String(plan))
 		}
 	}
 
@@ -248,7 +247,7 @@ enum ProcessReview {
 		} else {
 			guard let plan = store.rows("SELECT title FROM plans WHERE project_id = ? AND id = ?", [project, id]).first else { return Base.fail("review: no plan \(id) for \(Tasks.main)", 1) }
 			title = plan.text(0)
-			files = store.rows("SELECT target FROM plan_nodes WHERE plan_id = ? AND target_kind = 'task' ORDER BY id", [id]).compactMap { Tasks.find($0.text(0)) }
+			files = Tasks.members(project, id).compactMap { Tasks.find(String($0)) }
 			gathered.trail.add("p\(id)", "plan \(id) \(title), \(files.count) tasks, spec: \(String((Boxes.text(graph, project, "spec", String(id)) ?? "").prefix(200)))")
 			work(graph, "plan", String(id), &gathered)
 		}
@@ -282,7 +281,7 @@ enum ProcessReview {
 		let subject = "\(kind) \(id)"
 		let wrong = entries("wrong").filter { !Tasks.said($0.item, "what").isEmpty }
 		var drafts: [(q: String, a: String, keys: [String])] = []
-		var made: [(finding: Int, id: String, role: String, base: Int, text: String)] = []
+		var made: [(finding: Int, id: String, role: String, text: String)] = []
 		var seen = Set<String>()
 		var counts: [String: Int] = [:]
 		func cite(_ line: Int) -> String {
@@ -322,7 +321,7 @@ enum ProcessReview {
 				counts[role, default: (graph.rows("SELECT count(*) FROM nodes WHERE project = $1::int AND kind = 'agent' AND id LIKE $2::text", [project, role + "~%"]).first?.int(0) ?? 0)] += 1
 				let proposal = role + "~" + String(counts[role] ?? 1)
 				finding.proposal = Improve.Proposal(kind: "definition", name: proposal, path: "", code: add)
-				made.append((findings.count, proposal, role, held.rev, text))
+				made.append((findings.count, proposal, role, text))
 			} else {
 				finding.proposal = Improve.Proposal(kind: "brief", name: subject, path: "", code: add)
 			}
@@ -349,8 +348,8 @@ enum ProcessReview {
 		var edges = [GraphEdge(project, "process review", node, "of", kind, id)]
 		for found in kept { edges.append(GraphEdge(project, "process review", node, "found", "finding", found)) }
 		for one in made {
-			guard let at = ids[findings[one.finding].key], Boxes.put(graph, project, "agent", one.id, one.text, who: "process review", commit: commit) != nil else { return Base.fail("review: the proposed revision \(one.id) was not stored, \(graph.error)") }
-			edges += [GraphEdge(project, "agent", one.role, "proposed", "agent", one.id, path: String(one.base)), GraphEdge(project, "agent", one.id, "derived from", "finding", at), GraphEdge(project, "process review", node, "proposed", "agent", one.id)]
+			guard let at = ids[findings[one.finding].key], Roles.change(graph, project, one.role, one.text, who: "process review", commit: commit, propose: true)?.id == one.id else { return Base.fail("review: the proposed revision \(one.id) was not stored, \(graph.error)") }
+			edges += [GraphEdge(project, "agent", one.id, "derived from", "finding", at), GraphEdge(project, "process review", node, "proposed", "agent", one.id)]
 		}
 		let attrs: Json = ["subject": subject, "title": title, "at": Tasks.stamp(), "model": Memory.model, "runs": gathered.runs, "sessions": gathered.sessions, "lines": gathered.trail.lines.count, "wrong": wrong.map { ["run": $0.item["run"] as? String ?? "", "line": $0.line, "what": Tasks.said($0.item, "what")] as Json }, "dropped": dropped, "findings": kept, "drafts": saved, "proposals": made.map(\.id), "improve": pass, "trail": gathered.trail.text]
 		guard graph.write(add: edges, put: [GraphNode(project, "process review", node, attrs: Base.text(attrs))], who: "process review") else { return Base.fail("review: the review node was not stored, \(graph.error)") }

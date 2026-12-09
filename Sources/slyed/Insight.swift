@@ -118,6 +118,51 @@ final class Insight: ObservableObject {
 		let findings: [Finding]
 	}
 
+	struct Proposal: Identifiable, Equatable {
+		let id: String
+		let role: String
+		let code: String
+		let open: Bool
+	}
+
+	struct Appraisal: Identifiable, Equatable {
+		let id: String
+		let root: String
+		let subject: String
+		let title: String
+		let at: String
+		let model: String
+		let runs: Int
+		let sessions: Int
+		let drafts: Int
+		let wrong: [Line]
+		let findings: [Finding]
+		let proposals: [Proposal]
+	}
+
+	struct Run {
+		let project: Int
+		let id: String
+		let role: String
+		let task: String
+		let plan: String
+		let model: String
+		let outcome: String
+		let escalated: Bool
+		let tokensIn: Int
+		let tokensOut: Int
+		let calls: Int
+		let turns: Int
+		let start: String
+		let end: String
+
+		var open: Bool { end.isEmpty }
+		var passed: Bool { ["ok", "pass"].contains(outcome) }
+		var label: String { role + " · " + model }
+		var day: String { String(start.prefix(10)) }
+		var tokens: Int { tokensIn + tokensOut }
+	}
+
 	struct Reading {
 		var hands: [String: [Hand]] = [:]
 		var loose: [Hand] = []
@@ -132,11 +177,22 @@ final class Insight: ObservableObject {
 		var stale: [String: String] = [:]
 		var phases: [Phase] = []
 		var pass: Pass?
+		var appraisals: [Appraisal] = []
+		var doubt = Doubt()
+	}
+
+	struct Doubt: Equatable {
+		var challenges = 0
+		var proposals = 0
+
+		var count: Int { challenges + proposals }
 	}
 
 	static let whole: Set<String> = ["architecture", "design"]
-	static let stages: [(id: String, title: String, charts: Set<String>)] = [("plan", "Plan", []), ("spec", "Spec", []), ("lead", "Project lead", ["Runs per day", "Rounds per task"]), ("worker", "Worker", ["Tokens by role", "Tokens by model", "Tool calls by tool"]),
-		("tester", "Tester", ["Failures by cause", "First pass"]), ("reviewer", "Reviewer", ["First pass", "Rounds per task"]), ("landed", "Landed", ["Runs per day", "Time to land"]), ("review", "Process review", [])]
+	static let charted: Set<String> = ["Runs by role and model", "Passed first time", "Escalations", "Run tokens and tool calls"]
+	static let stages: [(id: String, title: String, charts: Set<String>)] = [("plan", "Plan", []), ("spec", "Spec", []), ("lead", "Project lead", Set(["Runs per day", "Rounds per task"]).union(charted)), ("worker", "Worker", Set(["Tokens by role", "Tokens by model", "Tool calls by tool"]).union(charted)),
+		("tester", "Tester", Set(["Failures by cause", "First pass"]).union(charted)), ("reviewer", "Reviewer", Set(["First pass", "Rounds per task"]).union(charted)), ("landed", "Landed", ["Runs per day", "Time to land"]), ("review", "Process review", [])]
+	static let staged = ["planner": "spec", "lead": "lead", "tester": "tester", "worker": "worker", "reviewer": "reviewer"]
 	static let acts = ["Read": "reads", "Write": "writes", "Edit": "edits", "MultiEdit": "edits", "NotebookEdit": "edits"]
 	static let tables = ["projects", "tasks", "task_revisions", "task_notes", "task_gates", "task_outcomes", "task_outcome_models", "memory_records", "memory_candidates", "vectors", "files", "symbols", "reviews", "questions", "scout_items", "improve_runs"]
 	static let outside = "(?1 = '' OR p.root = ?1)"
@@ -160,6 +216,8 @@ final class Insight: ObservableObject {
 	@Published var stale: [String: String] = [:]
 	@Published var phases: [Phase] = []
 	@Published var pass: Pass?
+	@Published var appraisals: [Appraisal] = []
+	@Published var doubt = Doubt()
 	@Published var stage = ""
 	@Published var opened = ""
 	@Published var draft = ""
@@ -181,6 +239,7 @@ final class Insight: ObservableObject {
 	var review: () -> Void = {}
 	var take: (Finding) -> Void = { _ in }
 	var inspire: (Finding) -> Void = { _ in }
+	var settle: (Appraisal, Proposal, Bool) -> Void = { _, _, _ in }
 
 	static func args(_ kind: String, _ number: String) -> [String] {
 		whole.contains(kind) ? [kind] : [kind, number]
@@ -337,9 +396,6 @@ final class Insight: ObservableObject {
 				made.loose.append(one)
 			}
 		}
-		for one in made.hands.values.flatMap({ $0 }) + made.loose where one.busy {
-			lit.insert(phase(one.role))
-		}
 		var calls: [String: Bar] = [:]
 		for counted in made.tallies.values {
 			for (name, count) in counted.tools {
@@ -354,9 +410,12 @@ final class Insight: ObservableObject {
 		made.trouble = listed.trouble
 		made.stale = staling(store, project)
 		made.measures = measuring(store, project, wanted, cli)
-		made.history = tracing(store, project, calls.values.sorted { ($0.value, $1.label) > ($1.value, $0.label) })
+		let runs = running(store, project)
+		made.history = tracing(store, project, calls.values.sorted { ($0.value, $1.label) > ($1.value, $0.label) }, runs)
 		made.pass = reviewing(store, project)
-		made.phases = staging(store, project, made.boxes, made.stale, made.pass, lit)
+		made.appraisals = appraising(store, project)
+		made.doubt = doubting(store, project)
+		made.phases = staging(store, project, made.boxes, made.stale, made.pass, lit, runs)
 		return made
 	}
 
@@ -385,7 +444,7 @@ final class Insight: ObservableObject {
 		return found
 	}
 
-	static func staging(_ store: Store, _ project: String, _ boxes: [Box], _ stale: [String: String], _ pass: Pass?, _ lit: Set<String>) -> [Phase] {
+	static func staging(_ store: Store, _ project: String, _ boxes: [Box], _ stale: [String: String], _ pass: Pass?, _ lit: Set<String>, _ runs: [Run]) -> [Phase] {
 		func tasks(_ statuses: String, _ order: String) -> (Int, [Line]) {
 			let rows = store.rows("SELECT t.id, t.title FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.status IN (" + statuses + ") AND " + outside + " ORDER BY " + order, [project])
 			return (rows.count, rows.prefix(4).map { Line(label: "#\($0.int(0)) " + $0.text(1), value: stale["task:\($0.int(0))"] ?? "") })
@@ -394,20 +453,78 @@ final class Insight: ObservableObject {
 			let list = boxes.filter { $0.kind == kind }
 			return (list.count, list.prefix(4).map { Line(label: $0.title, value: stale[$0.id] ?? "") })
 		}
-		let counted = Dictionary(grouping: pass?.findings ?? [], by: \.kind).map { ($0.key, $0.value.count) }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }
+		let titles = Dictionary(store.rows("SELECT t.project_id, t.id, t.status, t.title FROM tasks t JOIN projects p ON p.id = t.project_id WHERE " + outside, [project]).map { ("\($0.int(0))/\($0.int(1))", ($0.text(2), $0.text(3), $0.int(1))) }, uniquingKeysWith: { first, _ in first })
+		var standing: [String: [Line]] = [:]
+		var counted: [String: Int] = [:]
+		var burning = lit
+		for tail in Dictionary(grouping: runs) { "\($0.project)/" + ($0.task.isEmpty ? "plan " + $0.plan : $0.task) }.values.compactMap({ $0.last }) {
+			guard let stage = staged[tail.role] else { continue }
+			if tail.open { burning.insert(stage) }
+			guard stage != "spec" else { continue }
+			if tail.task.isEmpty {
+				guard tail.open else { continue }
+				counted[stage, default: 0] += 1
+				standing[stage, default: []].append(Line(label: "plan " + tail.plan, value: ""))
+			} else if let one = titles["\(tail.project)/\(tail.task)"], !["done", "blocked"].contains(one.0) {
+				counted[stage, default: 0] += 1
+				standing[stage, default: []].append(Line(label: "#\(one.2) " + one.1, value: stale["task:\(one.2)"] ?? ""))
+			}
+		}
 		let found: [String: (Int, [Line])] = [
 			"plan": held("plan"), "spec": held("spec"),
-			"lead": tasks("'draft', 'blocked'", "t.id DESC"), "worker": tasks("'doing'", "t.id DESC"), "tester": tasks("'testing'", "t.id DESC"), "reviewer": tasks("'review'", "t.id DESC"),
+			"lead": (counted["lead"] ?? 0, Array((standing["lead"] ?? []).prefix(4))), "worker": (counted["worker"] ?? 0, Array((standing["worker"] ?? []).prefix(4))),
+			"tester": (counted["tester"] ?? 0, Array((standing["tester"] ?? []).prefix(4))), "reviewer": (counted["reviewer"] ?? 0, Array((standing["reviewer"] ?? []).prefix(4))),
 			"landed": tasks("'done'", "t.updated_at DESC"),
-			"review": (pass?.findings.count ?? 0, counted.prefix(4).map { Line(label: "\($0.0) \($0.1)", value: "") })]
-		return stages.map { Phase(id: $0.id, title: $0.title, count: found[$0.id]?.0 ?? 0, items: found[$0.id]?.1 ?? [], lit: lit.contains($0.id)) }
+			"review": (pass?.findings.count ?? 0, Dictionary(grouping: pass?.findings ?? [], by: \.kind).map { ($0.key, $0.value.count) }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(4).map { Line(label: "\($0.0) \($0.1)", value: "") })]
+		return stages.map { Phase(id: $0.id, title: $0.title, count: found[$0.id]?.0 ?? 0, items: found[$0.id]?.1 ?? [], lit: burning.contains($0.id)) }
+	}
+
+	static func running(_ store: Store, _ root: String) -> [Run] {
+		guard let graph = graph() else { return [] }
+		let project = root.isEmpty ? nil : store.rows("SELECT id FROM projects WHERE root = ?", [root]).first?.int(0)
+		guard root.isEmpty || project != nil else { return [] }
+		return graph.rows("SELECT project, id, attrs::text FROM nodes WHERE kind = 'run' AND ($1::int IS NULL OR project = $1::int) ORDER BY attrs ->> 'start', id", [project]).compactMap { row in
+			guard let attrs = (try? JSONSerialization.jsonObject(with: Data(row.text(2).utf8))) as? [String: Any] else { return nil }
+			return Run(project: row.int(0), id: row.text(1), role: attrs["role"] as? String ?? "", task: attrs["task"] as? String ?? "", plan: attrs["plan"] as? String ?? "", model: attrs["model"] as? String ?? "", outcome: attrs["outcome"] as? String ?? "",
+				escalated: attrs["escalated"] as? Bool == true, tokensIn: attrs["tokens_in"] as? Int ?? 0, tokensOut: attrs["tokens_out"] as? Int ?? 0, calls: attrs["tool_calls"] as? Int ?? 0, turns: attrs["turns"] as? Int ?? 0, start: attrs["start"] as? String ?? "", end: attrs["end"] as? String ?? "")
+		}
 	}
 
 	static func reviewing(_ store: Store, _ project: String) -> Pass? {
-		guard let run = store.rows("SELECT r.id, r.at, coalesce(r.review_id, 0), p.root, r.transcripts, r.calls FROM improve_runs r JOIN projects p ON p.id = r.project_id WHERE " + outside + " ORDER BY r.id DESC LIMIT 1", [project]).first else { return nil }
-		let findings = store.rows("SELECT id, kind, title, count, sessions, seconds, tokens, status, proposal_kind, proposal_name, proposal_path, proposal_code FROM improve_findings WHERE run_id = ? ORDER BY improve_findings.count * 60 + seconds + tokens / 2000 DESC, id", [run.int(0)])
-			.map { Finding(id: $0.int(0), kind: $0.text(1), title: $0.text(2), count: $0.int(3), sessions: $0.int(4), seconds: $0.real(5), tokens: $0.real(6), status: $0.text(7), proposal: $0.text(8), name: $0.text(9), path: $0.text(10), code: $0.text(11)) }
+		guard let run = store.rows("SELECT r.id, r.at, coalesce(r.review_id, 0), p.root, r.transcripts, r.calls FROM improve_runs r JOIN projects p ON p.id = r.project_id WHERE r.since > 0 AND " + outside + " ORDER BY r.id DESC LIMIT 1", [project]).first else { return nil }
+		let findings = store.rows(improved + " WHERE run_id = ? ORDER BY improve_findings.count * 60 + seconds + tokens / 2000 DESC, id", [run.int(0)])
+			.map { Finding(row: $0) }
 		return Pass(id: run.int(0), at: run.text(1), root: run.text(3), review: run.int(2), transcripts: run.int(4), calls: run.int(5), findings: findings)
+	}
+
+	static let improved = "SELECT id, kind, title, count, sessions, seconds, tokens, status, proposal_kind, proposal_name, proposal_path, proposal_code FROM improve_findings"
+
+	static func appraising(_ store: Store, _ root: String) -> [Appraisal] {
+		guard let graph = graph() else { return [] }
+		let project = root.isEmpty ? nil : store.rows("SELECT id FROM projects WHERE root = ?", [root]).first?.int(0)
+		guard root.isEmpty || project != nil else { return [] }
+		var made: [Appraisal] = []
+		for row in graph.rows("SELECT project, id, attrs::text FROM nodes WHERE kind = 'process review' AND ($1::int IS NULL OR project = $1::int) ORDER BY attrs ->> 'at' DESC, id DESC", [project]) {
+			guard let attrs = (try? JSONSerialization.jsonObject(with: Data(row.text(2).utf8))) as? [String: Any] else { continue }
+			let ids = (attrs["findings"] as? [Int] ?? []).map(String.init).joined(separator: ", ")
+			let found = ids.isEmpty ? [] : store.rows(improved + " WHERE id IN (" + ids + ") ORDER BY improve_findings.count * 60 + seconds + tokens / 2000 DESC, id").map { Finding(row: $0) }
+			let proposals = (attrs["proposals"] as? [String] ?? []).map { id in
+				let role = String(id.prefix { $0 != "~" })
+				let open = !graph.rows("SELECT 1 FROM edges WHERE project = $1::int AND source_kind = 'agent' AND source = $2::text AND rel = 'proposed' AND target_kind = 'agent' AND target = $3::text", [row.int(0), role, id]).isEmpty
+				return Proposal(id: id, role: role, code: found.first { $0.name == id }?.code ?? "", open: open)
+			}
+			let wrong = (attrs["wrong"] as? [[String: Any]] ?? []).map { Line(label: $0["what"] as? String ?? "", value: ($0["run"] as? String ?? "") + " line \($0["line"] as? Int ?? 0)") }
+			made.append(Appraisal(id: row.text(1), root: store.rows("SELECT root FROM projects WHERE id = ?", [row.int(0)]).first?.text(0) ?? "", subject: attrs["subject"] as? String ?? "", title: attrs["title"] as? String ?? "", at: attrs["at"] as? String ?? "", model: attrs["model"] as? String ?? "",
+				runs: attrs["runs"] as? Int ?? 0, sessions: attrs["sessions"] as? Int ?? 0, drafts: (attrs["drafts"] as? [Int])?.count ?? 0, wrong: wrong, findings: found, proposals: proposals))
+		}
+		return made
+	}
+
+	static func doubting(_ store: Store, _ root: String) -> Doubt {
+		let challenges = store.rows("SELECT count(*) FROM memory_candidates c JOIN projects p ON p.id = c.project_id WHERE c.session = 'challenge' AND c.status = 'waiting' AND " + outside, [root]).first?.int(0) ?? 0
+		let project = root.isEmpty ? nil : store.rows("SELECT id FROM projects WHERE root = ?", [root]).first?.int(0)
+		let proposals = root.isEmpty || project != nil ? graph()?.rows("SELECT count(*) FROM edges e WHERE e.source_kind = 'agent' AND e.rel = 'proposed' AND e.target_kind = 'agent' AND ($1::int IS NULL OR e.project = $1::int)", [project]).first?.int(0) ?? 0 : 0
+		return Doubt(challenges: challenges, proposals: proposals)
 	}
 
 	static func measuring(_ store: Store, _ project: String, _ wanted: String, _ cli: String) -> [Cluster] {
@@ -439,7 +556,7 @@ final class Insight: ObservableObject {
 			Cluster(title: "Memory", lines: remembered + embedded)]
 	}
 
-	static func tracing(_ store: Store, _ project: String, _ calls: [Bar]) -> [Cluster] {
+	static func tracing(_ store: Store, _ project: String, _ calls: [Bar], _ runs: [Run]) -> [Cluster] {
 		let utc = ISO8601DateFormatter()
 		utc.formatOptions = [.withFullDate]
 		let days = (0..<14).map { utc.string(from: Date().addingTimeInterval(-Double(13 - $0) * 86400)) }
@@ -479,10 +596,36 @@ final class Insight: ObservableObject {
 				bars: rows.map { Bar(label: $0.text(0), value: $0.int(1) + $0.int(2) + $0.int(3)) }))
 		}
 		groups.append(Cluster(title: "Tool calls by tool", lines: calls.map { Line(label: $0.label, value: "\($0.value) calls · \($0.failed) failed") }, bars: Array(calls.prefix(12))))
+		if !runs.isEmpty {
+			let kept = Dictionary(grouping: runs, by: \.label).sorted { $0.key < $1.key }
+			let first = Dictionary(grouping: runs.filter { !$0.open }) { $0.project.description + "/" + $0.role + "/" + ($0.task.isEmpty ? "plan " + $0.plan : $0.task) }.values.compactMap { $0.first }
+			let roles = Dictionary(grouping: first, by: \.role).sorted { $0.key < $1.key }
+			let climbed = kept.filter { $0.value.contains { $0.escalated } }
+			func share(_ held: [Run]) -> String { held.isEmpty ? "-" : "\(held.filter(\.passed).count * 100 / held.count) % of \(held.count)" }
+			groups.append(Cluster(title: "Runs by role and model", lines: kept.map { entry in
+				let outcomes = Dictionary(grouping: entry.value) { $0.open ? "running" : $0.outcome }.sorted { ($1.value.count, $0.key) < ($0.value.count, $1.key) }
+				return Line(label: entry.key, value: "\(entry.value.count) runs · " + outcomes.map { "\($0.key) \($0.value.count)" }.joined(separator: ", "))
+			}, trends: [Trend(title: "runs per day", values: series(Dictionary(grouping: runs, by: \.day).map { [$0.key, Int64($0.value.count)] as [Any?] }))],
+				bars: kept.map { Bar(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.open && !$0.passed }.count) }))
+			groups.append(Cluster(title: "Passed first time", lines: [Line(label: "every role", value: share(first))] + roles.map { Line(label: $0.key, value: share($0.value)) },
+				bars: roles.map { Bar(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.passed }.count) }))
+			groups.append(Cluster(title: "Escalations", lines: [Line(label: "runs started a rung up", value: "\(runs.filter(\.escalated).count) of \(runs.count)")] + kept.map { Line(label: $0.key, value: "\($0.value.filter(\.escalated).count) of \($0.value.count)") },
+				bars: climbed.map { Bar(label: $0.key, value: $0.value.filter(\.escalated).count) }))
+			groups.append(Cluster(title: "Run tokens and tool calls", lines: kept.sorted { $0.value.reduce(0) { $0 + $1.tokens } > $1.value.reduce(0) { $0 + $1.tokens } }.map { entry in
+				Line(label: entry.key, value: count(entry.value.reduce(0) { $0 + $1.tokens }) + " · in " + count(entry.value.reduce(0) { $0 + $1.tokensIn }) + " · out " + count(entry.value.reduce(0) { $0 + $1.tokensOut }) + " · \(entry.value.reduce(0) { $0 + $1.calls }) calls · \(entry.value.reduce(0) { $0 + $1.turns }) turns")
+			}, trends: [Trend(title: "k tokens of the runs per day", values: series(Dictionary(grouping: runs, by: \.day).map { [$0.key, Int64($0.value.reduce(0) { $0 + $1.tokens } / 1000)] as [Any?] })), Trend(title: "tool calls of the runs per day", values: series(Dictionary(grouping: runs, by: \.day).map { [$0.key, Int64($0.value.reduce(0) { $0 + $1.calls })] as [Any?] }))],
+				bars: kept.map { Bar(label: $0.key, value: $0.value.reduce(0) { $0 + $1.tokens }) }))
+		}
 		if project.isEmpty {
 			let rows = store.rows("SELECT p.root, count(*), coalesce(sum(o.first_pass), 0), count(o.first_pass), coalesce((SELECT sum(m.input + m.output + m.cache_write + m.cache_read) FROM task_outcome_models m WHERE m.project_id = o.project_id), 0) FROM task_outcomes o JOIN projects p ON p.id = o.project_id GROUP BY o.project_id ORDER BY 2 DESC LIMIT 12")
 			groups.append(Cluster(title: "By project", lines: rows.map { Line(label: ($0.text(0) as NSString).lastPathComponent, value: "\($0.int(1)) tasks · first pass " + ($0.int(3) == 0 ? "-" : "\($0.int(2) * 100 / $0.int(3)) %") + " · " + count($0.int(4)) + " tokens") }))
 		}
 		return groups
+	}
+}
+
+extension Insight.Finding {
+	init(row: [Any?]) {
+		self.init(id: row.int(0), kind: row.text(1), title: row.text(2), count: row.int(3), sessions: row.int(4), seconds: row.real(5), tokens: row.real(6), status: row.text(7), proposal: row.text(8), name: row.text(9), path: row.text(10), code: row.text(11))
 	}
 }

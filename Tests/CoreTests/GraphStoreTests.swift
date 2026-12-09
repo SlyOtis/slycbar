@@ -202,7 +202,7 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		defer { Index.graphed = nil }
 		let store = try #require(Index.open())
 		let project = try #require(Index.project(store, root, create: true))
-		let columns = Tasks.fields.filter { $0 != "id" && $0 != "created_at" }
+		let columns = Tasks.columns.filter { $0 != "id" && $0 != "created_at" }
 		for id in 1...3 {
 			#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, "t\(id)", "", "t"] + columns.map { _ in "" as Any? }))
 		}

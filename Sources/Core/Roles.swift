@@ -112,14 +112,14 @@ enum Roles {
 		return graph.exec("INSERT INTO imports (name, rows) VALUES ($1::text, $2::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", ["agents " + String(project), count])
 	}
 
-	static func change(_ graph: GraphStore, _ project: Int, _ role: String, _ text: String, who: String, commit: String) -> (rev: Int, proposed: Bool)? {
-		if let held = Boxes.latest(graph, project, "agent", role), automatic.contains(who), !automatic.contains(held.who) {
+	static func change(_ graph: GraphStore, _ project: Int, _ role: String, _ text: String, who: String, commit: String, propose: Bool = false) -> (rev: Int, proposed: Bool, id: String)? {
+		if let held = Boxes.latest(graph, project, "agent", role), propose || automatic.contains(who) && !automatic.contains(held.who) {
 			let n = (graph.rows("SELECT count(*) FROM nodes WHERE project = $1::int AND kind = 'agent' AND id LIKE $2::text", [project, role + "~%"]).first?.int(0) ?? 0) + 1
 			let id = role + "~" + String(n)
-			guard Boxes.put(graph, project, "agent", id, text, who: who, commit: commit) != nil, graph.write(add: [GraphEdge(project, "agent", role, "proposed", "agent", id)], who: who) else { return nil }
-			return (held.rev, true)
+			guard Boxes.put(graph, project, "agent", id, text, who: who, commit: commit) != nil, graph.write(add: [GraphEdge(project, "agent", role, "proposed", "agent", id, path: String(held.rev))], who: who) else { return nil }
+			return (held.rev, true, id)
 		}
-		return Boxes.put(graph, project, "agent", role, text, who: who, commit: commit).map { ($0.rev, false) }
+		return Boxes.put(graph, project, "agent", role, text, who: who, commit: commit).map { ($0.rev, false, role) }
 	}
 
 	static func proposals(_ graph: GraphStore, _ project: Int, _ role: String) -> [String] {

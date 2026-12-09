@@ -264,6 +264,14 @@ struct Shell: View {
 			HStack(spacing: 0) {
 				Text("AGENTS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim).padding(.horizontal, 4)
 				Spacer(minLength: 0)
+				if model.doubted.count > 0 {
+					Icon(name: "questionmark.bubble", size: 12 * model.scale, tip: "Questions, Drafts: \(model.doubted.challenges) memory records wait as a challenge and \(model.doubted.proposals) agent definition changes are proposed") {
+						model.items = "draft"
+						model.openQuestions()
+					}
+					.overlay(alignment: .topTrailing) { Tally(count: model.doubted.count) }
+					.padding(.trailing, 4)
+				}
 				Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
 					model.board()
 				}

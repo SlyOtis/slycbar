@@ -1341,8 +1341,22 @@ public final class Store {
 		) WITHOUT ROWID;
 		CREATE INDEX parse_cache_version ON parse_cache(version);
 		CREATE INDEX parse_cache_at ON parse_cache(at);
+		""",
+		"""
+		DROP INDEX tasks_session;
+		ALTER TABLE tasks DROP COLUMN parent;
+		ALTER TABLE tasks DROP COLUMN depends;
+		ALTER TABLE tasks DROP COLUMN relations;
+		ALTER TABLE tasks DROP COLUMN session;
+		ALTER TABLE tasks DROP COLUMN review;
+		ALTER TABLE tasks DROP COLUMN commits;
+		ALTER TABLE tasks DROP COLUMN images;
+		ALTER TABLE tasks DROP COLUMN repos;
+		ALTER TABLE tasks DROP COLUMN assignee;
 		"""
 	]
+
+	static let carrying = 28
 
 	public let path: String
 	public let reading: Bool
@@ -1381,6 +1395,14 @@ public final class Store {
 		String(cString: sqlite3_errmsg(db))
 	}
 
+	private func carried() -> Bool {
+		let keys = GraphStore.relational.keys.sorted()
+		let held = rows("SELECT project_id, id, " + keys.joined(separator: ", ") + " FROM tasks WHERE " + keys.map { "\($0) NOT IN ('', '[]')" }.joined(separator: " OR "))
+		guard !held.isEmpty else { return true }
+		guard let home = GraphStore.home(path), let graph = GraphStore(home) else { return false }
+		return graph.carry(held, keys)
+	}
+
 	private func migrate(_ steps: [String]) -> Bool {
 		let current = version
 		guard current <= steps.count else { return false }
@@ -1389,6 +1411,10 @@ public final class Store {
 			guard version <= at else {
 				run("COMMIT")
 				continue
+			}
+			guard at != Store.carrying || carried() else {
+				_ = run("ROLLBACK")
+				return false
 			}
 			guard run(sql), run("PRAGMA user_version = \(at + 1)") else {
 				_ = run("ROLLBACK")

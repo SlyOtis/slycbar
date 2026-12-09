@@ -24,7 +24,15 @@ final class Recall: ObservableObject {
 		}
 	}
 
+	struct Challenged: Equatable {
+		let ref: String
+		let q: String
+		let a: String
+		let by: [String]
+	}
+
 	@Published var stores: [MemoStore] = []
+	@Published var challenged: [String: Challenged] = [:]
 	@Published var memos: [Memo] = [] { didSet { settle() } }
 	@Published var sessions: [MemoSession] = []
 	@Published var store = "" { didSet { settle() } }

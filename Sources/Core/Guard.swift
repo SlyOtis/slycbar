@@ -167,7 +167,7 @@ enum Guard {
 	static func working(_ input: Json) -> Bool {
 		if !(Base.env["SLYCBAR_AGENT"] ?? "").isEmpty { return true }
 		let agent = input["agent_id"] as? String ?? ""
-		return !agent.isEmpty && !(Tasks.store()?.rows("SELECT 1 FROM tasks WHERE project_id = ? AND session = ?", [Tasks.project, agent]).isEmpty ?? true)
+		return !agent.isEmpty && Tasks.store() != nil && !Tasks.sessions(Tasks.project, [agent]).isEmpty
 	}
 
 	static func last(_ log: String) -> String {

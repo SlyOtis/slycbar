@@ -387,13 +387,14 @@ enum Trail {
 	}
 
 	@discardableResult
-	static func contexts(_ store: Store, _ project: Int, _ task: Int) -> (rows: Int, tools: [String: Int])? {
-		guard let held = store.rows("SELECT session, status FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first, let path = transcript(held.text(0)), let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return nil }
+	static func contexts(_ store: Store, _ project: Int, _ task: Int, graph: GraphStore? = Index.graph()) -> (rows: Int, tools: [String: Int])? {
+		let session = Tasks.edges(project, task, "session", graph: graph).first ?? ""
+		guard let held = store.rows("SELECT status FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first, let path = transcript(session), let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return nil }
 		let iso = ISO8601DateFormatter()
 		let fine = ISO8601DateFormatter()
 		fine.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 		let from = store.rows("SELECT min(at) FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = 'status' AND to_value = 'doing'", [project, task]).first.flatMap { $0.has(0) ? iso.date(from: $0.text(0)) : nil }
-		let to = held.text(1) == "done" ? store.rows("SELECT max(at) FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = 'status' AND to_value = 'done'", [project, task]).first.flatMap { $0.has(0) ? iso.date(from: $0.text(0)) : nil } : nil
+		let to = held.text(0) == "done" ? store.rows("SELECT max(at) FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = 'status' AND to_value = 'done'", [project, task]).first.flatMap { $0.has(0) ? iso.date(from: $0.text(0)) : nil } : nil
 		let marker = Array("\"tool_use\"".utf8)
 		var rows: [[Any?]] = []
 		var tools: [String: Int] = [:]
@@ -416,7 +417,7 @@ enum Trail {
 					let name = part["name"] as? String ?? ""
 					tools[name, default: 0] += 1
 					guard let target = lookup(name, part["input"] as? Json ?? [:]), !target.isEmpty else { continue }
-					rows.append([project, task, held.text(0), name, target, path, line, length, at.isEmpty ? Tasks.stamp() : at])
+					rows.append([project, task, session, name, target, path, line, length, at.isEmpty ? Tasks.stamp() : at])
 				}
 			}
 		}
@@ -428,10 +429,10 @@ enum Trail {
 	}
 
 	@discardableResult
-	static func solution(_ store: Store, _ project: Int, _ task: Int) -> Int {
+	static func solution(_ store: Store, _ project: Int, _ task: Int, graph: GraphStore? = Index.graph()) -> Int {
 		let shas = store.rows("SELECT c.commit_sha FROM task_changes c WHERE c.project_id = ?1 AND c.task_id = ?2 AND NOT EXISTS (SELECT 1 FROM solutions s WHERE s.project_id = c.project_id AND s.task_id = c.task_id AND s.commit_sha = c.commit_sha) GROUP BY c.commit_sha ORDER BY min(c.at), min(c.id)", [project, task]).map { $0.text(0) }
 		guard !shas.isEmpty else { return 0 }
-		let called = contexts(store, project, task)?.tools ?? [:]
+		let called = contexts(store, project, task, graph: graph)?.tools ?? [:]
 		let tools = called.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")
 		let plan = store.rows("SELECT id FROM plans WHERE project_id = ? AND task_id = ? ORDER BY id DESC LIMIT 1", [project, task]).first?.int(0)
 		let looked = store.rows("SELECT count(*) FROM task_contexts WHERE project_id = ? AND task_id = ?", [project, task]).first?.int(0) ?? 0

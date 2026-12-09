@@ -689,10 +689,9 @@ enum Graph {
 			let to = tie.to == project ? head : other(tie.to)
 			model.edge(from, to, "depends")
 		}
-		for row in store.rows("SELECT id, repos FROM tasks WHERE project_id = ? ORDER BY id DESC LIMIT ?", [project, limit]) {
+		for row in store.rows("SELECT id FROM tasks WHERE project_id = ? ORDER BY id DESC LIMIT ?", [project, limit]) {
 			let key = Graph.task(store, project, &model, row.int(0))
-			let spans = (try? JSONSerialization.jsonObject(with: Data(row.text(1).utf8))) as? [String] ?? []
-			for name in spans {
+			for name in Tasks.edges(project, row.int(0), "repos") {
 				for id in named[(name.split(separator: "/").last.map(String.init) ?? name).lowercased()] ?? [] where id != project {
 					let to = other(id)
 					model.edge(key, to, "spans")
@@ -828,7 +827,7 @@ enum Graph {
 			guard seen.total > 0 else { continue }
 			let id = "session:" + log.name
 			let name = live[log.name] ?? ""
-			let held = name.isEmpty ? [] : store.rows("SELECT id FROM tasks WHERE project_id = ? AND session = ? ORDER BY id", [project, name]).map { $0.int(0) }
+			let held = name.isEmpty ? [] : Tasks.sessions(project, [name]).map(\.task)
 			let tasks = held.map { task(store, project, &model, $0) }
 			model.node(id, "session", name.isEmpty ? (seen.slug.isEmpty ? String(log.name.prefix(8)) : seen.slug) : name, parent: tasks.first ?? head, note: seen.model + " · \(seen.total) calls · " + span(seen.from, seen.to), state: name.isEmpty ? "" : "live")
 			for other in tasks.dropFirst() {

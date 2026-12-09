@@ -202,6 +202,28 @@ public final class GraphStore {
 		ProcessInfo.processInfo.environment["SLYCBAR_AGENT"].flatMap { $0.isEmpty ? nil : $0 } ?? "session"
 	}
 
+	public static let relational = ["parent": "task", "depends": "task", "relations": "task", "session": "session", "review": "review", "commits": "commit", "images": "image", "repos": "repo", "assignee": "person"]
+	public static let single: Set<String> = ["parent", "session", "review", "assignee"]
+	public static let whole: Set<String> = ["session", "review", "assignee"]
+
+	public static func relation(_ project: Int, _ task: Int, _ key: String, _ value: String) -> [GraphEdge] {
+		guard let kind = relational[key] else { return [] }
+		let targets = whole.contains(key) ? [value.trimmingCharacters(in: .whitespaces)] : value.filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init)
+		return targets.filter { !$0.isEmpty }.map { GraphEdge(project, "task", task, key, kind, $0) }
+	}
+
+	public func carry(_ held: [Row], _ keys: [String]) -> Bool {
+		var edges: [GraphEdge] = []
+		for row in held {
+			for (at, key) in keys.enumerated() {
+				edges += GraphStore.relation(row.int(0), row.int(1), key, row.text(at + 2))
+			}
+		}
+		let present = Set(rows("SELECT project || ' ' || source || ' ' || rel FROM edges WHERE source_kind = 'task' AND rel IN (SELECT jsonb_array_elements_text($1::jsonb))", [(try? JSONSerialization.data(withJSONObject: keys)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"]).map { $0.text(0) })
+		let missing = edges.filter { !present.contains("\($0.project) \($0.source) \($0.rel)") }
+		return missing.isEmpty || write(add: missing, who: "import")
+	}
+
 	public static func home(_ database: String) -> String? {
 		if let set = ProcessInfo.processInfo.environment["SLYCBAR_PG"], !set.isEmpty { return set }
 		return database == NSHomeDirectory() + "/.slycbar/slycbar.db" ? NSHomeDirectory() + "/.slycbar/pg" : nil

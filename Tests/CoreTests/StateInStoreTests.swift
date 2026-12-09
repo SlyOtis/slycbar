@@ -14,6 +14,7 @@ private struct Scratch {
 	var home: String { root + "/home" }
 	var cache: String { root + "/cache" }
 	var claude: String { root + "/claude" }
+	var pg: String { root + "-pg" }
 
 	init() {
 		try? FileManager.default.createDirectory(atPath: root + "/home/.slycbar", withIntermediateDirectories: true)
@@ -22,7 +23,7 @@ private struct Scratch {
 	}
 
 	var env: [String: String] {
-		Base.tools().merging(["HOME": home, "SLYCBAR_DB": db, "SLYCBAR_CACHE": cache, "CLAUDE_CONFIG_DIR": claude]) { $1 }
+		Base.tools().merging(["HOME": home, "SLYCBAR_DB": db, "SLYCBAR_PG": pg, "SLYCBAR_CACHE": cache, "CLAUDE_CONFIG_DIR": claude]) { $1 }
 	}
 
 	var slybar: String {
@@ -45,6 +46,7 @@ private struct Scratch {
 	}
 
 	func remove() {
+		clusterDiscard(pg)
 		try? FileManager.default.removeItem(atPath: root)
 	}
 }
@@ -285,8 +287,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
 	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(7))))
-	#expect(before.version == Store.migrations.count - 7)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(7 + 1))))
+	#expect(before.version == Store.migrations.count - 7 - 1)
 	#expect(before.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
@@ -298,8 +300,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
 	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(6))))
-	#expect(before.version == Store.migrations.count - 6)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(6 + 1))))
+	#expect(before.version == Store.migrations.count - 6 - 1)
 	#expect(before.rows("SELECT name FROM sqlite_master WHERE name = 'feeds'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.rows("SELECT name FROM pragma_table_info('feeds')").map { $0.text(0) } == ["name", "body", "at"])
@@ -311,8 +313,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theScoutStepKeepsOnlyTheItemsSomeoneTouchedAndMovesTheRestIntoTheFeed() throws {
 	let path = NSTemporaryDirectory() + "slycbar-scout-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3))))
-	#expect(before.version == Store.migrations.count - 3)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3 + 1))))
+	#expect(before.version == Store.migrations.count - 3 - 1)
 	func item(_ key: String, _ score: Int, mark: String = "", note: String = "", image: String = "") -> Int {
 		before.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, 's', 'repo', ?, 'u', '', ?, ?, 'd', 'Go', 'x,y', 'r', '', ?, ?, 'f', 'l')", [key, key, image, score, mark, note])
 		return before.last
@@ -374,7 +376,8 @@ private func picture() throws -> Data {
 	#expect(second.contains("  rm -r \(board)\n"))
 	#expect(second.contains("1 images"))
 	let image = try #require(store.rows("SELECT id FROM design_images").first?.int(0))
-	#expect(store.rows("SELECT images FROM tasks WHERE project_id = ? AND id = 1", [project]).first?.text(0) == "[\(image)]")
+	let graph = try #require(GraphStore(x.pg, remote: false))
+	#expect(graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = '1' AND rel = 'images'", [project]).map { $0.text(0) } == [String(image)])
 	#expect(store.rows("SELECT count(*) FROM design_boards WHERE project_id = ? AND kind = 'screens'", [project]).first?.int(0) == 1)
 	#expect(x.complained(["project", "facts", "--root", app]).isEmpty)
 	#expect(store.rows("SELECT count(*) FROM design_images").first?.int(0) == 1)

@@ -414,6 +414,7 @@ final class Model: ObservableObject {
 	let recall = Recall()
 	var openMemory: () -> Void = {}
 	@Published var drafted = 0
+	@Published var doubted = Insight.Doubt()
 	let chronicle = Chronicle()
 	var openChangelog: () -> Void = {}
 	var stepLine: (Bool) -> Void = { _ in }

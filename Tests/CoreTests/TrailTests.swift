@@ -36,8 +36,9 @@ func trailProject(_ files: [String: String]) throws -> (root: String, store: Sto
 	return (root, store, project)
 }
 
-func trailTask(_ store: Store, _ project: Int, _ id: Int, session: String = "", status: String = "doing") {
-	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, session, status, title) VALUES (?, ?, ?, '', '', ?, ?, 'trail')", [project, id, "trail-\(id)", session, status]))
+func trailTask(_ store: Store, _ project: Int, _ id: Int, session: String = "", status: String = "doing", graph: GraphStore? = nil) {
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, status, title) VALUES (?, ?, ?, '', '', ?, 'trail')", [project, id, "trail-\(id)", status]))
+	Tasks.related(project, id, ["session": session], graph: graph)
 }
 
 func trailTexts(_ source: String, _ language: String) -> [String] {
@@ -114,9 +115,12 @@ func trailTexts(_ source: String, _ language: String) -> [String] {
 	let log = NSTemporaryDirectory() + "slycbar-trail-\(getpid())-\(UInt32.random(in: 0..<1_000_000)).jsonl"
 	try (lines.joined(separator: "\n") + "\n").write(toFile: log, atomically: true, encoding: .utf8)
 	defer { try? FileManager.default.removeItem(atPath: log) }
-	trailTask(store, project, 7, session: log)
+	let home = clusterHome()
+	defer { clusterDiscard(home) }
+	let graph = try #require(GraphStore(home, remote: false))
+	trailTask(store, project, 7, session: log, graph: graph)
 	#expect(store.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, 7, 'a', '2026-12-03T10:00:00Z', 'status', 'draft', 'doing')", [project]))
-	let first = try #require(Trail.contexts(store, project, 7))
+	let first = try #require(Trail.contexts(store, project, 7, graph: graph))
 	#expect(first.rows == 8)
 	#expect(first.tools == ["Read": 2, "Grep": 1, "Bash": 2, "Skill": 1, "WebFetch": 1, "WebSearch": 1, "Glob": 1, "Edit": 1])
 	let held = store.rows("SELECT tool, target, transcript, start, length FROM task_contexts WHERE project_id = ? AND task_id = 7 ORDER BY id", [project])
@@ -127,7 +131,7 @@ func trailTexts(_ source: String, _ language: String) -> [String] {
 		#expect(row.text(2) == log)
 		#expect(String(decoding: bytes[row.int(3)..<(row.int(3) + row.int(4))], as: UTF8.self) == line)
 	}
-	let second = try #require(Trail.contexts(store, project, 7))
+	let second = try #require(Trail.contexts(store, project, 7, graph: graph))
 	#expect(second.rows == 8)
 	#expect(store.rows("SELECT count(*) FROM task_contexts WHERE project_id = ? AND task_id = 7", [project]).first?.int(0) == 8)
 	trailTask(store, project, 9, session: "")
@@ -170,9 +174,12 @@ func trailTexts(_ source: String, _ language: String) -> [String] {
 	let line = { (name: String, input: String) in "{\"type\":\"assistant\",\"timestamp\":\"2026-12-03T11:00:00.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"\(name)\",\"input\":\(input)}]}}" }
 	try [line("Read", "{\"file_path\":\"/x/a.go\"}"), line("Edit", "{}"), line("Edit", "{}"), line("Bash", "{\"command\":\"ls\"}")].joined(separator: "\n").write(toFile: log, atomically: true, encoding: .utf8)
 	defer { try? FileManager.default.removeItem(atPath: log) }
-	trailTask(store, project, 10, session: log)
+	let home = clusterHome()
+	defer { clusterDiscard(home) }
+	let graph = try #require(GraphStore(home, remote: false))
+	trailTask(store, project, 10, session: log, graph: graph)
 	#expect(store.exec("INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (?, 10, 'cccccccccccc3', 'me', '2026-12-03T12:00:00Z', 's', 'trail/tool.go', 1, 0)", [project]))
-	#expect(Trail.solution(store, project, 10) == 1)
+	#expect(Trail.solution(store, project, 10, graph: graph) == 1)
 	let row = try #require(store.rows("SELECT contexts, tools, plan_id FROM solutions WHERE project_id = ? AND task_id = 10", [project]).first)
 	#expect(row.int(0) == 1 && row.text(1) == "Edit:2,Bash:1,Read:1" && !row.has(2))
 }

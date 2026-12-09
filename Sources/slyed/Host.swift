@@ -1767,6 +1767,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				if insight.pass != read.pass {
 					insight.pass = read.pass
 				}
+				if insight.appraisals != read.appraisals {
+					insight.appraisals = read.appraisals
+				}
+				if insight.doubt != read.doubt {
+					insight.doubt = read.doubt
+				}
 				if insight.hands != read.hands {
 					insight.hands = read.hands
 				}
@@ -1858,6 +1864,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		guard let pass = model.insight.pass else { return }
 		slybar(pass.review > 0 ? ["review", String(pass.review)] : ["improve", "--plan"], in: pass.root) { code, out in
 			self.model.status = code == 0 ? (pass.review > 0 ? "review \(pass.review) opened" : out.split(separator: "\n").last.map(String.init) ?? "slybar improve printed nothing") : pass.review > 0 ? "slybar review did not open review \(pass.review)" : "slybar improve --plan did not run"
+			self.loadInsight()
+		}
+	}
+
+	func settleProposal(_ appraisal: Insight.Appraisal, _ proposal: Insight.Proposal, _ accept: Bool) {
+		slybar(["review", "process", accept ? "--accept" : "--reject", proposal.id], in: appraisal.root) { code, out in
+			self.model.status = code == 0 ? out.split(separator: "\n").last.map(String.init) ?? "slybar review process printed nothing" : "slybar review process did not " + (accept ? "accept " : "reject ") + proposal.id
 			self.loadInsight()
 		}
 	}
@@ -2065,6 +2078,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				studio.sketches = drawn.sketches
 				studio.strands = drawn.strands
 				studio.laid = drawn.laid
+				studio.captured = drawn.captured
 				studio.hint = drawn.hint
 				if !boards.contains(where: { $0.id == studio.board }) {
 					studio.board = boards.first?.id ?? 0
@@ -2182,7 +2196,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.pulse.draft = ""
 		let studio = model.studio
 		studio.busy = "capturing " + sketch.label
-		design(["shot", given, "--note", sketch.label]) { _ in self.loadDesign() }
+		design(["shot", given, "--note", sketch.label, "--screen", sketch.path + "#" + sketch.label]) { _ in self.loadDesign() }
 	}
 
 	func askDesign() {
@@ -2362,6 +2376,24 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
+	static func challenges(_ roots: [String]) -> [String: Recall.Challenged] {
+		var found: [String: Recall.Challenged] = [:]
+		for root in Set(roots) {
+			let out = String(decoding: call(NSHomeDirectory() + "/.local/bin/slybar", ["memory", "challenged", "--json"], dir: root).out, as: UTF8.self)
+			for line in out.split(separator: "\n") {
+				guard let one = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
+				var by: [String] = []
+				for change in one["by"] as? [[String: Any]] ?? [] {
+					let id: String = String((change["id"] as? String ?? "").prefix(9))
+					by.append("\(change["kind"] as? String ?? "") \(id) \(change["path"] as? String ?? "") · \(change["at"] as? String ?? "")")
+				}
+				let draft: String = String((one["draft"] as? String ?? "").dropFirst())
+				found[root + "#" + draft] = Recall.Challenged(ref: one["ref"] as? String ?? "", q: one["q"] as? String ?? "", a: one["a"] as? String ?? "", by: by)
+			}
+		}
+		return found
+	}
+
 	func loadMemory() {
 		let recall = model.recall
 		recall.busy = "reading every store"
@@ -2377,6 +2409,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					near: (one["near"] as? String ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.map { ($0["ref"] as? String ?? "") + "  " + ($0["q"] as? String ?? "") },
 					status: one["status"] as? String ?? "", ref: one["ref"] as? String ?? "", reason: one["reason"] as? String ?? "", at: one["at"] as? String ?? "")
 			}
+			let challenged = Host.challenges(lessons.filter { $0.session == "challenge" && $0.status == "waiting" }.map(\.store))
 			let ids = Set(stores.map(\.id))
 			var boards: [String: [[String: String]]] = [:]
 			for at in stores.indices {
@@ -2414,6 +2447,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				recall.memos = memos
 				recall.sessions = sessions
 				recall.lessons = lessons
+				recall.challenged = challenged
 				recall.busy = ""
 				if let one = recall.drafted {
 					recall.choose(one)
@@ -2631,9 +2665,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		DispatchQueue.global().async {
 			var waiting = 0
 			each("SELECT count(*) FROM memory_candidates WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND status = 'waiting' AND reason != ''", [top]) { waiting = Int($0[0]) ?? 0 }
+			let doubt = library().map { Insight.doubting($0, top) } ?? Insight.Doubt()
 			DispatchQueue.main.async {
 				if self.model.drafted != waiting {
 					self.model.drafted = waiting
+				}
+				if self.model.doubted != doubt {
+					self.model.doubted = doubt
 				}
 			}
 		}
@@ -5537,6 +5575,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.insight.review = { [unowned self] in self.reviewPass() }
 		model.insight.take = { [unowned self] in self.takeFinding($0) }
 		model.insight.inspire = { [unowned self] in self.inspireFinding($0) }
+		model.insight.settle = { [unowned self] in self.settleProposal($0, $1, $2) }
 		model.openProject = { [unowned self] in self.projectPanel(nil) }
 		model.grove.load = { [unowned self] in self.loadWorktrees() }
 		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }
