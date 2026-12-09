@@ -611,6 +611,7 @@ enum Tasks {
 		let columns = fields.filter { $0 != "id" && $0 != "created_at" }
 		store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, words, now] + columns.map { (values[$0] ?? "") as Any? })
 		related(project, id, values)
+		Index.graph()?.write(add: [GraphEdge(project, "architecture", Boxes.only, "governs", "task", id)])
 		revise(id, "take", nil, title)
 		return (id, "\(id)-\(slug)", follows)
 	}
@@ -676,6 +677,9 @@ enum Tasks {
 			for need in one["depends"] as? [String] ?? [] {
 				_ = Graph.plan(store, project, main, ["edge", String(plan), slugs[at], need], ["rel": "depends on"], [])
 			}
+		}
+		if let graph = Boxes.opened(store), !Boxes.plan(graph, project, plan, said(drawn, "title"), said(drawn, "spec"), tasks: given.enumerated().map { (id: ids[slugs[$0.offset]] ?? 0, title: said($0.element, "title"), after: ($0.element["depends"] as? [String] ?? []).compactMap { ids[$0] }) }, who: "plan", commit: Boxes.head(main)) {
+			_ = Base.fail("plan: the graph store did not take the boxes: " + graph.error)
 		}
 		var changes: [Json] = [["title": "The spec", "why": "1. What is to be built and why.", "path": "/plan-\(plan)/spec", "contents": "# " + said(drawn, "title") + "\n\n" + said(drawn, "spec") + "\n"]]
 		for (at, one) in given.enumerated() {
@@ -2307,6 +2311,9 @@ enum Tasks {
 		}
 		say("words")
 		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(12).forEach { say("  " + $0) }
+		if let graph = Boxes.opened(store) {
+			Boxes.brief(graph, project, task, (limit - size) / 4).forEach(say)
+		}
 		let open = asked.filter { !$0.has(2) }
 		if !open.isEmpty {
 			say("questions open")

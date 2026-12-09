@@ -188,13 +188,14 @@ import Testing
 
 private final class Anchor {}
 
-private struct Served {
+struct Served {
 	let root = NSTemporaryDirectory() + "slycbar-serve-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	var pg = ""
 	var app: String { root + "/app" }
 	var checkout: String { git(app, ["rev-parse", "--show-toplevel"]) }
 	var env: [String: String] {
 		let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
-		let scratch = ["HOME": root + "/home", "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude", "SLYCBAR_CLAUDE": root + "/fake-claude.sh"]
+		let scratch = ["HOME": root + "/home", "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude", "SLYCBAR_CLAUDE": root + "/fake-claude.sh"].merging(pg.isEmpty ? [:] : ["SLYCBAR_PG": pg]) { $1 }
 		return Base.tools().merging(identity) { $1 }.merging(scratch) { $1 }
 	}
 

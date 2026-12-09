@@ -5,11 +5,11 @@ import Testing
 
 private final class Anchor {}
 
-private func scratch() -> String {
+func clusterHome() -> String {
 	NSTemporaryDirectory() + "slycbar-pg-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
 }
 
-private func discard(_ home: String) {
+func clusterDiscard(_ home: String) {
 	let cluster = Cluster(home)
 	cluster.stop()
 	try? FileManager.default.removeItem(atPath: home)
@@ -33,8 +33,8 @@ private func awaited(_ what: () -> Bool) -> Bool {
 
 @Suite(.serialized) struct GraphStoreTests {
 	@Test func clusterStartsStopsAndReportsThroughTheCli() throws {
-		let home = scratch()
-		defer { discard(home) }
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
 		let cluster = Cluster(home)
 		#expect(Cluster.installed && !cluster.created && !cluster.ready)
 		#expect((Database.status(home)["cluster"] as? String) == "absent")
@@ -62,8 +62,8 @@ private func awaited(_ what: () -> Bool) -> Bool {
 	}
 
 	@Test func ownerServesOtherProcessesOverItsSocket() throws {
-		let home = scratch()
-		defer { discard(home) }
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
 		let owner = GraphStore.Owner(home, links: nil)
 		owner.start()
 		let cluster = Cluster(home)
@@ -99,8 +99,8 @@ private func awaited(_ what: () -> Bool) -> Bool {
 	}
 
 	@Test func migrationsBuildTheTablesOnceAndRevisionsOnlyGrow() throws {
-		let home = scratch()
-		defer { discard(home) }
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
 		let graph = try #require(GraphStore(home, remote: false))
 		#expect(graph.rows("SELECT n FROM version").first?.int(0) == GraphStore.migrations.count)
 		let tables = Set(graph.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'").map { $0.text(0) })
@@ -137,8 +137,8 @@ private func awaited(_ what: () -> Bool) -> Bool {
 	}
 
 	@Test func linksOfTheOldStoreAreImportedOnceAsEdgesWithTheirEnds() throws {
-		let home = scratch()
-		defer { discard(home) }
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
 		let file = NSTemporaryDirectory() + "slycbar-links-\(getpid())-\(UInt32.random(in: 0..<1_000_000))/slycbar.db"
 		defer { try? FileManager.default.removeItem(atPath: (file as NSString).deletingLastPathComponent) }
 		let old = try #require(Store(file))
@@ -169,8 +169,8 @@ private func awaited(_ what: () -> Bool) -> Bool {
 	}
 
 	@Test func graphReadsNeighbourhoodsPathsAndTheProjectPageFromTheEdges() throws {
-		let home = scratch()
-		defer { discard(home) }
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
 		let graph = try #require(GraphStore(home, remote: false))
 		let ties = [("a", "b"), ("b", "c"), ("c", "d"), ("d", "a"), ("a", "e")]
 		#expect(graph.write(add: ties.map { GraphEdge(5, "task", $0.0, "depends", "task", $0.1) } + [GraphEdge(6, "task", "a", "depends", "task", "z")]))
@@ -243,8 +243,8 @@ private func captured(_ tool: String, _ args: [String], _ env: [String: String],
 
 extension GraphStoreTests {
 	@Test func commitsKeepTheirContentAndCheckOutFromTheStoreAlone() throws {
-		let home = scratch()
-		defer { discard(home) }
+		let home = clusterHome()
+		defer { clusterDiscard(home) }
 		let fm = FileManager.default
 		let base = NSTemporaryDirectory() + "slycbar-revs-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
 		defer { try? fm.removeItem(atPath: base) }
