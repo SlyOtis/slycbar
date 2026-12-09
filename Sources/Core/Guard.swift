@@ -268,14 +268,8 @@ enum Guard {
 		default: intended = ""
 		}
 		let want = sha(bare(intended))
-		let plans = Base.cache + "/plans"
-		for name in ((try? FileManager.default.contentsOfDirectory(atPath: plans)) ?? []).sorted() {
-			let plan = Base.json(plans + "/" + name + "/plan.json")
-			let approved = plan["state"] as? String == "approved"
-			for change in plan["changes"] as? [Json] ?? [] where change["path"] as? String == path && (change["status"] as? String == "accepted" || approved) {
-				guard let proposed = change["proposed"] as? String, FileManager.default.fileExists(atPath: proposed) else { continue }
-				if sha(bare(Base.read(proposed))) == want { return nil }
-			}
+		for held in Index.open()?.rows("SELECT c.proposed FROM review_changes c JOIN reviews r ON r.id = c.review_id WHERE c.path = ? AND (c.status = 'accepted' OR r.state = 'approved')", [path]) ?? [] where sha(bare(held.text(0))) == want {
+			return nil
 		}
 		return (false, "slybar guard: \(path) is a markdown or documentation file and nothing accepted in Slyed matches what this call would write. Put the full proposed contents of every such file up for review first, with review_open or `slybar review -`, wait with review_wait, revise on what comes back, and write a file only once its change is accepted, with exactly the accepted contents. The md-review agent does this for a batch of files.")
 	}
@@ -620,7 +614,7 @@ enum Guard {
 			}
 			return 0
 		}
-		if event == "PreToolUse", tool == "ExitPlanMode", let reason = Review.gate(sid) {
+		if event == "PreToolUse", tool == "ExitPlanMode", let store = Index.open(), let reason = Review.gate(store, sid) {
 			Base.say(deny(reason))
 			return 0
 		}

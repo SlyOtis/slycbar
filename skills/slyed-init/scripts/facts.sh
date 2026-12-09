@@ -6,7 +6,10 @@ if [ -z "$main" ]; then
     echo "facts: not inside a git repository" >&2
     exit 2
 fi
-file="$main/.claude/slyed.json"
+if ! command -v slybar >/dev/null 2>&1; then
+    echo "facts: slybar is not on PATH, the facts are in its store" >&2
+    exit 1
+fi
 mode=${1:-show}
 cd "$main"
 
@@ -29,20 +32,16 @@ git ls-files | awk -F/ 'NF>1 {n=split($NF, part, "."); ext=(n>1 ? part[n] : "-")
 echo "agents: $(ls .claude/agents 2>/dev/null | tr '\n' ' ')"
 echo "skills: $(ls .claude/skills 2>/dev/null | tr '\n' ' ')"
 echo "tasks: $(ls .claude/tasks 2>/dev/null | grep -c '\.md$' || true)"
-if [ -f "$file" ]; then
-    echo "facts: $file exists"
-    cat "$file"
+held="$(slybar project facts | jq -c .)"
+if [ "$held" != "{}" ]; then
+    echo "facts: stored for $main"
+    printf '%s\n' "$held"
     exit 0
 fi
-echo "facts: proposed for $file"
+echo "facts: proposed for $main"
 printf '%s\n' "$found"
 if [ "$mode" = "write" ]; then
-    mkdir -p "$main/.claude"
-    printf '%s\n' "$found" > "$file"
+    printf '%s\n' "$found" | slybar project facts - > /dev/null
     echo "facts: written"
-    if ! command -v slybar >/dev/null 2>&1; then
-        echo "facts: slybar is not on PATH, the index is not built" >&2
-        exit 1
-    fi
     slybar index
 fi

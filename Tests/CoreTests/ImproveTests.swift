@@ -1,4 +1,5 @@
 import Foundation
+import Store
 import Testing
 @testable import Core
 
@@ -73,7 +74,8 @@ import Testing
 	#expect(changes.contains { $0["path"] as? String == "/repo" })
 	#expect(changes.allSatisfy { ($0["path"] as? String ?? "").hasPrefix("/") && $0["contents"] is String })
 	#expect(changes.allSatisfy { !($0["why"] as? String ?? "").isEmpty && !($0["keys"] as? [String] ?? []).isEmpty })
-	let placed = dir + "/plan/plan.json"
-	#expect(Review.place(plan, placed) == nil)
-	#expect(Review.check(Base.json(placed)) == nil)
+	let store = try #require(Store(dir + "/store.db"))
+	let placed = Review.place(store, plan, nil)
+	#expect(placed.failed == nil)
+	#expect(Review.check(Review.read(store, placed.id ?? 0)) == nil)
 }

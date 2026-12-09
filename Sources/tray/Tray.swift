@@ -1062,8 +1062,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	let model = Model()
 	var item: NSStatusItem!
 	var win: Keyed!
-	var shown = ""
-	var played = ""
 	var living: Timer?
 	var reading = false
 	var last = ""
@@ -1078,7 +1076,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var diagnosing: Process?
 	var doctorWin: NSPanel?
 	var polling: Process?
-	var watcher: DispatchSourceFileSystemObject?
+	var heeding: NSObjectProtocol?
 	var ticks = 0
 	var accounts: [Reading.Account] = []
 	var tried: [String: Double] = [:]
@@ -1280,7 +1278,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		warpWin.makeKeyAndOrderFront(nil)
 	}
 
-	func warp(_ email: String, changes: String = "") {
+	public func warp(_ email: String, changes: String = "") {
 		guard CGPreflightScreenCaptureAccess() else {
 			CGRequestScreenCaptureAccess()
 			NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
@@ -1300,7 +1298,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		}
 	}
 
-	func impact() {
+	public func impact() {
 		guard CGPreflightScreenCaptureAccess() else {
 			CGRequestScreenCaptureAccess()
 			NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
@@ -1485,32 +1483,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		}
 	}
 
-	func watch() {
-		let show = read(dir + "/show")
-		if show != shown {
-			shown = show
-			reveal()
-		}
-		let play = read(dir + "/play")
-		if play != played {
-			played = play
-			if play.hasPrefix("open") {
-				let rows = play.split(separator: "\n").map(String.init)
-				if rows.count > 1, rows[1] == "impact" {
-					impact()
-				} else {
-					warp("", changes: rows.count > 1 && rows[1].hasPrefix("changes ") ? String(rows[1].dropFirst(8)) : "")
-				}
-			} else {
-				unwarp()
-			}
-		}
-	}
-
 	public func start() {
 		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-		shown = read(dir + "/show")
-		played = read(dir + "/play")
 		try? String(ProcessInfo.processInfo.processIdentifier).write(toFile: dir + "/pid", atomically: true, encoding: .utf8)
 		model.send = { [unowned self] in self.ask($0) }
 
@@ -1561,12 +1535,9 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		probe()
 		load()
 		Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [unowned self] _ in self.tick() }
-		let fd = Darwin.open(dir, O_EVTONLY)
-		let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
-		source.setEventHandler { [unowned self] in self.watch() }
-		source.setCancelHandler { Darwin.close(fd) }
-		source.resume()
-		watcher = source
+		heeding = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("slycbar.changed"), object: nil, queue: .main) { [unowned self] note in
+			if note.object as? String == "tray\tshow" { self.reveal() }
+		}
 		Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [unowned self] _ in
 			if self.win.isVisible {
 				self.model.now = Date()

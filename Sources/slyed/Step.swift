@@ -7,7 +7,7 @@ struct Step: Identifiable {
 	let why: String
 	let path: String
 	let proposed: String
-	let base: String
+	let base: String?
 	var status: String
 	var notes: [Note]
 	var added = 0

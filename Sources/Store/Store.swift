@@ -1154,6 +1154,108 @@ public final class Store {
 		"""
 		INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at)
 			SELECT project_id, 'question', id, 'asks', 'task', CAST(task_id AS TEXT), '', '', asked_at FROM questions WHERE task_id IS NOT NULL;
+		""",
+		"""
+		ALTER TABLE questions ADD COLUMN skipped_at TEXT;
+		CREATE TABLE reviews (
+			id INTEGER PRIMARY KEY,
+			kind TEXT NOT NULL DEFAULT 'plan',
+			title TEXT NOT NULL DEFAULT '',
+			session TEXT NOT NULL DEFAULT '',
+			dir TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL DEFAULT 'open',
+			round INTEGER NOT NULL DEFAULT 1,
+			head TEXT NOT NULL DEFAULT '',
+			view TEXT NOT NULL DEFAULT 'sides',
+			label TEXT NOT NULL DEFAULT '',
+			plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+			gated INTEGER NOT NULL DEFAULT 0,
+			verdict TEXT NOT NULL DEFAULT '',
+			sent_at TEXT,
+			rev INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL,
+			at TEXT NOT NULL
+		);
+		CREATE INDEX reviews_session ON reviews(session, gated);
+		CREATE INDEX reviews_plan ON reviews(plan_id);
+		CREATE UNIQUE INDEX reviews_sheet ON reviews(kind, dir) WHERE kind = 'questions';
+		CREATE UNIQUE INDEX reviews_live ON reviews(kind, session) WHERE kind = 'live';
+		CREATE TABLE review_changes (
+			id INTEGER PRIMARY KEY,
+			review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			why TEXT NOT NULL DEFAULT '',
+			path TEXT NOT NULL,
+			base TEXT,
+			proposed TEXT NOT NULL,
+			diff TEXT NOT NULL DEFAULT '',
+			keys TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'pending',
+			edited INTEGER NOT NULL DEFAULT 0,
+			commit_sha TEXT NOT NULL DEFAULT '',
+			UNIQUE (review_id, n)
+		);
+		CREATE INDEX review_changes_path ON review_changes(path);
+		CREATE TABLE review_comments (
+			id INTEGER PRIMARY KEY,
+			review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+			scope TEXT NOT NULL,
+			change_n INTEGER,
+			side TEXT,
+			line INTEGER,
+			end_line INTEGER,
+			text TEXT NOT NULL DEFAULT '',
+			question INTEGER NOT NULL DEFAULT 0,
+			answer TEXT,
+			sent INTEGER NOT NULL DEFAULT 0,
+			status TEXT,
+			source TEXT
+		);
+		CREATE INDEX review_comments_review ON review_comments(review_id, scope, change_n, id);
+		CREATE TABLE review_hunks (
+			review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			label TEXT NOT NULL,
+			change_n INTEGER NOT NULL,
+			path TEXT NOT NULL,
+			side TEXT NOT NULL,
+			line INTEGER NOT NULL,
+			end_line INTEGER NOT NULL,
+			added INTEGER NOT NULL,
+			removed INTEGER NOT NULL,
+			PRIMARY KEY (review_id, n)
+		) WITHOUT ROWID;
+		CREATE TABLE review_watches (
+			review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			path TEXT NOT NULL,
+			PRIMARY KEY (review_id, name)
+		) WITHOUT ROWID;
+		CREATE TABLE review_focus (
+			review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			hunk TEXT NOT NULL,
+			PRIMARY KEY (review_id, n)
+		) WITHOUT ROWID;
+		CREATE TABLE review_groups (
+			id INTEGER PRIMARY KEY,
+			review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			collapsed INTEGER NOT NULL DEFAULT 0,
+			UNIQUE (review_id, n)
+		);
+		CREATE TABLE review_group_hunks (
+			group_id INTEGER NOT NULL REFERENCES review_groups(id) ON DELETE CASCADE,
+			n INTEGER NOT NULL,
+			hunk TEXT NOT NULL,
+			PRIMARY KEY (group_id, n)
+		) WITHOUT ROWID;
+		CREATE TABLE review_reminders (
+			session TEXT PRIMARY KEY,
+			at TEXT NOT NULL
+		) WITHOUT ROWID;
 		"""
 	]
 

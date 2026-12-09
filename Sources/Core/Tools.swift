@@ -8,7 +8,7 @@ enum Tools {
 
 	static func open() -> Int32 {
 		if running() {
-			Base.write(Base.tray + "/show", String(Int(Base.now)))
+			Base.notify("tray", "show")
 			return 0
 		}
 		let task = Process()
@@ -295,6 +295,36 @@ enum Tools {
 		}
 		for one in legacy where taken[one.path] != nil {
 			FileHandle.standardError.write(Data("store: \(one.path) taken in, \(taken[one.path] ?? 0) rows into \(one.table)\n  rm \(one.path)\n".utf8))
+		}
+		var imported: [String: Int] = [:]
+		let plans = Base.cache + "/plans"
+		for name in apart ? [] : ((try? fm.contentsOfDirectory(atPath: plans)) ?? []).sorted() where !name.hasPrefix("questions-") {
+			let path = plans + "/" + name + "/plan.json"
+			guard fm.fileExists(atPath: path), !marked.contains(path), var plan = Base.parse(Base.read(path)), plan["live"] as? Bool != true else { continue }
+			plan["changes"] = (plan["changes"] as? [Json] ?? []).compactMap { change -> Json? in
+				var kept = change
+				guard let proposed = change["proposed"] as? String, fm.fileExists(atPath: proposed) else { return nil }
+				kept["proposed"] = Base.read(proposed)
+				kept["base"] = (change["base"] as? String).flatMap { fm.fileExists(atPath: $0) ? Base.read($0) : nil }
+				return kept
+			}
+			if let held = plan["plan_id"] as? Int, store.rows("SELECT 1 FROM plans WHERE id = ?", [held]).isEmpty {
+				plan["plan_id"] = nil
+			}
+			guard let made = Review.write(store, nil, plan) else { continue }
+			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])
+			imported[path] = made
+			FileHandle.standardError.write(Data("store: \(path) taken in as review \(made)\n  rm -r \(plans)/\(name)\n".utf8))
+		}
+		let index = Base.cache + "/plans.json"
+		if !apart, fm.fileExists(atPath: index), !marked.contains(index), let held = Base.parse(Base.read(index)) {
+			for (sid, path) in held {
+				if let path = path as? String, let made = imported[path] {
+					store.exec("UPDATE reviews SET gated = 1 WHERE id = ? AND session = ?", [made, sid])
+				}
+			}
+			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [index, stamp])
+			FileHandle.standardError.write(Data("store: \(index) taken in\n  rm \(index)\n".utf8))
 		}
 	}
 

@@ -115,11 +115,11 @@ enum Improve {
 		var text = render(found, seconds: seconds)
 		var planPath = ""
 		if plan {
-			let (opened, failed) = Review.open(proposals(found), "")
+			let (opened, failed) = Index.open().map { Review.open($0, proposals(found), nil) } ?? (nil, "no store at \(Index.database)")
 			if let failed {
 				text += "\nplan: \(failed)\n"
 			} else {
-				planPath = opened?["plan"] as? String ?? ""
+				planPath = (opened?["plan"] as? Int).map(String.init) ?? ""
 				text += "\nplan: \(planPath)\n"
 			}
 		}
@@ -184,8 +184,8 @@ enum Improve {
 	}
 
 	static func accepted(_ plan: String) -> Set<String> {
-		guard !plan.isEmpty else { return [] }
-		let changes = Base.json(plan)["changes"] as? [Json] ?? []
+		guard let id = Int(plan), let store = Index.open() else { return [] }
+		let changes = Review.read(store, id)["changes"] as? [Json] ?? []
 		var out = Set<String>()
 		for change in changes {
 			let comments = change["comments"] as? [Json] ?? []

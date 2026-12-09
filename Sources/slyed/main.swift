@@ -140,9 +140,10 @@ func taskFocus(_ main: String) -> String {
 	return focus
 }
 
-func call(_ path: String, _ args: [String], dir: String? = nil) -> (code: Int32, out: Data) {
+func call(_ path: String, _ args: [String], dir: String? = nil, input: Data? = nil) -> (code: Int32, out: Data) {
 	let task = Process()
 	let pipe = Pipe()
+	let feed = Pipe()
 	task.executableURL = URL(fileURLWithPath: path)
 	task.arguments = args
 	if let dir {
@@ -151,10 +152,17 @@ func call(_ path: String, _ args: [String], dir: String? = nil) -> (code: Int32,
 	task.environment = tools()
 	task.standardOutput = pipe
 	task.standardError = FileHandle.nullDevice
+	if input != nil {
+		task.standardInput = feed
+	}
 	do {
 		try task.run()
 	} catch {
 		return (127, Data())
+	}
+	if let input {
+		feed.fileHandleForWriting.write(input)
+		feed.fileHandleForWriting.closeFile()
 	}
 	let data = pipe.fileHandleForReading.readDataToEndOfFile()
 	task.waitUntilExit()

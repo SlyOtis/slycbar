@@ -604,16 +604,6 @@ enum Tasks {
 
 	static var runs: String { Base.cache + "/runs" }
 
-	static func sheet(_ plan: Int) -> String {
-		Base.cache + "/plans/plan-" + name + "-\(plan)/plan.json"
-	}
-
-	static func approved(_ plan: Int) -> Bool {
-		let held = Base.json(sheet(plan))
-		let marks = (held["changes"] as? [Json] ?? []).map { $0["status"] as? String ?? "pending" }
-		return !marks.isEmpty && (held["state"] as? String == "approved" || marks.allSatisfy { $0 == "accepted" })
-	}
-
 	static let planning = """
 	You are in plan mode in the primary checkout of a repo and you plan the work of one order. Read the code the order touches, in full where it is decided, and write nothing: no file, no commit, and never call ExitPlanMode. Your last message is one JSON object and nothing around it:
 	{"title": "<the plan in one line>", "spec": "<what is to be built and why, plain text, the contract it must not break and the mechanism it reuses>", "tasks": [{"title": "<one line>", "slug": "<lowercase words joined by hyphens>", "kind": "feature" | "bug" | "check", "domain": "frontend" | "data" | "access" | "backend" | "documentation", "size": "s" | "m" | "l" | "xl", "words": "<what the task does, plain text>", "scope": ["<repo relative path or glob the task owns>"], "trace": "<what you read: path:line and what it does there, and the code the task builds on>", "depends": ["<slug of a task of this plan that is done first>"]}]}
@@ -670,21 +660,20 @@ enum Tasks {
 				_ = Graph.plan(store, project, main, ["edge", String(plan), slugs[at], need], ["rel": "depends on"], [])
 			}
 		}
-		let path = sheet(plan)
-		var changes: [Json] = [["title": "The spec", "why": "1. What is to be built and why.", "path": (path as NSString).deletingLastPathComponent + "/spec.md", "contents": "# " + said(drawn, "title") + "\n\n" + said(drawn, "spec") + "\n"]]
+		var changes: [Json] = [["title": "The spec", "why": "1. What is to be built and why.", "path": "/plan-\(plan)/spec", "contents": "# " + said(drawn, "title") + "\n\n" + said(drawn, "spec") + "\n"]]
 		for (at, one) in given.enumerated() {
 			let id = ids[slugs[at]] ?? 0
 			let needs = (one["depends"] as? [String] ?? []).compactMap { ids[$0].map { "#" + String($0) } }
 			let body = ["# " + said(one, "title"), "", "\(said(one, "kind")), \(said(one, "domain")), size \(said(one, "size")), after " + (needs.isEmpty ? "nothing" : needs.joined(separator: " ")), "scope: " + (one["scope"] as? [String] ?? []).joined(separator: " "), "", said(one, "words"), "", "## Trace", said(one, "trace")].joined(separator: "\n") + "\n"
-			changes.append(["title": "Task \(id): " + said(one, "title"), "why": "1. The task as it is drafted.", "path": (path as NSString).deletingLastPathComponent + "/tasks/\(id)-\(slugs[at]).md", "contents": body])
+			changes.append(["title": "Task \(id): " + said(one, "title"), "why": "1. The task as it is drafted.", "path": "/plan-\(plan)/tasks/\(id)-\(slugs[at])", "contents": body])
 		}
-		let (found, failed) = Review.open(["title": "Plan \(plan): " + said(drawn, "title"), "dir": main, "plan_id": plan, "changes": changes], path)
+		let (found, failed) = Review.open(store, ["title": "Plan \(plan): " + said(drawn, "title"), "dir": main, "plan_id": plan, "changes": changes], nil)
 		Base.say("plan \(plan): \(said(drawn, "title"))")
 		for (at, slug) in slugs.enumerated() {
 			Base.say("task \(ids[slug] ?? 0)\t\(slug)\t" + said(given[at], "title"))
 		}
 		if let failed { return Base.fail("plan: the review was not opened: " + failed) }
-		Base.say("review: \(path)" + (found?["editor"] == nil ? "" : ", Slyed did not open it"))
+		Base.say("review: \(found?["plan"] as? Int ?? 0)" + (found?["editor"] == nil ? "" : ", Slyed did not open it"))
 		Base.say("approve every hunk in Slyed, then slybar tasks run \(plan)")
 		return 0
 	}
@@ -705,8 +694,8 @@ enum Tasks {
 		var drafts: [(id: String, depends: [String], scope: [String])] = []
 		for plan in chosen {
 			let ids = store.rows("SELECT target FROM plan_nodes WHERE plan_id = ? AND target_kind = 'task' ORDER BY id", [plan]).map { $0.text(0) }
-			guard approved(plan) else {
-				Base.say("plan \(plan): not approved in Slyed, slybar review \(sheet(plan)) status")
+			guard Review.approved(store, plan) else {
+				Base.say("plan \(plan): not approved in Slyed, slybar review \(store.rows("SELECT id FROM reviews WHERE plan_id = ? ORDER BY id DESC", [plan]).first?.int(0) ?? 0) status")
 				continue
 			}
 			drafts += ids.compactMap { id in find(id).flatMap { get($0, "status") == "draft" ? (id, items($0, "depends").map { $0.filter(\.isNumber) }, items($0, "scope")) : nil } }
@@ -1864,43 +1853,43 @@ enum Tasks {
 		"""
 	}
 
+	static func listed(_ store: Store, _ root: String) -> [Json] {
+		guard let project = Index.project(store, root) else { return [] }
+		let name = (root as NSString).lastPathComponent
+		var asked: [(key: String, row: Json)] = []
+		let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
+		func key(_ label: String, _ text: String) -> String {
+			label + "\u{1F}" + text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+		}
+		func state(_ answer: String, _ skipped: Bool) -> String {
+			answer.isEmpty ? (skipped ? "skipped" : "pending") : "answered"
+		}
+		for open in store.rows("SELECT q.task_id, q.label, q.text, q.why, q.shape, q.choices, coalesce(q.answer, ''), q.point, coalesce(q.options, ''), coalesce(q.summary, ''), coalesce(q.unchecked, ''), q.session, q.asked_by, q.asked_at, q.command, q.link, coalesce(q.outcome, ''), coalesce(q.delivered, ''), q.context, q.turn, t.type, t.domain, t.title, t.session, q.skipped_at FROM questions q JOIN tasks t ON t.project_id = q.project_id AND t.id = q.task_id WHERE q.project_id = ? AND (q.answer IS NULL OR (q.answered_at >= ? AND coalesce(q.outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY q.answer IS NOT NULL, q.task_id, q.id", [project, since]) {
+			asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": String(open.int(0)), "kind": open.text(20), "domain": open.text(21), "title": open.text(22), "text": open.text(2), "point": open.text(7), "context": open.text(18), "turn": open.text(19), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": state(open.text(6), open.has(24)), "answer": open.text(6), "options": open.text(8).split(separator: "\n").map(String.init), "summary": open.text(9), "unchecked": open.text(10).split(separator: "\n").map(String.init), "project": name, "session": open.text(11).isEmpty ? open.text(23) : open.text(11), "agent": open.text(12), "at": open.text(13), "command": open.text(14), "link": open.text(15), "outcome": open.text(16), "delivered": open.text(17)]))
+		}
+		for open in store.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, ''), shape, choices, command, link, coalesce(outcome, ''), coalesce(delivered, ''), context, turn, skipped_at FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR (answered_at >= ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) {
+			asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": open.text(2), "point": open.text(3), "context": open.text(15), "turn": open.text(16), "why": "", "shape": open.text(9), "choices": open.text(10).split(separator: "|").map(String.init), "status": state(open.text(4), open.has(17)), "answer": open.text(4), "options": open.text(6).split(separator: "\n").map(String.init), "summary": open.text(7), "unchecked": open.text(8).split(separator: "\n").map(String.init), "project": name, "session": open.text(0), "agent": "", "at": open.text(5), "command": open.text(11), "link": open.text(12), "outcome": open.text(13), "delivered": open.text(14)]))
+		}
+		asked.sort { ($0.row["status"] as? String == "answered" ? 1 : 0) < ($1.row["status"] as? String == "answered" ? 1 : 0) }
+		var seen: Set<String> = []
+		return asked.filter { seen.insert($0.key).inserted }.map(\.row)
+	}
+
 	static func questions(_ args: [String], quiet: Bool = false) -> Int32 {
-		let path = Base.cache + "/plans/questions-" + name + "/plan.json"
 		switch args.first ?? "" {
 		case "status", "wait":
 			if args.first == "wait", args.count > 1, !(1...longest).contains(Int(args[1]) ?? 0) { return Base.fail("questions wait: seconds is a whole number from 1 to \(longest), 600 by default", 2) }
-			return Review.review([path] + args)
+			guard let id = store()?.rows("SELECT id FROM reviews WHERE kind = 'questions' AND dir = ?", [main]).first?.int(0) else { return Base.fail("no questions review on \(name)") }
+			return Review.review([String(id)] + args)
 		case "":
-			func listed() -> [Json] {
-				var asked: [(key: String, row: Json)] = []
-				let since = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -14 * 86400))
-				func key(_ label: String, _ text: String) -> String {
-					label + "\u{1F}" + text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-				}
-				for open in store()?.rows("SELECT task_id, label, text, why, shape, choices, coalesce(answer, ''), point, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, ''), session, asked_by, asked_at, command, link, coalesce(outcome, ''), coalesce(delivered, ''), context, turn FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND (answer IS NULL OR (answered_at >= ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY answer IS NOT NULL, task_id, id", [project, since]) ?? [] {
-					guard let file = find(String(open.int(0))) else { continue }
-					asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": get(file, "id"), "kind": get(file, "type"), "domain": get(file, "domain"), "title": get(file, "title"), "text": open.text(2), "point": open.text(7), "context": open.text(18), "turn": open.text(19), "why": open.text(3), "shape": open.text(4), "choices": open.text(5).split(separator: "|").map(String.init), "status": open.text(6).isEmpty ? "pending" : "answered", "answer": open.text(6), "options": open.text(8).split(separator: "\n").map(String.init), "summary": open.text(9), "unchecked": open.text(10).split(separator: "\n").map(String.init), "project": name, "session": open.text(11).isEmpty ? get(file, "session") : open.text(11), "agent": open.text(12), "at": open.text(13), "command": open.text(14), "link": open.text(15), "outcome": open.text(16), "delivered": open.text(17)]))
-				}
-				for open in store()?.rows("SELECT session, label, text, point, coalesce(answer, ''), asked_at, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, ''), shape, choices, command, link, coalesce(outcome, ''), coalesce(delivered, ''), context, turn FROM questions WHERE project_id = ? AND task_id IS NULL AND (answer IS NULL OR (answered_at >= ? AND coalesce(outcome, '') NOT IN ('withdrawn', 'dismissed', 'deleted'))) ORDER BY answer IS NOT NULL, asked_at, id", [project, since]) ?? [] {
-					asked.append((key(open.text(1), open.text(2)), ["label": open.text(1), "task": open.text(0), "kind": "session", "domain": "", "title": "asked in the chat " + String(open.text(5).prefix(10)), "text": open.text(2), "point": open.text(3), "context": open.text(15), "turn": open.text(16), "why": "", "shape": open.text(9), "choices": open.text(10).split(separator: "|").map(String.init), "status": open.text(4).isEmpty ? "pending" : "answered", "answer": open.text(4), "options": open.text(6).split(separator: "\n").map(String.init), "summary": open.text(7), "unchecked": open.text(8).split(separator: "\n").map(String.init), "project": name, "session": open.text(0), "agent": "", "at": open.text(5), "command": open.text(11), "link": open.text(12), "outcome": open.text(13), "delivered": open.text(14)]))
-				}
-				asked.sort { ($0.row["status"] as? String == "answered" ? 1 : 0) < ($1.row["status"] as? String == "answered" ? 1 : 0) }
-				var seen: Set<String> = []
-				return asked.filter { seen.insert($0.key).inserted }.map(\.row)
-			}
-			func filed(_ asked: [Json], _ round: Int, _ session: Any) {
-				try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-				Base.write(path, Base.text(["title": "Questions of \(name)", "dir": main, "session": session, "state": "open", "round": round, "questions": asked] as Json, pretty: true))
-			}
-			let held = Base.json(path)
-			let asked = listed()
+			let asked = store().map { listed($0, main) } ?? []
 			guard asked.contains(where: { $0["status"] as? String == "pending" }) else {
 				if !quiet { Base.say("no open questions on \(name)") }
 				return 3
 			}
-			filed(asked, (held["round"] as? Int ?? 0) + 1, Review.session()["sessionId"] ?? "")
-			guard Review.show(path) == 0 else { return quiet ? 1 : Base.fail("Slyed did not open the questions") }
-			if !quiet { Base.say("\(asked.filter { $0["status"] as? String == "pending" }.count) open and \(asked.filter { $0["status"] as? String == "answered" }.count) answered questions on \(name), at \(path)") }
+			guard let store = store(), let id = Review.sheet(store, main, Review.session()["sessionId"] as? String ?? "") else { return Base.fail("tasks: the questions review was not stored", 4) }
+			guard Review.show(id) == 0 else { return quiet ? 1 : Base.fail("Slyed did not open the questions") }
+			if !quiet { Base.say("\(asked.filter { $0["status"] as? String == "pending" }.count) open and \(asked.filter { $0["status"] as? String == "answered" }.count) answered questions on \(name), review \(id)") }
 			return 0
 		default:
 			return Base.fail(usage, 2)

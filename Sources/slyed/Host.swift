@@ -56,7 +56,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var parsed: [Int: (String, Agent)] = [:]
 	var scans: [String: Scan] = [:]
 	var located: [String: String] = [:]
-	var planned: [String: (Date, String, Waiting?)] = [:]
+	var planned: [String: (Int, String, Waiting?)] = [:]
 	var heard: (String, Int, [String]) = ("", 0, [])
 	var resumed = false
 	var streaming = false
@@ -86,7 +86,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var easing: AnyCancellable?
 	var heeding: NSObjectProtocol?
 	var body: [String: Any] = [:]
-	var stamped = Date.distantPast
+	var stamped = -1
 	var firstPlan = ""
 	struct Driven {
 		let dir: String
@@ -114,9 +114,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		(try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
 	}
 
+	func revision(_ plan: String) -> Int {
+		var found = -1
+		each("SELECT rev FROM reviews WHERE id = ?", [plan]) { found = Int($0[0]) ?? -1 }
+		return found
+	}
+
 	func load(plan path: String) {
-		guard let data = FileManager.default.contents(atPath: path), let read = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-			model.status = "the plan at " + model.short(path) + " is not readable json"
+		guard let id = Int(path), let read = library().map({ Review.read($0, id) }), !read.isEmpty else {
+			model.status = "no review " + path + " in the store"
 			return
 		}
 		if let asked = read["questions"] as? [[String: Any]] {
@@ -136,12 +142,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			hush = false
 			body = read
-			stamped = stamp(path)
+			stamped = read["rev"] as? Int ?? -1
 			model.questions = asked.enumerated().map { at, row in
 				Question(id: at, label: row["label"] as? String ?? "", task: row["task"] as? String ?? "", kind: row["kind"] as? String ?? "", domain: row["domain"] as? String ?? "", title: row["title"] as? String ?? "", text: row["text"] as? String ?? "", status: row["status"] as? String ?? "pending", answer: row["answer"] as? String ?? "", why: row["why"] as? String ?? "", shape: row["shape"] as? String ?? "text", choices: row["choices"] as? [String] ?? [], options: row["options"] as? [String] ?? [], summary: row["summary"] as? String ?? "", unchecked: row["unchecked"] as? [String] ?? [], project: row["project"] as? String ?? "", session: row["session"] as? String ?? "", agent: row["agent"] as? String ?? "", at: row["at"] as? String ?? "", command: row["command"] as? String ?? "", link: row["link"] as? String ?? "", delivered: row["delivered"] as? String ?? "", point: row["point"] as? String ?? "", context: row["context"] as? String ?? "", turn: row["turn"] as? String ?? "")
 			}
 			model.plan = path
-			model.heading = read["title"] as? String ?? (path as NSString).lastPathComponent
+			model.heading = read["title"] as? String ?? "review " + path
 			model.phase = read["state"] as? String ?? "open"
 			model.round = read["round"] as? Int ?? 1
 			model.folder = read["dir"] as? String ?? ""
@@ -158,7 +164,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let kept = fresh ? [] : model.steps
 		let held = fresh ? -1 : model.hunk
 		body = read
-		stamped = stamp(path)
+		stamped = read["rev"] as? Int ?? -1
 		let parse = { (c: [String: Any], n: Int) -> Note in
 			let line = c["line"] as? Int ?? 0
 			return Note(id: n, side: c["side"] as? String ?? (line > 0 ? "proposed" : "change"), line: line, end: c["end"] as? Int ?? line, text: c["text"] as? String ?? "",
@@ -168,7 +174,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let notes = (change["comments"] as? [[String: Any]] ?? []).enumerated().map { parse($1, $0) }
 			let target = change["path"] as? String ?? ""
 			var step = Step(id: at, title: change["title"] as? String ?? (target as NSString).lastPathComponent, why: change["why"] as? String ?? "", path: target,
-				proposed: change["proposed"] as? String ?? "", base: change["base"] as? String ?? "", status: change["status"] as? String ?? "pending", notes: notes)
+				proposed: change["proposed"] as? String ?? "", base: change["base"] as? String, status: change["status"] as? String ?? "pending", notes: notes)
 			step.diff = change["diff"] as? [String] ?? []
 			if at < kept.count, kept[at].path == step.path, kept[at].proposed == step.proposed {
 				step.added = kept[at].added
@@ -177,7 +183,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			return step
 		}
 		model.plan = path
-		model.heading = read["title"] as? String ?? (path as NSString).lastPathComponent
+		model.heading = read["title"] as? String ?? "review " + path
 		model.steps = steps
 		model.remarks = (read["comments"] as? [[String: Any]] ?? []).enumerated().map { n, c in
 			let note = parse(c, n)
@@ -250,11 +256,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 			if cut.isEmpty {
-				let lines = found.compactMap { hunk -> String? in
-					let row: [String: Any] = ["hunk": hunk.label, "change": hunk.change + 1, "path": steps[hunk.change].path, "side": hunk.side, "line": hunk.line, "end": hunk.end, "added": hunk.added, "removed": hunk.removed]
-					return (try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
+				let rows = found.map { hunk -> [String: Any] in
+					["hunk": hunk.label, "change": hunk.change + 1, "path": steps[hunk.change].path, "side": hunk.side, "line": hunk.line, "end": hunk.end, "added": hunk.added, "removed": hunk.removed]
 				}
-				try? (lines.joined(separator: "\n") + "\n").write(toFile: (path as NSString).deletingLastPathComponent + "/hunks.jsonl", atomically: true, encoding: .utf8)
+				if let data = try? JSONSerialization.data(withJSONObject: rows) {
+					_ = call(Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", ["review", path, "cut"], input: data)
+				}
 			}
 			DispatchQueue.main.async {
 				guard self.model.plan == path, self.model.steps.count == steps.count else { return }
@@ -314,8 +321,18 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let fm = FileManager.default
 		var found: [Hunk] = []
 		for (change, step) in steps.enumerated() {
-			let left = !step.base.isEmpty ? step.base : fm.fileExists(atPath: step.path) ? step.path : "/dev/null"
-			let out = String(decoding: call("/usr/bin/git", ["diff", "--no-index", "--no-color", "-U3"] + self.flags(step.diff) + ["--", left, step.proposed]).out, as: UTF8.self)
+			let scratch = NSTemporaryDirectory() + "slyed-diff-" + UUID().uuidString
+			try? fm.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+			try? step.proposed.write(toFile: scratch + "/proposed", atomically: true, encoding: .utf8)
+			let left: String
+			if let base = step.base {
+				try? base.write(toFile: scratch + "/base", atomically: true, encoding: .utf8)
+				left = scratch + "/base"
+			} else {
+				left = fm.fileExists(atPath: step.path) ? step.path : "/dev/null"
+			}
+			let out = String(decoding: call("/usr/bin/git", ["diff", "--no-index", "--no-color", "-U3"] + self.flags(step.diff) + ["--", left, scratch + "/proposed"]).out, as: UTF8.self)
+			try? fm.removeItem(atPath: scratch)
 			var old = 0
 			var new = 0
 			var rows: [[String: Any]] = []
@@ -700,7 +717,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				persist()
 				inline()
 				sheet.arrange()
-				planned = "\nWrite the answer into the review so it shows under those lines: read the plan with review_status and the plan path " + model.plan + ", set answer on the comment with this text under change \(hunk.change + 1), and call review_open with that plan path and that change as its path and its comments."
+				planned = "\nWrite the answer into the review so it shows under those lines: read the review with review_status and the review id " + model.plan + ", set answer on the comment with this text under change \(hunk.change + 1), and call review_open with that review id and that change as its path and its comments."
 			}
 			path = hunk.change < sheet.paths.count ? sheet.paths[hunk.change] : model.file
 			what = model.reviewing ? "the review \"" + model.heading + "\", change " + hunk.label : !model.comparing.isEmpty ? "the comparison " + model.comparing : "the diff of " + model.short(path) + " against " + model.depot.base
@@ -879,7 +896,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		within(plan) {
 			let sid = self.body["session"] as? String ?? ""
-			let message = "Re-review requested from Slyed of the review \"" + self.model.heading + "\" at " + plan + ". " + asked + "\nRevise the plan as a whole on this, put every change up again with review_open and that plan path, and wait with review_wait."
+			let message = "Re-review requested from Slyed of the review \"" + self.model.heading + "\", review " + plan + ". " + asked + "\nRevise the plan as a whole on this, put every change up again with review_open and that review id, and wait with review_wait."
 			self.model.remarks.append(Note(id: self.model.remarks.count, side: "plan", line: 0, end: 0, text: asked, sent: true))
 			self.persist {
 				$0["state"] = "sent"
@@ -899,15 +916,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	func audit(_ agent: Agent) {
 		let sid = agent.sid
 		let ref = "refs/slyed/" + sid
-		let folder = cache + "/live/" + sid
-		let path = folder + "/plan.json"
 		DispatchQueue.global().async {
-			let fm = FileManager.default
 			func text(_ args: [String], _ at: String) -> String { String(decoding: git(at, args).out, as: UTF8.self) }
 			let top = text(["rev-parse", "--show-toplevel"], agent.dir).trimmingCharacters(in: .whitespacesAndNewlines)
 			let ids = top.isEmpty ? [] : text(["rev-list", "--reverse", ref, "--not", "--branches", "--remotes"], top).split(separator: "\n").map(String.init)
-			let old = (fm.contents(atPath: path).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["changes"] as? [[String: Any]] ?? []
-			try? fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+			var held = ""
+			each("SELECT id FROM reviews WHERE kind = 'live' AND session = ?", [sid]) { held = $0[0] }
+			let old = (Int(held).flatMap { id in library().map { Review.read($0, id) } })?["changes"] as? [[String: Any]] ?? []
 			var changes: [[String: Any]] = []
 			for id in ids {
 				let why = text(["log", "-1", "--format=%B", id], top).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -917,12 +932,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 						changes.append(kept)
 						continue
 					}
-					let stem = folder + "/" + id.prefix(10) + "." + (name as NSString).lastPathComponent
 					let before = git(top, ["show", id + "^:" + name])
 					let after = git(top, ["show", id + ":" + name])
-					fm.createFile(atPath: stem + ".base", contents: before.code == 0 ? before.out : Data())
-					fm.createFile(atPath: stem, contents: after.code == 0 ? after.out : Data())
-					changes.append(["commit": id, "title": String((why.split(separator: "\n").first ?? Substring(name)).prefix(90)), "why": why, "path": top + "/" + name, "base": stem + ".base", "proposed": stem, "status": "pending", "comments": [] as [Any]])
+					changes.append(["commit": id, "title": String((why.split(separator: "\n").first ?? Substring(name)).prefix(90)), "why": why, "path": top + "/" + name, "base": before.code == 0 ? String(decoding: before.out, as: UTF8.self) : "", "proposed": after.code == 0 ? String(decoding: after.out, as: UTF8.self) : "", "status": "pending", "comments": [] as [Any]])
 				}
 			}
 			DispatchQueue.main.async {
@@ -930,12 +942,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					self.model.status = agent.name + " has no snapshotted changes on " + ref
 					return
 				}
-				let plan: [String: Any] = ["title": agent.name + ", changes as written", "session": sid, "dir": top, "live": true, "state": "open", "round": 1, "changes": changes]
-				guard let data = try? JSONSerialization.data(withJSONObject: plan, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]), (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else {
-					self.model.status = "the review of " + agent.name + " was not written to " + self.model.short(path)
+				let plan: [String: Any] = ["title": agent.name + ", changes as written", "session": sid, "dir": top, "state": "open", "round": 1, "changes": changes]
+				let stored = (try? JSONSerialization.data(withJSONObject: plan)).map { call(Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", ["review", "live"], input: $0) }
+				guard let stored, stored.code == 0, let id = Int(String(decoding: stored.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) else {
+					self.model.status = "the review of " + agent.name + " was not stored"
 					return
 				}
-				self.load(plan: path)
+				self.load(plan: String(id))
 			}
 		}
 	}
@@ -1031,26 +1044,19 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		guard model.reviewing, at >= 0, at < model.hunks.count else { return }
 		let hunk = model.hunks[at]
 		let step = model.steps[hunk.change]
-		guard var lines = (try? String(contentsOfFile: step.proposed, encoding: .utf8))?.components(separatedBy: "\n"), from >= 1, from <= lines.count else {
+		var lines = step.proposed.components(separatedBy: "\n")
+		guard from >= 1, from <= lines.count else {
 			model.status = "the proposed lines of " + hunk.label + " were not read"
 			return
 		}
 		let span = (from - 1)..<min(to, lines.count)
 		guard lines[span].joined(separator: "\n") != text else { return }
 		lines.replaceSubrange(span, with: text.components(separatedBy: "\n"))
-		do {
-			try lines.joined(separator: "\n").write(toFile: step.proposed, atomically: true, encoding: .utf8)
-		} catch {
-			model.status = "not written: " + error.localizedDescription
+		var given = model.steps.map { _ in [String: Any]() }
+		given[step.id]["proposed"] = lines.joined(separator: "\n")
+		guard let data = try? JSONSerialization.data(withJSONObject: ["changes": given]), call(Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", ["review", model.plan, "judge"], input: data).code == 0 else {
+			model.status = "not stored"
 			return
-		}
-		var raw = body["changes"] as? [[String: Any]] ?? []
-		if step.id < raw.count {
-			raw[step.id]["edited"] = true
-			body["changes"] = raw
-		}
-		if let data = try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
-			try? data.write(to: URL(fileURLWithPath: model.plan), options: .atomic)
 		}
 		model.hunks = []
 		model.hunk = -1
@@ -2298,16 +2304,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	}
 
 	func recheck() {
-		guard !model.plan.isEmpty, writing == 0, stamp(model.plan) > stamped else { return }
+		guard !model.plan.isEmpty, writing == 0, revision(model.plan) > stamped else { return }
 		load(plan: model.plan)
-		model.status = "the plan changed on disk and was read again"
+		model.status = "the review changed in the store and was read again"
 	}
 
 	func persist(_ also: (inout [String: Any]) -> Void = { _ in }) {
 		guard !model.plan.isEmpty else { return }
-		if writing == 0, stamp(model.plan) > stamped, let data = FileManager.default.contents(atPath: model.plan), let read = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-			body = read
-		}
 		let entry = { (note: Note) -> [String: Any] in
 			var item: [String: Any] = ["text": note.text]
 			if note.side != "plan" {
@@ -2334,35 +2337,22 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			return item
 		}
-		var raw = body["changes"] as? [[String: Any]] ?? []
-		for step in model.steps where step.id < raw.count {
-			raw[step.id]["status"] = step.status
-			raw[step.id]["comments"] = step.notes.map(entry) + model.hunks.filter { $0.change == step.id && $0.status != "pending" }.map { entry(Note(id: $0.id, side: $0.side, line: $0.line, end: $0.end, text: $0.text, sent: $0.sent, status: $0.status)) }
-		}
-		body["changes"] = raw
-		body["comments"] = model.remarks.map(entry)
+		var given: [String: Any] = ["changes": model.steps.map { step -> [String: Any] in
+			["status": step.status, "comments": step.notes.map(entry) + model.hunks.filter { $0.change == step.id && $0.status != "pending" }.map { entry(Note(id: $0.id, side: $0.side, line: $0.line, end: $0.end, text: $0.text, sent: $0.sent, status: $0.status)) }]
+		}, "comments": model.remarks.map(entry)]
 		if !model.questions.isEmpty {
-			body["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "kind": $0.kind, "domain": $0.domain, "title": $0.title, "text": $0.text, "status": $0.status, "answer": $0.answer, "why": $0.why, "shape": $0.shape, "choices": $0.choices, "options": $0.options, "summary": $0.summary, "unchecked": $0.unchecked, "project": $0.project, "session": $0.session, "agent": $0.agent, "at": $0.at, "command": $0.command, "link": $0.link, "delivered": $0.delivered, "point": $0.point, "context": $0.context, "turn": $0.turn] as [String: Any] }
+			given["questions"] = model.questions.map { ["label": $0.label, "task": $0.task, "status": $0.status] as [String: Any] }
 		}
-		also(&body)
+		also(&given)
 		let plan = model.plan
-		let body = self.body
 		writing += 1
 		writer.async {
-			var failed = "the plan is not json"
-			if let data = try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
-				do {
-					try data.write(to: URL(fileURLWithPath: plan), options: .atomic)
-					failed = ""
-				} catch {
-					failed = error.localizedDescription
-				}
-			}
-			let written = self.stamp(plan)
+			let ran = (try? JSONSerialization.data(withJSONObject: given)).map { call(Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", ["review", plan, "judge"], input: $0) }
+			let written = self.revision(plan)
 			DispatchQueue.main.async {
 				self.writing -= 1
-				if !failed.isEmpty {
-					self.model.status = "the plan was not saved: " + failed
+				if ran?.code != 0 {
+					self.model.status = "the review was not saved"
 				} else if self.model.plan == plan {
 					self.stamped = written
 				}
@@ -3918,23 +3908,20 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 			}
 			var waiting: [Waiting] = []
-			let plans = (cache as NSString).deletingLastPathComponent + "/plans"
-			var planned: [String: (Date, String, Waiting?)] = [:]
-			for name in ((try? fm.contentsOfDirectory(atPath: plans)) ?? []).sorted().suffix(60) {
-				let path = plans + "/" + name + "/plan.json"
-				let changed = (try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
+			var planned: [String: (Int, String, Waiting?)] = [:]
+			var listed: [[String]] = []
+			each("SELECT id, rev, title, session, (SELECT count(*) FROM review_changes c WHERE c.review_id = r.id AND c.status = 'pending'), coalesce((SELECT path FROM review_changes c WHERE c.review_id = r.id ORDER BY n LIMIT 1), '') FROM reviews r WHERE kind = 'plan' AND state IN ('open', 'revising') ORDER BY id DESC LIMIT 60") { listed.append($0) }
+			for row in listed.reversed() {
+				let path = row[0]
+				let changed = Int(row[1]) ?? 0
 				var entry = read[path].flatMap { $0.0 == changed ? $0 : nil }
 				if entry == nil {
-					entry = (changed, "", nil)
-					if let data = fm.contents(atPath: path), let plan = try? JSONSerialization.jsonObject(with: data) as? [String: Any], plan["live"] as? Bool != true,
-						["open", "revising"].contains(plan["state"] as? String ?? "") {
-						let pending = (plan["changes"] as? [[String: Any]] ?? []).filter { ($0["status"] as? String ?? "pending") == "pending" }.count
-						var repo = ((plan["changes"] as? [[String: Any]] ?? []).first?["path"] as? String ?? "") as NSString
-						while pending > 0, repo.length > 1, !fm.fileExists(atPath: repo.appendingPathComponent(".git")) {
-							repo = repo.deletingLastPathComponent as NSString
-						}
-						entry = (changed, plan["session"] as? String ?? "", pending > 0 ? Waiting(id: path, title: plan["title"] as? String ?? name, pending: pending, agent: "", repo: repo.length > 1 ? repo.lastPathComponent : "") : nil)
+					let pending = Int(row[4]) ?? 0
+					var repo = row[5] as NSString
+					while pending > 0, repo.length > 1, !fm.fileExists(atPath: repo.appendingPathComponent(".git")) {
+						repo = repo.deletingLastPathComponent as NSString
 					}
+					entry = (changed, row[3], pending > 0 ? Waiting(id: path, title: row[2].isEmpty ? "review " + path : row[2], pending: pending, agent: "", repo: repo.length > 1 ? repo.lastPathComponent : "") : nil)
 				}
 				guard let entry else { continue }
 				planned[path] = entry
@@ -4345,7 +4332,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					return
 				}
 			}
-			try? "open \(Int(Date().timeIntervalSince1970))\nchanges \(target)".write(toFile: tray + "/play", atomically: true, encoding: .utf8)
+			self.bar.warp("", changes: target)
 		}
 		model.impact = { [unowned self] in
 			let tray = (cache as NSString).deletingLastPathComponent + "/tray"
@@ -4360,7 +4347,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.status = "impact waits for Screen Recording to be allowed for Slyed in System Settings"
 				return
 			}
-			try? "open \(Int(Date().timeIntervalSince1970))\nimpact".write(toFile: tray + "/play", atomically: true, encoding: .utf8)
+			self.bar.impact()
 		}
 		model.depot.compare = { [unowned self] ref in
 			self.model.depot.base = ref

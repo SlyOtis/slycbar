@@ -156,7 +156,7 @@ struct Shell: View {
 				.tip(model.short(step.path) + (step.why.isEmpty ? "" : " · " + step.why))
 				.contextMenu {
 					Button("Copy Path") { copy(step.path) }
-					Button("Copy Proposed Path") { copy(step.proposed) }
+					Button("Copy Proposed Contents") { copy(step.proposed) }
 				}
 			}
 		}

@@ -255,3 +255,38 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 	let values = Accounts.values("a@acme.test", one)
 	#expect(values.count == Accounts.usageColumns.components(separatedBy: ", ").count)
 }
+
+@Test func aLegacyReviewPlanIsTakenInOnceWithItsProposedTextItsSessionAndItsGate() throws {
+	let x = Scratch()
+	defer { x.remove() }
+	let store = try x.store()
+	let folder = x.cache + "/plans/20261208T010101Z-7"
+	try FileManager.default.createDirectory(atPath: folder + "/proposed", withIntermediateDirectories: true)
+	Base.write(folder + "/proposed/1-a.txt", "alpha\n")
+	Base.write(folder + "/proposed/1-a.txt.base", "before\n")
+	Base.write(folder + "/plan.json", Base.text(["title": "old plan", "session": "s1", "dir": "/repo", "state": "sent", "round": 2, "changes": [["title": "a", "path": "/repo/a.txt", "proposed": folder + "/proposed/1-a.txt", "base": folder + "/proposed/1-a.txt.base", "status": "accepted", "comments": [["side": "proposed", "line": 1, "end": 1, "text": "ok", "status": "accepted"] as Json]] as Json, ["title": "gone", "path": "/repo/b.txt", "proposed": folder + "/proposed/missing"] as Json]] as Json, pretty: true))
+	Base.write(x.cache + "/plans.json", Base.text(["s1": folder + "/plan.json"] as Json))
+	let first = x.complained(["settings"])
+	#expect(first.contains("  rm -r \(folder)\n"))
+	#expect(first.contains("  rm \(x.cache)/plans.json\n"))
+	#expect(store.rows("SELECT title, session, state, round, gated FROM reviews").map { [$0.text(0), $0.text(1), $0.text(2), String($0.int(3)), String($0.int(4))] } == [["old plan", "s1", "sent", "2", "1"]])
+	let changes = store.rows("SELECT n, proposed, base, status FROM review_changes ORDER BY n").map { [String($0.int(0)), $0.text(1), $0.text(2), $0.text(3)] }
+	#expect(changes == [["1", "alpha\n", "before\n", "accepted"]])
+	#expect(store.rows("SELECT text, status FROM review_comments").map { [$0.text(0), $0.text(1)] } == [["ok", "accepted"]])
+	#expect(x.complained(["settings"]).isEmpty)
+	#expect(store.rows("SELECT count(*) FROM reviews").first?.int(0) == 1)
+	#expect(FileManager.default.fileExists(atPath: folder + "/plan.json"))
+}
+
+@Test func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
+	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
+	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast())))
+	#expect(before.version == Store.migrations.count - 1)
+	#expect(before.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").isEmpty)
+	let after = try #require(Store(path))
+	#expect(after.version == Store.migrations.count)
+	let tables = Set(after.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
+	#expect(tables.isSuperset(of: ["reviews", "review_changes", "review_comments", "review_hunks", "review_watches", "review_focus", "review_groups", "review_group_hunks", "review_reminders"]))
+	#expect(after.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").count == 1)
+}
