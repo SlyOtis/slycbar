@@ -347,6 +347,7 @@ struct Drawing: View {
 				.frame(width: wide, height: high)
 				.scaleEffect(level, anchor: .topLeading)
 				.frame(width: wide * level, height: high * level, alignment: .topLeading)
+				.padding(.bottom, area.size.height * 0.2).padding(.trailing, area.size.width * 0.04)
 			}
 			.scrollIndicators(.visible)
 			.overlay(alignment: .topTrailing) {

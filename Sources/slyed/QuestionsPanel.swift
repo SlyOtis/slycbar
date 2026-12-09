@@ -9,7 +9,7 @@ struct QuestionsPanel: View {
 	let window: CGSize
 	@ObservedObject var depot: Depot
 	@ObservedObject var recall: Recall
-	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices", "Answer", "Why it was drafted"]
+	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices", "Answer", "Why it is waiting"]
 	@State private var lit = ""
 	@State private var risen = false
 	@State private var shown = ""
@@ -283,9 +283,99 @@ struct QuestionsPanel: View {
 		}
 	}
 
+	func field(_ title: String, _ text: Binding<String>) -> some View {
+		VStack(alignment: .leading, spacing: 3) {
+			head(title)
+			TextField(title, text: text, axis: .vertical)
+				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).lineLimit(1...6)
+				.padding(.horizontal, 8).padding(.vertical, 6)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
+		}
+	}
+
+	func nearby(_ one: Lesson, _ line: String) -> some View {
+		let ref = String(line.prefix { $0 != " " })
+		let text = String(line.dropFirst(ref.count)).trimmingCharacters(in: .whitespaces)
+		return Hover { over in
+			HStack(alignment: .firstTextBaseline, spacing: 10) {
+				Text(ref).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(Ink.accent)
+				Mentioned(model: model, text: text, base: model.folder, size: 12.5)
+				if ref.hasPrefix("p") {
+					Icon(name: "arrow.triangle.swap", tip: "Supersede \(ref): d\(one.n) replaces it as edited in the fields above, the later word stands and \(ref) is kept as replaced") { recall.decide("supersede", ref) }
+				}
+			}
+			.padding(.horizontal, 10).padding(.vertical, 8)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Ink.tile))
+			.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(over ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
+		}
+		.tip(ref.hasPrefix("p") ? "A record near d\(one.n); the button on the right supersedes it" : "A global record near d\(one.n); only a record of this repo can be superseded")
+	}
+
+	func settled(_ one: Lesson) -> some View {
+		let state: String = one.status == "auto" ? "auto approved" : one.status
+		let written: String = one.ref.isEmpty ? "" : " as " + one.ref
+		let reason: String = one.reason.isEmpty ? "" : " · " + one.reason
+		let label: String = "d\(one.n) · " + state + written + reason
+		return HStack(alignment: .firstTextBaseline, spacing: 10) {
+			Image(systemName: one.mark).font(.system(size: 12)).foregroundStyle(one.tint).frame(width: 18)
+			VStack(alignment: .leading, spacing: 2) {
+				Mentioned(model: model, text: one.q, base: model.folder, size: 12.5)
+				Text(label).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(2)
+			}
+		}
+		.padding(.horizontal, 10).padding(.vertical, 8)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
+		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.line, lineWidth: 1))
+		.tip("d\(one.n), " + state + " " + one.asked.when)
+	}
+
+	func lesson(_ one: Lesson) -> some View {
+		let done = recall.decided.filter { $0.store == one.store }
+		return VStack(alignment: .leading, spacing: 10) {
+			rule()
+			fold("Edit before accepting", "")
+			if unfolded.contains("Edit before accepting") {
+				field("Question", $recall.q)
+				field("Answer", $recall.a)
+				Menu {
+					Button("no domain") { recall.c = "" }
+					ForEach(Recall.domains, id: \.self) { name in
+						Button(name) { recall.c = name }
+					}
+				} label: {
+					Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
+					Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
+				}
+				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The one domain of the lesson")
+				field("Tags, comma separated", $recall.k)
+			}
+			rule()
+			fold("Nearest records", "\(one.near.count)")
+			if unfolded.contains("Nearest records") {
+				if one.near.isEmpty {
+					Text("No record was near.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+				}
+				ForEach(Array(one.near.enumerated()), id: \.offset) { _, line in nearby(one, line) }
+			}
+			rule()
+			fold("Auto approved and decided drafts", "\(done.count)")
+			if unfolded.contains("Auto approved and decided drafts") {
+				if done.isEmpty {
+					Text("No draft of this repo is decided yet.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+				}
+				LazyVStack(alignment: .leading, spacing: 4) {
+					ForEach(done) { settled($0) }
+				}
+			}
+		}
+	}
+
 	func reading(_ asked: Question) -> some View {
 		let reachable = model.tick.agents.contains { $0.sid == asked.session || $0.name == asked.session }
-		let why = asked.todo ? "What refused it" : asked.item == "draft" ? "Why it was drafted" : "Why it was asked"
+		let why = asked.todo ? "What refused it" : asked.item == "draft" ? "Why it is waiting" : "Why it was asked"
 		return VStack(alignment: .leading, spacing: 10) {
 			line(asked)
 			Mentioned(model: model, text: asked.said, base: model.folder, size: 13)
@@ -305,6 +395,9 @@ struct QuestionsPanel: View {
 				if unfolded.contains(why) {
 					Mentioned(model: model, text: asked.why, base: model.folder, color: Ink.dim)
 				}
+			}
+			if asked.item == "draft", let one = chosen {
+				lesson(one)
 			}
 			if asked.status != "answered", !asked.picks.isEmpty {
 				rule()
@@ -379,6 +472,9 @@ struct QuestionsPanel: View {
 				Icon(name: "chevron.down", tip: asked.item == "draft" ? "Next draft" : "Next question, ⌥↓") { walk(true) }
 				if asked.item == "draft", let one = chosen, !one.transcript.isEmpty {
 					Icon(name: "text.bubble", tip: "Open the turn it came from") { recall.turn() }
+				}
+				if asked.item == "draft" {
+					Icon(name: "arrow.triangle.2.circlepath", tip: "Accept \(asked.label) as edited, then rerun the judge over the whole store of \(model.short(inbox)) with it as an opinion: it runs a model over every row, rewrites each and drops what is uncertain, contradicted or restated") { recall.decide("opinion", "") }
 				}
 				Spacer(minLength: 6)
 				if asked.item == "draft" {

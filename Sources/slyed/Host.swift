@@ -43,6 +43,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var ending = false
 	var seeking = false
 	var tuned = ""
+	var deciding = false
+	var decided = Date.distantPast
 	var win: NSWindow!
 	var heed: NSKeyValueObservation?
 	var web: WKWebView!
@@ -2375,9 +2377,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func decideLesson(_ verb: String, _ ref: String) {
+	func decideLesson(_ given: String, _ ref: String) {
 		let recall = model.recall
 		guard let one = recall.drafted else { return }
+		let again = given == "opinion"
+		let verb = again ? "accept" : given
 		var args = ["memory", verb, "d\(one.n)", "--store", one.store]
 		if verb == "supersede" {
 			args.insert(ref, at: 3)
@@ -2390,7 +2394,41 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		slybar(args) { code, out in
 			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory " + verb + " refused d\(one.n)"
 			guard code == 0 else { return }
-			self.loadMemory()
+			guard again else {
+				self.loadMemory()
+				return
+			}
+			self.model.status = "d\(one.n) is accepted, the judge runs over every row of " + recall.short(one.store)
+			self.slybar(["memory", "review", one.store]) { code, out in
+				self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory review did not finish"
+				self.loadMemory()
+			}
+		}
+	}
+
+	func decideDrafts() {
+		guard ready, !deciding, Date().timeIntervalSince(decided) > 60 else { return }
+		deciding = true
+		DispatchQueue.global(qos: .utility).async {
+			let untried = (library().map { Memory.candidates($0) } ?? []).contains { line in
+				let one = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+				return one?["status"] as? String == "waiting" && one?["reason"] as? String == ""
+			}
+			guard untried else {
+				DispatchQueue.main.async {
+					self.deciding = false
+					self.decided = Date()
+				}
+				return
+			}
+			self.slybar(["memory", "judge", "--drafts", "--all"]) { _, _ in
+				self.deciding = false
+				self.decided = Date()
+				self.recount()
+				if self.model.screen == "questions" || self.model.memoryOpen {
+					self.loadMemory()
+				}
+			}
 		}
 	}
 
@@ -2425,7 +2463,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		guard !top.isEmpty else { return }
 		DispatchQueue.global().async {
 			var waiting = 0
-			each("SELECT count(*) FROM memory_candidates WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND status = 'waiting'", [top]) { waiting = Int($0[0]) ?? 0 }
+			each("SELECT count(*) FROM memory_candidates WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND status = 'waiting' AND reason != ''", [top]) { waiting = Int($0[0]) ?? 0 }
 			DispatchQueue.main.async {
 				if self.model.drafted != waiting {
 					self.model.drafted = waiting
@@ -3489,6 +3527,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					UserDefaults.standard.set(number, forKey: "zoom")
 				}
 				self.tune()
+				self.decideDrafts()
 			}
 		}
 	}

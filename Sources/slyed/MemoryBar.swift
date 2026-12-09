@@ -8,7 +8,7 @@ struct MemoryBar: View {
 	var body: some View {
 		HStack(spacing: 2) {
 			if let picked = recall.stores.first(where: { $0.id == recall.store }), !picked.repo.isEmpty {
-				Icon(name: picked.auto ? "bolt.fill" : "bolt.slash", on: picked.auto, tip: picked.auto ? "Auto is on for " + recall.short(picked.label) + ": a lesson the judge is certain of is written at once; click to make lessons wait" : "Auto is off for " + recall.short(picked.label) + ": a lesson waits for accept or reject; click to approve them at once") { recall.auto(!picked.auto) }
+				Icon(name: picked.auto ? "bolt.fill" : "bolt.slash", on: picked.auto, tip: picked.auto ? "Auto is on for " + recall.short(picked.label) + ": a lesson the judge is certain of is written at once; click to make lessons wait" : "Auto is off for " + recall.short(picked.label) + ": a lesson the cheapest model is not certain of waits for accept or reject; click to approve them at once") { recall.auto(!picked.auto) }
 					.padding(.leading, 6)
 			}
 			if !recall.busy.isEmpty {

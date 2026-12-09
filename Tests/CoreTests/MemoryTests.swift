@@ -70,9 +70,12 @@ func scratchStore() throws -> Store {
 
 private final class Anchor {}
 
-private func said(_ args: [String], in dir: String, store: String) -> (code: Int32, out: String) {
+private func said(_ args: [String], in dir: String, store: String, claude: String = "") -> (code: Int32, out: String) {
 	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-	let scratch = ["SLYCBAR_DB": store, "HOME": dir + "/home", "SLYCBAR_CACHE": dir + "/cache", "CLAUDE_CONFIG_DIR": dir + "/claude"]
+	var scratch = ["SLYCBAR_DB": store, "HOME": dir + "/home", "SLYCBAR_CACHE": dir + "/cache", "CLAUDE_CONFIG_DIR": dir + "/claude"]
+	if !claude.isEmpty {
+		scratch["SLYCBAR_CLAUDE"] = claude
+	}
 	return Base.run(products + "/slybar", ["memory"] + args, dir: dir, env: Base.tools().merging(scratch) { $1 })
 }
 
@@ -228,4 +231,36 @@ private func said(_ args: [String], in dir: String, store: String) -> (code: Int
 	let second = said(["restore", root], in: made, store: database).out
 	#expect(second.contains("read 5, kept 0, dropped 2 (1 superseded, 1 naming nothing that exists), already held 2, unusable 1"))
 	#expect(held().count == 2)
+}
+
+@Test func memoryDraftsAreDecidedByTheModelAndOnlyTheUndecidedWait() throws {
+	let fm = FileManager.default
+	let made = NSTemporaryDirectory() + "slycbar-drafts-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? fm.removeItem(atPath: made) }
+	try fm.createDirectory(atPath: made, withIntermediateDirectories: true)
+	Base.run("/usr/bin/git", ["init", "-q", made])
+	let root = try #require(Memory.root(made))
+	let database = made + "/store/slycbar.db"
+	let store = try #require(Store(database))
+	let project = try #require(Index.project(store, root, create: true))
+	for (q, a) in [("Which package manager installs dependencies?", "pnpm only."), ("Which branch ships?", "main."), ("How are replies written?", "Short and plain.")] {
+		store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, '', '', 'knowledge', '', 's', '', '', '', 'waiting', '', '', '2026-01-01T00:00:00Z', NULL)", [project, q, a])
+	}
+	let reply = made + "/reply.json"
+	let stub = made + "/claude.sh"
+	Base.write(reply, "[{\"id\":1,\"verdict\":\"accept\",\"certain\":true,\"why\":\"\"},{\"id\":2,\"verdict\":\"undecided\",\"certain\":false,\"why\":\"two readings of main\"},{\"id\":3,\"verdict\":\"reject\",\"certain\":true,\"why\":\"restated by a record\"}]")
+	Base.write(stub, "#!/bin/sh\ncat > /dev/null\ncat '\(reply)'\n")
+	try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub)
+	func held() -> [String] {
+		store.rows("SELECT id || ' ' || status || ' ' || reason FROM memory_candidates ORDER BY id").map { $0.text(0) }
+	}
+	let first = said(["judge", "--drafts", "--store", root], in: made, store: database, claude: stub)
+	#expect(first.out.contains("drafts: 1 left for the user"))
+	#expect(held() == ["1 accepted ", "2 waiting two readings of main", "3 rejected restated by a record"])
+	#expect(store.rows("SELECT q FROM memory_records WHERE project_id = ?", [project]).map { $0.text(0) } == ["Which package manager installs dependencies?"])
+	Base.write(reply, "[]")
+	let again = said(["judge", "--drafts", "--store", root], in: made, store: database, claude: stub)
+	#expect(again.out.contains("drafts: 0 left for the user"))
+	#expect(held() == ["1 accepted ", "2 waiting two readings of main", "3 rejected restated by a record"])
+	#expect(Memory.stores(store).contains { $0.contains("\"waiting\":1") })
 }

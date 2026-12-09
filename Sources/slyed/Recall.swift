@@ -42,8 +42,12 @@ final class Recall: ObservableObject {
 	@Published var a = ""
 	@Published var c = ""
 	@Published var k = ""
-	@Published var lessons: [Lesson] = [] { didSet { waiting = lessons.filter { $0.status == "waiting" } } }
+	@Published var lessons: [Lesson] = [] { didSet {
+		waiting = lessons.filter { $0.status == "waiting" && !$0.reason.isEmpty }
+		decided = lessons.filter { $0.status != "waiting" }
+	} }
 	var waiting: [Lesson] = []
+	var decided: [Lesson] = []
 	var shown: [Memo] = []
 	@Published var inbox = ""
 	@Published var lesson = ""
@@ -70,7 +74,7 @@ final class Recall: ObservableObject {
 		a = one.a
 		c = one.c
 		k = one.k.joined(separator: ", ")
-		why = one.reason
+		why = ""
 	}
 
 	func settle() {

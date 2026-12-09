@@ -4,7 +4,7 @@ import Foundation
 import Store
 
 public enum Memory {
-	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
+	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|judge --drafts [--store repo|--all]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product", "glossary"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
 	static let decisions = ["product", "design", "code", "architecture"]
@@ -220,7 +220,7 @@ public enum Memory {
 			let word = args[at]
 			if word.hasPrefix("--"), word.count > 2 {
 				let key = String(word.dropFirst(2))
-				if ["json", "all", "strong", "choose", "drop", "build", "sync", "dry"].contains(key) {
+				if ["json", "all", "strong", "choose", "drop", "build", "sync", "dry", "drafts"].contains(key) {
 					named[key] = "true"
 					at += 1
 					continue
@@ -609,7 +609,7 @@ public enum Memory {
 	public static func stores(_ store: Store) -> [String] {
 		everywhere(store).map { bank in
 			let at = place(store, bank.project)
-			let waiting = bank.project.flatMap { store.rows("SELECT count(*) FROM memory_candidates WHERE project_id = ? AND status = 'waiting'", [$0]).first?.int(0) } ?? 0
+			let waiting = bank.project.flatMap { store.rows("SELECT count(*) FROM memory_candidates WHERE project_id = ? AND status = 'waiting' AND reason != ''", [$0]).first?.int(0) } ?? 0
 			let on = bank.project.map { automatic(store, $0) } ?? false
 			let fields = ["\"store\":" + enc(at), "\"repo\":" + enc(bank.project == nil ? "" : at), "\"label\":" + enc(repo(at)), "\"rows\":\(rows(store, bank).count)", "\"auto\":\(on)", "\"waiting\":\(waiting)"]
 			return "{" + fields.joined(separator: ",") + "}"
@@ -916,7 +916,11 @@ public enum Memory {
 		Base.write(state + "/" + session + ".recorded", Base.read(state + "/" + session + ".recorded") + lines.joined(separator: "\n") + "\n")
 	}
 
-	static func judge(_ args: [String], _ dir: String) -> Int32 {
+	static func judge(_ given: [String], _ dir: String) -> Int32 {
+		let (named, args) = options(given)
+		if named["drafts"] != nil {
+			return deciding(named, dir)
+		}
 		guard let path = transcript(args.first ?? "", dir) else { return Base.fail("memory: no transcript for \(args.first ?? dir)") }
 		let session = args.count > 1 ? args[1] : ""
 		guard let turn = turn(path) else { return Base.fail("memory: no user prompt in \(path)") }
@@ -941,6 +945,7 @@ public enum Memory {
 		guard let repoId = Index.project(store, top, create: true) else { return Base.fail("memory: no store for \(top)") }
 		let on = automatic(store, repoId)
 		var said: [String] = []
+		var proposed: [(id: Int, q: String)] = []
 		for record in certain {
 			guard var q = record["q"] as? String, let a = record["a"] as? String, !q.isEmpty, !a.isEmpty else { continue }
 			if !q.hasSuffix("?") { q += "?" }
@@ -951,11 +956,80 @@ public enum Memory {
 			store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
 				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", seeded(tags(record["k"], keep), record["sem"], q).joined(separator: ","), (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge", (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? "", owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil])
 			if !on {
-				said.append("Proposed for memory, waiting for the user in Slyed as d\(store.last): " + q)
+				proposed.append((store.last, q))
 			}
+		}
+		let left = Set(deciding(store, repoId))
+		for one in proposed where left.contains(one.id) {
+			said.append("Proposed for memory, waiting for the user in Slyed as d\(one.id): " + one.q)
 		}
 		tell(session, said)
 		return 0
+	}
+
+	static func deciding(_ named: [String: String], _ dir: String) -> Int32 {
+		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		var projects: [Int] = []
+		if named["all"] != nil {
+			projects = drafting(store)
+		} else if let top = target(named, dir), top != "global", let project = Index.project(store, top) {
+			projects = [project]
+		}
+		let left = projects.reduce(0) { $0 + deciding(store, $1).count }
+		Base.say("drafts: \(left) left for the user")
+		return 0
+	}
+
+	static func deciding(_ store: Store, _ project: Int) -> [Int] {
+		let top = place(store, project)
+		let waiting = drafted(store, project, "waiting").filter { $0.row.text(11).isEmpty }
+		guard !waiting.isEmpty else { return [] }
+		var near: [Int: [Hit]] = [:]
+		var lines: [String] = []
+		for found in waiting {
+			let row = found.row
+			let hits = rank(store, [Bank(project)], row.text(1) + " " + row.text(2), depth: 1, top: 5, limit: 20)
+			near[row.int(0)] = hits
+			store.exec("UPDATE memory_candidates SET near = ? WHERE project_id = ? AND id = ?", [hits.map { "{\"ref\":" + enc($0.ref) + ",\"q\":" + enc($0.row.q) + "}" }.joined(separator: "\n"), project, row.int(0)])
+			lines.append("{\"id\":\(row.int(0)),\"q\":" + enc(row.text(1)) + ",\"a\":" + enc(row.text(2)) + ",\"c\":" + enc(row.text(3)) + ",\"near\":[" + hits.map { "{\"ref\":" + enc($0.ref) + ",\"q\":" + enc($0.row.q) + ",\"a\":" + enc($0.row.a) + "}" }.joined(separator: ",") + "]}")
+		}
+		var verdicts: [Int: Json] = [:]
+		let held = NSLock()
+		parallel(chunks(lines, 8).map { "TASK: DRAFTS\nPROJECT: \(repo(top))\n\nDRAFTS:\n" + $0.joined(separator: "\n") + "\n" }) { _, out in
+			held.lock()
+			for verdict in array(out) {
+				if let id = verdict["id"] as? Int {
+					verdicts[id] = verdict
+				}
+			}
+			held.unlock()
+		}
+		var left: [Int] = []
+		for found in waiting {
+			let id = found.row.int(0)
+			guard !store.rows("SELECT 1 FROM memory_candidates WHERE project_id = ? AND id = ? AND status = 'waiting'", [project, id]).isEmpty else { continue }
+			let verdict = verdicts[id]
+			let why = (verdict?["why"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+			let ref = verdict?["ref"] as? String ?? ""
+			var code: Int32 = 1
+			var note = why.isEmpty ? (verdict == nil ? "the model gave no answer" : "the model was not certain") : why
+			if verdict?["certain"] as? Bool == true {
+				switch verdict?["verdict"] as? String {
+				case "accept": code = decide("accept", ["d\(id)", "--store", top], top)
+				case "reject" where !why.isEmpty: code = decide("reject", ["d\(id)", "--store", top, "--why", why], top)
+				case "supersede" where near[id]?.contains(where: { $0.ref == ref }) == true: code = decide("supersede", ["d\(id)", ref, "--store", top], top)
+				default: break
+				}
+				if code != 0, verdict?["verdict"] as? String != "undecided" {
+					note = "the model's verdict could not be applied: " + note
+				}
+			}
+			if code != 0 {
+				store.exec("UPDATE memory_candidates SET reason = ? WHERE project_id = ? AND id = ?", [note, project, id])
+				left.append(id)
+			}
+		}
+		return left
 	}
 
 	static func automatic(_ store: Store, _ project: Int) -> Bool {
@@ -1084,7 +1158,7 @@ public enum Memory {
 			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slybar memory auto [on|off] [--store repo]", 2) }
 			store.exec("INSERT INTO memory_modes (project_id, auto, at) VALUES (?, ?, ?) ON CONFLICT (project_id) DO UPDATE SET auto = excluded.auto, at = excluded.at", [project, wanted == "on", now()])
 		}
-		Base.say("memory: auto " + (automatic(store, project) ? "on" : "off") + " for " + repo(top) + (automatic(store, project) ? ", a lesson the judge is certain of is written at once and kept for review" : ", a lesson waits for accept or reject"))
+		Base.say("memory: auto " + (automatic(store, project) ? "on" : "off") + " for " + repo(top) + (automatic(store, project) ? ", a lesson the judge is certain of is written at once and kept for review" : ", a lesson the cheapest model is not certain of waits for accept or reject"))
 		return 0
 	}
 
@@ -1843,6 +1917,8 @@ public enum Memory {
 	2. `TASK: EXCHANGES`: one JSON object per line, `{id, project, assistant_before, user}`, from old sessions, and the `NEAREST RECORDS` already in memory. Read every exchange.
 	3. `TASK: CLASSIFY`: one JSON row per line, `{n, q, a}`. Return `[{"n": "...", "c": "...", "k": [...]}]` with one entry per row and write nothing else.
 	4. `TASK: REVIEW`: rows already in memory, one per line, `{n, t, q, a}`, oldest first, grouped by subject. Return one entry per row and nothing else: `{"n": "...", "q": "...", "a": "...", "c": "...", "k": [...], "graph": "...", "decision": "...", "certain": true}` for a row that stays, rewritten by the rules under Writing a record, or `{"n": "...", "drop": "<reason in a few words>"}`. `PROJECT` names the one repository this memory belongs to. Drop a row that is about another repository or product than `PROJECT`; `components-nimtech` and claimius with the samna_auth middleware count as the project, see Writing a record 5. Drop a row that the Never list covers, that is uncertain, that reads as one session's finding rather than something the user ruled or confirmed, or that a row with a later `t` in the same input contradicts or restates: the later word stands and the earlier one goes. Never merge two rows into one and never invent what a row does not say.
+	5. `TASK: DRAFTS`: lessons waiting for the user, one JSON object per line, `{id, q, a, c, near}`, where `near` lists the records of the store nearest the draft, each `{ref, q, a}`, and `PROJECT` names the repository. Return one entry per draft and nothing else: `{"id": 12, "verdict": "accept", "ref": "", "why": "<a few words>", "certain": true}`. `verdict` is `accept` when the draft is something the user ruled or confirmed, the Never list does not cover it and no record in `near` already says it; `reject` when a record in `near` already says it in other words or the Never list covers it, with the reason in `why`; `supersede` when the draft is a later word that contradicts or replaces exactly one record in `near`, with that record's `ref`; `undecided` for everything else, with one sentence in `why` naming what the user must settle. `certain` is `true` only when the draft and `near` show the verdict beyond doubt; anything less is `undecided`. Never invent a `ref` that `near` does not hold.
+
 
 	## Worth keeping
 
