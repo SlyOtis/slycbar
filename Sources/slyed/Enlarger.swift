@@ -19,6 +19,11 @@ struct Enlarger: View {
 			key("−", "Zoom the preview out") { model.enlarge(-0.05) }
 			key("\(Int((sight.zoom * 100).rounded()))%", "Zoom of this kind of preview, click to reset") { model.enlarge(0) }
 			key("+", "Zoom the preview in") { model.enlarge(0.05) }
+			Button(action: { model.fill() }) {
+				Image(systemName: model.full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.fg)
+					.padding(.horizontal, 7).padding(.vertical, 3).contentShape(Rectangle())
+			}
+			.buttonStyle(.plain).focusable(false).cursor(.pointingHand).tip("Full screen, esc closes")
 		}
 		.background(Capsule().fill(Ink.slab.opacity(0.9)))
 		.overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))

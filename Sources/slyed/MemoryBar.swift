@@ -7,13 +7,9 @@ struct MemoryBar: View {
 
 	var body: some View {
 		HStack(spacing: 2) {
-			if recall.drafts || !recall.told.isEmpty {
-				Icon(name: "tray.and.arrow.down", on: recall.drafts, tip: recall.drafts ? "Back to the records" : "Drafts: the lessons the judge proposed, waiting and auto approved, to accept, reject, edit or supersede") { recall.drafts.toggle() }
-					.overlay(alignment: .topTrailing) { Tally(count: recall.told.filter { $0.status == "waiting" }.count) }
-					.padding(.leading, 6)
-			}
 			if let picked = recall.stores.first(where: { $0.id == recall.store }), !picked.repo.isEmpty {
-				Icon(name: picked.auto ? "bolt.fill" : "bolt.slash", on: picked.auto, tip: picked.auto ? "Auto is on for " + recall.short(picked.label) + ": a lesson the judge is certain of is written at once and stays listed as auto approved; click to make lessons wait" : "Auto is off for " + recall.short(picked.label) + ": a lesson waits for accept or reject; click to approve them at once") { recall.auto(!picked.auto) }
+				Icon(name: picked.auto ? "bolt.fill" : "bolt.slash", on: picked.auto, tip: picked.auto ? "Auto is on for " + recall.short(picked.label) + ": a lesson the judge is certain of is written at once; click to make lessons wait" : "Auto is off for " + recall.short(picked.label) + ": a lesson waits for accept or reject; click to approve them at once") { recall.auto(!picked.auto) }
+					.padding(.leading, 6)
 			}
 			if !recall.busy.isEmpty {
 				ProgressView().controlSize(.small).padding(.leading, 6)

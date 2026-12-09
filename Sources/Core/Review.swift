@@ -666,6 +666,9 @@ public enum Review {
 	]
 
 	static func call(_ name: String, _ args: Json) -> (String, Bool) {
+		let here = session()["cwd"] as? String ?? FileManager.default.currentDirectoryPath
+		let held = Consent.state(here)
+		guard held == "on" else { return ("slycbar is " + (held.isEmpty ? "waiting on the on or off choice" : "off") + " in " + (Consent.root(here) ?? here), false) }
 		let id = number(args["plan"])
 		switch name {
 		case "review_open", "review_status", "review_wait":

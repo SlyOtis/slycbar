@@ -349,93 +349,6 @@ struct MemoryPanel: View {
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 	}
 
-	func draft(_ one: Lesson) -> some View {
-		Hover { over in
-			let on = recall.lesson == one.id
-			VStack(alignment: .leading, spacing: 4) {
-				HStack(alignment: .firstTextBaseline, spacing: 6) {
-					Image(systemName: one.mark).font(.system(size: 11)).foregroundStyle(one.tint)
-					Text("d\(one.n)").font(.system(size: 11, weight: .bold)).monospacedDigit()
-					Text(one.status == "auto" ? "auto approved" : one.status).font(.system(size: 9.5, weight: .medium)).foregroundStyle(one.tint)
-					Mentioned(model: model, text: one.q, base: model.base, semibold: true, lines: 2, lazy: true)
-					Spacer(minLength: 4)
-				}
-				Mentioned(model: model, text: one.a, base: model.base, size: 11, color: Ink.dim, lines: 2, lazy: true)
-				HStack(spacing: 10) {
-					Text(String(one.at.prefix(10))).monospacedDigit()
-					Label(one.c.isEmpty ? "no domain" : one.c, systemImage: "scope")
-					if !one.ref.isEmpty {
-						Text(one.ref).monospacedDigit()
-					}
-					if !one.reason.isEmpty {
-						Text(one.reason)
-					}
-				}
-				.font(.system(size: 9.5)).foregroundStyle(Ink.dim).lineLimit(1)
-			}
-			.padding(8)
-			.frame(maxWidth: .infinity, alignment: .leading)
-			.background(RoundedRectangle(cornerRadius: Ink.card).fill(on ? Ink.accent.opacity(0.22) : over ? Ink.hover : Ink.line))
-			.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(on ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
-			.contentShape(Rectangle())
-			.cursor(.pointingHand).onTapGesture { recall.choose(one) }
-			.contextMenu { Gate(model: model, kind: "draft", target: "d\(one.n)", title: "this draft") }
-		}
-	}
-
-	func lesson(_ one: Lesson) -> some View {
-		let written = !one.ref.isEmpty && ["auto", "accepted", "superseded"].contains(one.status)
-		return VStack(alignment: .leading, spacing: 10) {
-			head("d\(one.n) · " + (one.status == "auto" ? "auto approved as " + one.ref : written ? one.status + " as " + one.ref : one.status))
-			field("Question", $recall.q, 54)
-			field("Answer", $recall.a, 140)
-			HStack(spacing: 8) {
-				Menu {
-					Button("no domain") { recall.c = "" }
-					ForEach(Recall.domains, id: \.self) { name in
-						Button(name) { recall.c = name }
-					}
-				} label: {
-					Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
-					Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
-				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The one domain of the lesson")
-				Spacer(minLength: 4)
-			}
-			field("Tags, comma separated", $recall.k, 30)
-			if !one.near.isEmpty {
-				VStack(alignment: .leading, spacing: 3) {
-					head("Nearest records the judge was shown")
-					ForEach(one.near, id: \.self) { line in
-						Text(line).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2)
-					}
-				}
-			}
-			field("Reason, kept with a rejection", $recall.why, 30)
-			Rectangle().fill(Ink.line).frame(height: 1)
-			HStack(spacing: 6) {
-				Act(name: "checkmark", tip: written ? "Save the edit into the record " + one.ref : "Accept: write the lesson into memory as edited here") { recall.decide(written ? "edit" : "accept", "") }
-				Act(name: "xmark", tip: written ? "Reject: drop the record " + one.ref + " with the reason" : "Reject with the reason", danger: true) { recall.decide("reject", "") }
-				Menu {
-					ForEach(one.near, id: \.self) { line in
-						let ref = String(line.prefix { $0 != " " })
-						Button(line) { recall.decide("supersede", ref) }
-					}
-					if one.near.isEmpty {
-						Text("no record was near")
-					}
-				} label: {
-					Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13)).foregroundStyle(Ink.dim)
-				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("Supersede: this lesson replaces a record it was shown, the later word stands")
-				Spacer(minLength: 4)
-				if !one.transcript.isEmpty {
-					Act(name: "text.bubble", tip: "Open the turn it came from") { recall.turn() }
-				}
-			}
-		}
-	}
-
 	var body: some View {
 		let shown = recall.shown
 		let memo = recall.memo
@@ -468,25 +381,17 @@ struct MemoryPanel: View {
 						Rectangle().fill(Ink.line).frame(width: 1)
 						VStack(alignment: .leading, spacing: 3) {
 							HStack(spacing: 8) {
-								head(recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)")
-								if !recall.drafts {
-									Toggles {
-										Icon(name: "square.grid.2x2", on: !tabled, tip: "Show the records as a grid of cards") { tabled = false }
-										Icon(name: "tablecells", on: tabled, tip: "Show the records as a table, one line each") { tabled = true }
-									}
+								head("Records · \(shown.count)")
+								Toggles {
+									Icon(name: "square.grid.2x2", on: !tabled, tip: "Show the records as a grid of cards") { tabled = false }
+									Icon(name: "tablecells", on: tabled, tip: "Show the records as a table, one line each") { tabled = true }
 								}
 							}
 							.padding(.horizontal, 10).padding(.top, 6)
 							GeometryReader { list in
 								ScrollView {
 									Group {
-										if recall.drafts {
-											LazyVStack(alignment: .leading, spacing: 8) {
-												ForEach(recall.told) { one in
-													draft(one)
-												}
-											}
-										} else if tabled {
+										if tabled {
 											LazyVStack(alignment: .leading, spacing: 0) {
 												ForEach(shown) { one in
 													row(one, list.size.width - 20)
@@ -507,16 +412,10 @@ struct MemoryPanel: View {
 							}
 						}
 						.frame(maxWidth: .infinity)
-						if recall.drafts ? recall.drafted != nil : recall.adding || memo != nil {
+						if recall.adding || memo != nil {
 						Rectangle().fill(Ink.line).frame(width: 1)
 						VStack(alignment: .leading, spacing: 10) {
-							if recall.drafts, let one = recall.drafted {
-								lesson(one)
-							} else if recall.drafts {
-								head("Draft")
-								Text("Pick a draft to accept, reject with a reason, edit before accepting, or let it supersede a record. Auto, the bolt in the input, approves at once and keeps the draft here to adjust.").font(.system(size: 12)).foregroundStyle(Ink.dim)
-								Spacer()
-							} else if recall.adding || memo != nil {
+								if recall.adding || memo != nil {
 								head(recall.adding ? "New record in " + recall.short(recall.stores.first { $0.id == recall.store }?.label ?? "the repo picked on the left") : (memo.map { ($0.store == "global" ? "g" : "p") + $0.n } ?? ""))
 								field("Question", $recall.q, 54)
 								field("Answer", $recall.a, 160)

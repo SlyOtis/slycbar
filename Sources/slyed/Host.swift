@@ -109,6 +109,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var bands: [(String, [Int])] = []
 	var order: [Int] = []
 	var deferred: (String, () -> Void)?
+	let drafter = DispatchQueue(label: "no.slytech.slyed.changelog", qos: .utility)
 
 	func stamp(_ path: String) -> Date {
 		(try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast
@@ -1249,8 +1250,21 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		let dir = top.isEmpty ? model.root : top
 		let version = chronicle.version
 		chronicle.busy = "reading the range"
-		DispatchQueue.global().async {
-			let found = library().flatMap { Changelog.read(dir, version, $0) }
+		drafter.async {
+			var found = library().flatMap { Changelog.read(dir, version, $0) }
+			let held = Set(((found?["entry"] as? [String: Any])?["lines"] as? [[String: Any]] ?? []).compactMap { $0["task"] as? Int })
+			let fresh: [[String: Any]] = (found?["items"] as? [[String: Any]] ?? []).compactMap { one in
+				let task = one["task"] as? Int ?? 0
+				let title = (one["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+				guard task > 0, !title.isEmpty, one["included"] as? Bool ?? true, !held.contains(task) else { return nil }
+				let first = (one["result"] as? String ?? "").split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+				let sentence = (first.range(of: ". ").map { String(first[..<$0.lowerBound]) } ?? first).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+				return ["text": String((title + (sentence.isEmpty ? "" : ": " + sentence)).prefix(240)), "route": "", "task": task]
+			}
+			if !fresh.isEmpty, let version = found?["version"] as? String, !version.isEmpty, let given = try? JSONSerialization.data(withJSONObject: fresh),
+				call(NSHomeDirectory() + "/.local/bin/slybar", ["changelog", "propose", version], dir: dir, input: given).code == 0 {
+				found = library().flatMap { Changelog.read(dir, version, $0) }
+			}
 			let commit = { (one: [String: Any]) -> LogCommit in
 				LogCommit(id: one["sha"] as? String ?? "", subject: one["subject"] as? String ?? "", author: one["author"] as? String ?? "", at: one["at"] as? String ?? "",
 					files: (one["files"] as? [[String: Any]] ?? []).map { ($0["path"] as? String ?? "") + "  +\($0["added"] as? Int ?? 0) -\($0["removed"] as? Int ?? 0)" })
@@ -1421,8 +1435,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.status = "no Claude Code session in " + model.short(repo) + ", the draft request is copied"
 			return
 		}
-		model.status = post(agent.socket, message) ? "draft asked of " + agent.name : "not sent to " + agent.name + ", the draft request is copied"
-		note("comments.log", agent.name + " changelog " + chronicle.version)
+		let version = chronicle.version
+		DispatchQueue.global().async {
+			let sent = self.post(agent.socket, message)
+			note("comments.log", agent.name + " changelog " + version)
+			DispatchQueue.main.async { self.model.status = sent ? "draft asked of " + agent.name : "not sent to " + agent.name + ", the draft request is copied" }
+		}
 	}
 
 	func draftChange(_ target: String) {
@@ -1702,7 +1720,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			reloadGit()
 		case "scout": loadScout()
 		case "design": loadDesign()
-		case "questions": loadQuestions()
+		case "questions":
+			loadQuestions()
+			loadMemory()
 		default: break
 		}
 	}
@@ -2328,6 +2348,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			let line = one.turn.isEmpty ? nil : text.split(separator: "\n", omittingEmptySubsequences: false).firstIndex { $0.contains(wanted) }.map { $0 + 1 }
 			DispatchQueue.main.async {
 				self.model.memoryOpen = false
+				self.model.screen = ""
 				self.model.jump(one.transcript, line)
 			}
 		}
@@ -4453,6 +4474,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			self.win.makeFirstResponder(self.model.media.isEmpty && !self.model.file.isEmpty ? self.pad : self.web)
 		}
 		NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [unowned self] event in
+			if event.keyCode == 53, self.model.full {
+				self.model.fill()
+				return nil
+			}
 			if event.keyCode == 1, [[.command, .shift], [.control, .shift]].contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) {
 				withAnimation(.easeOut(duration: 0.2)) { self.model.bare.toggle() }
 				UserDefaults.standard.set(self.model.bare, forKey: "bare")
@@ -4631,6 +4656,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.recall.drop = { [unowned self] in self.dropMemory() }
 		model.recall.align = { [unowned self] in self.alignMemory() }
 		model.recall.extract = { [unowned self] in self.extractMemory() }
+		model.fill = { [unowned self] in
+			withAnimation(.easeOut(duration: 0.2)) { self.model.full.toggle() }
+			if self.win.styleMask.contains(.fullScreen) != self.model.full {
+				self.win.toggleFullScreen(nil)
+			}
+		}
 		model.recall.decide = { [unowned self] in self.decideLesson($0, $1) }
 		model.recall.auto = { [unowned self] in self.autoMemory($0) }
 		model.recall.turn = { [unowned self] in self.openTurn() }
@@ -4834,7 +4865,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.live.commits = []
 				self.model.live.cards = []
 			}
-			if !memory {
+			if !memory, screen != "questions" {
 				self.model.recall.memos = []
 				self.model.recall.stores = []
 				self.model.recall.sessions = []

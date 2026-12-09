@@ -92,6 +92,7 @@ private struct Scratch {
 	let row: Json = ["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": "ok"] as Json], "usage": ["input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0] as Json] as Json]
 	Base.write(log, Base.text(row) + "\n")
 	let input = Base.text(["hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": x.root, "transcript_path": log, "prompt": "go on"] as Json)
+	#expect(x.said(["project", "on", "--root", x.root]).code == 0)
 	#expect(!x.said(["guard"], input: input).out.contains("compact now"))
 	#expect(x.said(["settings", "context.compact", "1000"]).code == 0)
 	#expect(x.said(["guard"], input: input).out.contains("compact now"))

@@ -14,6 +14,8 @@ private struct Hooked {
 
 	init() {
 		try? FileManager.default.createDirectory(atPath: root + "/app", withIntermediateDirectories: true)
+		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
+		Base.run(products + "/slybar", ["project", "on", "--root", app], dir: app, env: env)
 	}
 
 	func usage(_ tokens: Int) {

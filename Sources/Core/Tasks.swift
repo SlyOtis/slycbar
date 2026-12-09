@@ -267,7 +267,7 @@ enum Tasks {
 
 	static func run(_ args: [String]) -> Int32 {
 		guard !main.isEmpty else { return Base.fail("tasks: not inside a git repository", 2) }
-		guard Consent.allows(main, "tasks") else { return Base.fail("tasks: tasks are off for \(main); slybar project on tasks turns them on", 3) }
+		guard args.first == "answer" || Consent.allows(main, "tasks") else { return Base.fail("tasks: tasks are off for \(main); slybar project on tasks turns them on", 3) }
 		let rest = Array(args.dropFirst())
 		switch args.first ?? "" {
 		case "board": return showBoard()
@@ -426,6 +426,15 @@ enum Tasks {
 		}
 	}
 
+	static func withdraw(_ live: Set<String>) {
+		guard let store = store() else { return }
+		let before = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -86400))
+		for held in store.rows("SELECT id, session, label FROM questions WHERE project_id = ? AND task_id IS NULL AND answer IS NULL AND shape NOT IN ('todo', 'decision') AND asked_at < ? ORDER BY id", [project, before]) where !live.contains(held.text(1)) {
+			store.exec("UPDATE questions SET answer = 'withdrawn', answered_by = ?, answered_at = ?, outcome = 'withdrawn' WHERE project_id = ? AND id = ?", [agent, stamp(), project, held.int(0)])
+			Base.say("withdrawn: \(held.text(2)) of \(held.text(1).isEmpty ? "no session" : held.text(1)), its session is gone and no task waits on it")
+		}
+	}
+
 	static func finished(_ file: String) -> Date? {
 		guard get(file, "status") == "done" else { return nil }
 		let at = store()?.rows("SELECT at FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = 'status' AND to_value = 'done' ORDER BY id DESC LIMIT 1", [project, row(file)]).first?.text(0) ?? get(file, "updated_at")
@@ -462,6 +471,8 @@ enum Tasks {
 
 	static func next(_ n: Int = 1) -> Int32 {
 		due()
+		let live = Set(Agents.all().flatMap { [$0.id, $0.name] })
+		withdraw(live)
 		Base.say("focus: " + focused())
 		Base.say("queue")
 		var others = 0
@@ -470,7 +481,6 @@ enum Tasks {
 		var resume: [String] = []
 		let entries = queue()
 		let picked = picks(n, entries)
-		let live = Set(Agents.all().flatMap { [$0.id, $0.name] })
 		for entry in entries {
 			let file = entry.file
 			let state = get(file, "status")
@@ -1447,6 +1457,11 @@ enum Tasks {
 			id = store.last
 		}
 		linked(store, id)
+		if !session.isEmpty, let named = text.firstMatch(of: #/(?i)^\s*this replaces (Q\d+)\b/#).map({ String($0.1).uppercased() }), named != label {
+			for held in store.rows("SELECT task_id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND answer IS NULL", [project, session, named]) {
+				reply(store, held.has(0) ? held.int(0) : nil, session, named, "withdrawn", by: agent, outcome: "withdrawn")
+			}
+		}
 		if let file, let task {
 			revise(task, "question", nil, label + ": " + text)
 			if !["todo", "decision"].contains(shape) {
@@ -1744,6 +1759,7 @@ enum Tasks {
 		let every = said.components(separatedBy: "\n")
 		var added = 0
 		for (label, point, text, context) in asking(every) {
+			guard text.count >= 20, text.contains("?") else { continue }
 			let same = store.rows("SELECT text, answer IS NULL, task_id FROM questions WHERE project_id = ? AND session = ? AND label = ?", [project, session, label])
 			guard same.isEmpty || (same.allSatisfy { $0.int(1) == 1 } && !same.contains { $0.text(0) == text }) else { continue }
 			guard store.rows("SELECT 1 FROM questions WHERE project_id = ? AND label = ? AND answer IS NULL AND lower(trim(text)) = lower(trim(?))", [project, label, text]).isEmpty else { continue }

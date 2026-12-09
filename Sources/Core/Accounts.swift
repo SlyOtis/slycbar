@@ -149,7 +149,7 @@ enum Accounts {
 				let wait = min(($0["wait"] as? Double ?? 150) * 2, 3600)
 				$0["wait"] = Int(wait)
 				$0["retry"] = Int(now + wait)
-				$0["error"] = (reply.code == 400 || reply.code == 401 ? "login" : "token") + ((Base.parse(reply.text)?["error"] as? String).map { " · " + $0 } ?? "")
+				$0["error"] = (reply.code == 400 || reply.code == 401 ? "login" : "token") + (((Base.parse(reply.text)?["error"] as? Json)?["type"] as? String ?? Base.parse(reply.text)?["error"] as? String).map { " · " + $0 } ?? "")
 			}
 			return exp > now * 1000 ? access : nil
 		}

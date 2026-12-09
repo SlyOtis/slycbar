@@ -203,9 +203,9 @@ private struct Served {
 		Base.run("/usr/bin/git", ["-C", dir] + args, env: env).out.trimmingCharacters(in: .whitespacesAndNewlines)
 	}
 
-	func slybar(_ args: [String], input: String? = nil, from: String = "") -> (code: Int32, out: String) {
+	func slybar(_ args: [String], input: String? = nil, from: String = "", in dir: String? = nil) -> (code: Int32, out: String) {
 		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-		return Base.run(products + "/slybar", args, input: input, dir: app, env: env.merging(["SLYCBAR_FROM": from]) { $1 })
+		return Base.run(products + "/slybar", args, input: input, dir: dir ?? app, env: env.merging(["SLYCBAR_FROM": from]) { $1 })
 	}
 
 	func must(_ args: [String], input: String? = nil) -> String? {
@@ -433,7 +433,7 @@ private func stored(_ x: Served) -> Store? {
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	try #require(x.prepare("{}"))
 	let log = x.transcript("The column is not decided.\n\n**Questions**\n\nQ1: should the new column be called label or name here?")
-	let stop: Json = ["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": log]
+	let stop: Json = ["hook_event_name": "Stop", "session_id": "s1", "cwd": x.checkout, "transcript_path": log]
 	#expect(x.hook(stop).code == 0)
 	let store = try #require(stored(x))
 	#expect(store.rows("SELECT label, session FROM questions").map { "\($0.text(0)) \($0.text(1))" } == ["Q1 s1"])
@@ -459,7 +459,7 @@ private func stored(_ x: Served) -> Store? {
 	try #require(x.prepare("{}"))
 	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
 	let log = x.transcript("Held.\n\n**Questions**\n\nQ1, on #1: should the new column be called label or name here?")
-	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": log]).code == 0)
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.checkout, "transcript_path": log]).code == 0)
 	let store = try #require(stored(x))
 	let row = try #require(store.rows("SELECT task_id, why FROM questions").first)
 	#expect(row.int(0) == 1)
@@ -551,11 +551,9 @@ private func stored(_ x: Served) -> Store? {
 	x.commit(x.app, "a.txt")
 	let said = Base.parse(x.hook(["hook_event_name": "SessionStart", "session_id": "s1", "cwd": x.checkout]).out)
 	let text = (said?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String ?? ""
-	#expect(text.contains("your first question to the user"))
-	#expect(text.contains("put through the mcp tool ask with its Q<n> label"))
-	#expect(text.contains("slybar tasks ask <session id> Q<n>"))
-	#expect(!text.contains("**Questions**"))
-	#expect(text.contains("is slycbar used in " + x.checkout))
+	#expect(text.contains("put one question to the user, here in the terminal"))
+	#expect(text.contains("is slycbar on or off in " + x.checkout))
+	#expect(text.contains("slybar project on --root " + x.checkout))
 	#expect(text.contains("slybar project off --root " + x.checkout))
 	#expect(text.contains("never edit .claude/settings.local.json yourself"))
 	#expect(text.contains("takes effect when the session is restarted"))
@@ -753,7 +751,7 @@ private func stored(_ x: Served) -> Store? {
 	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
 	try #require(x.must(["tasks", "take", "Rename the second column", "second-column", "bug", "backend"]) != nil)
 	let log = x.transcript("Both are held.\n\n**Questions**\n\nQ1, on #1 and #2: should the new column be called label or name here?")
-	let stop: Json = ["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": log]
+	let stop: Json = ["hook_event_name": "Stop", "session_id": "s1", "cwd": x.checkout, "transcript_path": log]
 	#expect(x.hook(stop).code == 0)
 	let store = try #require(stored(x))
 	#expect(store.rows("SELECT task_id, label, session FROM questions ORDER BY task_id").map { "\($0.int(0)) \($0.text(1)) \($0.text(2))" } == ["1 Q1 s1", "2 Q1 s1"])
@@ -889,9 +887,9 @@ private func sessioned(_ x: Served, _ id: String, socket: String = "") {
 	try #require(x.prepare("{}"))
 	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
 	let first = x.transcript("Not decided.\n\n**Questions**\n\nQ1: should the new column be called label or name here?")
-	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": first]).code == 0)
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.checkout, "transcript_path": first]).code == 0)
 	let second = x.transcript("Still not decided.\n\n**Questions**\n\nQ1: should the new column rather be called title in the end?")
-	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.app, "transcript_path": second]).code == 0)
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.checkout, "transcript_path": second]).code == 0)
 	let store = try #require(stored(x))
 	let rows = store.rows("SELECT label, text, session FROM questions WHERE answer IS NULL")
 	#expect(rows.count == 1)
@@ -985,7 +983,7 @@ private let numbered = """
 
 private func replied(_ x: Served, _ questions: String, session: String = "s1") throws -> Store {
 	let log = x.transcript(numbered + "\n\n**Questions**\n\n" + questions)
-	let stop: Json = ["hook_event_name": "Stop", "session_id": session, "cwd": x.app, "transcript_path": log]
+	let stop: Json = ["hook_event_name": "Stop", "session_id": session, "cwd": x.checkout, "transcript_path": log]
 	#expect(x.hook(stop).code == 0)
 	return try #require(stored(x))
 }
@@ -1254,4 +1252,140 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	let held = store.rows("SELECT rel, target_kind, path FROM links WHERE source_kind = 'question' ORDER BY rel, target_kind, path").map { "\($0.text(0)) \($0.text(1)) \($0.text(2))" }
 	#expect(held.contains("asks task "))
 	#expect(!held.contains { $0.contains(".claude/tasks/") })
+}
+
+private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? {
+	let ran = x.slybar(["mcp"], input: #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(tool)","arguments":{"plan":1}}}"# + "\n", in: dir)
+	return ((Base.parse(ran.out.split(separator: "\n").first.map(String.init) ?? "")?["result"] as? Json)?["content"] as? [Json])?.first?["text"] as? String
+}
+
+@Test func aFolderThatIsNoGitRepoIsAskedOnTheFirstCallAndHoldsItsAnswerAsAFolder() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try FileManager.default.createDirectory(atPath: x.root + "/plain", withIntermediateDirectories: true)
+	try FileManager.default.createDirectory(atPath: x.app, withIntermediateDirectories: true)
+	let plain = Base.run("/bin/sh", ["-c", "cd \"$0\" && pwd -P", x.root + "/plain"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+	func call(_ event: String, _ more: Json = [:]) -> (code: Int32, out: String) {
+		x.hook(["hook_event_name": event, "session_id": "s1", "cwd": plain].merging(more) { $1 })
+	}
+	func told(_ event: String) -> String {
+		((Base.parse(call(event).out)?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String) ?? ""
+	}
+	let polling: Json = ["tool_name": "Bash", "tool_input": ["command": "sleep 30"] as Json]
+	for event in ["SessionStart", "UserPromptSubmit"] {
+		let text = told(event)
+		#expect(text.contains("put one question to the user, here in the terminal"))
+		#expect(text.contains("is slycbar on or off in " + plain))
+		#expect(text.contains("slybar project on --root " + plain))
+		#expect(text.contains("slybar project off --root " + plain))
+	}
+	#expect(call("PreToolUse", polling).out.isEmpty)
+	#expect(mcp(x, "review_status", in: plain)?.hasPrefix("slycbar is waiting on the on or off choice in " + plain) == true)
+	let off = x.slybar(["project", "off"], in: plain)
+	#expect(off.code == 0)
+	let held = Base.json(plain + "/.claude/settings.local.json")
+	#expect((held["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == false)
+	#expect(x.slybar(["project"], in: plain).out.contains("off"))
+	let events: [(String, Json)] = [("SessionStart", [:]), ("UserPromptSubmit", ["prompt": "go on"]), ("Stop", [:]), ("SubagentStop", [:]), ("PreToolUse", polling),
+		("PreToolUse", ["tool_name": "Write", "tool_input": ["file_path": plain + "/a.txt", "content": "x"] as Json]), ("PostToolUse", ["tool_name": "Bash", "tool_input": ["command": "ls"] as Json, "tool_response": ["stdout": "a", "stderr": ""] as Json])]
+	for (event, more) in events {
+		let ran = call(event, more)
+		#expect(ran.code == 0)
+		#expect(ran.out.isEmpty)
+	}
+	for tool in ["review_status", "ask", "plan"] {
+		#expect(mcp(x, tool, in: plain) == "slycbar is off in " + plain)
+	}
+	#expect(x.slybar(["project", "on"], in: plain).code == 0)
+	#expect((Base.json(plain + "/.claude/settings.local.json")["enabledPlugins"] as? Json)?["slycbar@slycbar"] == nil)
+	#expect(!told("SessionStart").contains("slybar project off --root"))
+	#expect(call("PreToolUse", polling).out.contains("permissionDecision"))
+	#expect(mcp(x, "review_status", in: plain) == "no review 1")
+}
+
+@Test func aRepoSwitchedOffIsSilentToTheHooksAndAMcpStartedBeforeTheAnswerGoesQuietAtTheNextCall() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slybar"
+	let call = #"{"jsonrpc":"2.0","id":\#(1),"method":"tools/call","params":{"name":"review_status","arguments":{"plan":1}}}"#
+	let later = call.replacingOccurrences(of: #""id":1"#, with: #""id":2"#)
+	let ran = Base.run("/bin/sh", ["-c", "{ echo '\(call)'; sleep 2; \"$0\" project off > /dev/null; echo '\(later)'; } | \"$0\" mcp", products], dir: x.app, env: x.env)
+	let said = ran.out.split(separator: "\n").compactMap { Base.parse(String($0)) }
+	func text(_ id: Int) -> String? {
+		(((said.first { $0["id"] as? Int == id }?["result"] as? Json)?["content"] as? [Json])?.first?["text"] as? String)
+	}
+	#expect(text(1) == "no review 1")
+	#expect(text(2) == "slycbar is off in " + x.checkout)
+	for event in ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop"] {
+		let ran = x.hook(["hook_event_name": event, "session_id": "s1", "cwd": x.checkout])
+		#expect(ran.code == 0)
+		#expect(ran.out.isEmpty)
+	}
+}
+
+@Test func tasksAnswerWorksWhereTasksAreOffAndTheOtherCommandsStayRefused() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let store = try #require(stored(x))
+	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
+	#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (?, 'abc-123', 'Q1', 'which name does the column take', ?)", [project, Tasks.stamp()]))
+	try #require(x.must(["project", "off", "tasks"]) != nil)
+	#expect(x.slybar(["tasks", "board"]).code == 3)
+	let answered = x.slybar(["tasks", "answer", "abc-123", "Q1", "the", "name", "is", "held"])
+	#expect(answered.code == 0)
+	#expect(answered.out.contains("session abc-123: Q1 answered"))
+	#expect(store.rows("SELECT answer FROM questions WHERE label = 'Q1'").first?.text(0) == "the name is held")
+}
+
+@Test func tasksNextWithdrawsTheOpenQuestionsOfEndedSessionsOlderThanADayAndKeepsTheRest() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	try FileManager.default.createDirectory(atPath: x.root + "/claude/sessions", withIntermediateDirectories: true)
+	Base.write(x.root + "/claude/sessions/\(getpid()).json", Base.text(["sessionId": "live-1", "pid": Int(getpid()), "cwd": x.app, "status": "idle"] as Json))
+	let store = try #require(stored(x))
+	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
+	let old = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -3 * 86400))
+	let now = Tasks.stamp()
+	let held: [(String, String, String, String, Int?)] = [("dead-1", "Q1", "text", old, nil), ("dead-1", "Q2", "text", now, nil), ("live-1", "Q1", "text", old, nil), ("dead-1", "T1", "todo", old, nil), ("dead-2", "Q1", "text", old, 1)]
+	for (session, label, shape, at, task) in held {
+		#expect(store.exec("INSERT INTO questions (project_id, task_id, session, label, text, asked_at, shape) VALUES (?, ?, ?, ?, 'which name does the column take', ?, ?)", [project, task as Any?, session, label, at, shape]))
+	}
+	let ran = x.slybar(["tasks", "next"])
+	#expect(ran.code == 0)
+	#expect(ran.out.contains("withdrawn: Q1 of dead-1"))
+	#expect(!ran.out.contains("live-1"))
+	let rows = store.rows("SELECT session, label, coalesce(outcome, ''), answer IS NULL FROM questions ORDER BY id").map { "\($0.text(0)) \($0.text(1)) \($0.text(2)) \($0.int(3))" }
+	#expect(rows == ["dead-1 Q1 withdrawn 0", "dead-1 Q2  1", "live-1 Q1  1", "dead-1 T1  1", "dead-2 Q1  1"])
+}
+
+@Test func aLaterQuestionThatSaysItReplacesAnEarlierOneOfTheSameSessionWithdrawsThatOne() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	try FileManager.default.createDirectory(atPath: x.root + "/claude/sessions", withIntermediateDirectories: true)
+	Base.write(x.root + "/claude/sessions/\(getpid()).json", Base.text(["sessionId": "asker-1", "pid": Int(getpid()), "cwd": x.app, "status": "idle"] as Json))
+	let words = ["--why", "the name is not in the task or the code", "--about", "contract"] + Served.given
+	for id in ["1", "asker-1"] {
+		#expect(x.slybar(["tasks", "ask", id, "Q1", "which", "name", "does", "the", "column", "take", "in", "the", "table"] + words).code == 0)
+		#expect(x.slybar(["tasks", "ask", id, "Q2", "This", "replaces", "Q1:", "which", "name", "does", "the", "view", "take", "instead"] + words).code == 0)
+	}
+	let store = try #require(stored(x))
+	let rows = store.rows("SELECT coalesce(task_id, 0), session, label, coalesce(outcome, ''), answer IS NULL FROM questions ORDER BY id").map { "\($0.int(0)) \($0.text(1)) \($0.text(2)) \($0.text(3)) \($0.int(4))" }
+	#expect(rows == ["1 asker-1 Q1 withdrawn 0", "1 asker-1 Q2  1", "0 asker-1 Q1 withdrawn 0", "0 asker-1 Q2  1"])
+	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "blocked")
+}
+
+@Test func aHeardLineUnderTwentyCharactersOrWithoutAQuestionMarkIsNotStored() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let log = x.transcript("Held.\n\n**Questions**\n\nQ1: Which name?\nQ2: which name does the column take here for the table\nQ3: should the new column be called label or name here?")
+	#expect(x.hook(["hook_event_name": "Stop", "session_id": "s1", "cwd": x.checkout, "transcript_path": log]).code == 0)
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT label FROM questions").map { $0.text(0) } == ["Q3"])
 }

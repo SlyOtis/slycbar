@@ -561,6 +561,14 @@ enum Guard {
 		let tool = input["tool_name"] as? String ?? ""
 		let sid = input["session_id"] as? String ?? ""
 		let cwd = input["cwd"] as? String ?? ""
+		let here = cwd.isEmpty ? FileManager.default.currentDirectoryPath : cwd
+		let held = Consent.state(here)
+		if held != "on" {
+			if held.isEmpty, event == "SessionStart" || event == "UserPromptSubmit", let ask = Memory.context(event, Consent.question(here)) {
+				Base.say(ask)
+			}
+			return 0
+		}
 		let fields = input["tool_input"] as? Json ?? [:]
 		let path = fields["file_path"] as? String ?? fields["notebook_path"] as? String ?? ""
 		let wrote = !path.isEmpty && tool != "Read"
@@ -575,13 +583,8 @@ enum Guard {
 			}
 			return 0
 		}
-		let here = cwd.isEmpty ? FileManager.default.currentDirectoryPath : cwd
 		let extras = Consent.allows(here, "guard")
 		if !gemini, event == "SessionStart" || event == "UserPromptSubmit" || event == "Stop" || (event == "PreToolUse" && tool == "AskUserQuestion") {
-			if event == "SessionStart", !Consent.asked(here), let ask = Memory.context(event, Consent.question(here)) {
-				Base.say(ask)
-				return 0
-			}
 			let remembers = Consent.allows(here, "memory")
 			if !remembers, event == "UserPromptSubmit" {
 				Tasks.told(input["prompt"] as? String ?? "", sid)

@@ -8,7 +8,8 @@ struct QuestionsPanel: View {
 	@ObservedObject var pulse: Pulse
 	let window: CGSize
 	@ObservedObject var depot: Depot
-	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices"]
+	@ObservedObject var recall: Recall
+	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices", "Answer", "Why it was drafted"]
 	@State private var lit = ""
 	@State private var risen = false
 	@State private var shown = ""
@@ -18,6 +19,48 @@ struct QuestionsPanel: View {
 		self.pulse = pulse
 		self.window = window
 		_depot = ObservedObject(wrappedValue: model.depot)
+		_recall = ObservedObject(wrappedValue: model.recall)
+	}
+
+	var boxes: [(root: String, count: Int)] {
+		Dictionary(grouping: recall.waiting, by: \.store).map { (root: $0.key, count: $0.value.count) }.sorted { $0.root < $1.root }
+	}
+
+	var tabs: [(root: String, count: Int)] {
+		if model.items == "draft" {
+			return boxes
+		}
+		return model.askers.filter { model.items == "todo" ? $0.todos > 0 : model.items == "question" ? $0.open > 0 : model.items.isEmpty }.map { (root: $0.root, count: model.items == "todo" ? $0.todos : model.items == "question" ? $0.open : $0.open + $0.todos) }
+	}
+
+	var inbox: String {
+		boxes.contains { $0.root == recall.inbox } ? recall.inbox : boxes.first?.root ?? ""
+	}
+
+	var inboxed: [Lesson] {
+		recall.waiting.filter { $0.store == inbox }
+	}
+
+	var chosen: Lesson? {
+		inboxed.first { $0.id == recall.lesson }
+	}
+
+	var rows: [Question] {
+		model.items == "draft" ? inboxed.map(\.asked) : model.listed
+	}
+
+	var held: Int {
+		model.items == "draft" ? chosen?.n ?? -1 : model.question
+	}
+
+	func pick(_ one: Lesson) {
+		recall.choose(one)
+		pulse.draft = ""
+	}
+
+	func settle() {
+		guard model.items == "draft", chosen == nil, let first = inboxed.first else { return }
+		pick(first)
 	}
 
 	func head(_ title: String) -> some View {
@@ -71,7 +114,7 @@ struct QuestionsPanel: View {
 	func line(_ asked: Question) -> some View {
 		HStack(spacing: 4) {
 			Group {
-				Image(systemName: asked.badge).foregroundStyle(Ink.dim).tip(asked.todo ? "Todo, a step you do by hand; tick it off in the field below when done" : asked.item == "decision" ? "Decision, made by a session or slycbar; answer it with other words to correct it" : "Question, it needs an answer")
+				Image(systemName: asked.badge).foregroundStyle(Ink.dim).tip(asked.todo ? "Todo, a step you do by hand; tick it off in the field below when done" : asked.item == "decision" ? "Decision, made by a session or slycbar; answer it with other words to correct it" : asked.item == "draft" ? "Draft, a lesson the judge proposed for memory; accept it to write it, or reject it with the reason in the field below" : "Question, it needs an answer")
 				if asked.status != "pending" {
 					Image(systemName: asked.mark).foregroundStyle(asked.tint)
 				}
@@ -86,29 +129,29 @@ struct QuestionsPanel: View {
 			if !asked.agent.isEmpty {
 				crumb(asked.agent)
 			}
-			if asked.kind != "session" {
+			if asked.kind != "session", !asked.task.isEmpty {
 				crumb("#" + asked.task)
 			}
 			Spacer(minLength: 4)
 			Text(asked.when).foregroundStyle(Ink.dim).layoutPriority(1)
-			if asked.status != "answered" {
+			if asked.status != "answered", asked.item != "draft" {
 				erase(asked)
 			}
 		}
 		.font(.system(size: 11)).lineLimit(1)
-		.tip([asked.project.isEmpty ? "" : "project " + asked.project, asked.session.isEmpty ? "" : "session " + model.named(asked.session), asked.agent.isEmpty ? "" : "agent " + asked.agent, asked.kind == "session" ? "" : "task #" + asked.task, "asked " + asked.when].filter { !$0.isEmpty }.joined(separator: " · "))
+		.tip([asked.project.isEmpty ? "" : "project " + asked.project, asked.session.isEmpty ? "" : "session " + model.named(asked.session), asked.agent.isEmpty ? "" : "agent " + asked.agent, asked.kind == "session" || asked.task.isEmpty ? "" : "task #" + asked.task, "asked " + asked.when].filter { !$0.isEmpty }.joined(separator: " · "))
 	}
 
 	var list: some View {
 		return VStack(alignment: .leading, spacing: 8) {
 			ScrollView(.horizontal) {
 				HStack(spacing: 0) {
-					ForEach(model.askers.filter { model.items == "todo" ? $0.todos > 0 : model.items == "question" ? $0.open > 0 : model.items.isEmpty }, id: \.root) { one in
-						let current = one.root == model.inquiry
+					ForEach(tabs, id: \.root) { one in
+						let current = one.root == (model.items == "draft" ? inbox : model.inquiry)
 						Hover { over in
 							HStack(spacing: 5) {
 								Text((one.root as NSString).lastPathComponent).font(.system(size: 11.5, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : over ? Ink.fg : Ink.dim)
-								Text("\(model.items == "todo" ? one.todos : model.items == "question" ? one.open : one.open + one.todos)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(current ? Ink.accent : Ink.dim)
+								Text("\(one.count)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(current ? Ink.accent : Ink.dim)
 							}
 							.lineLimit(1)
 							.padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 7)
@@ -116,11 +159,15 @@ struct QuestionsPanel: View {
 							.contentShape(Rectangle())
 							.cursor(.pointingHand).onTapGesture {
 								guard !current else { return }
+								if model.items == "draft" {
+									recall.inbox = one.root
+									return
+								}
 								model.inquiry = one.root
 								model.loadQuestions()
 							}
 						}
-						.tip("The open questions of " + model.short(one.root))
+						.tip((model.items == "draft" ? "The waiting drafts of " : "The open questions of ") + model.short(one.root))
 					}
 				}
 			}
@@ -129,11 +176,11 @@ struct QuestionsPanel: View {
 			ScrollViewReader { proxy in
 				ScrollView {
 					VStack(alignment: .leading, spacing: 4) {
-						if model.listed.isEmpty {
-							Text(model.settled ? "Nothing is answered or skipped yet." : "No open questions.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						if rows.isEmpty {
+							Text(model.items == "draft" ? "No drafts are waiting." : model.settled ? "Nothing is answered or skipped yet." : "No open questions.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 						}
-						ForEach(model.listed) { asked in
-							let current = asked.id == model.question
+						ForEach(rows) { asked in
+							let current = asked.id == held
 							VStack(alignment: .leading, spacing: 3) {
 								line(asked)
 								Mentioned(model: model, text: asked.said, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2)
@@ -146,7 +193,13 @@ struct QuestionsPanel: View {
 							.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Color.clear))
 							.modifier(Glow(radius: Ink.row, on: current))
 							.contentShape(Rectangle())
-							.cursor(.pointingHand).onTapGesture { model.visit(asked.id) }
+							.cursor(.pointingHand).onTapGesture {
+								if model.items == "draft" {
+									if let one = inboxed.first(where: { $0.n == asked.id }) { pick(one) }
+								} else {
+									model.visit(asked.id)
+								}
+							}
 							.id(asked.id)
 						}
 					}
@@ -154,7 +207,7 @@ struct QuestionsPanel: View {
 					.background(Thin())
 				}
 				.scrollIndicators(.visible)
-				.onChange(of: model.question) { _, at in
+				.onChange(of: held) { _, at in
 					withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
 				}
 			}
@@ -230,16 +283,24 @@ struct QuestionsPanel: View {
 
 	func reading(_ asked: Question) -> some View {
 		let reachable = model.tick.agents.contains { $0.sid == asked.session || $0.name == asked.session }
+		let why = asked.todo ? "What refused it" : asked.item == "draft" ? "Why it was drafted" : "Why it was asked"
 		return VStack(alignment: .leading, spacing: 10) {
 			line(asked)
 			Mentioned(model: model, text: asked.said, base: model.folder, size: 13)
 			if asked.todo {
 				step(asked)
 			}
+			if asked.item == "draft" {
+				rule()
+				fold("Answer", "")
+				if unfolded.contains("Answer") {
+					Mentioned(model: model, text: asked.answer, base: model.folder, color: Ink.dim)
+				}
+			}
 			if !asked.why.isEmpty {
 				rule()
-				fold(asked.todo ? "What refused it" : "Why it was asked", "")
-				if unfolded.contains(asked.todo ? "What refused it" : "Why it was asked") {
+				fold(why, "")
+				if unfolded.contains(why) {
 					Mentioned(model: model, text: asked.why, base: model.folder, color: Ink.dim)
 				}
 			}
@@ -293,16 +354,41 @@ struct QuestionsPanel: View {
 		.padding(10).frame(maxWidth: .infinity, alignment: .leading)
 	}
 
+	func walk(_ forward: Bool) {
+		if model.items == "draft" {
+			let next = (inboxed.firstIndex { $0.id == recall.lesson } ?? -1) + (forward ? 1 : -1)
+			if inboxed.indices.contains(next) {
+				pick(inboxed[next])
+			} else {
+				model.status = forward ? "this is the last draft" : "this is the first draft"
+			}
+			return
+		}
+		model.walk(forward)
+	}
+
 	func answering(_ asked: Question) -> some View {
 		VStack(spacing: 4) {
 			if !asked.todo {
-				Draft(pulse: pulse, hint: "Answer \(asked.label), it is written with slybar tasks answer", deep: 0)
+				Draft(pulse: pulse, hint: asked.item == "draft" ? "Why \(asked.label) is rejected, kept with the rejection" : "Answer \(asked.label), it is written with slybar tasks answer", deep: 0)
 			}
 			HStack(spacing: 2) {
-				Icon(name: "chevron.up", tip: "Previous question, ⌥↑") { model.walk(false) }
-				Icon(name: "chevron.down", tip: "Next question, ⌥↓") { model.walk(true) }
+				Icon(name: "chevron.up", tip: asked.item == "draft" ? "Previous draft" : "Previous question, ⌥↑") { walk(false) }
+				Icon(name: "chevron.down", tip: asked.item == "draft" ? "Next draft" : "Next question, ⌥↓") { walk(true) }
+				if asked.item == "draft", let one = chosen, !one.transcript.isEmpty {
+					Icon(name: "text.bubble", tip: "Open the turn it came from") { recall.turn() }
+				}
 				Spacer(minLength: 6)
-				if asked.todo {
+				if asked.item == "draft" {
+					Verdict(accept: false, on: false, tip: "Reject \(asked.label) with the reason in the field; nothing is written to memory") {
+						let why = pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+						if !why.isEmpty { recall.why = why }
+						pulse.draft = ""
+						recall.decide("reject", "")
+					}
+						.padding(.trailing, 6)
+					Verdict(accept: true, on: false, tip: "Accept \(asked.label): write the lesson into memory") { recall.decide("accept", "") }
+				} else if asked.todo {
 					Verdict(accept: false, on: false, tip: "Dismiss \(asked.label), the step is not to be done and the session that asked is told") { model.judge(asked.id, "dismissed") }
 						.padding(.trailing, 6)
 					Verdict(accept: true, on: false, tip: "Tick off \(asked.label), the step is done and the session that asked is told, ⌘↩") { model.judge(asked.id, "accepted") }
@@ -318,7 +404,7 @@ struct QuestionsPanel: View {
 	}
 
 	var detail: some View {
-		let asked = model.listed.first { $0.id == model.question }
+		let asked = model.items == "draft" ? chosen?.asked : model.listed.first { $0.id == model.question }
 		return VStack(spacing: 0) {
 			if let asked {
 				ViewThatFits(in: .vertical) {
@@ -344,8 +430,8 @@ struct QuestionsPanel: View {
 				Text("Questions").font(.system(size: 13, weight: .semibold))
 				Text((model.folder as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 				Spacer(minLength: 8)
-				ForEach([("question", "Questions"), ("todo", "Todos")], id: \.0) { kind in
-					Pill(title: kind.1 + " \(model.questions.filter { $0.status == "pending" && (kind.0 == "todo") == $0.todo }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
+				ForEach([("question", "Questions"), ("todo", "Todos"), ("draft", "Drafts")], id: \.0) { kind in
+					Pill(title: kind.1 + " \(kind.0 == "draft" ? recall.waiting.count : model.questions.filter { $0.status == "pending" && (kind.0 == "todo") == $0.todo }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
 						.fixedSize()
 						.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
 				}
@@ -362,8 +448,14 @@ struct QuestionsPanel: View {
 			.frame(height: max(window.height - 130, 380))
 		}
 		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
-		.onAppear { pulse.focus += 1 }
-		.onChange(of: model.question) { _, _ in pulse.focus += 1 }
+		.onAppear {
+			pulse.focus += 1
+			settle()
+		}
+		.onChange(of: held) { _, _ in pulse.focus += 1 }
+		.onChange(of: model.items) { _, _ in settle() }
+		.onChange(of: recall.lessons) { _, _ in settle() }
+		.onChange(of: recall.inbox) { _, _ in settle() }
 		.overlay(alignment: .bottomTrailing) {
 			if !shown.isEmpty {
 				Image(systemName: shown == "answered" ? "checkmark.circle.fill" : shown == "deleted" ? "trash.circle.fill" : "xmark.circle.fill")
@@ -385,7 +477,7 @@ struct QuestionsPanel: View {
 			DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { if shown == mark, risen { shown = "" } }
 		}
 		.onChange(of: pulse.draft) { _, text in
-			if let asked = model.listed.first(where: { $0.id == model.question }) {
+			if model.items != "draft", let asked = model.listed.first(where: { $0.id == model.question }) {
 				model.drafts[model.folder + "\u{1f}" + asked.label + "\u{1f}" + asked.task] = text
 			}
 		}

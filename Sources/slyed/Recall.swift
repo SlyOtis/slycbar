@@ -43,7 +43,7 @@ final class Recall: ObservableObject {
 	@Published var c = ""
 	@Published var k = ""
 	@Published var lessons: [Lesson] = []
-	@Published var drafts = false
+	@Published var inbox = ""
 	@Published var lesson = ""
 	@Published var why = ""
 	var load: () -> Void = {}
@@ -56,8 +56,8 @@ final class Recall: ObservableObject {
 	var auto: (Bool) -> Void = { _ in }
 	var turn: () -> Void = {}
 
-	var told: [Lesson] {
-		lessons.filter { store.isEmpty || $0.store == store }
+	var waiting: [Lesson] {
+		lessons.filter { $0.status == "waiting" }
 	}
 
 	var drafted: Lesson? {

@@ -97,6 +97,8 @@ final class Model: ObservableObject {
 	@Published var drawing = false
 	@Published var whole = false
 	@Published var bare = UserDefaults.standard.bool(forKey: "bare")
+	@Published var full = false
+	var fill: () -> Void = {}
 	@Published var atlas = ""
 	@Published var inspected = ""
 	@Published var graphAim = ""
@@ -516,8 +518,8 @@ final class Model: ObservableObject {
 	var decided: Int { hunks.filter { $0.on && $0.status != "pending" }.count + questions.filter { $0.status != "pending" }.count }
 	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
 	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
-	var questioning: Bool { screen == "questions" && !plan.isEmpty && question >= 0 && question < questions.count }
-	static let dialogs = ["changelog", "project", "settings", "questions"]
+	var questioning: Bool { screen == "questions" && items != "draft" && !plan.isEmpty && question >= 0 && question < questions.count }
+	static let dialogs = ["project", "settings", "questions"]
 	var dialog: Bool { Model.dialogs.contains(screen) }
 	var paged: Bool { !screen.isEmpty && !dialog }
 

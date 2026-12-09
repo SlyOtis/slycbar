@@ -4,7 +4,7 @@ import WebKit
 import tray
 
 struct Shell: View {
-	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git"]
+	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git", "changelog": "Changelog"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -429,7 +429,7 @@ struct Shell: View {
 			.padding(.trailing, 8)
 			.frame(height: 38)
 			HStack(spacing: 0) {
-				if !model.bare {
+				if !model.bare, !model.full {
 					VStack(spacing: 0) {
 						let open = (model.roots.contains(model.root) ? model.roots : model.roots + [model.root]).split(separator: model.root, omittingEmptySubsequences: false)
 						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
@@ -552,6 +552,7 @@ struct Shell: View {
 							if model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								switch model.screen {
 								case "design": DesignSection(model: model, studio: model.studio)
+								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
 								case "git": GitSection(model: model, depot: model.depot, grove: model.grove)
 								default: EmptyView()
@@ -636,7 +637,7 @@ struct Shell: View {
 		.foregroundStyle(Ink.fg)
 		.background(alignment: .leading) {
 			Group {
-				if !model.bare {
+				if !model.bare, !model.full {
 					Ink.accent.opacity(0.14).frame(width: model.width + 9)
 				}
 			}
@@ -661,12 +662,7 @@ struct Shell: View {
 				GeometryReader { window in
 					ZStack(alignment: .top) {
 						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }
-						Group {
-							switch model.screen {
-							case "changelog": ChangelogSection(model: model, chronicle: model.chronicle, window: window.size)
-							default: Tuning(model: model, window: window.size)
-							}
-						}
+						Tuning(model: model, window: window.size)
 						.movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
 					}
 				}

@@ -6,6 +6,7 @@ public enum Consent {
 	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
 	static let kinds = ["path", "session", "task", "record", "draft", "agent", "node", "image", "board", "item", "source"]
 	private static var known: [String: (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])])] = [:]
+	private static let lock = NSLock()
 
 	static func store() -> Store? {
 		Index.open()
@@ -31,7 +32,10 @@ public enum Consent {
 
 	static func held(_ root: String) -> (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])]) {
 		guard let store = store() else { return ("on", [], []) }
-		if !store.reading, let found = known[root] { return found }
+		lock.lock()
+		let cached = known[root]
+		lock.unlock()
+		if !store.reading, let cached { return cached }
 		var state = store.rows("SELECT state FROM projects WHERE root = ?", [root]).first?.text(0) ?? ""
 		if state.isEmpty, store.rows("SELECT 1 FROM projects p WHERE p.root = ? AND (EXISTS (SELECT 1 FROM files WHERE project_id = p.id) OR EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id))", [root]).first != nil || !Tasks.facts(of: root).isEmpty {
 			store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', ?) ON CONFLICT (root) DO UPDATE SET state = 'on', at = excluded.at", [root, Tasks.stamp()])
@@ -40,19 +44,25 @@ public enum Consent {
 		let off = Set(store.rows("SELECT system FROM project_systems WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND state = 'off'", [root]).map { $0.text(0) })
 		let rules = store.rows("SELECT kind, target, systems FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?)", [root]).map { (kind: $0.text(0), target: $0.text(1), systems: $0.text(2).split(separator: ",").map(String.init)) }
 		let found = (state, off, rules)
-		if !store.reading { known[root] = found }
+		if !store.reading {
+			lock.lock()
+			known[root] = found
+			lock.unlock()
+		}
 		return found
 	}
 
 	static func allows(_ dir: String, _ system: String) -> Bool {
-		guard let root = root(dir) else { return true }
-		let found = held(root)
+		let found = held(root(dir) ?? dir)
 		return found.state == "on" && !found.off.contains(system)
 	}
 
-	static func asked(_ dir: String) -> Bool {
-		guard let root = root(dir) else { return true }
-		return !held(root).state.isEmpty
+	static func state(_ dir: String) -> String {
+		let root = root(dir) ?? dir
+		lock.lock()
+		known[root] = nil
+		lock.unlock()
+		return held(root).state
 	}
 
 	static func ruled(_ dir: String, _ kind: String, _ target: String, _ system: String) -> Bool {
@@ -64,7 +74,7 @@ public enum Consent {
 
 	static func question(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		return "slycbar has not been set up for \(root). Before any other work, your first question to the user, put through the mcp tool ask with its Q<n> label (slybar tasks ask <session id> Q<n> <words> --why <at least 6 words> and the options the command asks for, where the mcp tools are not there yet), never written in the reply, naming this folder: is slycbar used in \(root), and if yes which parts, as choices: memory (the judge, drafts and recall of rulings), index (the code store, code graph and Grep context), tasks (the task board), improve (the daily improve pass), scout (the feed search for repos), guard (output compression and hints beyond the safety denies), changelog, design; or no. Until the answer, slycbar creates nothing here. On yes write the answer with slybar project on <parts> --root \(root). On no run slybar project off --root \(root), never edit .claude/settings.local.json yourself, and tell the user that slycbar is switched off for this folder and that it takes effect when the session is restarted."
+		return "slycbar has not been set up for \(root). Before any other work, put one question to the user, here in the terminal as your own message and through no tool: is slycbar on or off in \(root)? Put that question and nothing else, with no options and no Q label. Then run slybar project on --root \(root) when the answer is on, or slybar project off --root \(root) when it is off, never edit .claude/settings.local.json yourself. On off, tell the user that slycbar is switched off for this folder and that it takes effect when the session is restarted. Until the answer, slycbar does nothing in this folder and creates nothing here."
 	}
 
 	static func show(_ root: String, _ piped: Bool) {
@@ -266,7 +276,8 @@ public enum Consent {
 		if args.first == "worktrees" {
 			return trees(words, named, piped)
 		}
-		guard let root = root(named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath) else { return Base.fail("project: not inside a git repository; pass --root <path>", 2) }
+		let folder = named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath
+		let root = root(folder) ?? folder
 		guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
 		if args.first == "import" {
 			return adopt(store, [root])

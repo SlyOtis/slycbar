@@ -39,11 +39,11 @@ struct Question: Identifiable {
 	}
 
 	var item: String {
-		todo ? "todo" : shape == "decision" ? "decision" : "question"
+		todo ? "todo" : shape == "decision" ? "decision" : shape == "draft" ? "draft" : "question"
 	}
 
 	var badge: String {
-		todo ? "circle" : shape == "decision" ? "signpost.right" : "questionmark.circle"
+		todo ? "circle" : shape == "decision" ? "signpost.right" : shape == "draft" ? "tray.and.arrow.down" : "questionmark.circle"
 	}
 
 	var picks: [String] {
