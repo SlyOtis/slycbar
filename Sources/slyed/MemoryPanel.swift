@@ -7,7 +7,8 @@ struct MemoryPanel: View {
 	@ObservedObject var model: Model
 	@ObservedObject var recall: Recall
 	@State private var over = ""
-	@State private var drawn = false
+	@State private var flat = false
+	@State private var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
 
 	func head(_ title: String) -> some View {
 		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
@@ -102,27 +103,31 @@ struct MemoryPanel: View {
 	func card(_ memo: Memo) -> some View {
 		Hover { over in
 			let on = recall.picked == memo.id
+			let tone = Recall.tone(memo.c)
 			VStack(alignment: .leading, spacing: 4) {
-				HStack(alignment: .firstTextBaseline, spacing: 6) {
-					Label(memo.c.isEmpty ? "no domain" : memo.c, systemImage: "scope").font(.system(size: 9.5, weight: .medium)).foregroundStyle(memo.c.isEmpty ? Ink.dim : Ink.accent)
-						.padding(.horizontal, 5).padding(.vertical, 0.5).background(Capsule().fill((memo.c.isEmpty ? Ink.dim : Ink.accent).opacity(0.16))).fixedSize()
-					Mentioned(model: model, text: memo.q, base: memo.p, semibold: true, lines: 2, lazy: true)
-					Spacer(minLength: 4)
-					if let score = recall.scores[memo.id] {
-						Text(String(format: "%.1f", score)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Ink.dim)
+				HStack(spacing: 6) {
+					HStack(spacing: 5) {
+						Image(systemName: tone.icon).font(.system(size: 10))
+						Text(memo.c.isEmpty ? "no domain" : memo.c).font(.system(size: 10, weight: .medium))
 					}
+					.foregroundStyle(tone.tint).lineLimit(1).fixedSize()
+					Spacer(minLength: 8)
+					Text(String(memo.t.prefix(10))).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 				}
+				Mentioned(model: model, text: memo.q, base: memo.p, semibold: true, lines: 2, lazy: true)
 				Mentioned(model: model, text: memo.a, base: memo.p, size: 11, color: Ink.dim, lines: 2, lazy: true)
 				HStack(spacing: 10) {
-					Text(String(memo.t.prefix(10))).monospacedDigit()
 					if recall.store.isEmpty || recall.project == nil {
 						Label(recall.short(memo.p), systemImage: "folder")
 					}
 					if !memo.k.isEmpty {
 						Text(memo.k.joined(separator: " · "))
 					}
+					if let score = recall.scores[memo.id] {
+						Text(String(format: "%.1f", score)).monospacedDigit()
+					}
 				}
-				.font(.system(size: 9.5)).foregroundStyle(Ink.dim).lineLimit(1)
+				.font(.system(size: 9)).foregroundStyle(Ink.dim).lineLimit(1)
 			}
 			.padding(8)
 			.frame(maxWidth: .infinity, alignment: .leading)
@@ -134,8 +139,7 @@ struct MemoryPanel: View {
 		}
 	}
 
-	func web(_ shown: [Memo]) -> ([Galaxy.Spot], [(String, String)]) {
-		let list = Array(shown.prefix(400))
+	func web(_ list: [Memo], _ sessions: [MemoSession]) -> ([Galaxy.Spot], [(String, String)]) {
 		var spots: [Galaxy.Spot] = []
 		var links: [(String, String)] = []
 		var at: [String: SCNVector3] = [:]
@@ -152,7 +156,7 @@ struct MemoryPanel: View {
 			let talks = Dictionary(grouping: repo.value.filter { !$0.s.isEmpty }, by: \.s).sorted { $0.key < $1.key }
 			for (m, talk) in talks.enumerated() {
 				let turn = CGFloat(m) / CGFloat(talks.count) * .pi * 2
-				let title = recall.sessions.first { $0.session == talk.key && !$0.title.isEmpty }?.title ?? String(talk.key.prefix(8))
+				let title = sessions.first { $0.session == talk.key && !$0.title.isEmpty }?.title ?? String(talk.key.prefix(8))
 				put("s:" + repo.key + "\t" + talk.key, "session", title, "\(talk.value.count) records · " + recall.short(repo.key), 0xf2a66b, 0.18, SCNVector3(home.x + 1.1 * cos(turn), 1.1, home.z + 1.1 * sin(turn)), "")
 				links.append(("s:" + repo.key + "\t" + talk.key, "p:" + repo.key))
 			}
@@ -206,20 +210,91 @@ struct MemoryPanel: View {
 		return (spots, links)
 	}
 
-	func chart(_ shown: [Memo]) -> some View {
-		let laid = web(shown)
+	func arrange() {
+		let list = recall.memos
+		let talks = recall.sessions
+		DispatchQueue.global().async {
+			let next = web(list, talks)
+			DispatchQueue.main.async {
+				guard list == recall.memos else { return }
+				laid = next
+			}
+		}
+	}
+
+	func reach(_ id: String) {
+		let key = String(id.dropFirst(2))
+		if id.hasPrefix("r:"), let memo = recall.memos.first(where: { $0.id == key }) {
+			recall.pick(memo)
+		}
+		if id.hasPrefix("c:") {
+			recall.domain = key
+		}
+	}
+
+	var plane: some View {
+		GeometryReader { box in
+			let edge: CGFloat = 24
+			let xs = laid.0.map(\.at.x)
+			let zs = laid.0.map(\.at.z)
+			let left = xs.min() ?? 0
+			let top = zs.min() ?? 0
+			let wide = max((xs.max() ?? 0) - left, 1)
+			let deep = max((zs.max() ?? 0) - top, 1)
+			let scale = max(min((box.size.width - edge * 2) / wide, (box.size.height - edge * 2) / deep), 1)
+			let across = (box.size.width - wide * scale) / 2
+			let down = (box.size.height - deep * scale) / 2
+			let places = Dictionary(laid.0.map { ($0.id, CGPoint(x: across + ($0.at.x - left) * scale, y: down + ($0.at.z - top) * scale)) }) { first, _ in first }
+			Canvas { context, _ in
+				var wires = Path()
+				var held = Path()
+				for link in laid.1 {
+					guard let a = places[link.0], let b = places[link.1] else { continue }
+					if link.0 == over || link.1 == over {
+						held.move(to: a)
+						held.addLine(to: b)
+					} else {
+						wires.move(to: a)
+						wires.addLine(to: b)
+					}
+				}
+				context.stroke(wires, with: .color(Ink.line), lineWidth: 0.5)
+				context.stroke(held, with: .color(Ink.dim), lineWidth: 1)
+				for spot in laid.0 {
+					guard let at = places[spot.id] else { continue }
+					let radius = max(2, spot.size * scale * 0.6)
+					context.fill(Path(ellipseIn: CGRect(x: at.x - radius, y: at.y - radius, width: radius * 2, height: radius * 2)), with: .color(Color(nsColor: spot.color).opacity(spot.id == over ? 1 : 0.8)))
+					if !spot.label.isEmpty, ["repo", "domain", "tag"].contains(spot.kind) || spot.id == over {
+						context.draw(Text(spot.label).font(.system(size: 9)).foregroundStyle(Ink.dim), at: CGPoint(x: at.x, y: at.y + radius + 7))
+					}
+				}
+			}
+			.contentShape(Rectangle())
+			.onContinuousHover { phase in
+				guard case .active(let at) = phase else {
+					over = ""
+					return
+				}
+				let near = places.min { hypot($0.value.x - at.x, $0.value.y - at.y) < hypot($1.value.x - at.x, $1.value.y - at.y) }
+				over = near.map { hypot($0.value.x - at.x, $0.value.y - at.y) < 10 ? $0.key : "" } ?? ""
+			}
+			.onTapGesture {
+				if !over.isEmpty {
+					reach(over)
+				}
+			}
+		}
+	}
+
+	var chart: some View {
 		let spot = laid.0.first { $0.id == over }
 		let counted = Dictionary(grouping: laid.0, by: \.kind).mapValues(\.count)
 		return ZStack(alignment: .topLeading) {
-			Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { over = $0 }, pick: { id in
-				let key = String(id.dropFirst(2))
-				if id.hasPrefix("r:"), let memo = recall.memos.first(where: { $0.id == key }) {
-					recall.pick(memo)
-				}
-				if id.hasPrefix("c:") {
-					recall.domain = key
-				}
-			}, read: { $0.kind == "record" ? $0.title + "\n" + $0.detail : $0.detail }, home: ("memory\t\(counted["repo"] ?? 0)", SCNVector3(0, 0, 0), min(90, 10 + CGFloat(counted["repo"] ?? 0) * 1.5)))
+			if flat {
+				plane
+			} else {
+				Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { over = $0 }, pick: reach, read: { $0.kind == "record" ? $0.title + "\n" + $0.detail : $0.detail }, home: ("memory\t\(counted["repo"] ?? 0)", SCNVector3(0, 0, 0), min(90, 10 + CGFloat(counted["repo"] ?? 0) * 1.5)))
+			}
 			VStack(alignment: .leading, spacing: 0) {
 				if let spot {
 					HStack(spacing: 7) {
@@ -238,7 +313,6 @@ struct MemoryPanel: View {
 						}
 					}
 					Spacer(minLength: 8)
-					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, click a record opens it, click a domain filters").foregroundStyle(Ink.dim.opacity(0.7))
 				}
 				.font(.system(size: 11)).foregroundStyle(Ink.dim)
 			}
@@ -343,130 +417,138 @@ struct MemoryPanel: View {
 		let talks = Dictionary(grouping: recall.sessions, by: \.store)
 		let tasks = Dictionary(grouping: recall.stores.filter { !$0.parent.isEmpty }, by: \.parent)
 		let repos = recall.stores.filter { $0.parent.isEmpty }
-		VStack(spacing: 0) {
-			HStack(alignment: .top, spacing: 0) {
-				VStack(alignment: .leading, spacing: 3) {
-					head("Repos · \(repos.count)").padding(.horizontal, 10).padding(.top, 6)
-					ScrollView {
-						VStack(spacing: 0) {
-							entry("brain", "Every repo", "\(recall.memos.count)", recall.store.isEmpty, "Every store") {
-								pick("")
+		GeometryReader { box in
+			ZStack(alignment: .bottomTrailing) {
+				VStack(spacing: 0) {
+					HStack(alignment: .top, spacing: 0) {
+						VStack(alignment: .leading, spacing: 3) {
+							head("Repos · \(repos.count)").padding(.horizontal, 10).padding(.top, 6)
+							ScrollView {
+								VStack(spacing: 0) {
+									entry("brain", "Every repo", "\(recall.memos.count)", recall.store.isEmpty, "Every store") {
+										pick("")
+									}
+									.padding(.bottom, 4)
+									ForEach(repos) { store in
+										Rectangle().fill(Ink.line).frame(height: 1)
+										tree(store, tasks[store.id] ?? [], talks).padding(.vertical, 4)
+									}
+								}
+								.padding(.horizontal, 10).padding(.bottom, 10)
+								.background(Thin())
 							}
-							.padding(.bottom, 4)
-							ForEach(repos) { store in
+							.scrollIndicators(.never).frame(maxHeight: .infinity)
+						}
+						.frame(width: 250).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
+						Rectangle().fill(Ink.line).frame(width: 1)
+						VStack(alignment: .leading, spacing: 3) {
+							head(recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)").padding(.horizontal, 10).padding(.top, 6)
+							ScrollView {
+								LazyVStack(alignment: .leading, spacing: 8) {
+									if recall.drafts {
+										ForEach(recall.told) { one in
+											draft(one)
+										}
+									} else {
+										ForEach(shown) { one in
+											card(one)
+										}
+									}
+								}
+								.padding(.horizontal, 10).padding(.bottom, 10)
+								.background(Thin())
+							}
+							.scrollIndicators(.visible)
+						}
+						.frame(maxWidth: .infinity)
+						Rectangle().fill(Ink.line).frame(width: 1)
+						VStack(alignment: .leading, spacing: 10) {
+							if recall.drafts, let one = recall.drafted {
+								lesson(one)
+							} else if recall.drafts {
+								head("Draft")
+								Text("Pick a draft to accept, reject with a reason, edit before accepting, or let it supersede a record. Auto, the bolt in the input, approves at once and keeps the draft here to adjust.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+								Spacer()
+							} else if recall.adding || memo != nil {
+								head(recall.adding ? "New record in " + recall.short(recall.stores.first { $0.id == recall.store }?.label ?? "the repo picked on the left") : (memo.map { ($0.store == "global" ? "g" : "p") + $0.n } ?? ""))
+								field("Question", $recall.q, 54)
+								field("Answer", $recall.a, 160)
+								HStack(spacing: 8) {
+									Menu {
+										Button("no domain") { recall.c = "" }
+										ForEach(Recall.domains, id: \.self) { name in
+											Button(name) { recall.c = name }
+										}
+									} label: {
+										Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
+										Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
+									}
+									.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The one domain of the record")
+									Spacer(minLength: 4)
+								}
+								field("Tags, comma separated", $recall.k, 30)
+								if let memo, !recall.adding {
+									VStack(alignment: .leading, spacing: 3) {
+										Label(String(memo.t.prefix(19)).replacingOccurrences(of: "T", with: " "), systemImage: "clock")
+										Label(recall.short(memo.p), systemImage: "folder")
+										if !memo.s.isEmpty {
+											Label(recall.sessions.first { $0.store == memo.store && $0.session == memo.s }.map { $0.title.isEmpty ? memo.s : $0.title } ?? memo.s, systemImage: "text.bubble")
+										}
+									}
+									.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).textSelection(.enabled).cursor(.iBeam)
+								}
 								Rectangle().fill(Ink.line).frame(height: 1)
-								tree(store, tasks[store.id] ?? [], talks).padding(.vertical, 4)
-							}
-						}
-						.padding(.horizontal, 10).padding(.bottom, 10)
-						.background(Thin())
-					}
-					.scrollIndicators(.never).frame(maxHeight: .infinity)
-				}
-				.frame(width: 250).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
-				Rectangle().fill(Ink.line).frame(width: 1)
-				VStack(alignment: .leading, spacing: 3) {
-					HStack(spacing: 8) {
-						head(recall.graph ? "Graph · \(min(shown.count, 400)) of \(shown.count) records" : recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)")
-						if recall.graph, !recall.query.trimmingCharacters(in: .whitespaces).isEmpty {
-							Toggles {
-								Icon(name: "circle.hexagongrid", on: !drawn, tip: "Records graph: the records shown, tied to their repo, session, domain and tags") { drawn = false }
-								Icon(name: "point.3.connected.trianglepath.dotted", on: drawn, tip: "Drawing: what slybar graph find draws for the search text, with the files, symbols, plans and records it matches") { drawn = true }
-							}
-						}
-					}
-					.padding(.horizontal, 10).padding(.top, 6)
-					if recall.graph {
-						if drawn, !recall.query.trimmingCharacters(in: .whitespaces).isEmpty {
-							Drawing(model: model, scope: "find " + recall.query.trimmingCharacters(in: .whitespaces)).padding(.horizontal, 10).padding(.bottom, 10)
-						} else {
-							chart(shown).padding(.horizontal, 10).padding(.bottom, 10)
-						}
-					} else {
-						ScrollView {
-							LazyVStack(alignment: .leading, spacing: 8) {
-								if recall.drafts {
-									ForEach(recall.told) { one in
-										draft(one)
+								HStack(spacing: 6) {
+									Act(name: "checkmark", tip: recall.adding ? "Store the record in the repo picked on the left" : "Save the record") { recall.save() }
+									if memo != nil, !recall.adding {
+										Act(name: "trash", tip: "Drop the record from its store", danger: true) { recall.drop() }
 									}
-								} else {
-									ForEach(shown) { one in
-										card(one)
+									Spacer(minLength: 4)
+									if let memo, !recall.adding {
+										if let log = recall.sessions.first(where: { $0.store == memo.store && $0.session == memo.s && !$0.transcript.isEmpty })?.transcript {
+											Act(name: "text.bubble", tip: "Open the transcript of the session that wrote it") {
+												model.memoryOpen = false
+												model.jump(log, nil)
+											}
+										}
+										if let repo = recall.stores.first(where: { $0.id == memo.store })?.repo, !repo.isEmpty {
+											Act(name: "folder", tip: "Open the repo in Slyed") {
+												model.memoryOpen = false
+												model.adopt(repo)
+											}
+										}
 									}
 								}
+							} else {
+								head("Record")
+								Text("Pick a record to read, align or drop it, or + to store a new one in the repo picked on the left.").font(.system(size: 12)).foregroundStyle(Ink.dim)
+								Spacer()
 							}
-							.padding(.horizontal, 10).padding(.bottom, 10)
-							.background(Thin())
 						}
-						.scrollIndicators(.visible)
+						.padding(10).frame(width: 380).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
 					}
-				}
-				.frame(maxWidth: .infinity)
-				Rectangle().fill(Ink.line).frame(width: 1)
-				VStack(alignment: .leading, spacing: 10) {
-					if recall.drafts, let one = recall.drafted {
-						lesson(one)
-					} else if recall.drafts {
-						head("Draft")
-						Text("Pick a draft to accept, reject with a reason, edit before accepting, or let it supersede a record. Auto, the bolt above, approves at once and keeps the draft here to adjust.").font(.system(size: 12)).foregroundStyle(Ink.dim)
-						Spacer()
-					} else if recall.adding || memo != nil {
-						head(recall.adding ? "New record in " + recall.short(recall.stores.first { $0.id == recall.store }?.label ?? "the repo picked on the left") : (memo.map { ($0.store == "global" ? "g" : "p") + $0.n } ?? ""))
-						field("Question", $recall.q, 54)
-						field("Answer", $recall.a, 160)
+					.frame(maxHeight: .infinity)
+					Rectangle().fill(Ink.line).frame(height: 1)
+					VStack(alignment: .leading, spacing: 3) {
 						HStack(spacing: 8) {
-							Menu {
-								Button("no domain") { recall.c = "" }
-								ForEach(Recall.domains, id: \.self) { name in
-									Button(name) { recall.c = name }
-								}
-							} label: {
-								Image(systemName: "scope").font(.system(size: 12)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.accent)
-								Text(recall.c.isEmpty ? "no domain" : recall.c).font(.system(size: 11)).foregroundStyle(recall.c.isEmpty ? Ink.dim : Ink.fg)
-							}
-							.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("The one domain of the record")
-							Spacer(minLength: 4)
-						}
-						field("Tags, comma separated", $recall.k, 30)
-						if let memo, !recall.adding {
-							VStack(alignment: .leading, spacing: 3) {
-								Label(String(memo.t.prefix(19)).replacingOccurrences(of: "T", with: " "), systemImage: "clock")
-								Label(recall.short(memo.p), systemImage: "folder")
-								if !memo.s.isEmpty {
-									Label(recall.sessions.first { $0.store == memo.store && $0.session == memo.s }.map { $0.title.isEmpty ? memo.s : $0.title } ?? memo.s, systemImage: "text.bubble")
-								}
-							}
-							.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).textSelection(.enabled).cursor(.iBeam)
-						}
-						Rectangle().fill(Ink.line).frame(height: 1)
-						HStack(spacing: 6) {
-							Act(name: "checkmark", tip: recall.adding ? "Store the record in the repo picked on the left" : "Save the record") { recall.save() }
-							if memo != nil, !recall.adding {
-								Act(name: "trash", tip: "Drop the record from its store", danger: true) { recall.drop() }
-							}
-							Spacer(minLength: 4)
-							if let memo, !recall.adding {
-								if let log = recall.sessions.first(where: { $0.store == memo.store && $0.session == memo.s && !$0.transcript.isEmpty })?.transcript {
-									Act(name: "text.bubble", tip: "Open the transcript of the session that wrote it") {
-										model.memoryOpen = false
-										model.jump(log, nil)
-									}
-								}
-								if let repo = recall.stores.first(where: { $0.id == memo.store })?.repo, !repo.isEmpty {
-									Act(name: "folder", tip: "Open the repo in Slyed") {
-										model.memoryOpen = false
-										model.adopt(repo)
-									}
-								}
+							head("Brain · \(recall.memos.count) records")
+							Toggles {
+								Icon(name: "square.grid.2x2", on: flat, tip: "2D: every record, repo, session, domain and tag seen from above") { flat = true }
+								Icon(name: "cube", on: !flat, tip: "3D: every record tied to its repo, session, domain and tags; drag orbits, shift or right drag pans, scroll or pinch zooms, click a record opens it, click a domain filters") { flat = false }
 							}
 						}
-					} else {
-						head("Record")
-						Text("Pick a record to read, align or drop it, or + to store a new one in the repo picked on the left.").font(.system(size: 12)).foregroundStyle(Ink.dim)
-						Spacer()
+						.padding(.horizontal, 10).padding(.top, 6)
+						chart.padding(.horizontal, 10).padding(.bottom, 10)
 					}
+					.frame(height: box.size.height * 0.4).frame(maxWidth: .infinity).background(Ink.pane)
 				}
-				.padding(10).frame(width: 380).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
+				VStack(spacing: 4) {
+					Draft(pulse: model.pulse, hint: "The question of a new record, + opens it for the repo picked on the left", deep: 0)
+					MemoryBar(model: model, recall: recall)
+				}
+				.modifier(Composer(deep: 0))
+				.frame(width: min(560, max(380, (box.size.width + (model.bare ? 0 : model.width + 16)) * 0.36)) - 20)
+				.padding(10)
 			}
 		}
 		.foregroundStyle(Ink.fg)
@@ -474,5 +556,8 @@ struct MemoryPanel: View {
 		.background(Ink.pane, ignoresSafeAreaEdges: [])
 		.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
+		.onAppear { arrange() }
+		.onChange(of: recall.memos) { arrange() }
+		.onChange(of: recall.sessions) { arrange() }
 	}
 }

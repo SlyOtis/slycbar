@@ -19,6 +19,8 @@ struct Reading: Decodable {
 		let email: String
 		let name: String?
 		let plan: String?
+		let subscription: String?
+		let subscribed: String?
 		let active: Bool
 		let five: Slot?
 		let seven: Slot?
@@ -315,6 +317,11 @@ struct Card: View {
 		return rows
 	}
 
+	var paid: String {
+		let since = account.subscribed ?? ""
+		return "subscription " + (account.subscription ?? "").replacingOccurrences(of: "_", with: " ") + (since.isEmpty ? "" : " · since " + String(since.prefix(10)))
+	}
+
 	var status: Text {
 		guard account.error != nil || age > 600 else { return Text("all good") }
 		let late = age > 600 ? "as of \(ago(age)) ago" : ""
@@ -328,15 +335,25 @@ struct Card: View {
 				Dot(on: account.active)
 				Text(account.name ?? account.email).fontWeight(.semibold).fixedSize()
 				Text(account.email).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-				if let plan = account.plan, !plan.isEmpty {
-					Text(plan).font(.system(size: 10)).foregroundStyle(Ink.dim).fixedSize()
-				}
-				if !account.active {
-					Cross(ask: nil) { model.send(.forget(account.email)) }.opacity(over ? 1 : 0).help("Forget")
-				}
+				Text(account.plan ?? "").font(.system(size: 10)).foregroundStyle(Ink.dim).fixedSize().opacity(over && !account.active ? 0.2 : 1)
+					.overlay(alignment: .trailing) {
+						if !account.active {
+							Cross(ask: nil) { model.send(.forget(account.email)) }.opacity(over ? 1 : 0).help("Forget")
+						}
+					}
 			}
 			Limits(rows: rows, stale: age > 600)
-			status.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+			HStack(spacing: 7) {
+				status.lineLimit(1)
+				Spacer(minLength: 7)
+				if let subscription = account.subscription, !subscription.isEmpty {
+					Text(paid).foregroundColor(subscription == "active" ? Ink.dim : Ink.bad).lineLimit(1)
+					Text("cancel").underline().foregroundStyle(Ink.dim).contentShape(Rectangle())
+						.onTapGesture { NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/billing")!) }
+						.help("Open the billing page of claude.ai, where the subscription of the account signed in there is cancelled")
+				}
+			}
+			.font(.system(size: 10)).foregroundStyle(Ink.dim)
 		}
 		.padding(EdgeInsets(top: 7, leading: 9, bottom: 7, trailing: 9))
 		.background(RoundedRectangle(cornerRadius: 9).fill(account.active || over ? Ink.hover : Color.clear))

@@ -4,6 +4,26 @@ import SwiftUI
 final class Recall: ObservableObject {
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product"]
 	static let orders = [("newest", "arrow.down", "Newest first"), ("oldest", "arrow.up", "Oldest first"), ("relevance", "text.magnifyingglass", "Most relevant to the search first"), ("domain", "scope", "By domain, newest first in each"), ("repo", "folder", "By repo, newest first in each")]
+	static func tone(_ domain: String) -> (icon: String, tint: Color) {
+		switch domain {
+		case "access": return ("lock", Ink.bad)
+		case "api": return ("arrow.left.arrow.right", Ink.info)
+		case "database": return ("cylinder", Ink.good)
+		case "ui": return ("macwindow", Ink.accent)
+		case "workflow": return ("arrow.triangle.2.circlepath", Ink.busy)
+		case "code": return ("chevron.left.forwardslash.chevron.right", Ink.info)
+		case "naming": return ("textformat", Ink.warn)
+		case "git": return ("arrow.triangle.branch", Ink.busy)
+		case "deploy": return ("shippingbox", Ink.warn)
+		case "testing": return ("checkmark.seal", Ink.good)
+		case "tooling": return ("wrench.adjustable", Ink.warn)
+		case "infra": return ("server.rack", Ink.info)
+		case "docs": return ("doc.text", Ink.dim)
+		case "product": return ("sparkles", Ink.accent)
+		default: return ("scope", Ink.dim)
+		}
+	}
+
 	@Published var stores: [MemoStore] = []
 	@Published var memos: [Memo] = []
 	@Published var sessions: [MemoSession] = []
@@ -24,7 +44,6 @@ final class Recall: ObservableObject {
 	@Published var k = ""
 	@Published var lessons: [Lesson] = []
 	@Published var drafts = false
-	@Published var graph = false
 	@Published var lesson = ""
 	@Published var why = ""
 	var load: () -> Void = {}

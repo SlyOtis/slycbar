@@ -1267,6 +1267,10 @@ public final class Store {
 		"""
 		ALTER TABLE tasks DROP COLUMN file;
 		DELETE FROM links WHERE target_kind = 'file' AND (path LIKE '.claude/tasks/%' OR path LIKE '%/.claude/tasks/%');
+		""",
+		"""
+		ALTER TABLE accounts ADD COLUMN subscription TEXT NOT NULL DEFAULT '';
+		ALTER TABLE accounts ADD COLUMN subscribed_at TEXT NOT NULL DEFAULT '';
 		"""
 	]
 

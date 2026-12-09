@@ -272,9 +272,7 @@ struct Shell: View {
 	}
 
 	@ViewBuilder var bar: some View {
-		if model.memoryOpen {
-			MemoryBar(model: model, recall: model.recall)
-		} else if !model.inspected.isEmpty, !model.boardOpen {
+		if !model.inspected.isEmpty, !model.boardOpen {
 			Text(model.short(model.inspected)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 			Toggles {
 				Icon(name: "point.3.connected.trianglepath.dotted", on: !model.outline, tip: "Graph: this level drawn with what it holds, calls and uses") { model.outline = false }

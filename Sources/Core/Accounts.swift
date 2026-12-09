@@ -149,7 +149,7 @@ enum Accounts {
 				let wait = min(($0["wait"] as? Double ?? 150) * 2, 3600)
 				$0["wait"] = Int(wait)
 				$0["retry"] = Int(now + wait)
-				$0["error"] = reply.code == 400 || reply.code == 401 ? "login" : "token"
+				$0["error"] = (reply.code == 400 || reply.code == 401 ? "login" : "token") + ((Base.parse(reply.text)?["error"] as? String).map { " · " + $0 } ?? "")
 			}
 			return exp > now * 1000 ? access : nil
 		}
@@ -191,6 +191,9 @@ enum Accounts {
 		guard reply.code == 200, let all = Base.parse(reply.text) else {
 			usage(email) { $0["error"] = "http \(reply.code)" }
 			return
+		}
+		if let org = Base.parse(ask("profile", token).text)?["organization"] as? Json {
+			Index.open()?.exec("UPDATE accounts SET subscription = ?, subscribed_at = ? WHERE email = ?", [org["subscription_status"] as? String ?? "", org["subscription_created_at"] as? String ?? "", email])
 		}
 		let scoped = (all["limits"] as? [Json] ?? []).first { ((($0["scope"] as? Json)?["model"] as? Json)?["display_name"] as? String) == "Fable" }
 		var credits: Any = NSNull()

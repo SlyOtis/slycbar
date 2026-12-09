@@ -284,8 +284,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
 	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3))))
-	#expect(before.version == Store.migrations.count - 3)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(4))))
+	#expect(before.version == Store.migrations.count - 4)
 	#expect(before.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
@@ -297,8 +297,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
 	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(2))))
-	#expect(before.version == Store.migrations.count - 2)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3))))
+	#expect(before.version == Store.migrations.count - 3)
 	#expect(before.rows("SELECT name FROM sqlite_master WHERE name = 'feeds'").isEmpty)
 	let after = try #require(Store(path))
 	#expect(after.rows("SELECT name FROM pragma_table_info('feeds')").map { $0.text(0) } == ["name", "body", "at"])

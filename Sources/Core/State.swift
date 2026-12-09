@@ -48,11 +48,11 @@ enum State {
 			barAt = found.real(9)
 		}
 		let active = Accounts.active()
-		let known = store?.rows("SELECT email, name, org, plan FROM accounts ORDER BY email") ?? []
+		let known = store?.rows("SELECT email, name, org, plan, subscription, subscribed_at FROM accounts ORDER BY email") ?? []
 		let usage = store.map { Accounts.usages($0) } ?? [:]
 		let accounts: [Json] = known.map { found in
 			let email = found.text(0)
-			var all: Json = ["name": found.text(1), "org": found.text(2), "plan": found.text(3)]
+			var all: Json = ["name": found.text(1), "org": found.text(2), "plan": found.text(3), "subscription": found.text(4), "subscribed": found.text(5)]
 			all["email"] = email
 			all["active"] = email == active
 			for (key, value) in usage[email] as? Json ?? [:] {

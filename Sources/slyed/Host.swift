@@ -3453,6 +3453,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 
 	@objc func goSearch(_ sender: Any?) {
 		loadPool()
+		if model.memoryOpen {
+			model.seek()
+			return
+		}
 		model.palette = "search"
 		model.query = ""
 	}
