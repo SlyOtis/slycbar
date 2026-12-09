@@ -600,8 +600,8 @@ enum Tasks {
 		return (id, "\(id)-\(slug)", follows)
 	}
 
-	static var program: String { Base.env["SLYCBAR_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude" }
-	static let workers = 3
+	static var program: String { Base.env["SLYCBAR_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? Tools.text("claude.program") }
+	static var workers: Int { Int(Tools.number("workers")) }
 
 	static var runs: String { Base.cache + "/runs" }
 
@@ -615,7 +615,8 @@ enum Tasks {
 		let order = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !order.isEmpty else { return Base.fail("usage: slybar tasks plan \"<the order in words>\"", 2) }
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
-		let ran = Base.run(program, ["-p", "--permission-mode", "plan", "--permission-prompts", "none", "--output-format", "json"], input: planning + "\n\nORDER:\n" + order, dir: main)
+		let planner = Tools.text("model.planner")
+		let ran = Base.run(program, ["-p"] + (planner.isEmpty ? [] : ["--model", planner]) + ["--permission-mode", "plan", "--permission-prompts", "none", "--output-format", "json"], input: planning + "\n\nORDER:\n" + order, dir: main)
 		guard ran.code == 0, let wrap = Base.parse(ran.out), let text = wrap["result"] as? String, let from = text.firstIndex(of: "{"), let to = text.lastIndex(of: "}"), from < to,
 			let drawn = Base.parse(String(text[from...to])) else { return Base.fail("plan: claude gave no json object") }
 		func said(_ one: Json, _ key: String) -> String { (one[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -727,7 +728,7 @@ enum Tasks {
 			let prompt = runs + "/" + name + "-" + id + ".prompt"
 			let log = runs + "/" + name + "-" + id + ".log"
 			Base.write(prompt, said.out)
-			let started = Base.run("/bin/sh", ["-c", "nohup \"$0\" -p --agent task --permission-mode acceptEdits --permission-prompts none --allowedTools Bash --session-id \"$1\" < \"$2\" > \"$3\" 2>&1 & echo $!", program, session, prompt, log], dir: work)
+			let started = Base.run("/bin/sh", ["-c", "nohup \"$0\" -p --agent task --permission-mode acceptEdits --permission-prompts none --allowedTools Bash --session-id \"$1\" ${4:+--model \"$4\"} < \"$2\" > \"$3\" 2>&1 & echo $!", program, session, prompt, log, Tools.text("model.worker")], dir: work)
 			guard started.code == 0, let pid = Int(started.out.trimmingCharacters(in: .whitespacesAndNewlines)) else {
 				Base.say("task \(id): no worker started")
 				continue
@@ -1665,7 +1666,7 @@ enum Tasks {
 			Base.write(prompt, message + "\n" + (outcome == "deleted" ? "Decide whether task \(task) goes on." : "Continue task \(task) from where you stopped."))
 			if Base.run("/usr/bin/pgrep", ["-f", worker]).code == 0 {
 				found = "kept on the task, the worker is still running"
-			} else if !work.isEmpty, let pid = Int(Base.run("/bin/sh", ["-c", "nohup \"$0\" -p --agent task --permission-mode acceptEdits --permission-prompts none --allowedTools Bash --resume \"$1\" < \"$2\" >> \"$3\" 2>&1 & echo $!", program, worker, prompt, runs + "/" + name + "-\(task).log"], dir: work).out.trimmingCharacters(in: .whitespacesAndNewlines)) {
+			} else if !work.isEmpty, let pid = Int(Base.run("/bin/sh", ["-c", "nohup \"$0\" -p --agent task --permission-mode acceptEdits --permission-prompts none --allowedTools Bash --resume \"$1\" ${4:+--model \"$4\"} < \"$2\" >> \"$3\" 2>&1 & echo $!", program, worker, prompt, runs + "/" + name + "-\(task).log", Tools.text("model.worker")], dir: work).out.trimmingCharacters(in: .whitespacesAndNewlines)) {
 				put(file, "status", "doing")
 				found = "worker resumed, pid \(pid)"
 			}

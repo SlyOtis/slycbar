@@ -378,7 +378,7 @@ struct GitSection: View {
 			} else {
 				GeometryReader { area in
 					let share = CGFloat(model.splits["split.git.side"] ?? 0.3)
-					let room = max(area.size.width - 11, 1)
+					let room = max(area.size.width - 6, 1)
 					HStack(alignment: .top, spacing: 0) {
 						side.frame(width: room * share).frame(maxHeight: .infinity, alignment: .top)
 						Splitter(model: model, key: "split.git.side", total: room, usual: 0.3)

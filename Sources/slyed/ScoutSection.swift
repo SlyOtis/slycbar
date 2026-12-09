@@ -236,7 +236,7 @@ struct ScoutSection: View {
 		let item = lookout.at >= 0 && lookout.at < shown.count ? shown[lookout.at] : nil
 		GeometryReader { area in
 			let share = CGFloat(model.splits["split.scout.side"] ?? 0.6)
-			let room = max(area.size.width - 11, 1)
+			let room = max(area.size.width - 6, 1)
 			HStack(alignment: .top, spacing: 0) {
 				grid(shown, item == nil ? area.size.width : room * share).frame(maxHeight: .infinity, alignment: .top)
 				if let item {

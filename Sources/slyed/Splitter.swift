@@ -12,8 +12,8 @@ struct Splitter: View {
 	@State private var held = false
 
 	var body: some View {
-		Rectangle().fill(held || from != nil ? Ink.accent.opacity(0.22) : Color.clear).frame(width: down ? nil : 11, height: down ? 11 : nil).frame(maxWidth: down ? .infinity : nil, maxHeight: down ? nil : .infinity).contentShape(Rectangle())
-			.overlay(Capsule().fill(held || from != nil ? Ink.accent : Color.white.opacity(0.3)).frame(width: down ? 40 : 3, height: down ? 3 : 40))
+		Color.clear.frame(width: down ? nil : 6, height: down ? 6 : nil).frame(maxWidth: down ? .infinity : nil, maxHeight: down ? nil : .infinity)
+			.overlay(Color.clear.frame(width: down ? nil : 14, height: down ? 14 : nil).contentShape(Rectangle())
 			.cursor(down ? .resizeUpDown : .resizeLeftRight)
 			.onHover { over in
 				held = over
@@ -38,5 +38,7 @@ struct Splitter: View {
 				}
 			})
 			.tip("Drag to resize; the split is remembered")
+			)
+			.zIndex(1)
 	}
 }

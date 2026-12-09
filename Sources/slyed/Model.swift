@@ -129,7 +129,7 @@ final class Model: ObservableObject {
 	@Published var graph = false
 	@Published var drawing = false
 	@Published var whole = false
-	@Published var bare = UserDefaults.standard.bool(forKey: "bare")
+	@Published var bare = false
 	@Published var full = false
 	var fill: () -> Void = {}
 	@Published var atlas = ""
@@ -137,7 +137,10 @@ final class Model: ObservableObject {
 	@Published var graphAim = ""
 	@Published var indexed = 0
 	@Published var set: [String: Any] = [:]
+	@Published var looking = ""
+	@Published var vectoring = ""
 	var store: (String, String) -> Void = { _, _ in }
+	var embed: () -> Void = {}
 	let live = Live()
 	var stream: () -> Void = {}
 	let depot = Depot()
@@ -471,7 +474,7 @@ final class Model: ObservableObject {
 	func seek() {
 		scope = boardOpen ? "board" : memoryOpen ? "memory" : screen
 		palette = "search"
-		query = scope == "board" ? needle : scope == "memory" ? recall.query : scope == "scout" ? lookout.query : grove.query
+		query = scope == "board" ? needle : scope == "memory" ? recall.query : scope == "scout" ? lookout.query : scope == "settings" ? looking : grove.query
 	}
 
 	func passes(_ card: Card) -> Bool {
@@ -632,7 +635,7 @@ final class Model: ObservableObject {
 	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
 	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
 	var questioning: Bool { screen == "questions" && items != "draft" && !plan.isEmpty && question >= 0 && question < questions.count }
-	static let dialogs = ["project", "settings", "questions"]
+	static let dialogs = ["project", "questions"]
 	var dialog: Bool { Model.dialogs.contains(screen) }
 	var paged: Bool { !screen.isEmpty && !dialog }
 
@@ -705,13 +708,15 @@ final class Model: ObservableObject {
 			busy = false
 			return
 		}
-		if palette == "search", ["memory", "scout", "git"].contains(scope) {
+		if palette == "search", ["memory", "scout", "git", "settings"].contains(scope) {
 			if scope == "memory" {
 				recall.query = query
 				recall.seek()
 			} else if scope == "scout" {
 				lookout.query = query
 				lookout.seek()
+			} else if scope == "settings" {
+				looking = query
 			} else {
 				grove.query = query
 			}

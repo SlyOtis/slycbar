@@ -10,7 +10,7 @@ import WidgetKit
 import UserNotifications
 import tray
 
-final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply {
+final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation, WKScriptMessageHandlerWithReply {
 	let model = Model()
 	let servers = Servers()
 	let index = Index()
@@ -35,7 +35,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	lazy var active: Pad = pad
 	var mirrored = ""
 	var fogged = false
-	var chords: [String: (NSEvent.ModifierFlags, UInt16)] = [:]
+	var chords: [String: (NSEvent.ModifierFlags, UInt16, String)] = [:]
+	var answers: [NSMenuItem] = []
 	var staged = false
 	let scroller = NSScrollView()
 	let bar = tray.Host(script: Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", dir: (cache as NSString).deletingLastPathComponent + "/tray", show: CommandLine.arguments.contains("show"), database: database)
@@ -821,20 +822,23 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		sheet.notes = found
 	}
 
-	func chord(_ text: String) -> (NSEvent.ModifierFlags, UInt16)? {
+	func chord(_ text: String) -> (NSEvent.ModifierFlags, UInt16, String)? {
 		let codes: [String: UInt16] = ["return": 36, "enter": 36, "space": 49, "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, "/": 44, ".": 47, ",": 43]
 		var flags: NSEvent.ModifierFlags = []
 		var code: UInt16?
+		var key = ""
 		for part in text.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {
 			switch part {
 			case "cmd", "command", "⌘": flags.insert(.command)
 			case "opt", "option", "alt", "⌥": flags.insert(.option)
 			case "ctrl", "control", "⌃": flags.insert(.control)
 			case "shift", "⇧": flags.insert(.shift)
-			default: code = codes[part]
+			default:
+				code = codes[part]
+				key = part == "return" || part == "enter" ? "\r" : part == "space" ? " " : part
 			}
 		}
-		return code.map { (flags, $0) }
+		return code.map { (flags, $0, key) }
 	}
 
 	func struck(_ name: String, _ event: NSEvent) -> Bool {
@@ -2940,8 +2944,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.tuned = changed
 				self.pad.tracing = given["traces"] as? Bool != false
 				self.patience = given["idle.ask"] as? Double ?? 30
-				for (name, usual) in [("accept", "cmd+return"), ("reject", "opt+return"), ("ask", "ctrl+return")] {
+				for (at, (name, usual)) in [("accept", "cmd+return"), ("reject", "opt+return"), ("ask", "ctrl+return")].enumerated() {
 					self.chords[name] = self.chord(given[name] as? String ?? usual) ?? self.chord(usual)
+					if let chord = self.chords[name], at < self.answers.count {
+						self.answers[at].keyEquivalent = chord.2
+						self.answers[at].keyEquivalentModifierMask = chord.0
+					}
 				}
 				self.zooms = given.filter { $0.key.hasPrefix("zoom.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
 				self.model.splits = given.filter { $0.key.hasPrefix("split.") }.compactMapValues { ($0 as? NSNumber)?.doubleValue }
@@ -2950,6 +2958,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.pad.tints = ["read", "edited", "wrote"].enumerated().map { n, key in (given[key] as? String).flatMap { Int($0.dropFirst(), radix: 16) } ?? [0x56a8f5, 0xef8221, 0x6aab73][n] }
 				self.pad.gutter?.needsDisplay = true
 				self.model.hidden = Set(["agents", "meters", "stats", "warp", "chat"].filter { given[$0] as? Bool == false })
+				self.model.bare = given["bare"] as? Bool == true
 				self.model.graph = given["graph"] as? Bool == true
 				self.model.drawing = given["drawing"] as? Bool == true
 				if let hex = given["accent"] as? String, hex.count == 7, let rgb = Int(hex.dropFirst(), radix: 16) {
@@ -3531,6 +3540,46 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 		}
 	}
+	func embedAll() {
+		guard model.vectoring.isEmpty else { return }
+		let script = Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? ""
+		model.vectoring = "starting"
+		DispatchQueue.global(qos: .utility).async {
+			let task = Process()
+			let pipe = Pipe()
+			task.executableURL = URL(fileURLWithPath: script)
+			task.arguments = ["memory", "vectorize"]
+			task.environment = tools()
+			task.standardOutput = pipe
+			task.standardError = pipe
+			do {
+				try task.run()
+			} catch {
+				DispatchQueue.main.async {
+					self.model.vectoring = ""
+					self.model.status = "slybar memory vectorize did not start"
+				}
+				return
+			}
+			var last = ""
+			while true {
+				let data = pipe.fileHandleForReading.availableData
+				if data.isEmpty { break }
+				if let line = String(decoding: data, as: UTF8.self).split(separator: "\n").last {
+					let said = String(line)
+					last = said
+					DispatchQueue.main.async { self.model.vectoring = said }
+				}
+			}
+			task.waitUntilExit()
+			let ended = last
+			DispatchQueue.main.async {
+				self.model.vectoring = ""
+				self.model.status = ended.isEmpty ? "slybar memory vectorize ended with nothing to say" : ended
+			}
+		}
+	}
+
 	@objc func gitPanel(_ sender: Any?) {
 		openScreen("git")
 	}
@@ -4527,6 +4576,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			refresh()
 		}
 		tune()
+		store("", "")
 	}
 
 	func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
@@ -4660,9 +4710,257 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
+	var target: String {
+		var folder: ObjCBool = false
+		let chosen = model.selected.isEmpty ? model.root : model.selected
+		return FileManager.default.fileExists(atPath: chosen, isDirectory: &folder) && folder.boolValue ? chosen : (chosen as NSString).deletingLastPathComponent
+	}
+
+	@objc func newFile(_ sender: Any?) { model.make(target, false) }
+	@objc func newFolder(_ sender: Any?) { model.make(target, true) }
+
+	@objc func openProject(_ sender: Any?) {
+		let panel = NSOpenPanel()
+		panel.canChooseDirectories = true
+		panel.canChooseFiles = false
+		panel.canCreateDirectories = true
+		panel.prompt = "Open"
+		if panel.runModal() == .OK, let url = panel.url {
+			show(url.path)
+		}
+	}
+
+	@objc func closeProject(_ sender: Any?) {
+		model.drop(model.root)
+		if let next = model.roots.last {
+			show(next)
+		}
+	}
+
+	@objc func openPath(_ sender: NSMenuItem) {
+		if let path = sender.representedObject as? String {
+			show(path)
+		}
+	}
+
+	@objc func saveAll(_ sender: Any?) {
+		for path in model.dirty where path != model.file && path != model.beside {
+			guard let text = drafts[path] else { continue }
+			do {
+				try text.write(toFile: path, atomically: true, encoding: .utf8)
+			} catch {
+				model.status = "not saved: " + error.localizedDescription
+				return
+			}
+			model.dirty.remove(path)
+			drafts[path] = nil
+		}
+		let was = active
+		if model.dirty.contains(model.beside) {
+			active = aside
+			save(nil)
+		}
+		if model.dirty.contains(model.file) {
+			active = pad
+			save(nil)
+		}
+		active = was
+		win.isDocumentEdited = !model.dirty.isEmpty
+	}
+
+	@objc func sidebar(_ sender: Any?) {
+		withAnimation(.easeOut(duration: 0.2)) { model.bare.toggle() }
+		store("bare", model.bare ? "true" : "false")
+	}
+
+	@objc func fullScreen(_ sender: Any?) { model.fill() }
+	@objc func boardPanel(_ sender: Any?) { model.board() }
+	@objc func graphPanel(_ sender: Any?) { model.chart(model.root) }
+	@objc func inspectPanel(_ sender: Any?) { model.inspect(model.file) }
+	@objc func warpPage(_ sender: Any?) { model.warp() }
+	@objc func impactPage(_ sender: Any?) { model.impact() }
+	@objc func closeSide(_ sender: Any?) { unbeside() }
+
+	@objc func sideBySide(_ sender: Any?) {
+		var folder: ObjCBool = false
+		let chosen = model.selected
+		if !chosen.isEmpty, chosen != model.file, FileManager.default.fileExists(atPath: chosen, isDirectory: &folder), !folder.boolValue {
+			beside(chosen)
+			return
+		}
+		let panel = NSOpenPanel()
+		panel.canChooseDirectories = false
+		panel.canChooseFiles = true
+		panel.showsHiddenFiles = true
+		if panel.runModal() == .OK, let url = panel.url {
+			beside(url.path)
+		}
+	}
+
+	@objc func answer(_ sender: NSMenuItem) {
+		if sender.tag == 2 {
+			ask(model.pulse.draft)
+			model.pulse.draft = ""
+			return
+		}
+		let verdict = sender.tag == 1 ? "rejected" : "accepted"
+		if model.reviewing {
+			judge(model.hunk, verdict)
+		} else if model.questioning {
+			judge(model.question, verdict)
+		} else if model.screen == "changelog" {
+			judgeLine(verdict)
+		} else if model.screen == "scout" {
+			judgeScout(sender.tag == 1 ? "dropped" : "look")
+		} else if model.screen == "design", model.studio.part != "spec", model.studio.opened == 0 {
+			judgeDesign(verdict)
+		}
+	}
+
+	func page(_ name: String, _ text: String) {
+		DispatchQueue.global(qos: .userInitiated).async {
+			try? FileManager.default.createDirectory(atPath: cache, withIntermediateDirectories: true)
+			let path = cache + "/" + name
+			try? text.write(toFile: path, atomically: true, encoding: .utf8)
+			DispatchQueue.main.async { self.show(path, record: true, keep: false) }
+		}
+	}
+
+	@objc func helpPage(_ sender: Any?) {
+		let path = NSHomeDirectory() + "/.slycbar/plugin/skills/slycbar/SKILL.md"
+		guard FileManager.default.fileExists(atPath: path) else {
+			model.status = "the slycbar plugin is not installed, run slybar install"
+			return
+		}
+		show(path)
+	}
+
+	@objc func shortcutsPage(_ sender: Any?) {
+		var lines = ["# Keyboard Shortcuts", "", "Every key of the menu bar, read from the menu itself.", ""]
+		func keys(_ item: NSMenuItem) -> String {
+			let flags = item.keyEquivalentModifierMask
+			let key = item.keyEquivalent == "\r" ? "↩" : item.keyEquivalent == " " ? "Space" : item.keyEquivalent.uppercased()
+			return (flags.contains(.control) ? "⌃" : "") + (flags.contains(.option) ? "⌥" : "") + (flags.contains(.shift) ? "⇧" : "") + (flags.contains(.command) ? "⌘" : "") + key
+		}
+		func list(_ menu: NSMenu) -> [String] {
+			if menu.delegate === self {
+				menuNeedsUpdate(menu)
+			}
+			var rows: [String] = []
+			for item in menu.items where !item.isSeparatorItem {
+				if !item.keyEquivalent.isEmpty {
+					rows.append("| " + item.title + " | " + keys(item) + " |")
+				}
+				if let inner = item.submenu {
+					rows += list(inner)
+				}
+			}
+			return rows
+		}
+		for top in NSApp.mainMenu?.items ?? [] {
+			guard let menu = top.submenu else { continue }
+			let rows = list(menu)
+			if !rows.isEmpty {
+				lines += ["## " + menu.title, "", "| Item | Key |", "| --- | --- |"] + rows + [""]
+			}
+		}
+		page("keyboard-shortcuts.md", lines.joined(separator: "\n"))
+	}
+
+	@objc func reportPage(_ sender: Any?) {
+		model.status = "reading slybar status"
+		slybar(["status"]) { code, out in
+			guard code == 0, !out.isEmpty else {
+				self.model.status = "slybar status did not answer"
+				return
+			}
+			self.page("slybar-status.md", "# slybar status\n\n```\n" + out.trimmingCharacters(in: .whitespacesAndNewlines) + "\n```\n")
+		}
+	}
+
+	func menuNeedsUpdate(_ menu: NSMenu) {
+		if menu.title == "Open Recent" {
+			menu.removeAllItems()
+			var items: [(String, String)] = model.roots.reversed().map { (model.label($0), $0) }
+			if !items.isEmpty, !model.recent.isEmpty {
+				items.append(("-", ""))
+			}
+			items += model.recent.prefix(12).map { (($0 as NSString).lastPathComponent, $0) }
+			for (title, path) in items {
+				if title == "-" {
+					menu.addItem(.separator())
+					continue
+				}
+				let item = menu.addItem(withTitle: title, action: #selector(openPath(_:)), keyEquivalent: "")
+				item.representedObject = path
+				item.toolTip = model.short(path)
+			}
+			if items.isEmpty {
+				menu.addItem(withTitle: "No Recent Items", action: nil, keyEquivalent: "").isEnabled = false
+			}
+		} else if menu.title == "Window" {
+			for item in menu.items where item.tag == 77 {
+				menu.removeItem(item)
+			}
+			guard !model.roots.isEmpty else { return }
+			let divider = NSMenuItem.separator()
+			divider.tag = 77
+			menu.addItem(divider)
+			for (at, path) in model.roots.enumerated() {
+				let item = menu.addItem(withTitle: model.label(path), action: #selector(openPath(_:)), keyEquivalent: at < 9 ? String(at + 1) : "")
+				item.keyEquivalentModifierMask = [.command, .control]
+				item.representedObject = path
+				item.toolTip = model.short(path)
+				item.state = path == model.root ? .on : .off
+				item.tag = 77
+			}
+		}
+	}
+
+	func validateMenuItem(_ item: NSMenuItem) -> Bool {
+		guard let action = item.action else { return true }
+		let file = !model.file.isEmpty
+		let text = file && model.media.isEmpty
+		let finding = !model.paged && !model.memoryOpen && file
+		let open: [Selector: Bool] = [#selector(boardPanel(_:)): model.boardOpen, #selector(kitPanel(_:)): model.kitOpen, #selector(memoryPanel(_:)): model.memoryOpen, #selector(questionsPanel(_:)): model.screen == "questions",
+			#selector(worktreePanel(_:)): model.screen == "git", #selector(gitPanel(_:)): model.screen == "git", #selector(projectPanel(_:)): model.screen == "project", #selector(scoutPanel(_:)): model.screen == "scout",
+			#selector(changelogPanel(_:)): model.screen == "changelog", #selector(designPanel(_:)): model.screen == "design", #selector(tuning(_:)): model.screen == "settings",
+			#selector(graphPanel(_:)): !model.atlas.isEmpty, #selector(inspectPanel(_:)): !model.inspected.isEmpty]
+		if let on = open[action] {
+			item.state = on ? .on : .off
+		}
+		switch action {
+		case #selector(sidebar(_:)):
+			item.title = model.bare ? "Show Sidebar" : "Hide Sidebar"
+			return true
+		case #selector(fullScreen(_:)):
+			item.title = model.full ? "Exit Full Screen" : "Enter Full Screen"
+			return true
+		case #selector(save(_:)): return file || !model.beside.isEmpty
+		case #selector(saveAll(_:)): return !model.dirty.isEmpty
+		case #selector(reload(_:)), #selector(reveal(_:)), #selector(copyPath(_:)), #selector(copyRelative(_:)), #selector(sideBySide(_:)), #selector(inspectPanel(_:)), #selector(goLine(_:)), #selector(goComment(_:)), #selector(mention(_:)): return file
+		case #selector(copySpot(_:)), #selector(format(_:)), #selector(declaration(_:)), #selector(findServer(_:)): return text
+		case #selector(findNext(_:)), #selector(findPrevious(_:)), #selector(replace(_:)): return finding
+		case #selector(find(_:)): return finding || model.paged || model.memoryOpen
+		case #selector(newFile(_:)), #selector(newFolder(_:)), #selector(resync(_:)), #selector(reindex(_:)), #selector(graphPanel(_:)): return !model.root.isEmpty
+		case #selector(closeProject(_:)): return model.roots.count > 1
+		case #selector(closeSide(_:)): return !model.beside.isEmpty
+		case #selector(back(_:)): return model.earlier
+		case #selector(forward(_:)): return model.later
+		case #selector(flip(_:)), #selector(flipSides(_:)): return file && model.tracked
+		case #selector(openReview(_:)): return !model.plan.isEmpty
+		case #selector(nextStep(_:)), #selector(previousStep(_:)): return model.reviewing || model.questioning || !model.comparing.isEmpty
+		case #selector(acceptStep(_:)), #selector(rejectStep(_:)): return model.reviewing
+		case #selector(closeReview(_:)): return !model.plan.isEmpty || !model.comparing.isEmpty
+		case #selector(answer(_:)): return item.tag == 2 ? model.reviewing || model.sheeted || model.noting : model.reviewing || model.questioning || ["changelog", "scout", "design"].contains(model.screen)
+		default: return true
+		}
+	}
+
 	func menu() {
 		let main = NSMenu()
-		func add(_ title: String, _ items: [(String, Selector?, String, NSEvent.ModifierFlags)]) {
+		@discardableResult
+		func add(_ title: String, _ items: [(String, Selector?, String, NSEvent.ModifierFlags)]) -> NSMenu {
 			let top = NSMenuItem()
 			let menu = NSMenu(title: title)
 			for (name, action, key, flags) in items {
@@ -4675,18 +4973,46 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 			top.submenu = menu
 			main.addItem(top)
+			return menu
 		}
-		add("Slyed", [("Settings…", #selector(tuning(_:)), ",", .command), ("-", nil, "", []), ("Hide", #selector(NSApplication.hide(_:)), "h", .command), ("Quit", #selector(NSApplication.terminate(_:)), "q", .command)])
-		add("File", [("Open…", #selector(pick(_:)), "o", .command), ("Save", #selector(save(_:)), "s", .command), ("-", nil, "", []),
+		add("Slyed", [("About Slyed", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", []), ("-", nil, "", []), ("Settings…", #selector(tuning(_:)), ",", .command), ("-", nil, "", []), ("Hide", #selector(NSApplication.hide(_:)), "h", .command), ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), ("Show All", #selector(NSApplication.unhideAllApplications(_:)), "", []), ("-", nil, "", []), ("Quit", #selector(NSApplication.terminate(_:)), "q", .command)])
+		let file = add("File", [("New File…", #selector(newFile(_:)), "n", .command), ("New Folder…", #selector(newFolder(_:)), "n", [.command, .shift]), ("-", nil, "", []),
+			("Open…", #selector(pick(_:)), "o", .command), ("Open Recent", nil, "", []), ("Open as a Project…", #selector(openProject(_:)), "o", [.command, .option]), ("Close Project", #selector(closeProject(_:)), "w", [.command, .shift]), ("-", nil, "", []),
+			("Save", #selector(save(_:)), "s", .command), ("Save All", #selector(saveAll(_:)), "s", [.command, .option]), ("-", nil, "", []),
 			("Reload File from Disk", #selector(reload(_:)), "r", [.command, .option]), ("Resync Project", #selector(resync(_:)), "r", [.command, .control]), ("Reindex Project", #selector(reindex(_:)), "i", [.command, .control]), ("-", nil, "", []),
+			("Reveal in Finder", #selector(reveal(_:)), "j", [.command, .shift]), ("-", nil, "", []),
 			("Close", #selector(NSWindow.performClose(_:)), "w", .command)])
-		add("Edit", [("Undo", Selector(("undo:")), "z", .command), ("Redo", Selector(("redo:")), "z", [.command, .shift]), ("-", nil, "", []), ("Cut", #selector(NSText.cut(_:)), "x", .command), ("Copy", #selector(NSText.copy(_:)), "c", .command), ("Paste", #selector(NSText.paste(_:)), "v", .command), ("Select All", #selector(NSText.selectAll(_:)), "a", .command), ("-", nil, "", []), ("Find…", #selector(find(_:)), "f", .command), ("Find Next", #selector(findNext(_:)), "g", .command), ("Find Previous", #selector(findPrevious(_:)), "g", [.command, .shift]), ("Replace…", #selector(replace(_:)), "f", [.command, .option])])
-		add("Navigate", [("Search Everywhere…", #selector(goSearch(_:)), "k", .command), ("Search Everywhere…", #selector(goSearch(_:)), "k", .control), ("Go to File…", #selector(goFile(_:)), "o", [.command, .shift]), ("Recent Files", #selector(goRecent(_:)), "e", .command), ("Go to Line…", #selector(goLine(_:)), "l", .command), ("-", nil, "", []), ("Back", #selector(back(_:)), "[", .command), ("Forward", #selector(forward(_:)), "]", .command), ("Declaration", #selector(declaration(_:)), "b", .command), ("-", nil, "", []), ("Comment to Agent…", #selector(goComment(_:)), "m", [.command, .shift]), ("Mention to Claude Code", #selector(mention(_:)), "k", [.command, .option])])
+		let recent = NSMenu(title: "Open Recent")
+		recent.delegate = self
+		file.item(withTitle: "Open Recent")?.submenu = recent
+		let edit = add("Edit", [("Undo", Selector(("undo:")), "z", .command), ("Redo", Selector(("redo:")), "z", [.command, .shift]), ("-", nil, "", []), ("Cut", #selector(NSText.cut(_:)), "x", .command), ("Copy", #selector(NSText.copy(_:)), "c", .command), ("Paste", #selector(NSText.paste(_:)), "v", .command), ("Select All", #selector(NSText.selectAll(_:)), "a", .command), ("-", nil, "", []),
+			("Find…", #selector(find(_:)), "f", .command), ("Find Next", #selector(findNext(_:)), "g", .command), ("Find Previous", #selector(findPrevious(_:)), "g", [.command, .shift]), ("Replace…", #selector(replace(_:)), "f", [.command, .option]), ("-", nil, "", []),
+			("Format File", #selector(format(_:)), "l", [.command, .option]), ("-", nil, "", []),
+			("Accept", #selector(answer(_:)), "\r", .command), ("Reject", #selector(answer(_:)), "\r", .option), ("Ask", #selector(answer(_:)), "\r", .control), ("-", nil, "", []),
+			("Copy Path", #selector(copyPath(_:)), "c", [.command, .option]), ("Copy Relative Path", #selector(copyRelative(_:)), "c", [.command, .option, .shift]), ("Copy Path and Line", #selector(copySpot(_:)), "c", [.command, .option, .control])])
+		for (at, title) in ["Accept", "Reject", "Ask"].enumerated() {
+			if let item = edit.item(withTitle: title) {
+				item.tag = at
+				answers.append(item)
+			}
+		}
+		add("Navigate", [("Search Everywhere…", #selector(goSearch(_:)), "k", .command), ("Search Everywhere…", #selector(goSearch(_:)), "k", .control), ("Go to File…", #selector(goFile(_:)), "o", [.command, .shift]), ("Recent Files", #selector(goRecent(_:)), "e", .command), ("Go to Line…", #selector(goLine(_:)), "l", .command), ("-", nil, "", []), ("Back", #selector(back(_:)), "[", .command), ("Forward", #selector(forward(_:)), "]", .command), ("Declaration", #selector(declaration(_:)), "b", .command), ("-", nil, "", []), ("Comment to Agent…", #selector(goComment(_:)), "m", [.command, .shift]), ("Mention to Claude Code", #selector(mention(_:)), "k", [.command, .option]), ("-", nil, "", []), ("Plan an Order…", #selector(goOrder(_:)), "k", [.command, .shift]), ("Find a Language Server", #selector(findServer(_:)), "", [])])
 		add("Review", [("Open Review", #selector(openReview(_:)), "r", [.command, .shift]), ("-", nil, "", []),
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
-		add("View", [("Questions", #selector(questionsPanel(_:)), "2", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command),("Memory", #selector(memoryPanel(_:)), "8", .command),("Git", #selector(gitPanel(_:)), "9", .command),("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("-", nil, "", []), ("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift])])
+		add("View", [("Hide Sidebar", #selector(sidebar(_:)), "s", [.command, .shift]), ("Enter Full Screen", #selector(fullScreen(_:)), "f", [.command, .control]), ("-", nil, "", []),
+			("Board", #selector(boardPanel(_:)), "1", .command), ("Questions", #selector(questionsPanel(_:)), "2", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command),
+			("Project", #selector(kitPanel(_:)), "p", [.command, .shift]), ("Code Graph", #selector(graphPanel(_:)), "g", [.command, .control]), ("Show Architecture", #selector(inspectPanel(_:)), "a", [.command, .control]), ("-", nil, "", []),
+			("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("Side by Side Diff", #selector(flipSides(_:)), "d", [.command, .control, .shift]), ("Next Change", #selector(nextStep(_:)), "]", [.command, .control]), ("Previous Change", #selector(previousStep(_:)), "[", [.command, .control]), ("-", nil, "", []),
+			("Open Side by Side…", #selector(sideBySide(_:)), "b", [.command, .option]), ("Close Side by Side", #selector(closeSide(_:)), "b", [.command, .option, .control]), ("-", nil, "", []),
+			("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift]), ("-", nil, "", []),
+			("Warp Through History", #selector(warpPage(_:)), "", []), ("Token Impact", #selector(impactPage(_:)), "", [])])
+		let window = add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", .command), ("Zoom", #selector(NSWindow.performZoom(_:)), "", []), ("-", nil, "", []), ("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), "", [])])
+		window.delegate = self
+		NSApp.windowsMenu = window
+		let help = add("Help", [("Slyed Help", #selector(helpPage(_:)), "?", .command), ("Keyboard Shortcuts", #selector(shortcutsPage(_:)), "/", [.command, .control]), ("Report", #selector(reportPage(_:)), "e", [.command, .control])])
+		NSApp.helpMenu = help
 		NSApp.mainMenu = main
 	}
 
@@ -4782,6 +5108,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.comment = { [unowned self] in self.comment($0) }
 		model.order = { [unowned self] in self.plan($0) }
 		model.store = { [unowned self] in self.store($0, $1) }
+		model.embed = { [unowned self] in self.embedAll() }
 		model.answer = { [unowned self] agent, text in
 			self.model.status = self.post(agent.socket, text) ? "answer sent to " + agent.name : "not sent to " + agent.name
 			let ruled = agent.questions.map { $0.components(separatedBy: "\t") }.filter { $0.count > 1 && text.range(of: "\\b" + $0[0] + "\\b", options: [.regularExpression, .caseInsensitive]) != nil }
@@ -4808,8 +5135,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				return nil
 			}
 			if event.keyCode == 1, [[.command, .shift], [.control, .shift]].contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) {
-				withAnimation(.easeOut(duration: 0.2)) { self.model.bare.toggle() }
-				UserDefaults.standard.set(self.model.bare, forKey: "bare")
+				self.sidebar(nil)
 				return nil
 			}
 			if let slate = self.sheet.slate, self.win.firstResponder === slate {

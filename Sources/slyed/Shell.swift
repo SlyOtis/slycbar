@@ -4,7 +4,7 @@ import WebKit
 import tray
 
 struct Shell: View {
-	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git", "changelog": "Changelog"]
+	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git", "changelog": "Changelog", "settings": "Settings"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -505,7 +505,6 @@ struct Shell: View {
 						}
 						if !model.plan.isEmpty || !model.waiting.isEmpty {
 							Color.clear.frame(height: 7)
-								.overlay(alignment: .bottom) { Capsule().fill(Color.white.opacity(0.3)).frame(width: 28, height: 2) }
 								.contentShape(Rectangle())
 								.cursor(.resizeUpDown)
 								.onHover { over in
@@ -541,7 +540,6 @@ struct Shell: View {
 							Crew(tick: model.tick) { crew in
 								if !model.tick.shown.isEmpty {
 									Color.clear.frame(height: 7)
-										.overlay(alignment: .bottom) { Capsule().fill(Color.white.opacity(0.3)).frame(width: 28, height: 2) }
 										.contentShape(Rectangle())
 										.cursor(.resizeUpDown)
 										.onHover { over in
@@ -612,6 +610,7 @@ struct Shell: View {
 								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
 								case "git": GitSection(model: model, depot: model.depot, grove: model.grove)
+								case "settings": Tuning(model: model)
 								default: EmptyView()
 								}
 							}
@@ -713,15 +712,6 @@ struct Shell: View {
 				ZStack {
 					Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.requesting = false }
 					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
-				}
-			}
-			if model.dialog, model.screen != "questions", model.screen != "project" {
-				GeometryReader { window in
-					ZStack(alignment: .top) {
-						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }
-						Tuning(model: model, window: window.size)
-						.movable().padding(.top, 60).transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
-					}
 				}
 			}
 			GeometryReader { window in

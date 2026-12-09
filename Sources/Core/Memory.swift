@@ -4,21 +4,21 @@ import Foundation
 import Store
 
 public enum Memory {
-	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|judge --drafts [--store repo|--all]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
+	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|judge --drafts [--store repo|--all]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|vectorize|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product", "glossary"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
 	static let decisions = ["product", "design", "code", "architecture"]
-	static let state = Base.env["MEMORY_STATE"] ?? Base.claude + "/state/memory"
-	static let owner = Base.env["MEMORY_OWNER"] ?? "Martin Ottersland"
-	static let model = Base.env["MEMORY_JUDGE_MODEL"] ?? "haiku"
-	static let embedModel = Base.env["MEMORY_EMBED_MODEL"] ?? "nomic-embed-text"
-	static let embedURL = Base.env["MEMORY_EMBED_URL"] ?? "http://127.0.0.1:11434/api/embed"
+	static var state: String { Base.env["MEMORY_STATE"] ?? Tools.text("memory.state") }
+	static var owner: String { Base.env["MEMORY_OWNER"] ?? Tools.text("memory.owner") }
+	static var model: String { Base.env["MEMORY_JUDGE_MODEL"] ?? Tools.text("model.judge") }
+	static var embedModel: String { Base.env["MEMORY_EMBED_MODEL"] ?? Tools.text("vectors.model") }
+	static var embedURL: String { Base.env["MEMORY_EMBED_URL"] ?? Tools.text("vectors.address") + "/api/embed" }
 	static let affinity = 0.6
 	static let seeds = 5
 	static let keep = 8 + seeds
-	static let jobs = Int(Base.env["MEMORY_JOBS"] ?? "") ?? 6
-	static let batch = Int(Base.env["MEMORY_BATCH"] ?? "") ?? 12
-	static let roots = (Base.env["MEMORY_ROOTS"] ?? Base.home + "/Projects").split(separator: ":").map(String.init)
+	static var jobs: Int { Swift.max(1, Int(Base.env["MEMORY_JOBS"] ?? "") ?? Int(Tools.number("memory.jobs"))) }
+	static var batch: Int { Swift.max(1, Int(Base.env["MEMORY_BATCH"] ?? "") ?? Int(Tools.number("memory.batch"))) }
+	static var roots: [String] { (Base.env["MEMORY_ROOTS"] ?? Tools.text("memory.roots")).split(separator: ":").map(String.init) }
 	static let stop: Set<String> = Set("the and for are but not you all any can had her was one our out day get has him his how man new now old see two way who did its let put say she too use that this with from they have been were what when which their would there about into than then them these those only other after first never every does done also because before being both each more most must over same some such very will your rather through while where whether already against between without should could comes needs holds reads takes gives means still just like want here make know think look need okay yeah sure please thanks".split(separator: " ").map(String.init))
 
 	struct Bank {
@@ -255,7 +255,7 @@ public enum Memory {
 	}
 
 	static func embed(_ texts: [String], _ prefix: String, _ limit: Double) -> [[Float]]? {
-		guard limit > 0, !texts.isEmpty, let endpoint = URL(string: embedURL), let body = try? JSONSerialization.data(withJSONObject: ["model": embedModel, "input": texts.map { prefix + $0 }] as [String: Any]) else { return nil }
+		guard limit > 0, !texts.isEmpty, Tools.flag("vectors"), let endpoint = URL(string: embedURL), let body = try? JSONSerialization.data(withJSONObject: ["model": embedModel, "input": texts.map { prefix + $0 }] as [String: Any]) else { return nil }
 		var request = URLRequest(url: endpoint, timeoutInterval: limit)
 		request.httpMethod = "POST"
 		request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -277,9 +277,11 @@ public enum Memory {
 		return all.map { $0.map { Float($0) } }
 	}
 
-	static func vectorize(_ store: Store, _ bank: Bank) {
-		let deadline = Date().addingTimeInterval(3)
-		let held = Set(store.rows("SELECT hash FROM vectors WHERE model = ?", [embedModel]).map { $0.text(0) })
+	static func vectorize(_ store: Store, _ bank: Bank, patient: Bool = false, _ step: (Int) -> Void = { _ in }) {
+		guard Tools.flag("vectors"), Tools.flag("vectors.memory") else { return }
+		let deadline = Date().addingTimeInterval(patient ? 3600 : 3)
+		let model = embedModel
+		let held = Set(store.rows("SELECT hash FROM vectors WHERE model = ?", [model]).map { $0.text(0) })
 		var seen: Set<String> = []
 		var todo: [(key: String, text: String)] = []
 		for row in rows(store, bank) {
@@ -293,10 +295,30 @@ public enum Memory {
 			guard let made = embed(part.map(\.text), "search_document: ", deadline.timeIntervalSinceNow) else { return }
 			var all: [[Any?]] = []
 			for (item, vector) in zip(part, made) {
-				all.append([item.key, embedModel, vector.count, vector.withUnsafeBufferPointer { Data(buffer: $0) }, now()])
+				all.append([item.key, model, vector.count, vector.withUnsafeBufferPointer { Data(buffer: $0) }, now()])
 			}
 			store.many("INSERT OR REPLACE INTO vectors (hash, model, size, vector, at) VALUES (?, ?, ?, ?, ?)", all)
+			step(part.count)
 		}
+	}
+
+	static func revectorize() -> Int32 {
+		guard Tools.flag("vectors"), Tools.flag("vectors.memory") else { return Base.fail("memory: vectors are switched off in the settings") }
+		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
+		guard embed(["ready"], "search_document: ", 30) != nil else { return Base.fail("memory: \(embedModel) did not answer at \(embedURL)") }
+		let banks = everywhere(store)
+		let total = Set(banks.flatMap { rows(store, $0).map { digest($0.passage) } }).count
+		store.exec("DELETE FROM vectors WHERE model = ?", [embedModel])
+		var done = 0
+		Base.say("embedded 0 of \(total)")
+		for bank in banks {
+			vectorize(store, bank, patient: true) { made in
+				done += made
+				Base.say("embedded \(done) of \(total)")
+			}
+		}
+		guard done == total else { return Base.fail("memory: embedded \(done) of \(total), \(embedModel) stopped answering") }
+		return 0
 	}
 
 	static func append(_ store: Store, _ bank: Bank, _ records: [Json], _ p: String?, _ session: String?) -> [String] {
@@ -1773,6 +1795,7 @@ public enum Memory {
 		case "review": return review(rest, dir)
 		case "classify": return classify(rest, dir)
 		case "harvest": return harvest(rest, dir)
+		case "vectorize": return revectorize()
 		case "restore": return restore(rest, dir)
 		case "open": return open(rest)
 		case "candidates": return candidates(rest, dir)

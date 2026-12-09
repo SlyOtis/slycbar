@@ -8,7 +8,7 @@ struct MemoryPanel: View {
 	@ObservedObject var recall: Recall
 	@State private var over = ""
 	@State private var flat = false
-	@AppStorage("memory.table") private var tabled = false
+	private var tabled: Bool { model.set["memory.table"] as? Bool == true }
 	@State private var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
 
 	func head(_ title: String) -> some View {
@@ -383,8 +383,8 @@ struct MemoryPanel: View {
 							HStack(spacing: 8) {
 								head("Records · \(shown.count)")
 								Toggles {
-									Icon(name: "square.grid.2x2", on: !tabled, tip: "Show the records as a grid of cards") { tabled = false }
-									Icon(name: "tablecells", on: tabled, tip: "Show the records as a table, one line each") { tabled = true }
+									Icon(name: "square.grid.2x2", on: !tabled, tip: "Show the records as a grid of cards") { model.store("memory.table", "false") }
+									Icon(name: "tablecells", on: tabled, tip: "Show the records as a table, one line each") { model.store("memory.table", "true") }
 								}
 							}
 							.padding(.horizontal, 10).padding(.top, 6)

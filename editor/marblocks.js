@@ -240,13 +240,21 @@ const rectOf = (anchor) => {
   return value instanceof Element ? value.getBoundingClientRect() : value
 }
 
-const place = (el, rect) => {
+const place = (el, anchor, host = el) => {
+  const rect = rectOf(anchor)
   const below = window.innerHeight - rect.bottom
   const flip = below < 192 && rect.top > below
+  el.style.maxHeight = (flip ? rect.top : below) - 12 + 'px'
+  if (anchor instanceof Element) {
+    el.classList.toggle('np-menu-up', flip)
+    if (host.parentNode !== anchor) anchor.append(host)
+    return
+  }
+  el.classList.add('np-menu-fixed')
   el.style.top = flip ? '' : rect.bottom + 4 + 'px'
   el.style.bottom = flip ? window.innerHeight - rect.top + 4 + 'px' : ''
-  el.style.maxHeight = (flip ? rect.top : below) - 12 + 'px'
   el.style.left = 'max(0.5rem, min(' + rect.left + 'px, calc(100vw - 20.5rem)))'
+  if (host.parentNode !== menuEl) menuEl.append(host)
 }
 
 const row = (title, note, active, onClick) =>
@@ -256,23 +264,22 @@ const slashMenu = (overlay) => {
   const el = h('div', { class: 'np-menu', role: 'listbox' })
   const draw = () => {
     const { state } = overlay.props
-    const rect = rectOf(overlay.anchor)
-    el.hidden = !rect || state.loading || !state.items.length
+    el.hidden = !rectOf(overlay.anchor) || state.loading || !state.items.length
     if (el.hidden) return
-    place(el, rect)
+    place(el, overlay.anchor)
     fill(el, state.items.map((item, index) => {
       const entry = row(item.title, item.description, index === state.selectedIndex, () => overlay.on.select(index))
       entry.addEventListener('mouseenter', () => overlay.on['update:selectedIndex'](index))
       return entry
     }))
+    el.querySelector('.np-menu-active')?.scrollIntoView({ block: 'nearest' })
   }
   open.set(overlay.id, { el, overlay, stop: overlay.props.subscribe(draw) })
-  menuEl.append(el)
   draw()
 }
 
 const blockMenu = (overlay) => {
-  const el = h('div', { class: 'np-menu' })
+  const el = h('div', { class: 'np-menu', role: 'menu', tabindex: '-1' })
   const backdrop = h('div', { class: 'np-menu-backdrop' })
   const host = h('div', { class: 'np-overlay' }, [backdrop, el])
   const done = () => {
@@ -284,8 +291,14 @@ const blockMenu = (overlay) => {
   const options = overlay.props.options.filter((option) => !option.shared)
   if (!rect || !options.length) return
   let expanded = -1
+  let cursor = 0
+  const rows = () => [...el.querySelectorAll('.np-menu-row')]
+  const mark = () => rows().forEach((entry, index) => {
+    entry.classList.toggle('np-menu-cursor', index === cursor)
+    if (index === cursor) entry.scrollIntoView({ block: 'nearest' })
+  })
   const draw = () => {
-    place(el, rect)
+    place(el, overlay.anchor, host)
     fill(el, options.flatMap((option, index) => {
       const entry = row(option.title, option.description, expanded === index, () => {
         if (option.choices || option.input) {
@@ -302,16 +315,40 @@ const blockMenu = (overlay) => {
       input.value = option.input.value ?? ''
       input.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter') return
+        event.stopPropagation()
         option.input.apply(input.value)
         done()
       })
       queueMicrotask(() => input.focus())
       return [entry, h('div', { class: 'np-menu-sub' }, input)]
     }))
+    cursor = Math.min(cursor, rows().length - 1)
+    mark()
   }
+  el.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      done()
+      return
+    }
+    if (event.target !== el) return
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (!step && event.key !== 'Enter') return
+    event.preventDefault()
+    event.stopPropagation()
+    const all = rows()
+    if (step) {
+      cursor = (cursor + step + all.length) % all.length
+      mark()
+      return
+    }
+    all[cursor]?.click()
+    if (open.has(overlay.id)) el.focus({ preventScroll: true })
+  })
   open.set(overlay.id, { el: host, overlay })
-  menuEl.append(host)
   draw()
+  el.focus({ preventScroll: true })
 }
 
 const openOverlay = (overlay) => {

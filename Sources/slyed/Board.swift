@@ -312,7 +312,7 @@ struct Board: View {
 		let usual = 1 / Double(max(shown.count, 1))
 		let shares = shown.map { model.splits["split.lane." + $0] ?? usual }
 		let sum = CGFloat(max(shares.reduce(0, +), 0.01))
-		let room = max(across - 11 * CGFloat(max(shown.count - 1, 0)), 1)
+		let room = max(across - 6 * CGFloat(max(shown.count - 1, 0)), 1)
 		VStack(spacing: 0) {
 			if !whole {
 				HStack(alignment: .top, spacing: 0) {
