@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Graph {
-	static let usage = "usage: slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|work [--top n]|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
+	static let usage = "usage: slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|work [--top n]|project|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
 	static let clouds = ["dependency", "external"]
 	static let cylinders = ["store", "database", "table"]
 	static let order = ["project", "plan", "dir", "file", "symbol", "dependency", "external", "task", "record"]
@@ -645,6 +645,17 @@ enum Graph {
 		return model
 	}
 
+	static func depends(_ store: Store, _ named: [String: [Int]]) -> [(from: Int, to: Int)] {
+		var found: [(from: Int, to: Int)] = []
+		for row in store.rows("SELECT DISTINCT f.project_id, d.name FROM dependencies d JOIN files f ON f.id = d.file_id") {
+			let last = (row.text(1).split(separator: "/").last.map(String.init) ?? row.text(1)).lowercased()
+			for other in named[last] ?? [] where other != row.int(0) {
+				found.append((row.int(0), other))
+			}
+		}
+		return found
+	}
+
 	static func all(_ store: Store) -> Model {
 		var model = Model("projects")
 		var named: [String: [Int]] = [:]
@@ -653,11 +664,96 @@ enum Graph {
 			model.node("project:\(row.int(0))", "project", name, note: "\(row.int(2)) files", path: row.text(1))
 			named[name.lowercased(), default: []].append(row.int(0))
 		}
-		for row in store.rows("SELECT DISTINCT f.project_id, d.name FROM dependencies d JOIN files f ON f.id = d.file_id") {
-			let last = (row.text(1).split(separator: "/").last.map(String.init) ?? row.text(1)).lowercased()
-			for other in named[last] ?? [] where other != row.int(0) {
-				model.edge("project:\(row.int(0))", "project:\(other)", "depends")
+		for tie in depends(store, named) {
+			model.edge("project:\(tie.from)", "project:\(tie.to)", "depends")
+		}
+		return model
+	}
+
+	static func whole(_ store: Store, _ project: Int, _ root: String, _ limit: Int) -> Model {
+		var model = Model((root as NSString).lastPathComponent, store, project)
+		let head = model.top()
+		var named: [String: [Int]] = [:]
+		for row in store.rows("SELECT id, root FROM projects") {
+			named[(row.text(1) as NSString).lastPathComponent.lowercased(), default: []].append(row.int(0))
+		}
+		func other(_ id: Int) -> String {
+			let key = "project:\(id)"
+			if let row = store.rows("SELECT root FROM projects WHERE id = ?", [id]).first {
+				model.node(key, "project", (row.text(0) as NSString).lastPathComponent, path: row.text(0), layer: 0)
 			}
+			return key
+		}
+		for tie in depends(store, named) where tie.from == project || tie.to == project {
+			let from = tie.from == project ? head : other(tie.from)
+			let to = tie.to == project ? head : other(tie.to)
+			model.edge(from, to, "depends")
+		}
+		for row in store.rows("SELECT id, repos FROM tasks WHERE project_id = ? ORDER BY id DESC LIMIT ?", [project, limit]) {
+			let key = Graph.task(store, project, &model, row.int(0))
+			let spans = (try? JSONSerialization.jsonObject(with: Data(row.text(1).utf8))) as? [String] ?? []
+			for name in spans {
+				for id in named[(name.split(separator: "/").last.map(String.init) ?? name).lowercased()] ?? [] where id != project {
+					let to = other(id)
+					model.edge(key, to, "spans")
+				}
+			}
+		}
+		for row in store.rows("SELECT id, title, task_id FROM plans WHERE project_id = ? ORDER BY id DESC LIMIT ?", [project, limit]) {
+			let key = "plan:\(row.int(0))"
+			model.node(key, "plan", row.text(1), layer: 0)
+			if row.has(2) {
+				let to = Graph.task(store, project, &model, row.int(2))
+				model.edge(key, to, "mentions")
+			}
+		}
+		var sources: [String: String] = [:]
+		for row in store.rows("SELECT id, text, task_id, answer IS NULL FROM questions WHERE project_id = ? ORDER BY id DESC LIMIT ?", [project, limit]) {
+			let key = "question:\(row.int(0))"
+			sources["question:\(row.int(0))"] = key
+			model.node(key, "question", String(row.text(1).prefix(90)), parent: head, note: row.int(3) == 1 ? "open" : "answered")
+			if row.has(2) {
+				let to = Graph.task(store, project, &model, row.int(2))
+				model.edge(key, to, "asks")
+			}
+		}
+		for row in store.rows("SELECT id, n, q, a FROM memory_records WHERE project_id = ? AND replaced_by IS NULL ORDER BY id DESC LIMIT ?", [project, limit]) {
+			let key = "record:p" + row.text(1)
+			model.node(key, "record", String(row.text(2).prefix(120)), parent: head, note: row.text(3))
+			sources["record:\(row.int(0))"] = key
+		}
+		for row in store.rows("SELECT source_kind, source_id, rel, target_kind, target, path FROM links WHERE project_id = ? AND source_kind IN ('task', 'record', 'question') ORDER BY id DESC LIMIT ?", [project, limit * 20]) {
+			let from = row.text(0) == "task" ? "task:\(row.int(1))" : sources[row.text(0) + ":\(row.int(1))"] ?? ""
+			guard model.has(from) else { continue }
+			switch row.text(3) {
+			case "task":
+				let to = "task:" + row.text(4)
+				if model.has(to) { model.edge(from, to, row.text(2)) }
+			case "question":
+				let to = "question:" + row.text(4)
+				if model.has(to) { model.edge(from, to, row.text(2)) }
+			case "file":
+				guard !row.text(5).isEmpty else { continue }
+				let to = model.file(row.text(5))
+				model.edge(from, to, row.text(2))
+			case "folder":
+				guard !row.text(5).isEmpty else { continue }
+				let to = model.dir(row.text(5))
+				model.edge(from, to, row.text(2))
+			case "symbol":
+				guard let found = store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.path = ? AND s.name = ? AND s.kind IN (\(Index.named)) ORDER BY s.line LIMIT 1", [project, row.text(5), row.text(4)]).first else { continue }
+				let to = model.symbol(found)
+				model.edge(from, to, row.text(2))
+			default:
+				continue
+			}
+		}
+		let fm = FileManager.default
+		for name in ((try? fm.contentsOfDirectory(atPath: root + "/.claude/agents")) ?? []).filter({ $0.hasSuffix(".md") }).sorted() {
+			model.node("agent:" + name, "agent", (name as NSString).deletingPathExtension, parent: head, path: ".claude/agents/" + name)
+		}
+		for name in ((try? fm.contentsOfDirectory(atPath: root + "/.claude/skills")) ?? []).sorted() where fm.fileExists(atPath: root + "/.claude/skills/" + name + "/SKILL.md") {
+			model.node("skill:" + name, "skill", name, parent: head, path: ".claude/skills/" + name + "/SKILL.md")
 		}
 		return model
 	}
@@ -1042,7 +1138,7 @@ enum Graph {
 		let flags: Set<String> = ["--json", "--d2", "--mermaid", "--render"]
 		let given = Set(args.filter { flags.contains($0) })
 		let (named, words) = Memory.options(args.filter { !flags.contains($0) })
-		guard let command = words.first, ["find", "box", "repo", "work", "external", "all", "plan"].contains(command) else { return Base.fail(usage, 2) }
+		guard let command = words.first, ["find", "box", "repo", "work", "external", "all", "plan", "project"].contains(command) else { return Base.fail(usage, 2) }
 		guard !(given.contains("--d2") && given.contains("--mermaid")) else { return Base.fail(usage, 2) }
 		if let limit = named["limit"], (Int(limit) ?? 0) < 1 { return Base.fail(usage, 2) }
 		if let depth = named["depth"], (Int(depth) ?? 0) < 1 { return Base.fail(usage, 2) }
@@ -1072,6 +1168,8 @@ enum Graph {
 			return emit(repo(store, project, root, Int(named["limit"] ?? "") ?? 200), named, given)
 		case "work":
 			return emit(work(store, project, root, Int(named["top"] ?? "") ?? 6), named, given)
+		case "project":
+			return emit(whole(store, project, root, Int(named["limit"] ?? "") ?? 200), named, given)
 		case "external":
 			return emit(external(store, project, root), named, given)
 		default:

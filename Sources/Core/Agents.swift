@@ -1,9 +1,29 @@
 import Foundation
 import Store
 
-enum Agents {
+public enum Agents {
 	static let usage = "usage: slybar agents list|get <agent>|read <agent> [lines]|prompt <agent> <text>|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
 	static let states = ["working", "blocked", "idle"]
+	static let marker = "Idle check from Slyed"
+	public static let asking = marker + ", not from the user. This session has been idle a while. Answer in one line and nothing else, starting with waiting: and what it waits on from the user, or in use:, or done:."
+
+	public struct Check: Equatable {
+		public let asked: Double
+		public let state: String
+		public let what: String
+		public let at: Double
+
+		public var text: String {
+			let clock = DateFormatter()
+			clock.dateFormat = "HH:mm"
+			let when = " · " + clock.string(from: Date(timeIntervalSince1970: state.isEmpty ? asked : at))
+			switch state {
+			case "waiting": return "waiting on the user" + (what.isEmpty ? "" : ": " + what) + when
+			case "in use", "done": return state + (what.isEmpty ? "" : ": " + what) + when
+			default: return "asked, no answer yet" + when
+			}
+		}
+	}
 
 	struct One {
 		let pid: Int
@@ -17,6 +37,7 @@ enum Agents {
 		var open: [(String, String)] = []
 		var act = ""
 		var dialog = ""
+		var check: Check?
 
 		var state: String {
 			if !dialog.isEmpty { return "blocked" }
@@ -51,6 +72,7 @@ enum Agents {
 			var one = One(pid: pid, id: id, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle",
 				socket: manifest["messagingSocketPath"] as? String ?? "", log: log)
 			read(&one)
+			one.check = check(one.log)
 			found.append(one)
 		}
 		return found
@@ -95,6 +117,40 @@ enum Agents {
 		one.said = Array(one.said.suffix(40))
 	}
 
+	public static func check(_ log: String) -> Check? {
+		guard let handle = FileHandle(forReadingAtPath: log) else { return nil }
+		let size = handle.seekToEndOfFile()
+		handle.seek(toFileOffset: size > 600000 ? size - 600000 : 0)
+		let lines = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
+		handle.closeFile()
+		let stamp = ISO8601DateFormatter()
+		stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+		var found: Check?
+		for line in lines where line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"") {
+			guard let entry = Base.parse(String(line)), let role = entry["type"] as? String else { continue }
+			let at = (entry["timestamp"] as? String).flatMap { stamp.date(from: $0) }?.timeIntervalSince1970 ?? 0
+			let message = (entry["message"] as? Json)?["content"]
+			let content = message as? [Json] ?? []
+			let texts = content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }
+			if role == "user" {
+				let said = message as? String ?? texts.joined(separator: "\n")
+				guard !said.isEmpty else { continue }
+				found = said.contains(marker) ? Check(asked: at, state: "", what: "", at: 0) : nil
+				continue
+			}
+			guard role == "assistant", let asked = found, asked.state.isEmpty else { continue }
+			for row in texts.joined(separator: "\n").split(separator: "\n") {
+				let said = row.trimmingCharacters(in: CharacterSet(charactersIn: " \t`*-_>"))
+				guard let state = ["waiting", "in use", "done"].first(where: { said.lowercased().hasPrefix($0) }) else { continue }
+				let rest = said.dropFirst(state.count)
+				let what = (rest.firstIndex(of: ":").map { rest[rest.index(after: $0)...] } ?? rest).trimmingCharacters(in: CharacterSet(charactersIn: " \t`*_"))
+				found = Check(asked: asked.asked, state: state, what: String(what.prefix(160)), at: at)
+				break
+			}
+		}
+		return found
+	}
+
 	static func find(_ key: String) -> One? {
 		let agents = all()
 		return agents.first { $0.name == key } ?? agents.first { String($0.pid) == key } ?? agents.first { $0.id.hasPrefix(key) }
@@ -124,7 +180,7 @@ enum Agents {
 
 	static func row(_ one: One) -> String {
 		let tasks = held(one)
-		return "\(one.name)\t\(one.state)\t\(one.pid)\t\(one.dir)\t\(tasks.isEmpty ? "no task" : "tasks " + tasks)"
+		return "\(one.name)\t\(one.state)\t\(one.pid)\t\(one.dir)\t\(tasks.isEmpty ? "no task" : "tasks " + tasks)\t\(one.check?.text ?? "")"
 	}
 
 	static func run(_ args: [String]) -> Int32 {

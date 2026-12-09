@@ -13,6 +13,7 @@ struct Tuning: View {
 		"accept": ("Accept", "accepts a hunk or a line"), "reject": ("Reject", "rejects it"), "ask": ("Ask", "asks about the selection"),
 		"agents": ("Agents", "the running sessions in the sidebar"), "meters": ("Meters", "cpu, memory and the Claude limits"), "stats": ("Stats", "the counts under the editor"), "warp": ("Warp", "the warp mark in the status row"),
 		"hide.answered": ("Hide answered", "answered questions leave the list"), "sounds": ("Sounds", "a soft pling per task move and question"),
+		"idle.ask": ("Idle check", "minutes an idle session waits before Slyed asks if it still waits, is in use or is done"),
 		"width": ("Sidebar width", "in points"), "scale": ("Sidebar scale", "the size of the sidebar's text"),
 		"split.preview": ("Preview split", "the editor's share beside a preview"), "split.sides": ("Side by side split", "the left share of a side by side diff"),
 		"split.review": ("Review split", "the diff's share above the review panel"), "split.board": ("Board split", "the lanes' share above the agents")]
@@ -102,6 +103,7 @@ struct Tuning: View {
 					flag("warp")
 					flag("hide.answered")
 					flag("sounds")
+					dial("idle.ask", 5...240, 5)
 					dial("width", 140...900, 10)
 					dial("scale", 0.7...2, 0.05)
 					head("Splits")

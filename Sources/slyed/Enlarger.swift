@@ -4,6 +4,8 @@ import SwiftUI
 struct Enlarger: View {
 	@ObservedObject var sight: Sight
 	let model: Model
+	var step: ((Double) -> Void)? = nil
+	var noun = "preview"
 	@State private var over = false
 
 	func key(_ title: String, _ tip: String, _ action: @escaping () -> Void) -> some View {
@@ -16,9 +18,9 @@ struct Enlarger: View {
 
 	var body: some View {
 		HStack(spacing: 0) {
-			key("−", "Zoom the preview out") { model.enlarge(-0.05) }
-			key("\(Int((sight.zoom * 100).rounded()))%", "Zoom of this kind of preview, click to reset") { model.enlarge(0) }
-			key("+", "Zoom the preview in") { model.enlarge(0.05) }
+			key("−", "Zoom the " + noun + " out") { (step ?? model.enlarge)(-0.05) }
+			key("\(Int((sight.zoom * 100).rounded()))%", "Zoom of the " + noun + ", click to reset") { (step ?? model.enlarge)(0) }
+			key("+", "Zoom the " + noun + " in") { (step ?? model.enlarge)(0.05) }
 			Button(action: { model.fill() }) {
 				Image(systemName: model.full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.fg)
 					.padding(.horizontal, 7).padding(.vertical, 3).contentShape(Rectangle())

@@ -366,23 +366,12 @@ final class Model: ObservableObject {
 		var lines: [String]
 	}
 
-	struct Kit {
-		var top = ""
-		var file = ""
-		var tasks: [(id: String, title: String, status: String)] = []
-		var agents: [String] = []
-		var skills: [String] = []
-		var memory: [(line: Int, kind: String, asked: String, answer: String)] = []
-		var facts = 0
-	}
-
 	@Published var talk: Talk?
 	@Published var reply = ""
 	@Published var kitOpen = false
 	@Published var peeked = ""
 	@Published var tucked = false
 	@Published var outline = false
-	@Published var kit = Kit()
 	var converse: (Agent?, String, String, String) -> Void = { _, _, _, _ in }
 	@Published var requesting = false
 	@Published var request = ""
@@ -412,6 +401,7 @@ final class Model: ObservableObject {
 	var judgeDesign: (String) -> Void = { _ in }
 	var urlDesign: () -> Void = {}
 	var askDesign: () -> Void = {}
+	var askProject: () -> Void = {}
 	@Published var standing = Standing()
 	@Published var worktrees: [Worktree] = []
 	var untree: ([String]) -> Void = { _ in }
@@ -663,6 +653,15 @@ final class Model: ObservableObject {
 
 	func hint(_ agent: Agent, _ path: String) -> String {
 		agent.name + " " + (agent.acts[path] ?? "") + " " + short(path)
+	}
+
+	func end(_ agent: Agent) {
+		kill(pid_t(agent.id), SIGTERM)
+		status = "closed " + agent.name
+	}
+
+	func hide(_ agent: Agent) {
+		tick.aside.insert(agent.sid)
 	}
 
 	func short(_ path: String) -> String {

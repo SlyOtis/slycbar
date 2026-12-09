@@ -11,7 +11,18 @@ struct Shell: View {
 	let pad: NSView
 	let twin: NSView
 	let aside: NSView
+	@ObservedObject var depot: Depot
 	@FocusState private var tree: Bool
+
+	init(model: Model, web: WKWebView, sheet: NSScrollView, pad: NSView, twin: NSView, aside: NSView) {
+		self.model = model
+		self.web = web
+		self.sheet = sheet
+		self.pad = pad
+		self.twin = twin
+		self.aside = aside
+		_depot = ObservedObject(wrappedValue: model.depot)
+	}
 
 	var files: some View {
 		VStack(alignment: .leading, spacing: 4) {
@@ -175,7 +186,7 @@ struct Shell: View {
 	var agents: some View {
 		LazyVStack(alignment: .leading, spacing: 4) {
 				VStack(alignment: .leading, spacing: 1) {
-					ForEach(model.tick.agents) { agent in
+					ForEach(model.tick.shown) { agent in
 						HStack(spacing: 6) {
 							Circle().fill(agent.color).frame(width: 7, height: 7)
 								.phaseAnimator([false, true]) { dot, lit in
@@ -184,6 +195,14 @@ struct Shell: View {
 							Mentioned(model: model, text: agent.name, base: model.base, size: 12 * model.scale, semibold: true, lines: 1, lazy: true)
 							Text(agent.status).foregroundStyle(Ink.dim)
 							Spacer(minLength: 0)
+							if agent.answer?.state == "done" {
+								if depot.armedGit == "close " + agent.name {
+									Text("click again to close").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.bad).lineLimit(1).fixedSize()
+								}
+								Act(name: "xmark.circle", tip: "Close " + agent.name + ": it answered that it is done, the process gets SIGTERM", danger: true) {
+									if depot.ask("close " + agent.name) { model.end(agent) }
+								}
+							}
 							Act(name: "checklist", tip: "Review what " + agent.name + " wrote, in the order it wrote it") { model.audit(agent) }
 						}
 						.font(.system(size: 12 * model.scale))
@@ -195,7 +214,18 @@ struct Shell: View {
 							model.query = ""
 						}
 						.tip(agent.status == "busy" || agent.status == "idle" ? agent.dir : agent.name + " is waiting, click to answer")
-						.contextMenu { Gate(model: model, kind: "agent", target: agent.sid, title: "this session") }
+						.contextMenu {
+							Button(depot.armedGit == "close " + agent.name ? "Click Again to Close" : "Close Session…") {
+								if depot.ask("close " + agent.name) { model.end(agent) }
+							}
+							Button("Hide") { model.hide(agent) }
+							Gate(model: model, kind: "agent", target: agent.sid, title: "this session")
+						}
+						if let check = agent.answer {
+							Text(check.text).font(.system(size: 11 * model.scale)).foregroundStyle(check.state == "waiting" ? Ink.warn : check.state == "done" ? Ink.good : Ink.dim)
+								.lineLimit(2).padding(.leading, 17).frame(maxWidth: .infinity, alignment: .leading)
+								.tip(agent.name + " answered Slyed's idle check")
+						}
 						ForEach(agent.files, id: \.self) { path in
 							HStack(spacing: 5) {
 								Text((path as NSString).lastPathComponent).foregroundStyle(path == model.file ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
@@ -307,7 +337,7 @@ struct Shell: View {
 			Icon(name: "arrow.clockwise", tip: "Index Now") { model.indexNow(model.inspected) }
 			Icon(name: "xmark", tip: "Close Architecture, esc") { model.inspected = "" }
 		} else if model.kitOpen {
-			Text(model.short(model.kit.top) + "/.claude").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+			Text(model.short(model.base)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 		} else {
 		switch model.screen {
 		case "design": DesignBar(model: model, studio: model.studio)
@@ -508,7 +538,7 @@ struct Shell: View {
 						}
 						if !model.hidden.contains("agents") {
 							Crew(tick: model.tick) { crew in
-								if !crew.isEmpty {
+								if !model.tick.shown.isEmpty {
 									Color.clear.frame(height: 7)
 										.overlay(alignment: .bottom) { Capsule().fill(Color.white.opacity(0.3)).frame(width: 28, height: 2) }
 										.contentShape(Rectangle())

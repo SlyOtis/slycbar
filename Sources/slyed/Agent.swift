@@ -1,4 +1,5 @@
 import AppKit
+import Core
 import SwiftUI
 
 struct Agent: Identifiable, Equatable {
@@ -13,6 +14,8 @@ struct Agent: Identifiable, Equatable {
 	let questions: [String]
 	let sid: String
 	let logs: [String]
+	let since: Double
+	let check: Agents.Check?
 
 	var state: String {
 		!questions.isEmpty ? "blocked" : status == "busy" ? "working" : status == "idle" ? "idle" : "blocked"
@@ -22,6 +25,10 @@ struct Agent: Identifiable, Equatable {
 		if !questions.isEmpty { return questions.map { $0.components(separatedBy: "\t")[0] }.joined(separator: ", ") + " has no answer" + (status == "busy" ? ", and work still runs in the background" : "") }
 		if status == "busy" { return "the session reports busy" }
 		return "the session reports " + status
+	}
+
+	var answer: Agents.Check? {
+		status == "idle" ? check : nil
 	}
 
 	var color: Color {

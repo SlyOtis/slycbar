@@ -61,6 +61,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 	var located: [String: String] = [:]
 	var planned: [String: (Int, String, Waiting?)] = [:]
 	var heard: (String, Int, [String]) = ("", 0, [])
+	var inquired: [String: Double] = [:]
+	var patience = 30.0
 	var resumed = false
 	var streaming = false
 	var streamed: [String: (Int, Feed)] = [:]
@@ -1187,28 +1189,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 	}
 
-	func loadKit() {
-		let base = top.isEmpty ? model.root : top
-		DispatchQueue.global().async {
-			let fm = FileManager.default
-			let dir = base + "/.claude"
-			var kit = Model.Kit()
-			kit.top = base
-			for task in taskRows(base).reversed() {
-				kit.tasks.append((task["id"] ?? "", task["title"] ?? "", task["status"] ?? ""))
-			}
-			kit.agents = ((try? fm.contentsOfDirectory(atPath: dir + "/agents")) ?? []).filter { $0.hasSuffix(".md") }.sorted().map { dir + "/agents/" + $0 }
-			kit.skills = ((try? fm.contentsOfDirectory(atPath: dir + "/skills")) ?? []).sorted().map { dir + "/skills/" + $0 + "/SKILL.md" }.filter { fm.fileExists(atPath: $0) }
-			each("SELECT r.id, r.c, r.q, r.a FROM memory_records r WHERE r.project_id = (SELECT id FROM projects WHERE root = ?) AND r.replaced_by IS NULL ORDER BY r.id", [base]) { row in
-				kit.memory.append((Int(row[0]) ?? 0, row[1], row[2], row[3]))
-			}
-			each("SELECT count(DISTINCT key) FROM project_facts WHERE project_id = (SELECT id FROM projects WHERE root = ?)", [base]) { row in
-				kit.facts = Int(row[0]) ?? 0
-			}
-			DispatchQueue.main.async { self.model.kit = kit }
-		}
-	}
-
 	@objc func kitPanel(_ sender: Any?) {
 		model.kitOpen.toggle()
 		if model.kitOpen {
@@ -1216,7 +1196,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			model.memoryOpen = false
 			model.screen = ""
 			model.inspected = ""
-			loadKit()
 		}
 	}
 
@@ -2018,6 +1997,23 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		}
 		slyed.copy(message)
 		guard let agent = model.tick.agents.first(where: { !$0.dir.isEmpty && (model.root + "/").hasPrefix($0.dir + "/") }), !agent.socket.isEmpty else {
+			model.status = "no Claude Code session on this project, the message is copied"
+			return
+		}
+		model.pulse.draft = ""
+		model.status = post(agent.socket, message) ? "sent to " + agent.name : "not sent to " + agent.name + ", the message is copied"
+		converse(agent, agent.name, agent.logs.first ?? "", "")
+	}
+
+	func askProject() {
+		let asked = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !asked.isEmpty else {
+			model.status = "write the message first"
+			return
+		}
+		let message = "Message from Slyed on the project graph of " + model.base + ". " + asked
+		slyed.copy(message)
+		guard let agent = model.tick.agents.first(where: { !$0.dir.isEmpty && (model.base + "/").hasPrefix($0.dir + "/") }), !agent.socket.isEmpty else {
 			model.status = "no Claude Code session on this project, the message is copied"
 			return
 		}
@@ -2839,6 +2835,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 			}
 		}
 		pad.tracing = given["traces"] as? Bool != false
+		patience = given["idle.ask"] as? Double ?? 30
 		for (name, usual) in [("accept", "cmd+return"), ("reject", "opt+return"), ("ask", "ctrl+return")] {
 			chords[name] = chord(given[name] as? String ?? usual) ?? chord(usual)
 		}
@@ -4144,6 +4141,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					let pid = manifest["pid"] as? Int, kill(pid_t(pid), 0) == 0,
 					let id = manifest["sessionId"] as? String else { continue }
 				let dir = manifest["cwd"] as? String ?? ""
+				let since = (manifest["statusUpdatedAt"] as? Double ?? manifest["updatedAt"] as? Double ?? 0) / 1000
 				var logs: [String] = []
 				var base = found[id].flatMap { fm.fileExists(atPath: $0 + ".jsonl") ? $0 : nil }
 				if base == nil {
@@ -4163,7 +4161,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				let stamp = logs.map { $0 + ":" + String(((try? fm.attributesOfItem(atPath: $0)[.size]) as? NSNumber)?.intValue ?? 0) }.joined(separator: "|")
 				if let hit = known[pid], hit.0 == stamp {
 					let old = hit.1
-					let agent = Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: old.files, acts: old.acts, socket: old.socket, last: old.last, questions: old.questions, sid: id, logs: logs)
+					let agent = Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: old.files, acts: old.acts, socket: old.socket, last: old.last, questions: old.questions, sid: id, logs: logs, since: since, check: old.check)
 					agents.append(agent)
 					fresh[pid] = (stamp, agent)
 					for log in logs {
@@ -4182,7 +4180,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 					}
 				}
 				let main = logs.first.flatMap { scans[$0] } ?? Scan()
-				agents.append(Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: files, acts: acts, socket: manifest["messagingSocketPath"] as? String ?? "", last: main.last, questions: main.open.map { $0.0 + "\t" + $0.1 }, sid: id, logs: logs))
+				agents.append(Agent(id: pid, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", files: files, acts: acts, socket: manifest["messagingSocketPath"] as? String ?? "", last: main.last, questions: main.open.map { $0.0 + "\t" + $0.1 }, sid: id, logs: logs, since: since, check: logs.first.flatMap { Agents.check($0) }))
 				if let made = agents.last {
 					fresh[pid] = (stamp, made)
 				}
@@ -4237,6 +4235,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				}
 				if self.model.tick.agents != agents {
 					self.model.tick.agents = agents
+				}
+				let aside = self.model.tick.aside.filter { sid in agents.contains { $0.sid == sid && $0.status != "busy" } }
+				if aside != self.model.tick.aside {
+					self.model.tick.aside = aside
+				}
+				let now = Date().timeIntervalSince1970
+				for agent in agents where agent.status == "idle" && agent.since > 0 && !agent.socket.isEmpty && !aside.contains(agent.sid) {
+					let last = max(agent.since, agent.check?.asked ?? 0, self.inquired[agent.sid] ?? 0)
+					if now - last > self.patience * 60, self.post(agent.socket, Agents.asking) {
+						self.inquired[agent.sid] = now
+					}
 				}
 				self.parsed = fresh
 				self.scans = scans
@@ -4896,6 +4905,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 		model.judgeDesign = { [unowned self] in self.judgeDesign($0) }
 		model.urlDesign = { [unowned self] in self.urlDesign() }
 		model.askDesign = { [unowned self] in self.askDesign() }
+		model.askProject = { [unowned self] in self.askProject() }
 		model.studio.load = { [unowned self] in self.loadDesign() }
 		model.studio.add = { [unowned self] in self.addDesign($0) }
 		model.studio.drop = { [unowned self] in self.dropDesign($0) }
@@ -5095,9 +5105,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
 				self.model.recall.sessions = []
 				self.model.recall.scores = [:]
 				self.model.recall.lessons = []
-			}
-			if !kit {
-				self.model.kit = Model.Kit()
 			}
 		}
 		easing = model.$screen.combineLatest(model.$mode, model.$file, model.$canvas).receive(on: DispatchQueue.main).sink { [unowned self] screen, mode, file, canvas in self.syncCanvas(Model.dialogs.contains(screen) ? "" : screen, mode, file, canvas) }

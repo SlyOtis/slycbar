@@ -26,6 +26,12 @@ struct Drawing: View {
 		var width: CGFloat = 0
 	}
 
+	final class Camera {
+		var far: CGFloat = 0
+		var aim = SCNVector3(0, 0, 0)
+		var zoomed = 1.0
+	}
+
 	struct Tie {
 		let from: String
 		let to: String
@@ -34,15 +40,20 @@ struct Drawing: View {
 	}
 
 	static let cli = NSHomeDirectory() + "/.local/bin/slybar"
-	static let kinds: [(String, String, Int)] = [("project", "projects", 0xd5b778), ("plan", "plans", 0xf2a66b), ("package", "packages", 0xe8bf6a), ("dir", "dirs", 0xe06c75), ("file", "files", 0x6aab73), ("symbol", "symbols", 0xe5c07b), ("dependency", "dependencies", 0xb48ead), ("external", "externals", 0x2aacb8), ("task", "tasks", 0x56a8f5), ("record", "records", 0xff7eb6), ("worktree", "worktrees", 0x7aa2f7), ("session", "sessions", 0x57c1c8), ("agent", "agents", 0xbb9af7), ("tool", "tools", 0xa9b1bd), ("command", "commands", 0xc9a26d), ("skill", "skills", 0xf7768e)]
+	static let kinds: [(String, String, Int)] = [("project", "projects", 0xd5b778), ("plan", "plans", 0xf2a66b), ("package", "packages", 0xe8bf6a), ("dir", "dirs", 0xe06c75), ("file", "files", 0x6aab73), ("symbol", "symbols", 0xe5c07b), ("dependency", "dependencies", 0xb48ead), ("external", "externals", 0x2aacb8), ("task", "tasks", 0x56a8f5), ("record", "records", 0xff7eb6), ("question", "questions", 0xe5989b), ("worktree", "worktrees", 0x7aa2f7), ("session", "sessions", 0x57c1c8), ("agent", "agents", 0xbb9af7), ("tool", "tools", 0xa9b1bd), ("command", "commands", 0xc9a26d), ("skill", "skills", 0xf7768e)]
 	static let others = [0x57c1c8, 0xc9a26d, 0x7aa2f7, 0xf7768e, 0x9ece6a, 0xbb9af7]
 	static let lift: [String: CGFloat] = ["task": 1.4, "record": -1.4, "plan": 0.8]
 	@ObservedObject var model: Model
 	let scope: String
 	var within = ""
+	var page = false
+	var zoomed = 1.0
 	@State private var chosen = ""
 	@State private var term = ""
 	@State private var nodes: [Node] = []
+	@State private var loaded: [Node] = []
+	@State private var muted: Set<String> = []
+	@State private var camera = Camera()
 	@State private var ties: [Tie] = []
 	@State private var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
 	@State private var title = ""
@@ -244,7 +255,7 @@ struct Drawing: View {
 		.padding(.horizontal, 10).padding(.vertical, 3).background(Ink.pane)
 	}
 
-	static let glyphs = ["project": "shippingbox", "package": "cube", "dir": "folder", "file": "doc.text", "symbol": "curlybraces", "dependency": "link", "external": "globe", "task": "checkmark.square", "record": "bookmark", "plan": "map", "solution": "lightbulb", "worktree": "arrow.triangle.branch", "session": "terminal", "agent": "cpu", "tool": "wrench.adjustable", "command": "chevron.left.forwardslash.chevron.right", "skill": "sparkles"]
+	static let glyphs = ["project": "shippingbox", "package": "cube", "dir": "folder", "file": "doc.text", "symbol": "curlybraces", "dependency": "link", "external": "globe", "task": "checkmark.square", "record": "bookmark", "question": "questionmark.bubble", "plan": "map", "solution": "lightbulb", "worktree": "arrow.triangle.branch", "session": "terminal", "agent": "cpu", "tool": "wrench.adjustable", "command": "chevron.left.forwardslash.chevron.right", "skill": "sparkles"]
 
 	func box(_ node: Node, _ width: CGFloat, _ height: CGFloat, _ links: Int) -> some View {
 		let tint = Color(nsColor: Drawing.tint(node.kind))
@@ -362,6 +373,8 @@ struct Drawing: View {
 	func load() {
 		let scope = shown
 		let dir = !within.isEmpty ? within : model.atlas.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : model.atlas
+		let off = muted
+		let zoomed = zoomed
 		loading = true
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "160"], dir: dir.isEmpty ? nil : dir)
@@ -372,19 +385,22 @@ struct Drawing: View {
 			let tied = (found?["edges"] as? [[String: Any]] ?? []).map { one in
 				Tie(from: one["from"] as? String ?? "", to: one["to"] as? String ?? "", rel: one["rel"] as? String ?? "", weight: one["weight"] as? Int ?? 1)
 			}
-			let spread = Drawing.lay(got, tied)
+			let visible = got.filter { !off.contains($0.kind) }
+			let spread = Drawing.lay(visible, tied)
 			let far = spread.0.map { hypot($0.at.x, $0.at.z) }.max() ?? 0
 			DispatchQueue.main.async {
 				guard scope == shown else { return }
-				nodes = got
-				zoom = 1
+				loaded = got
+				nodes = visible
+				zoom = zoomed
 				ties = tied
 				laid = spread
 				title = found?["title"] as? String ?? ""
 				base = found?["root"] as? String ?? ""
 				problem = dir.isEmpty ? "no repo is open" : found == nil ? "slybar graph " + scope + " answered nothing in " + (dir as NSString).lastPathComponent : got.isEmpty ? "nothing to draw for " + scope : ""
 				kept = ""
-				home = (scope + "\t\(Date().timeIntervalSince1970)", SCNVector3(0, 0, 0), min(90, max(8, far * 2.4 + 4)))
+				camera.zoomed = zoomed
+				home = (scope + "\t\(Date().timeIntervalSince1970)", SCNVector3(0, 0, 0), min(90, max(1.5, min(90, max(8, far * 2.4 + 4)) / zoomed)))
 				loading = false
 			}
 		}
@@ -420,15 +436,45 @@ struct Drawing: View {
 		}
 	}
 
+	func mute(_ kind: String) {
+		if muted.contains(kind) {
+			muted.remove(kind)
+		} else {
+			muted.insert(kind)
+		}
+		let all = loaded, off = muted, tied = ties
+		DispatchQueue.global().async {
+			let visible = all.filter { !off.contains($0.kind) }
+			let spread = Drawing.lay(visible, tied)
+			DispatchQueue.main.async {
+				guard off == muted else { return }
+				nodes = visible
+				laid = spread
+			}
+		}
+	}
+
 	func pick(_ id: String) {
 		guard let node = nodes.first(where: { $0.id == id }) else { return }
 		let inside = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
+		if node.kind == "task" {
+			model.kitOpen = false
+			model.boardOpen = false
+			model.memoryOpen = false
+			model.converse(nil, node.label, "", taskText(inside, String(node.id.dropFirst(5))))
+			return
+		}
+		if node.kind == "project", !node.path.isEmpty, !(inside + "/").hasPrefix(node.path + "/") {
+			model.adopt(node.path)
+			return
+		}
 		let places = node.path.hasPrefix("/") ? [node.path] : [inside + "/" + node.path]
 		let file = node.path.isEmpty ? nil : places.first { place in
 			var folder: ObjCBool = false
 			return FileManager.default.fileExists(atPath: place, isDirectory: &folder) && !folder.boolValue
 		}
 		if let file {
+			model.kitOpen = false
 			model.boardOpen = false
 			model.memoryOpen = false
 			model.inspected = ""
@@ -541,13 +587,15 @@ struct Drawing: View {
 	}
 
 	var body: some View {
-		let counted = Dictionary(grouping: nodes, by: \.kind).mapValues(\.count)
+		let counted = Dictionary(grouping: loaded, by: \.kind).mapValues(\.count)
 		let known = Drawing.kinds.map(\.0)
 		let present = known.filter { counted[$0] != nil } + counted.keys.filter { !known.contains($0) }.sorted()
 		let node = nodes.first { $0.id == (model.layers || !over.isEmpty ? over : kept) }
 		VStack(spacing: 0) {
-			strip
-			Rectangle().fill(Ink.line).frame(height: 1)
+			if !page {
+				strip
+				Rectangle().fill(Ink.line).frame(height: 1)
+			}
 			if model.layers {
 				trail
 			}
@@ -558,32 +606,38 @@ struct Drawing: View {
 					Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { id in
 						over = id
 						if !id.isEmpty { kept = id }
-					}, pick: pick, read: { $0.detail }, home: home)
+					}, pick: pick, read: { $0.detail }, home: home, moved: { camera.far = $0; camera.aim = $1 })
 				}
 				if nodes.isEmpty {
 					Text(loading ? "reading the index" : problem).font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
 						.allowsHitTesting(false)
 				}
 				if let node {
-					header(node).fixedSize(horizontal: false, vertical: true).offset(x: model.layers ? pointer.x + 16 : 10, y: model.layers ? pointer.y + 18 : 10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(!model.layers)
+					header(node).fixedSize(horizontal: false, vertical: true).offset(x: model.layers ? pointer.x + 16 : page ? -10 : 10, y: model.layers ? pointer.y + 18 : 10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: page && !model.layers ? .topTrailing : .topLeading).allowsHitTesting(!model.layers)
 				}
 				VStack(alignment: .leading, spacing: 0) {
-					Spacer(minLength: 0)
-					HStack(spacing: 12) {
+					if !page {
+						Spacer(minLength: 0)
+					}
+					(page ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))) {
 						ForEach(present, id: \.self) { kind in
 							HStack(spacing: 5) {
 								Circle().fill(Color(nsColor: Drawing.tint(kind))).frame(width: 6, height: 6).shadow(color: Color(nsColor: Drawing.tint(kind)), radius: 3)
 								Text("\(counted[kind] ?? 0) " + (Drawing.kinds.first { $0.0 == kind }?.1 ?? kind)).monospacedDigit().lineLimit(1).fixedSize()
 							}
+							.opacity(muted.contains(kind) ? 0.4 : 1).contentShape(Rectangle())
+							.onTapGesture { if page { mute(kind) } }
 						}
-						Spacer(minLength: 8)
-						Text(model.layers ? "scroll pans · pinch zooms · click zooms in · double click opens" : "drag orbits · pinch zooms · click opens").lineLimit(1).foregroundStyle(Ink.dim)
+						if !page {
+							Spacer(minLength: 8)
+							Text(model.layers ? "scroll pans · pinch zooms · click zooms in · double click opens" : "drag orbits · pinch zooms · click opens").lineLimit(1).foregroundStyle(Ink.dim)
+						}
 					}
 					.font(.system(size: 11)).foregroundStyle(Ink.fg)
 					.padding(.horizontal, 8).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.slab)).overlay(RoundedRectangle(cornerRadius: Ink.chip).strokeBorder(Ink.line, lineWidth: 1))
 				}
 				.padding(10)
-				.allowsHitTesting(false)
+				.allowsHitTesting(page)
 			}
 			.onContinuousHover { phase in
 				if case .active(let at) = phase {
@@ -612,6 +666,16 @@ struct Drawing: View {
 		}
 		.onChange(of: scope) { chosen = "" }
 		.onChange(of: shown) { load() }
+		.onChange(of: within) {
+			load()
+			listPlans()
+		}
+		.onChange(of: zoomed) {
+			let ratio = zoomed / camera.zoomed
+			camera.zoomed = zoomed
+			zoom = zoomed
+			home = ("zoom\(zoomed)", camera.aim, min(90, max(1.5, camera.far / ratio)))
+		}
 		.onChange(of: model.repo) {
 			load()
 			listPlans()
