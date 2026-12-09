@@ -70,12 +70,8 @@ struct QuestionsPanel: View {
 
 	func line(_ asked: Question) -> some View {
 		HStack(spacing: 4) {
-			if asked.todo, asked.status == "pending" {
-				Icon(name: asked.badge, size: 11, tip: "Todo, a step you do by hand. Tick it off when done; the session that asked is told") { model.judge(asked.id, "accepted") }
-			} else if asked.todo {
-				Image(systemName: asked.mark).foregroundStyle(asked.tint).tip("Todo, done")
-			} else {
-				Image(systemName: asked.badge).foregroundStyle(Ink.dim).tip(asked.item == "decision" ? "Decision, made by a session or slycbar; answer it with other words to correct it" : "Question, it needs an answer")
+			Group {
+				Image(systemName: asked.badge).foregroundStyle(Ink.dim).tip(asked.todo ? "Todo, a step you do by hand; tick it off in the field below when done" : asked.item == "decision" ? "Decision, made by a session or slycbar; answer it with other words to correct it" : "Question, it needs an answer")
 				if asked.status != "pending" {
 					Image(systemName: asked.mark).foregroundStyle(asked.tint)
 				}
@@ -133,26 +129,7 @@ struct QuestionsPanel: View {
 			ScrollViewReader { proxy in
 				ScrollView {
 					VStack(alignment: .leading, spacing: 4) {
-						if model.items == "review" {
-							ForEach(model.waiting) { review in
-								Hover { over in
-									HStack(spacing: 8) {
-										Image(systemName: "checklist").font(.system(size: 11)).foregroundStyle(Ink.dim)
-										Text(review.title).font(.system(size: 12)).lineLimit(2)
-										Spacer(minLength: 6)
-										Text(review.agent).font(.system(size: 10.5)).foregroundStyle(Ink.accent).lineLimit(1)
-										Text("\(review.pending)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)
-									}
-									.padding(.horizontal, 8).padding(.vertical, 6)
-									.frame(maxWidth: .infinity, alignment: .leading)
-									.background(RoundedRectangle(cornerRadius: Ink.row).fill(over ? Ink.hover : Color.clear))
-									.contentShape(Rectangle())
-									.cursor(.pointingHand).onTapGesture { model.reopen(review.id) }
-								}
-								.tip("Open the review " + review.agent + " waits on, \(review.pending) to decide")
-							}
-						}
-						if model.items != "review", model.listed.isEmpty {
+						if model.listed.isEmpty {
 							Text(model.settled ? "Nothing is answered or skipped yet." : "No open questions.").font(.system(size: 12)).foregroundStyle(Ink.dim)
 						}
 						ForEach(model.listed) { asked in
@@ -160,9 +137,6 @@ struct QuestionsPanel: View {
 							VStack(alignment: .leading, spacing: 3) {
 								line(asked)
 								Mentioned(model: model, text: asked.said, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2)
-								if asked.todo {
-									step(asked)
-								}
 								if asked.status == "answered", !asked.delivered.isEmpty {
 									Text(asked.delivered).font(.system(size: 10)).foregroundStyle(Ink.dim)
 								}
@@ -370,8 +344,8 @@ struct QuestionsPanel: View {
 				Text("Questions").font(.system(size: 13, weight: .semibold))
 				Text((model.folder as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 				Spacer(minLength: 8)
-				ForEach([("question", "Questions"), ("todo", "Todos"), ("review", "Reviews")], id: \.0) { kind in
-					Pill(title: kind.1 + " \(kind.0 == "review" ? model.waiting.count : model.questions.filter { $0.status == "pending" && (kind.0 == "todo") == $0.todo }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
+				ForEach([("question", "Questions"), ("todo", "Todos")], id: \.0) { kind in
+					Pill(title: kind.1 + " \(model.questions.filter { $0.status == "pending" && (kind.0 == "todo") == $0.todo }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
 						.fixedSize()
 						.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
 				}
@@ -382,9 +356,7 @@ struct QuestionsPanel: View {
 				VStack(spacing: 0) {
 					list.frame(minHeight: 120, maxHeight: .infinity)
 					Rectangle().fill(Ink.line).frame(height: 1)
-					if model.items != "review" {
-						detail.frame(maxHeight: box.size.height * 0.62, alignment: .bottom).fixedSize(horizontal: false, vertical: true)
-					}
+					detail.frame(maxHeight: box.size.height * 0.62, alignment: .bottom).fixedSize(horizontal: false, vertical: true)
 				}
 			}
 			.frame(height: max(window.height - 130, 380))
@@ -392,13 +364,13 @@ struct QuestionsPanel: View {
 		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
 		.onAppear { pulse.focus += 1 }
 		.onChange(of: model.question) { _, _ in pulse.focus += 1 }
-		.overlay(alignment: .top) {
+		.overlay(alignment: .bottomTrailing) {
 			if !shown.isEmpty {
 				Image(systemName: shown == "answered" ? "checkmark.circle.fill" : shown == "deleted" ? "trash.circle.fill" : "xmark.circle.fill")
 					.font(.system(size: 30, weight: .semibold))
 					.foregroundStyle(shown == "answered" ? Ink.good : shown == "deleted" ? Ink.bad : Ink.dim)
 					.shadow(color: .black.opacity(0.4), radius: 6, y: 2)
-					.offset(y: risen ? -46 : 14)
+					.offset(x: -26, y: risen ? -120 : -58)
 					.opacity(risen ? 0 : 1)
 					.allowsHitTesting(false)
 			}
