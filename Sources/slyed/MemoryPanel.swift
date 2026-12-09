@@ -8,6 +8,7 @@ struct MemoryPanel: View {
 	@ObservedObject var recall: Recall
 	@State private var over = ""
 	@State private var flat = false
+	@AppStorage("memory.table") private var tabled = false
 	@State private var laid: ([Galaxy.Spot], [(String, String)]) = ([], [])
 
 	func head(_ title: String) -> some View {
@@ -97,6 +98,30 @@ struct MemoryPanel: View {
 			TextEditor(text: text).font(.system(size: 12)).scrollContentBackground(.hidden).cursor(.iBeam).padding(4)
 				.frame(minHeight: tall, maxHeight: tall > 60 ? .infinity : tall)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
+		}
+	}
+
+	func row(_ memo: Memo, _ wide: CGFloat) -> some View {
+		Hover { over in
+			let on = recall.picked == memo.id
+			let tone = Recall.tone(memo.c)
+			HStack(spacing: 8) {
+				HStack(spacing: 5) {
+					Image(systemName: tone.icon).font(.system(size: 10))
+					Text(memo.c.isEmpty ? "no domain" : memo.c).font(.system(size: 10, weight: .medium))
+				}
+				.foregroundStyle(tone.tint).lineLimit(1).frame(width: wide * 0.1, alignment: .leading)
+				Text(memo.q).font(.system(size: 12, weight: .semibold)).lineLimit(1).frame(width: wide * 0.36, alignment: .leading)
+				Text(memo.a).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+				Text(recall.short(memo.p)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head).frame(width: wide * 0.13, alignment: .leading)
+				Text(String(memo.t.prefix(10))).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).frame(width: wide * 0.08, alignment: .trailing)
+			}
+			.padding(.horizontal, 8).padding(.vertical, 6)
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(on ? Ink.hover : over ? Ink.tile : Color.clear))
+			.overlay(alignment: .bottom) { Rectangle().fill(Ink.line).frame(height: 1) }
+			.contentShape(Rectangle())
+			.cursor(.pointingHand).onTapGesture { recall.pick(memo) }
+			.tip(memo.q)
 		}
 	}
 
@@ -442,25 +467,47 @@ struct MemoryPanel: View {
 						.frame(width: 250).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
 						Rectangle().fill(Ink.line).frame(width: 1)
 						VStack(alignment: .leading, spacing: 3) {
-							head(recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)").padding(.horizontal, 10).padding(.top, 6)
-							ScrollView {
-								LazyVStack(alignment: .leading, spacing: 8) {
-									if recall.drafts {
-										ForEach(recall.told) { one in
-											draft(one)
-										}
-									} else {
-										ForEach(shown) { one in
-											card(one)
-										}
+							HStack(spacing: 8) {
+								head(recall.drafts ? "Drafts · \(recall.told.count)" : "Records · \(shown.count)")
+								if !recall.drafts {
+									Toggles {
+										Icon(name: "square.grid.2x2", on: !tabled, tip: "Show the records as a grid of cards") { tabled = false }
+										Icon(name: "tablecells", on: tabled, tip: "Show the records as a table, one line each") { tabled = true }
 									}
 								}
-								.padding(.horizontal, 10).padding(.bottom, 10)
-								.background(Thin())
 							}
-							.scrollIndicators(.visible)
+							.padding(.horizontal, 10).padding(.top, 6)
+							GeometryReader { list in
+								ScrollView {
+									Group {
+										if recall.drafts {
+											LazyVStack(alignment: .leading, spacing: 8) {
+												ForEach(recall.told) { one in
+													draft(one)
+												}
+											}
+										} else if tabled {
+											LazyVStack(alignment: .leading, spacing: 0) {
+												ForEach(shown) { one in
+													row(one, list.size.width - 20)
+												}
+											}
+										} else {
+											LazyVGrid(columns: [GridItem(.adaptive(minimum: list.size.width * 0.3, maximum: .infinity), spacing: 8, alignment: .top)], alignment: .leading, spacing: 8) {
+												ForEach(shown) { one in
+													card(one)
+												}
+											}
+										}
+									}
+									.padding(.horizontal, 10).padding(.bottom, 10)
+									.background(Thin())
+								}
+								.scrollIndicators(.visible)
+							}
 						}
 						.frame(maxWidth: .infinity)
+						if recall.drafts ? recall.drafted != nil : recall.adding || memo != nil {
 						Rectangle().fill(Ink.line).frame(width: 1)
 						VStack(alignment: .leading, spacing: 10) {
 							if recall.drafts, let one = recall.drafted {
@@ -526,6 +573,7 @@ struct MemoryPanel: View {
 							}
 						}
 						.padding(10).frame(width: 380).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
+						}
 					}
 					.frame(maxHeight: .infinity)
 					Rectangle().fill(Ink.line).frame(height: 1)
