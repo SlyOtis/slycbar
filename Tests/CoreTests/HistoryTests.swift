@@ -41,6 +41,7 @@ import Testing
 
 	let one = try #require(History.record(store, project, root, first))
 	#expect(!one.skipped && one.files == 2 && one.blobs == 2 && one.branch == "main")
+	#expect(Cache.get(store, Index.digest(Data("package pkg\n\nfunc HistKeep() int {\n\treturn 7\n}\n".utf8)), "pkg/histkeep.go") != nil)
 	let again = try #require(History.record(store, project, root, first))
 	#expect(again.skipped)
 	let two = try #require(History.record(store, project, root, second))

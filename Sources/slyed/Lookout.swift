@@ -23,6 +23,8 @@ final class Lookout: ObservableObject {
 	@Published var analysis = "" { didSet { at = -1; settle() } }
 	@Published var stars = 0 { didSet { at = -1; settle() } }
 	@Published var rising = false { didSet { at = -1; settle() } }
+	static let minds: Set<String> = ["ai", "llm", "llms", "agent", "agents", "ai-agents", "agentic", "claude", "claude-code", "anthropic", "openai", "gpt", "mcp", "rag", "genai", "generative-ai", "machine-learning", "deep-learning", "prompt-engineering", "ollama", "copilot", "codex"]
+	@Published var minded = true { didSet { at = -1; settle() } }
 	@Published var order = "week" { didSet { at = -1; settle() } }
 	var shown: [Find] = []
 	var sources: [String] = []
@@ -63,7 +65,7 @@ final class Lookout: ObservableObject {
 			(source.isEmpty || item.source.hasPrefix(source)) && (mark.isEmpty || (mark == "none" ? item.mark.isEmpty : item.mark == mark)) && (language.isEmpty || item.language == language) && tags.isSubset(of: item.topics)
 				&& (query.trimmingCharacters(in: .whitespaces).isEmpty || ranks[item.id] != nil)
 		}.filter { item in
-			item.score >= stars && (!rising || item.growth > 0)
+			item.score >= stars && (!rising || item.growth > 0) && (!minded || item.kind == "repo" && !Lookout.minds.isDisjoint(with: item.topics.map { $0.lowercased() }))
 		}.filter { item in
 			switch analysis {
 			case "analysed": return !item.note.isEmpty

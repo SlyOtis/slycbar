@@ -450,6 +450,8 @@ final class Model: ObservableObject {
 	@Published var canvas = ""
 	let lectern = Lectern()
 	var openScout: () -> Void = {}
+	let insight = Insight()
+	var openInsight: () -> Void = {}
 	var stepScout: (Int, Int) -> Void = { _, _ in }
 	var judgeScout: (String) -> Void = { _ in }
 

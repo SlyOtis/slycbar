@@ -963,10 +963,13 @@ public final class Scroller: NSScroller {
 		guard over || live else { return }
 		let knob = rect(for: .knob)
 		let wide = over ? 4.0 : 1.5
-		let bar = NSRect(x: bounds.maxX - wide - 1, y: knob.minY + 2, width: wide, height: max(10, knob.height - 4))
+		let across = bounds.width > bounds.height
+		let bar = across
+			? NSRect(x: knob.minX + 2, y: isFlipped ? bounds.maxY - wide - 1 : bounds.minY + 1, width: max(10, knob.width - 4), height: wide)
+			: NSRect(x: bounds.maxX - wide - 1, y: knob.minY + 2, width: wide, height: max(10, knob.height - 4))
 		let path = NSBezierPath(roundedRect: bar, xRadius: wide / 2, yRadius: wide / 2)
 		if over {
-			NSGradient(starting: NSColor(red: 0.94, green: 0.51, blue: 0.13, alpha: 0.95), ending: NSColor(red: 0.71, green: 0.39, blue: 0.18, alpha: 0.95))?.draw(in: path, angle: 90)
+			NSGradient(starting: NSColor(red: 0.94, green: 0.51, blue: 0.13, alpha: 0.95), ending: NSColor(red: 0.71, green: 0.39, blue: 0.18, alpha: 0.95))?.draw(in: path, angle: across ? 0 : 90)
 		} else {
 			NSColor.white.withAlphaComponent(0.3).setFill()
 			path.fill()
@@ -974,22 +977,62 @@ public final class Scroller: NSScroller {
 	}
 }
 
-public struct Thin: NSViewRepresentable {
-	public init() {}
+final class Pin: NSView {
+	let editor: Bool
 
-	public func makeNSView(context: Context) -> NSView {
-		let view = NSView()
-		DispatchQueue.main.async {
-			guard let scroll = view.enclosingScrollView else { return }
-			let bar = Scroller()
-			bar.scrollerStyle = .overlay
-			scroll.scrollerStyle = .overlay
-			scroll.verticalScroller = bar
-		}
-		return view
+	init(editor: Bool) {
+		self.editor = editor
+		super.init(frame: .zero)
 	}
 
-	public func updateNSView(_ view: NSView, context: Context) {}
+	required init?(coder: NSCoder) { nil }
+
+	override func viewDidMoveToWindow() {
+		super.viewDidMoveToWindow()
+		DispatchQueue.main.async { [weak self] in self?.pin() }
+	}
+
+	override func setFrameSize(_ newSize: NSSize) {
+		super.setFrameSize(newSize)
+		pin()
+	}
+
+	func within(_ root: NSView) -> NSScrollView? {
+		for sub in root.subviews {
+			if let scroll = sub as? NSScrollView, bounds.insetBy(dx: -2, dy: -2).contains(convert(scroll.bounds, from: scroll)) { return scroll }
+			if let found = within(sub) { return found }
+		}
+		return nil
+	}
+
+	func pin() {
+		guard let scroll = editor ? window?.contentView.flatMap({ within($0) }) : enclosingScrollView else { return }
+		scroll.scrollerStyle = .overlay
+		if !(scroll.verticalScroller is Scroller) {
+			let bar = Scroller(frame: NSRect(x: 0, y: 0, width: 15, height: 100))
+			bar.scrollerStyle = .overlay
+			scroll.verticalScroller = bar
+		}
+		if !(scroll.horizontalScroller is Scroller) {
+			let bar = Scroller(frame: NSRect(x: 0, y: 0, width: 100, height: 15))
+			bar.scrollerStyle = .overlay
+			scroll.horizontalScroller = bar
+		}
+	}
+}
+
+public struct Thin: NSViewRepresentable {
+	let editor: Bool
+
+	public init(editor: Bool = false) { self.editor = editor }
+
+	public func makeNSView(context: Context) -> NSView {
+		Pin(editor: editor)
+	}
+
+	public func updateNSView(_ view: NSView, context: Context) {
+		(view as? Pin)?.pin()
+	}
 }
 
 struct Face: View {
@@ -1095,6 +1138,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var doctorWin: NSPanel?
 	var polling: Process?
 	var heeding: NSObjectProtocol?
+	var ending: NSObjectProtocol?
 	var ticks = 0
 	var accounts: [Reading.Account] = []
 	var tried: [String: Double] = [:]
@@ -1104,10 +1148,13 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	public var edit: () -> Void = {}
 
 	let feeds: Store?
+	let graph: GraphStore.Owner?
 
 	public init(script: String, dir: String, show: Bool, database: String) {
 		self.script = script
-		self.feeds = Store(database, wait: 2000)
+		let feeds = Store(database, wait: 2000)
+		self.feeds = feeds
+		self.graph = GraphStore.home(database).map { GraphStore.Owner($0, links: feeds) }
 		self.dir = dir
 		self.show = show
 	}
@@ -1500,6 +1547,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 
 	func tick() {
 		ticks += 1
+		graph?.tick()
 		if win.isVisible || ticks % 3 == 0 {
 			load()
 		}
@@ -1557,6 +1605,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		glass.addSubview(face)
 		win.contentView = glass
 
+		graph?.start()
+		ending = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [unowned self] _ in self.graph?.stop() }
 		polling = shell(["refresh"])
 		probe()
 		load()

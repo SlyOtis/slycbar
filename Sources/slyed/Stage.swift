@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 import WebKit
 
 struct Stage: View {
@@ -14,6 +15,7 @@ struct Stage: View {
 					Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
 						.frame(width: min(box.size.width * 0.94, max(image.size.width, box.size.width * 0.3)) * sight.zoom)
 						.frame(minWidth: box.size.width, minHeight: box.size.height)
+						.background(Thin())
 				}
 			}
 		}

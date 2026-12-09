@@ -169,6 +169,7 @@ public enum Consent {
 					Base.say("project: \(root) failed, \(store.error)")
 					continue
 				}
+				Index.graph()?.importLinks(from: store, force: true)
 			}
 			known[root] = nil
 			let summary = Index.refresh(root, full: true)

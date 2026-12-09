@@ -1718,6 +1718,52 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
+	@objc func insightPanel(_ sender: Any?) {
+		openScreen("insight")
+	}
+
+	func loadInsight() {
+		let insight = model.insight
+		guard !insight.reading else { return }
+		insight.reading = true
+		let agents = model.tick.agents
+		let project = insight.project
+		let wanted = model.set["vectors.model"] as? String ?? ""
+		let known = insight.tallies
+		let found = insight.located
+		let runs = (cache as NSString).deletingLastPathComponent + "/runs"
+		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
+		DispatchQueue.global().async {
+			let read = Insight.read(agents, project, wanted, known, found, NSHomeDirectory() + "/.local/bin/slybar", runs, home)
+			DispatchQueue.main.async {
+				insight.reading = false
+				insight.tallies = read.tallies
+				insight.located = read.located
+				if insight.hands != read.hands {
+					insight.hands = read.hands
+				}
+				if insight.loose != read.loose {
+					insight.loose = read.loose
+				}
+				if insight.held != read.held {
+					insight.held = read.held
+				}
+				if insight.projects != read.projects {
+					insight.projects = read.projects
+				}
+				if insight.measures != read.measures {
+					insight.measures = read.measures
+				}
+				if insight.history != read.history {
+					insight.history = read.history
+				}
+				if insight.project != project, self.model.screen == "insight" {
+					self.loadInsight()
+				}
+			}
+		}
+	}
+
 	@objc func designPanel(_ sender: Any?) {
 		openScreen("design")
 	}
@@ -1753,6 +1799,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			loadWorktrees()
 			reloadGit()
 		case "scout": loadScout()
+		case "insight": loadInsight()
 		case "design": loadDesign()
 		case "questions":
 			loadQuestions()
@@ -4923,7 +4970,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let text = file && model.media.isEmpty
 		let finding = !model.paged && !model.memoryOpen && file
 		let open: [Selector: Bool] = [#selector(boardPanel(_:)): model.boardOpen, #selector(kitPanel(_:)): model.kitOpen, #selector(memoryPanel(_:)): model.memoryOpen, #selector(questionsPanel(_:)): model.screen == "questions",
-			#selector(worktreePanel(_:)): model.screen == "git", #selector(gitPanel(_:)): model.screen == "git", #selector(projectPanel(_:)): model.screen == "project", #selector(scoutPanel(_:)): model.screen == "scout",
+			#selector(worktreePanel(_:)): model.screen == "git", #selector(gitPanel(_:)): model.screen == "git", #selector(projectPanel(_:)): model.screen == "project", #selector(scoutPanel(_:)): model.screen == "scout", #selector(insightPanel(_:)): model.screen == "insight",
 			#selector(changelogPanel(_:)): model.screen == "changelog", #selector(designPanel(_:)): model.screen == "design", #selector(tuning(_:)): model.screen == "settings",
 			#selector(graphPanel(_:)): !model.atlas.isEmpty, #selector(inspectPanel(_:)): !model.inspected.isEmpty]
 		if let on = open[action] {
@@ -5002,7 +5049,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
 		add("View", [("Hide Sidebar", #selector(sidebar(_:)), "s", [.command, .shift]), ("Enter Full Screen", #selector(fullScreen(_:)), "f", [.command, .control]), ("-", nil, "", []),
-			("Board", #selector(boardPanel(_:)), "1", .command), ("Questions", #selector(questionsPanel(_:)), "2", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command),
+			("Board", #selector(boardPanel(_:)), "1", .command), ("Questions", #selector(questionsPanel(_:)), "2", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command), ("Insight", #selector(insightPanel(_:)), "i", .command),
 			("Project", #selector(kitPanel(_:)), "p", [.command, .shift]), ("Code Graph", #selector(graphPanel(_:)), "g", [.command, .control]), ("Show Architecture", #selector(inspectPanel(_:)), "a", [.command, .control]), ("-", nil, "", []),
 			("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("Side by Side Diff", #selector(flipSides(_:)), "d", [.command, .control, .shift]), ("Next Change", #selector(nextStep(_:)), "]", [.command, .control]), ("Previous Change", #selector(previousStep(_:)), "[", [.command, .control]), ("-", nil, "", []),
 			("Open Side by Side…", #selector(sideBySide(_:)), "b", [.command, .option]), ("Close Side by Side", #selector(closeSide(_:)), "b", [.command, .option, .control]), ("-", nil, "", []),
@@ -5353,6 +5400,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.studio.remove = { [unowned self] in self.removeDesign() }
 		model.studio.capture = { [unowned self] in self.captureDesign($0) }
 		model.openScout = { [unowned self] in self.scoutPanel(nil) }
+		model.openInsight = { [unowned self] in self.insightPanel(nil) }
+		model.insight.load = { [unowned self] in self.loadInsight() }
 		model.openProject = { [unowned self] in self.projectPanel(nil) }
 		model.grove.load = { [unowned self] in self.loadWorktrees() }
 		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }
@@ -5559,6 +5608,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			self.drive()
 			self.retalk()
 			self.tune()
+			if self.model.screen == "insight" {
+				self.loadInsight()
+			}
 		}
 		Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [unowned self] _ in
 			if self.model.boardOpen {

@@ -163,7 +163,7 @@ struct Resolver {
 				if let id = rustFile(base, segments) { return (id, nil, nil) }
 			}
 			return (nil, nil, first == "crate" || first == "self" || first == "super" ? raw : first)
-		case "shell":
+		case "shell", "just", "make", "docker", "compose", "workflow", "npm":
 			var path = raw
 			if path.hasPrefix("${"), let close = path.firstIndex(of: "}") {
 				path = String(path[path.index(after: close)...])
@@ -191,7 +191,7 @@ enum Index {
 	static let largest = 1_500_000
 	static let common = 40
 	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
-	static let named = "'function','method','type','const','component','table','view','sql_function'"
+	static let named = "'function','method','type','const','variable','component','table','view','sql_function'"
 
 	static func dir(_ path: String) -> String {
 		let out = (path as NSString).deletingLastPathComponent
@@ -212,6 +212,21 @@ enum Index {
 			Tools.take(opened, [])
 		}
 		return opened
+	}
+
+	static var graphed: GraphStore?
+	static var attempted = ""
+
+	static func graph() -> GraphStore? {
+		if let graphed { return graphed }
+		guard let home = GraphStore.home(database), attempted != home else { return nil }
+		attempted = home
+		guard let made = GraphStore(home) else { return nil }
+		graphed = made
+		if !made.remote, let store = open() {
+			made.importLinks(from: store)
+		}
+		return made
 	}
 
 	static func project(_ store: Store, _ root: String, create: Bool = false) -> Int? {
@@ -256,6 +271,7 @@ enum Index {
 		var generated = ""
 		var parsed: Parsed?
 		var same = false
+		var fresh = false
 	}
 
 	struct Summary {
@@ -335,15 +351,16 @@ enum Index {
 			var id: Int
 			var file: Int
 			var dir: String
+			var path: String
 			var member: Bool
 		}
-		var info: [Int: (dir: String, language: String)] = [:]
+		var info: [Int: (dir: String, language: String, path: String)] = [:]
 		for row in store.rows("SELECT id, path, language FROM files WHERE project_id = ?", [project]) {
-			info[row.int(0)] = (dir(row.text(1)), row.text(2))
+			info[row.int(0)] = (dir(row.text(1)), row.text(2), row.text(1))
 		}
 		var defs: [String: [Def]] = [:]
 		for row in store.rows("SELECT s.id, s.file_id, s.name, f.language, s.container IS NOT NULL FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN (\(named))", [project]) {
-			defs[Parse.group(row.text(3)) + ":" + row.text(2), default: []].append(Def(id: row.int(0), file: row.int(1), dir: info[row.int(1)]?.dir ?? "", member: row.int(4) == 1))
+			defs[Parse.group(row.text(3)) + ":" + row.text(2), default: []].append(Def(id: row.int(0), file: row.int(1), dir: info[row.int(1)]?.dir ?? "", path: info[row.int(1)]?.path ?? "", member: row.int(4) == 1))
 		}
 		var viaFile: [Int: Set<Int>] = [:]
 		var viaDir: [Int: Set<String>] = [:]
@@ -353,9 +370,17 @@ enum Index {
 		}
 		var updates: [[Any?]] = []
 		for row in store.rows("SELECT r.id, r.file_id, r.name, r.symbol_id, r.qualified FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ?", [project]) {
-			guard let here = info[row.int(1)], var all = defs[Parse.group(here.language) + ":" + row.text(2)] else {
+			let home = info[row.int(1)].map { Parse.group($0.language) }
+			var all = home.flatMap { defs[$0 + ":" + row.text(2)] } ?? []
+			let carried = all.isEmpty
+			if carried, let home { all = (Parse.reaching[home] ?? []).compactMap { defs[$0 + ":" + row.text(2)] }.first ?? [] }
+			guard let here = info[row.int(1)], !all.isEmpty else {
 				if row.has(3) { updates.append([nil, row.int(0)]) }
 				continue
+			}
+			func rank(_ def: Def) -> Int {
+				let depth = { (dir: String) in dir == "." ? 0 : dir.split(separator: "/").count }
+				return def.dir == here.dir || def.dir == "." || here.dir.hasPrefix(def.dir + "/") ? depth(here.dir) - depth(def.dir) : 1000
 			}
 			func only(_ list: [Def]) -> Int? { list.count == 1 ? list[0].id : nil }
 			func reached(_ def: Def) -> Bool {
@@ -373,7 +398,9 @@ enum Index {
 			let imported = all.filter(reached)
 			let closed = ["go", "web", "swift", "rust"].contains(Parse.group(here.language))
 			let sameTarget = here.language == "swift" ? all.filter { target($0.dir) != nil && target($0.dir) == target(here.dir) } : []
-			if !sameFile.isEmpty {
+			if carried {
+				picked = all.min { (rank($0), $0.path) < (rank($1), $1.path) }?.id
+			} else if !sameFile.isEmpty {
 				picked = only(sameFile)
 			} else if !imported.isEmpty {
 				picked = only(imported)
@@ -391,7 +418,7 @@ enum Index {
 
 	static func callers(_ store: Store, _ project: Int) {
 		var spans: [Int: [(id: Int, line: Int, end: Int)]] = [:]
-		for row in store.rows("SELECT s.id, s.file_id, s.line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN ('function','method','type','const','component') ORDER BY s.end_line - s.line, s.id", [project]) {
+		for row in store.rows("SELECT s.id, s.file_id, s.line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN ('function','method','type','const','variable','component') ORDER BY s.end_line - s.line, s.id", [project]) {
 			spans[row.int(1), default: []].append((row.int(0), row.int(2), row.int(3)))
 		}
 		var updates: [[Any?]] = []
@@ -555,6 +582,8 @@ enum Index {
 		for row in store.rows("SELECT id, path, hash, size, mtime FROM files WHERE project_id = ?", [project]) {
 			known[row.text(1)] = Job(path: row.text(1), size: row.int(3), mtime: row.real(4), id: row.int(0), hash: row.text(2))
 		}
+		let held = known.removeValue(forKey: ".")
+		let tag = "." + String(Parse.version)
 		var jobs: [Job] = []
 		var present: Set<String> = []
 		var unchanged = 0
@@ -563,7 +592,7 @@ enum Index {
 			guard stat(root + "/" + path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, Int(info.st_size) <= largest else { continue }
 			present.insert(path)
 			let mtime = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
-			if let old = known[path], old.size == Int(info.st_size), old.mtime == mtime {
+			if let old = known[path], old.hash.hasSuffix(tag), old.size == Int(info.st_size), old.mtime == mtime {
 				unchanged += 1
 				continue
 			}
@@ -576,11 +605,12 @@ enum Index {
 				let job = jobs[at]
 				guard let data = FileManager.default.contents(atPath: root + "/" + job.path) else { return }
 				let hash = digest(data)
-					let marker = Parse.generated([UInt8](data.prefix(2048)))
-				if job.id != nil, hash == job.hash {
+				let marker = Parse.language(job.path) == "env" ? "" : Parse.generated([UInt8](data.prefix(2048)))
+				if job.id != nil, hash + tag == job.hash {
 					slots[at] = Result(hash: hash, generated: marker, parsed: nil, same: true)
 				} else {
-					slots[at] = Result(hash: hash, generated: marker, parsed: Parse.run(job.path, data), same: false)
+					let hit = Cache.get(store, hash, job.path)
+					slots[at] = Result(hash: hash, generated: marker, parsed: hit ?? Parse.run(job.path, data), same: false, fresh: hit == nil)
 				}
 			}
 		}
@@ -589,6 +619,7 @@ enum Index {
 		var changedIds: [Int: Parsed] = [:]
 		var changedPaths: [Int: String] = [:]
 		var moved: [[Any?]] = []
+		var cached: [(hash: String, path: String, parsed: Parsed)] = []
 		store.transaction {
 			for path in known.keys where !present.contains(path) {
 				store.exec("DELETE FROM files WHERE id = ?", [known[path]!.id])
@@ -604,6 +635,7 @@ enum Index {
 					continue
 				}
 				guard let parsed = result.parsed else { continue }
+				if result.fresh { cached.append((result.hash, job.path, parsed)) }
 				var id = job.id ?? 0
 				if job.id != nil {
 					store.exec("DELETE FROM symbols WHERE file_id = ?", [id])
@@ -611,11 +643,11 @@ enum Index {
 					store.exec("DELETE FROM refs WHERE file_id = ?", [id])
 					store.exec("DELETE FROM literals WHERE file_id = ?", [id])
 					store.exec("DELETE FROM dependencies WHERE file_id = ?", [id])
-					store.exec("UPDATE files SET language = ?, hash = ?, size = ?, mtime = ?, lines = ?, indexed_at = ?, generated = ? WHERE id = ?", [parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp, result.generated, id])
+					store.exec("UPDATE files SET language = ?, hash = ?, size = ?, mtime = ?, lines = ?, indexed_at = ?, generated = ? WHERE id = ?", [parsed.language, result.hash + tag, job.size, job.mtime, parsed.lines, stamp, result.generated, id])
 					summary.changed += 1
 					moved.append([job.path, "changed"])
 				} else {
-					store.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at, generated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, job.path, parsed.language, result.hash, job.size, job.mtime, parsed.lines, stamp, result.generated])
+					store.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at, generated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, job.path, parsed.language, result.hash + tag, job.size, job.mtime, parsed.lines, stamp, result.generated])
 					id = store.last
 					summary.added += 1
 					moved.append([job.path, "added"])
@@ -626,6 +658,21 @@ enum Index {
 				store.many("INSERT INTO literals (file_id, kind, value, line) VALUES (?, ?, ?, ?)", parsed.literals.map { [id, $0.kind, $0.value, $0.line] })
 				changedIds[id] = parsed
 				changedPaths[id] = job.path
+			}
+			let folders = Set(present.flatMap { ancestors(dir($0)) }).sorted()
+			let listed = digest(Data(folders.joined(separator: "\n").utf8)) + tag
+			if held?.hash != listed {
+				var folder = held?.id ?? 0
+				if held == nil {
+					store.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at, generated) VALUES (?, '.', 'directory', ?, ?, 0, ?, ?, '')", [project, listed, folders.count, folders.count, stamp])
+					folder = store.last
+				} else {
+					store.exec("DELETE FROM symbols WHERE file_id = ?", [folder])
+					store.exec("UPDATE files SET hash = ?, size = ?, lines = ?, indexed_at = ? WHERE id = ?", [listed, folders.count, folders.count, stamp, folder])
+				}
+				store.many("INSERT INTO symbols (file_id, kind, name, container, line, end_line, exported, signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", folders.enumerated().map { at, path in
+					[folder, "directory", (path as NSString).lastPathComponent, dir(path) == "." ? nil : dir(path), at + 1, at + 1, 1, path]
+				})
 			}
 			History.resolve(store, project)
 			resolveImports(store, project)
@@ -654,6 +701,7 @@ enum Index {
 				let language = parsed.language
 				let symbols = parsed.symbols.filter { named.contains("'" + $0.kind + "'") }.map { (name: $0.name, line: $0.line, member: $0.container != nil) }
 				inserts += scan(store, id, changedPaths[id] ?? "", language, parsed.view, after, nil, symbols)
+				inserts += parsed.refs.map { [id, $0.line, $0.name, 0] }
 				if inserts.count > 20000 {
 					store.many("INSERT INTO refs (file_id, line, name, qualified) VALUES (?, ?, ?, ?)", inserts)
 					inserts = []
@@ -662,7 +710,10 @@ enum Index {
 			for (group, new) in added {
 				for (id, path) in grouped[group] ?? [] {
 					guard let data = FileManager.default.contents(atPath: root + "/" + path) else { continue }
-					let parsed = Parse.run(path, data)
+					let hash = digest(data)
+					let hit = Cache.get(store, hash, path)
+					let parsed = hit ?? Parse.run(path, data)
+					if hit == nil { cached.append((hash, path, parsed)) }
 					let symbols = fileSymbols(store, id)
 					inserts += scan(store, id, path, parsed.language, parsed.view, after, new, symbols)
 					if inserts.count > 20000 {
@@ -672,6 +723,8 @@ enum Index {
 				}
 			}
 			store.many("INSERT INTO refs (file_id, line, name, qualified) VALUES (?, ?, ?, ?)", inserts)
+			Cache.put(store, cached)
+			Cache.prune(store)
 			if summary.added + summary.changed + summary.removed > 0 || full {
 				resolveRefs(store, project)
 			}
@@ -753,7 +806,7 @@ enum Index {
 	}
 
 	static func enclosing(_ store: Store, _ file: Int, _ line: Int) -> String {
-		let row = store.rows("SELECT name, container FROM symbols WHERE file_id = ? AND line <= ? AND end_line >= ? AND kind IN ('function','method','type','const','component') ORDER BY end_line - line LIMIT 1", [file, line, line]).first
+		let row = store.rows("SELECT name, container FROM symbols WHERE file_id = ? AND line <= ? AND end_line >= ? AND kind IN ('function','method','type','const','variable','component') ORDER BY end_line - line LIMIT 1", [file, line, line]).first
 		guard let row else { return "" }
 		return (row.has(1) ? row.text(1) + "." : "") + row.text(0)
 	}

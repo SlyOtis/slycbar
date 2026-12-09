@@ -354,23 +354,28 @@ public enum Design {
 			entered = made
 		}
 		if named["drop"] != nil {
+			let gone = store.rows("SELECT id FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name]).map { $0.int(0) }
 			store.transaction {
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id IN (SELECT id FROM design_concepts WHERE project_id = ? AND name = ?)", [Tasks.project, Tasks.project, name])
 				store.exec("DELETE FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name])
 			}
+			Index.graph()?.write(drop: [Drop(Tasks.project, sourceKind: "concept", sources: gone)])
 			Base.say("design: concept \(name) dropped")
 			return 0
 		}
 		store.exec("INSERT OR IGNORE INTO design_concepts (project_id, name, chosen, palette, spec, at) VALUES (?, ?, 0, '', '', ?)", [Tasks.project, name, Tasks.stamp()])
 		guard let id = store.rows("SELECT id FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name]).first?.int(0) else { return Base.fail("design: concept \(name) could not be written") }
 		ids(named["add"]).forEach { store.exec("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) SELECT ?1, 'concept', ?2, 'takes', 'image', CAST(id AS TEXT), ?4 FROM design_images WHERE id = ?3", [Tasks.project, id, $0, Tasks.stamp()]) }
+		Index.graph()?.write(add: ids(named["add"]).filter { !store.rows("SELECT 1 FROM design_images WHERE id = ?", [$0]).isEmpty }.map { GraphEdge(Tasks.project, "concept", id, "takes", "image", $0) })
 		ids(named["remove"]).forEach { store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'takes' AND target_kind = 'image' AND target = ?", [Tasks.project, id, String($0)]) }
+		Index.graph()?.write(drop: [Drop(Tasks.project, sourceKind: "concept", sources: [id], rels: ["takes"], targetKind: "image", targets: ids(named["remove"]))])
 		if let take = named["take"], let eq = take.firstIndex(of: "="), let image = Int(take[..<eq]) {
 			let picked = take[take.index(after: eq)...].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { takes.contains($0) }
 			store.transaction {
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'takes' AND target_kind = 'image' AND target = ?", [Tasks.project, id, String(image)])
 				store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, at) SELECT ?1, 'concept', ?2, 'takes', 'image', CAST(id AS TEXT), ?4, ?5 FROM design_images WHERE id = ?3", [Tasks.project, id, image, picked.joined(separator: ","), Tasks.stamp()])
 			}
+			Index.graph()?.write(drop: [Drop(Tasks.project, sourceKind: "concept", sources: [id], rels: ["takes"], targetKind: "image", targets: [image])], add: store.rows("SELECT 1 FROM design_images WHERE id = ?", [image]).isEmpty ? [] : [GraphEdge(Tasks.project, "concept", id, "takes", "image", image, path: picked.joined(separator: ","))])
 		}
 		if let entered {
 			store.exec("UPDATE design_concepts SET entry = ?, at = ? WHERE project_id = ? AND id = ?", [Base.text(entered), Tasks.stamp(), Tasks.project, id])
@@ -573,6 +578,9 @@ public enum Design {
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'rules'", [Tasks.project, row.int(0)])
 				picked.forEach { store.exec("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) VALUES (?, 'concept', ?, 'rules', 'rule', ?, ?)", [Tasks.project, row.int(0), String($0), Tasks.stamp()]) }
 			}
+		}
+		if named["rule"] != nil {
+			Index.graph()?.write(drop: [Drop(Tasks.project, sourceKind: "concept", sources: [row.int(0)], rels: ["rules"])], add: picked.map { GraphEdge(Tasks.project, "concept", row.int(0), "rules", "rule", $0) })
 		}
 		Base.say("design: spec of \(name) kept" + (named["rule"] != nil ? ", \(picked.count) rules" : ""))
 		if let made { unrecorded(store, made).forEach { Base.say("design: font \($0) has no ledger record, slybar design ledger font \"\($0)\" --source <where> --licence <licence>") } }
@@ -824,6 +832,7 @@ public enum Design {
 					store.exec("DELETE FROM links WHERE project_id = ? AND target_kind = 'image' AND target IN (SELECT CAST(id AS TEXT) FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?))", [Tasks.project, id, Tasks.project])
 					store.exec("DELETE FROM design_images WHERE id = ? AND board_id IN (SELECT id FROM design_boards WHERE project_id = ?)", [id, Tasks.project])
 				}
+				Index.graph()?.write(drop: [Drop(Tasks.project, targetKind: "image", targets: [id])])
 			}
 			Base.say("design: \(ids.count) images dropped")
 			return 0

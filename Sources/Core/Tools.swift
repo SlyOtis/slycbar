@@ -449,6 +449,7 @@ enum Tools {
 							var listed = held.text(0).filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init)
 							if !listed.contains(String(image.int(0))) { listed.append(String(image.int(0))) }
 							store.exec("UPDATE tasks SET images = ? WHERE project_id = ? AND id = ?", ["[" + listed.joined(separator: ", ") + "]", project, Tasks.row(picture.folder)])
+							Tasks.related(project, Tasks.row(picture.folder), ["images": "[" + listed.joined(separator: ", ") + "]"])
 						}
 					}
 					store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])

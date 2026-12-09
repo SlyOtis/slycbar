@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 import Charts
 
 struct FunctionGraph: View {
@@ -81,7 +82,7 @@ struct FunctionGraph: View {
 			}
 			if open.contains(symbol.id) {
 				ForEach(symbol.callers) { link("←", $0) }
-				ForEach(symbol.calls) { link(symbol.kind == "const" ? "·" : "→", $0) }
+				ForEach(symbol.calls) { link(["const", "variable"].contains(symbol.kind) ? "·" : "→", $0) }
 			}
 		}
 	}
@@ -161,6 +162,7 @@ struct FunctionGraph: View {
 						}
 					}
 					.padding(.bottom, 12)
+					.background(Thin())
 				}
 			}
 		}

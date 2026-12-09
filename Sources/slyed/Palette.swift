@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 
 struct Palette: View {
 	@ObservedObject var model: Model
@@ -17,7 +18,7 @@ struct Palette: View {
 						Text(model.short(agent.dir)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 					}
 					ScrollView {
-						Markdown(model: model, text: agent.last.isEmpty ? "No message read from this session." : agent.last, base: agent.dir)
+						Markdown(model: model, text: agent.last.isEmpty ? "No message read from this session." : agent.last, base: agent.dir).background(Thin())
 					}
 					.environment(\.openURL, OpenURLAction { model.follow($0) })
 					.frame(maxHeight: 360)

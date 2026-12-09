@@ -4,7 +4,7 @@ import WebKit
 import tray
 
 struct Shell: View {
-	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git", "changelog": "Changelog", "settings": "Settings"]
+	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git", "changelog": "Changelog", "insight": "Insight", "settings": "Settings"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -344,6 +344,7 @@ struct Shell: View {
 		case "design": DesignBar(model: model, studio: model.studio)
 		case "scout": ScoutBar(model: model, lookout: model.lookout)
 		case "git": GitBar(model: model, depot: model.depot, grove: model.grove)
+		case "insight": InsightBar(model: model, insight: model.insight)
 		default: EmptyView()
 		}
 		}
@@ -470,6 +471,7 @@ struct Shell: View {
 							Icon(name: "checklist", tip: "Review, ⇧⌘R") { model.resume() }
 						}
 						Icon(name: "arrow.triangle.branch", on: model.screen == "git", tip: "Git: the branches with their worktrees, the changes, stage, commit, merge, cherry-pick, stash and the history, ⌘9, ⌘3") { model.openGit() }
+						Icon(name: "chart.xyaxis.line", on: model.screen == "insight", tip: "Insight: what runs now, the measurements of the store, the index and memory, and the process over time, ⌘I") { model.openInsight() }
 						Icon(name: "shippingbox", on: model.kitOpen, tip: "Project: its tasks, agents, skills and memory") { model.openKit() }
 						Icon(name: "brain", on: model.memoryOpen, tip: "Memory: browse, search, sort, align and clean every record by repo and session, ⌘8" + (model.drafted > 0 ? "; \(model.drafted) drafts of this repo wait for accept or reject" : "")) { model.openMemory() }
 							.overlay(alignment: .topTrailing) { Tally(count: model.drafted) }
@@ -610,6 +612,7 @@ struct Shell: View {
 								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
 								case "git": GitSection(model: model, depot: model.depot, grove: model.grove)
+								case "insight": InsightSection(model: model, insight: model.insight, tick: model.tick, depot: model.depot)
 								case "settings": Tuning(model: model)
 								default: EmptyView()
 								}

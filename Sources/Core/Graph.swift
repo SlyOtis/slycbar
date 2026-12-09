@@ -179,7 +179,7 @@ enum Graph {
 			let all = nodes
 			func tier(_ node: Node) -> Int {
 				switch node.kind {
-				case "symbol": return !tied.contains(node.id) ? 3 : node.form == "const" ? 2 : 1
+				case "symbol": return !tied.contains(node.id) ? 3 : ["const", "variable"].contains(node.form) ? 2 : 1
 				case "file": return 1
 				case "command", "skill": return 2
 				default: return 0
@@ -461,20 +461,20 @@ enum Graph {
 		take(Memory.linked(store, project, banks, paths: paths, symbols: sorted, task: wanted, top: top))
 		for hit in hits {
 			let id = record(&model, hit)
-			for link in store.rows("SELECT target_kind, target, path FROM links WHERE project_id = ? AND source_kind = 'record' AND source_id = ? AND target_kind IN ('file', 'folder', 'symbol', 'task')", [project, hit.row.id]) {
-				switch link.text(0) {
+			for link in (Index.graph()?.neighbours(project, "record", String(hit.row.id)) ?? []).filter({ ["file", "folder", "symbol", "task"].contains($0.kind) }) {
+				switch link.kind {
 				case "file":
-					let other = model.file(link.text(2))
+					let other = model.file(link.path)
 					model.edge(id, other, "mentions")
 				case "folder":
-					let other = model.dir(link.text(2))
+					let other = model.dir(link.path)
 					model.edge(id, other, "mentions")
 				case "symbol":
-					guard let row = store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.path = ? AND s.name = ? AND s.kind IN (\(Index.named)) ORDER BY s.line LIMIT 1", [project, link.text(2), link.text(1)]).first else { continue }
+					guard let row = store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.path = ? AND s.name = ? AND s.kind IN (\(Index.named)) ORDER BY s.line LIMIT 1", [project, link.path, link.path.isEmpty ? link.id : String(link.id.dropFirst(link.path.count + 1))]).first else { continue }
 					let other = model.symbol(row)
 					model.edge(id, other, "mentions")
 				default:
-					let other = Graph.task(store, project, &model, Int(link.text(1)) ?? 0)
+					let other = Graph.task(store, project, &model, Int(link.id) ?? 0)
 					model.edge(id, other, "mentions")
 				}
 			}
@@ -489,7 +489,7 @@ enum Graph {
 		var model = Model(path, store, project)
 		let center = model.file(path)
 		model.root = center
-		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.file_id = ? AND s.kind IN (\(Index.named)) AND (s.kind != 'const' OR u.outside > 0) ORDER BY s.kind = 'const', u.refs + u.calls DESC, s.line LIMIT 12", [project, file.int(0)]) {
+		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.file_id = ? AND s.kind IN (\(Index.named)) AND (s.kind NOT IN ('const','variable') OR u.outside > 0) ORDER BY s.kind IN ('const','variable'), u.refs + u.calls DESC, s.line LIMIT 12", [project, file.int(0)]) {
 			model.symbol(row)
 			reach(store, project, &model, row.int(0), 4)
 		}
@@ -631,7 +631,7 @@ enum Graph {
 		for row in store.rows("SELECT f.path FROM files f JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = ? ORDER BY u.used_by + u.importers DESC, f.path LIMIT ?", [project, limit]) {
 			model.file(row.text(0))
 		}
-		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.kind IN (\(Index.named)) AND (s.kind != 'const' OR u.outside > 0) ORDER BY s.kind = 'const', u.refs + u.calls DESC, f.path, s.line LIMIT ?", [project, limit]) {
+		for row in store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id JOIN symbol_uses u ON u.symbol_id = s.id WHERE u.project_id = ? AND s.kind IN (\(Index.named)) AND (s.kind NOT IN ('const','variable') OR u.outside > 0) ORDER BY s.kind IN ('const','variable'), u.refs + u.calls DESC, f.path, s.line LIMIT ?", [project, limit]) {
 			model.symbol(row)
 		}
 		relate(store, &model)
@@ -722,8 +722,8 @@ enum Graph {
 			model.node(key, "record", String(row.text(2).prefix(120)), parent: head, note: row.text(3))
 			sources["record:\(row.int(0))"] = key
 		}
-		for row in store.rows("SELECT source_kind, source_id, rel, target_kind, target, path FROM links WHERE project_id = ? AND source_kind IN ('task', 'record', 'question') ORDER BY id DESC LIMIT ?", [project, limit * 20]) {
-			let from = row.text(0) == "task" ? "task:\(row.int(1))" : sources[row.text(0) + ":\(row.int(1))"] ?? ""
+		for row in Index.graph()?.rows("SELECT source_kind, source, rel, target_kind, target, path FROM edges WHERE project = $1::int AND source_kind IN ('task', 'record', 'question') AND target_kind IN ('task', 'question', 'file', 'folder', 'symbol') ORDER BY seq DESC LIMIT $2::int", [project, limit * 20]) ?? [] {
+			let from = row.text(0) == "task" ? "task:" + row.text(1) : sources[row.text(0) + ":" + row.text(1)] ?? ""
 			guard model.has(from) else { continue }
 			switch row.text(3) {
 			case "task":
@@ -741,7 +741,7 @@ enum Graph {
 				let to = model.dir(row.text(5))
 				model.edge(from, to, row.text(2))
 			case "symbol":
-				guard let found = store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.path = ? AND s.name = ? AND s.kind IN (\(Index.named)) ORDER BY s.line LIMIT 1", [project, row.text(5), row.text(4)]).first else { continue }
+				guard let found = store.rows("SELECT \(columns()) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.path = ? AND s.name = ? AND s.kind IN (\(Index.named)) ORDER BY s.line LIMIT 1", [project, row.text(5), row.text(5).isEmpty ? row.text(4) : String(row.text(4).dropFirst(row.text(5).count + 1))]).first else { continue }
 				let to = model.symbol(found)
 				model.edge(from, to, row.text(2))
 			default:
@@ -887,6 +887,7 @@ enum Graph {
 			}
 			let sha = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
 			guard store.exec("INSERT INTO plans (project_id, title, task_id, commit_sha, at) VALUES (?, ?, ?, ?, ?)", [project, title, task, sha, Tasks.stamp()]) else { return Base.fail("graph: cannot write the plan") }
+			if let task { Index.graph()?.write(add: [GraphEdge(project, "task", task, "plan", "plan", store.last, commit: sha)]) }
 			Base.say(String(store.last))
 			return 0
 		case "node":
@@ -945,17 +946,20 @@ enum Graph {
 			guard let to = ends[1] else { return Base.fail("graph: plan \(plan.id) has no node named \(args[3])") }
 			let rel = named["rel"].flatMap { $0.isEmpty ? nil : $0 } ?? "uses"
 			guard store.exec("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'plan_node', ?, ?, 'plan_node', ?, '', '', ?)", [project, from, rel, String(to), Tasks.stamp()]) else { return Base.fail("graph: cannot write the edge") }
+			Index.graph()?.write(add: [GraphEdge(project, "plan_node", from, rel, "plan_node", to)])
 			Base.say("graph: \(args[2]) \(rel) \(args[3]) in plan \(plan.id)")
 			return 0
 		case "drop":
 			guard args.count == 2 else { return Base.fail(usage, 2) }
 			guard let plan = found(args[1]) else { return 1 }
+			let nodes = store.rows("SELECT id FROM plan_nodes WHERE plan_id = ?", [plan.id]).map { $0.int(0) }
 			let done = store.transaction {
 				store.exec("DELETE FROM links WHERE project_id = ?1 AND ((source_kind = 'plan_node' AND source_id IN (SELECT id FROM plan_nodes WHERE plan_id = ?2)) OR (target_kind = 'plan_node' AND CAST(target AS INTEGER) IN (SELECT id FROM plan_nodes WHERE plan_id = ?2)))", [project, plan.id])
 				store.exec("DELETE FROM plan_nodes WHERE plan_id = ?", [plan.id])
 				store.exec("DELETE FROM plans WHERE id = ? AND project_id = ?", [plan.id, project])
 			}
 			guard done else { return Base.fail("graph: cannot drop plan \(plan.id)") }
+			Index.graph()?.write(drop: [Drop(project, sourceKind: "plan_node", sources: nodes), Drop(project, targetKind: "plan_node", targets: nodes), Drop(project, targetKind: "plan", targets: [plan.id])])
 			Base.say("graph: plan \(plan.id) dropped")
 			return 0
 		case "list":

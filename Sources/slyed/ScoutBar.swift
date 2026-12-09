@@ -66,8 +66,9 @@ struct ScoutBar: View {
 				}
 				Divider()
 				Toggle("rising only", isOn: Binding(get: { lookout.rising }, set: { lookout.rising = $0 }))
+				Toggle("AI repositories only", isOn: Binding(get: { lookout.minded }, set: { lookout.minded = $0 }))
 			} label: {
-				label("star", (lookout.stars == 0 ? "stars" : Lookout.reaches.first { $0.0 == lookout.stars }?.1 ?? "stars") + (lookout.rising ? " · rising" : ""), lookout.stars > 0 || lookout.rising)
+				label("star", (lookout.stars == 0 ? "stars" : Lookout.reaches.first { $0.0 == lookout.stars }?.1 ?? "stars") + (lookout.rising ? " · rising" : "") + (lookout.minded ? " · AI" : ""), lookout.stars > 0 || lookout.rising || lookout.minded)
 			}
 			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("Popularity: keep only the items with at least this many stars or points, and with rising only, the ones that gained stars since they were first seen")
 			Menu {

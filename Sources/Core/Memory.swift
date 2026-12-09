@@ -817,6 +817,7 @@ public enum Memory {
 			}
 		}
 		guard done else { return Base.fail("memory: cannot drop") }
+		Index.graph()?.write(drop: [Drop(sourceKind: "record", sources: picked.map(\.id))])
 		Base.write(state + "/dropped.jsonl", kept)
 		picked.forEach { Base.say("Dropped: " + $0.ref + " " + $0.q) }
 		return 0
@@ -1271,6 +1272,7 @@ public enum Memory {
 		}
 		Base.write(folder + "/dropped.jsonl", dropped)
 		guard done else { return 1 }
+		Index.graph()?.write(drop: [Drop(sourceKind: "record", sources: current.filter { !ids.contains($0.id) }.map(\.id))])
 		vectorize(store, at)
 		Base.say("review: \(current.count) rows before, \(unique.count) after, \(dropped.split(separator: "\n").count) dropped into \(folder)/dropped.jsonl, \(unanswered) batches unanswered")
 		return 0
@@ -1584,6 +1586,7 @@ public enum Memory {
 		var kinds: [String: Int] = [:]
 		var linked = 0
 		let stamp = now()
+		var edges: [GraphEdge] = []
 		store.transaction {
 			for row in todo {
 				let seen = found[row.id]!
@@ -1600,11 +1603,13 @@ public enum Memory {
 				}
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'record' AND source_id = ?", [project, row.id])
 				store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, at) VALUES (?, 'record', ?, 'mentions', ?, ?, ?, ?)", links.map { [project, row.id, $0.kind, $0.target, $0.path, stamp] })
+				edges += links.map { GraphEdge(project, "record", row.id, "mentions", $0.kind, $0.target, path: $0.path, at: stamp) }
 				store.exec("UPDATE memory_records SET linked_at = ? WHERE id = ?", [stamp, row.id])
 				if !links.isEmpty { linked += 1 }
 				Set(links.map(\.kind)).forEach { kinds[$0, default: 0] += 1 }
 			}
 		}
+		Index.graph()?.write(drop: [Drop(project, sourceKind: "record", sources: todo.map(\.id))], add: edges)
 		return (read, linked, kinds)
 	}
 
@@ -1663,7 +1668,9 @@ public enum Memory {
 			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slybar memory private [on|off] [--store repo|global]", 2) }
 			if wanted == "on" {
 				store.exec("INSERT OR REPLACE INTO memory_private (store, at) VALUES (?, ?)", [place(store, at.project), now()])
+				let cut = store.rows("SELECT DISTINCT l.project_id, l.source_id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS ?1 OR l.project_id IS ?1)", [at.project])
 				store.exec("DELETE FROM links WHERE id IN (SELECT l.id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS ?1 OR l.project_id IS ?1))", [at.project])
+				Index.graph()?.write(drop: Dictionary(grouping: cut, by: { $0.int(0) }).map { Drop($0.key, sourceKind: "record", sources: $0.value.map { $0.int(1) }) })
 			} else {
 				store.exec("DELETE FROM memory_private WHERE store = ?", [place(store, at.project)])
 			}

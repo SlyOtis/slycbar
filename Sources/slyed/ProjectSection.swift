@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 
 struct ProjectSection: View {
 	@ObservedObject var model: Model
@@ -82,6 +83,7 @@ struct ProjectSection: View {
 					}
 				}
 				.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+				.background(Thin())
 			}
 			.scrollIndicators(.visible)
 			.frame(maxHeight: window.height * 0.7)

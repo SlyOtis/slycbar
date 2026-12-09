@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 import SceneKit
 
 struct Drawing: View {
@@ -348,6 +349,7 @@ struct Drawing: View {
 				.scaleEffect(level, anchor: .topLeading)
 				.frame(width: wide * level, height: high * level, alignment: .topLeading)
 				.padding(.bottom, area.size.height * 0.2).padding(.trailing, area.size.width * 0.04)
+				.background(Thin())
 			}
 			.scrollIndicators(.visible)
 			.overlay(alignment: .topTrailing) {

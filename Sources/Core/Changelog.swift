@@ -567,6 +567,7 @@ public enum Changelog {
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'changelog_entry' AND source_id = ? AND target_kind = 'task' AND target = ?", [Tasks.project, id, String(task)])
 				store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) VALUES (?, 'changelog_entry', ?, ?, 'task', ?, ?)", [Tasks.project, id, words[2] == "on" ? "includes" : "excludes", String(task), Tasks.stamp()])
 			}
+			Index.graph()?.write(drop: [Drop(Tasks.project, sourceKind: "changelog_entry", sources: [id], targetKind: "task", targets: [task])], add: [GraphEdge(Tasks.project, "changelog_entry", id, words[2] == "on" ? "includes" : "excludes", "task", task)])
 			Base.say("changelog: #\(task) \(words[2] == "on" ? "included" : "left out")")
 			return 0
 		case "add":

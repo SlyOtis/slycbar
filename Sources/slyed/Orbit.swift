@@ -468,7 +468,7 @@ extension Orbit {
 		}
 
 		static let names = ["modules", "packages", "files", "symbols"]
-		static let named = "'function','method','type','const','component','table','view','sql_function'"
+		static let named = "'function','method','type','const','variable','component','table','view','sql_function'"
 
 		struct Frame {
 			var key = ""
@@ -577,7 +577,7 @@ extension Orbit {
 				var count: Int
 			}
 			var byDir: [String: [File]] = [:]
-			for row in texts("SELECT f.id, f.path, f.dir, coalesce(u.used_by, 0), coalesce(u.refs_in, 0), coalesce(u.importers, 0), coalesce(u.uses, 0), coalesce(u.unused, 0), coalesce(u.tasks, 0), (SELECT count(*) FROM symbols s WHERE s.file_id = f.id AND s.kind IN (\(Code.named))) FROM files f LEFT JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1)") {
+			for row in texts("SELECT f.id, f.path, f.dir, coalesce(u.used_by, 0), coalesce(u.refs_in, 0), coalesce(u.importers, 0), coalesce(u.uses, 0), coalesce(u.unused, 0), coalesce(u.tasks, 0), (SELECT count(*) FROM symbols s WHERE s.file_id = f.id AND s.kind IN (\(Code.named))) FROM files f LEFT JOIN file_uses u ON u.file_id = f.id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND f.language != 'directory'") {
 				let n = row.map { Int($0) ?? 0 }
 				let line = "used by \(n[3]) files (\(n[4]) refs) · imported by \(n[5]) · uses \(n[6]) files · \(n[7]) unused · \(n[8]) tasks"
 				byDir[row[2], default: []].append(File(id: n[0], path: row[1], dir: row[2], used: n[3] + n[5], line: line, count: n[9]))

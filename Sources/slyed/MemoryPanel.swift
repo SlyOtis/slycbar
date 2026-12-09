@@ -95,7 +95,7 @@ struct MemoryPanel: View {
 	func field(_ title: String, _ text: Binding<String>, _ tall: Double) -> some View {
 		VStack(alignment: .leading, spacing: 3) {
 			head(title)
-			TextEditor(text: text).font(.system(size: 12)).scrollContentBackground(.hidden).cursor(.iBeam).padding(4)
+			TextEditor(text: text).font(.system(size: 12)).scrollContentBackground(.hidden).cursor(.iBeam).background(Thin(editor: true)).padding(4)
 				.frame(minHeight: tall, maxHeight: tall > 60 ? .infinity : tall)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 		}

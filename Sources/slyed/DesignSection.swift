@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 
 struct DesignSection: View {
 	@ObservedObject var model: Model
@@ -79,6 +80,7 @@ struct DesignSection: View {
 						cell(at, shot).id(at)
 					}
 				}
+				.background(Thin())
 			}
 			.scrollIndicators(.visible)
 			.onChange(of: studio.at) { _, at in
@@ -168,6 +170,7 @@ struct DesignSection: View {
 					}
 				}
 				.frame(maxWidth: .infinity, alignment: .leading)
+				.background(Thin())
 			}
 			.scrollIndicators(.visible)
 			.onChange(of: studio.at) { _, at in
@@ -230,6 +233,7 @@ struct DesignSection: View {
 					}
 				}
 			}
+			.background(Thin())
 		}
 		.scrollIndicators(.visible)
 	}
@@ -309,7 +313,7 @@ struct DesignSection: View {
 				switch studio.part {
 				case "findings": findings
 				case "concepts": concepts
-				case "spec": ScrollView { spec }.scrollIndicators(.visible)
+				case "spec": ScrollView { spec.background(Thin()) }.scrollIndicators(.visible)
 				case "grid":
 					if studio.opened > 0 { large } else { grid }
 				default:

@@ -1328,6 +1328,19 @@ public final class Store {
 			proposal_code TEXT NOT NULL
 		);
 		CREATE INDEX improve_findings_run ON improve_findings(run_id, id);
+		""",
+		"""
+		CREATE TABLE parse_cache (
+			hash TEXT NOT NULL,
+			key TEXT NOT NULL,
+			version INTEGER NOT NULL,
+			parsed BLOB NOT NULL,
+			view BLOB,
+			at TEXT NOT NULL,
+			PRIMARY KEY (hash, key, version)
+		) WITHOUT ROWID;
+		CREATE INDEX parse_cache_version ON parse_cache(version);
+		CREATE INDEX parse_cache_at ON parse_cache(at);
 		"""
 	]
 

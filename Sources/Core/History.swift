@@ -86,27 +86,35 @@ enum History {
 				at = newline + 1 + size + 1
 			}
 		}
-		var parsed = [(parsed: Parsed, bodies: [String])?](repeating: nil, count: contents.count)
+		var parsed = [(parsed: Parsed, bodies: [String], digest: String, fresh: Bool)?](repeating: nil, count: contents.count)
 		parsed.withUnsafeMutableBufferPointer { buffer in
 			let slots = buffer
 			DispatchQueue.concurrentPerform(iterations: contents.count) { at in
-				let found = Parse.run(named[contents[at].hash] ?? "", contents[at].data)
+				let path = named[contents[at].hash] ?? ""
+				let digest = Index.digest(contents[at].data)
+				let hit = Cache.get(store, digest, path)
+				let found = hit ?? Parse.run(path, contents[at].data)
 				let lines = Parse.lines([UInt8](contents[at].data))
 				slots[at] = (found, found.symbols.map { symbol in
 					var hasher = SHA256()
-					let from = max(symbol.line - 1, 0)
-					for line in from..<max(from, min(symbol.end, lines.count)) {
-						hasher.update(data: lines[line])
-						hasher.update(data: [10])
+					if found.language == "env" {
+						hasher.update(data: Data(symbol.name.utf8))
+					} else {
+						let from = max(symbol.line - 1, 0)
+						for line in from..<max(from, min(symbol.end, lines.count)) {
+							hasher.update(data: lines[line])
+							hasher.update(data: [10])
+						}
 					}
 					return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-				})
+				}, digest, hit == nil)
 			}
 		}
 		let stamp = Tasks.stamp()
 		var done = Recorded(branch: branch)
 		let stored = store.transaction {
 			store.exec("INSERT INTO commits (project_id, sha, branch, parent, at) VALUES (?, ?, ?, ?, ?)", [project, sha, branch, parent, ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: time))])
+			Cache.put(store, contents.indices.compactMap { at in parsed[at].flatMap { $0.fresh ? (hash: $0.digest, path: named[contents[at].hash] ?? "", parsed: $0.parsed) : nil } })
 			for (at, item) in contents.enumerated() {
 				guard let found = parsed[at] else { continue }
 				store.exec("INSERT INTO blobs (hash, language, size, lines, parsed_at) VALUES (?, ?, ?, ?, ?)", [item.hash, found.parsed.language, item.data.count, found.parsed.lines, stamp])

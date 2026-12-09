@@ -1,6 +1,7 @@
 import Foundation
+import Store
 
-struct Sym {
+struct Sym: Codable {
 	var kind: String
 	var name: String
 	var container: String?
@@ -10,33 +11,43 @@ struct Sym {
 	var signature: String
 }
 
-struct Imp {
+struct Imp: Codable {
 	var raw: String
 	var line: Int
 	var uses = 0
 }
 
-struct Dep {
+struct Dep: Codable {
 	var source: String
 	var name: String
 	var version: String
 	var line: Int
 }
 
-struct Lit {
+struct Lit: Codable {
 	var kind: String
 	var value: String
 	var line: Int
 }
 
-struct Parsed {
+struct Mention: Codable {
+	var name: String
+	var line: Int
+}
+
+struct Parsed: Codable {
 	var language: String
 	var lines: Int
 	var symbols: [Sym] = []
 	var imports: [Imp] = []
 	var deps: [Dep] = []
 	var literals: [Lit] = []
+	var refs: [Mention] = []
 	var view: [UInt8] = []
+
+	enum CodingKeys: String, CodingKey {
+		case language, lines, symbols, imports, deps, literals, refs
+	}
 }
 
 struct Cursor {
@@ -169,9 +180,16 @@ enum Parse {
 	static let extensions: [String: String] = [
 		"go": "go", "ts": "ts", "tsx": "ts", "mts": "ts", "cts": "ts", "js": "js", "jsx": "js", "mjs": "js", "cjs": "js",
 		"vue": "vue", "svelte": "svelte", "swift": "swift", "rs": "rust", "sql": "sql", "sh": "shell", "bash": "shell", "zsh": "shell",
+		"json": "json", "yaml": "yaml", "yml": "yaml", "toml": "toml", "plist": "plist", "just": "just", "mk": "make",
 	]
 	static let documents: [String: String] = ["md": "markdown", "mdx": "markdown"]
-	static let manifests: [String: String] = ["go.mod": "gomod", "Cargo.toml": "cargo", "package.json": "npm"]
+	static let manifests: [String: String] = [
+		"go.mod": "gomod", "Cargo.toml": "cargo", "package.json": "npm", "justfile": "just", "Justfile": "just", "Makefile": "make", "makefile": "make", "GNUmakefile": "make", "Dockerfile": "docker",
+		".gitignore": "ignore", ".dockerignore": "ignore", ".gitattributes": "ignore", ".npmignore": "ignore", ".prettierignore": "ignore", ".eslintignore": "ignore", ".env": "env",
+	]
+	static let locks: Set<String> = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.lock", "Package.resolved", "go.sum", "bun.lock", "composer.lock", "Gemfile.lock", "poetry.lock"]
+	static let version = 1
+	static let sections = 400
 	static let generating = try? NSRegularExpression(pattern: "@generated\\b|\\b(auto-?generated|generated)\\b.*(do not|don't|never) (edit|modify|change)|\\b(auto-?generated|generated)\\b.*(by hand|will be overwritten)|(do not|don't) (edit|modify).*\\bgenerated\\b", options: [.caseInsensitive])
 
 	static func document(_ path: String) -> Bool {
@@ -194,10 +212,21 @@ enum Parse {
 		if let manifest = manifests[name] {
 			return manifest
 		}
-		if name.hasSuffix(".min.js") {
+		if name.hasSuffix(".min.js") || locks.contains(name) {
 			return nil
 		}
-		return extensions[(name as NSString).pathExtension.lowercased()]
+		let ext = (name as NSString).pathExtension.lowercased()
+		if name.hasPrefix(".env.") || name.hasSuffix(".env") {
+			return "env"
+		}
+		if name.hasPrefix("Dockerfile.") || ext == "dockerfile" {
+			return "docker"
+		}
+		if ext == "yml" || ext == "yaml" {
+			if path.contains(".github/workflows/") { return "workflow" }
+			if name.hasPrefix("docker-compose") || name.hasPrefix("compose.") { return "compose" }
+		}
+		return extensions[ext]
 	}
 
 	static func group(_ language: String) -> String {
@@ -483,7 +512,7 @@ enum Parse {
 			let name = c.word()
 			guard !name.isEmpty, name != "_", !(name.first?.isNumber ?? true) else { return nil }
 			let opens = line.contains(123)
-			return Found(kind: kind == "type" ? "type" : "const", name: name, exported: upper(name), frame: opens ? .body : nil)
+			return Found(kind: kind == "type" ? "type" : kind == "var" ? "variable" : "const", name: name, exported: upper(name), frame: opens ? .body : nil)
 		}
 		let word = c.word()
 		switch word {
@@ -512,7 +541,7 @@ enum Parse {
 			}
 			let name = c.word()
 			guard !name.isEmpty, name != "_" else { return nil }
-			return Found(kind: word == "type" ? "type" : "const", name: name, exported: upper(name), frame: line.contains(123) ? .body : nil)
+			return Found(kind: word == "type" ? "type" : word == "var" ? "variable" : "const", name: name, exported: upper(name), frame: line.contains(123) ? .body : nil)
 		default:
 			return nil
 		}
@@ -574,10 +603,11 @@ enum Parse {
 				return named.isEmpty ? nil : Found(kind: "type", name: named, exported: exported, frame: .members)
 			}
 			let tail = c.rest
-			guard let eq = tail.firstIndex(of: "=") else { return Found(kind: "const", name: name, exported: exported) }
+			let declared = word == "const" ? "const" : "variable"
+			guard let eq = tail.firstIndex(of: "=") else { return Found(kind: declared, name: name, exported: exported) }
 			let value = tail[tail.index(after: eq)...].trimmingCharacters(in: .whitespaces)
 			let fn = value.hasPrefix("function") || value.hasPrefix("async") || value.hasPrefix("(") && value.contains("=>") || value.range(of: #"^[\w$]+\s*=>"#, options: .regularExpression) != nil
-			return Found(kind: fn ? "function" : "const", name: name, exported: exported, frame: line.contains(123) ? .body : nil)
+			return Found(kind: fn ? "function" : declared, name: name, exported: exported, frame: line.contains(123) ? .body : nil)
 		default:
 			guard member, !word.isEmpty, !tsNotMethods.contains(word) else { return nil }
 			c.space()
@@ -636,7 +666,7 @@ enum Parse {
 		case "let", "var":
 			let name = c.word()
 			guard !name.isEmpty else { return nil }
-			return Found(kind: "const", name: name, exported: exported, frame: .body)
+			return Found(kind: word == "var" ? "variable" : "const", name: name, exported: exported, frame: .body)
 		case "case":
 			guard br.inType else { return nil }
 			var depth = 0
@@ -721,8 +751,12 @@ enum Parse {
 			return name.isEmpty ? nil : Found(kind: "type", name: name, exported: exported)
 		case "const", "static":
 			var name = c.word()
-			if name == "mut" { name = c.word() }
-			return name.isEmpty || name == "_" ? nil : Found(kind: "const", name: name, exported: exported, frame: line.contains(123) ? .body : nil)
+			var mutable = false
+			if name == "mut" {
+				name = c.word()
+				mutable = true
+			}
+			return name.isEmpty || name == "_" ? nil : Found(kind: mutable ? "variable" : "const", name: name, exported: exported, frame: line.contains(123) ? .body : nil)
 		case "mod":
 			let name = c.word()
 			return name.isEmpty ? nil : Found(kind: "module", name: name, exported: exported, frame: line.contains(123) ? .scope : nil)
@@ -771,6 +805,17 @@ enum Parse {
 	static let scriptStart = Array("<script".utf8)
 	static let swiftPackage = cache(#"\.package\([^)]*?url:\s*"([^"]+)"[^"]*"([^"]*)""#)
 	static let swiftTarget = cache(#"\.(?:target|executableTarget|testTarget|plugin|macro|binaryTarget|systemLibrary)\(\s*name:\s*"([^"]+)""#)
+	static let swiftProduct = cache(#"\.(?:executable|library)\(\s*name:\s*"([^"]+)""#)
+	static let swiftPackageName = cache(#"\bPackage\(\s*name:\s*"([^"]+)""#)
+	static let envReads: [String: NSRegularExpression] = [
+		"go": cache(#"\bos\.(?:Getenv|LookupEnv)\(\s*"([A-Za-z_][A-Za-z0-9_]*)""#),
+		"rust": cache(#"\b(?:env::var(?:_os)?|env!|option_env!)\(\s*"([A-Za-z_][A-Za-z0-9_]*)""#),
+		"swift": cache(#"\b(?:env|environment)\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\]|\bgetenv\(\s*"([A-Za-z_][A-Za-z0-9_]*)""#),
+		"web": cache(#"\bprocess\.env\.([A-Za-z_][A-Za-z0-9_]*)|\bimport\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)|\benv\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]|\bDeno\.env\.get\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']"#),
+	]
+	static let reaching: [String: [String]] = [
+		"go": ["env"], "rust": ["env"], "swift": ["env"], "web": ["env"], "workflow": ["just"], "npm": ["just"], "docker": ["just"], "make": ["just"],
+	]
 
 	static func starts(_ text: NSString) -> [Int] {
 		var out = [0]
@@ -932,8 +977,6 @@ enum Parse {
 		var parsed = Parsed(language: language, lines: bytes.isEmpty ? 0 : bytes.reduce(1) { $0 + ($1 == 10 ? 1 : 0) })
 		let name = (path as NSString).lastPathComponent
 		switch language {
-		case "markdown":
-			return parsed
 		case "gomod":
 			let text = String(decoding: bytes, as: UTF8.self)
 			var requiring = false
@@ -963,20 +1006,31 @@ enum Parse {
 			return parsed
 		case "cargo":
 			let text = String(decoding: bytes, as: UTF8.self)
-			var inPackage = false
-			var inDeps = false
+			var section = ""
+			var members = false
+			var crate = ""
 			for (at, line) in text.components(separatedBy: "\n").enumerated() {
 				let trimmed = line.trimmingCharacters(in: .whitespaces)
 				if trimmed.hasPrefix("[") {
-					inPackage = trimmed == "[package]"
-					inDeps = trimmed.hasSuffix("dependencies]")
+					section = trimmed
+					members = false
 					continue
 				}
-				if inPackage, trimmed.hasPrefix("name"), let quote = trimmed.firstIndex(of: "\"") {
-					let module = trimmed[trimmed.index(after: quote)...].prefix { $0 != "\"" }
-					parsed.symbols.append(Sym(kind: "module", name: String(module), container: nil, line: at + 1, end: at + 1, exported: true, signature: trimmed))
+				if section == "[package]", trimmed.hasPrefix("name"), let quote = trimmed.firstIndex(of: "\"") {
+					crate = String(trimmed[trimmed.index(after: quote)...].prefix { $0 != "\"" })
+					parsed.symbols.append(Sym(kind: "package", name: crate, container: nil, line: at + 1, end: at + 1, exported: true, signature: trimmed))
 				}
-				if inDeps, !trimmed.hasPrefix("#"), let eq = trimmed.firstIndex(of: "=") {
+				if ["[[bin]]", "[lib]"].contains(section), trimmed.hasPrefix("name"), let quote = trimmed.firstIndex(of: "\"") {
+					let product = trimmed[trimmed.index(after: quote)...].prefix { $0 != "\"" }
+					parsed.symbols.append(Sym(kind: "product", name: String(product), container: crate.isEmpty ? nil : crate, line: at + 1, end: at + 1, exported: true, signature: trimmed))
+				}
+				if section == "[workspace]", members || trimmed.hasPrefix("members") {
+					members = !trimmed.contains("]")
+					for (index, part) in trimmed.components(separatedBy: "\"").enumerated() where index % 2 == 1 && !part.isEmpty {
+						parsed.symbols.append(Sym(kind: "package", name: part, container: nil, line: at + 1, end: at + 1, exported: true, signature: "workspace member " + part))
+					}
+				}
+				if section.hasSuffix("dependencies]"), !trimmed.hasPrefix("#"), let eq = trimmed.firstIndex(of: "=") {
 					let name = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
 					var rest = trimmed[trimmed.index(after: eq)...]
 					if let found = rest.range(of: "version") { rest = rest[found.upperBound...] }
@@ -988,9 +1042,10 @@ enum Parse {
 		case "npm":
 			if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
 				let lines = String(decoding: bytes, as: UTF8.self).components(separatedBy: "\n")
-				if let module = object["name"] as? String {
+				let module = object["name"] as? String
+				if let module {
 					let at = lines.firstIndex { $0.contains("\"name\"") } ?? 0
-					parsed.symbols.append(Sym(kind: "module", name: module, container: nil, line: at + 1, end: at + 1, exported: true, signature: "package.json name"))
+					parsed.symbols.append(Sym(kind: "package", name: module, container: nil, line: at + 1, end: at + 1, exported: true, signature: "package.json name"))
 				}
 				for key in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] {
 					guard let all = object[key] as? [String: Any] else { continue }
@@ -999,7 +1054,19 @@ enum Parse {
 						parsed.deps.append(Dep(source: "package.json", name: name, version: version as? String ?? "", line: at + 1))
 					}
 				}
+				for member in (object["workspaces"] as? [String]) ?? ((object["workspaces"] as? [String: Any])?["packages"] as? [String]) ?? [] {
+					let at = lines.firstIndex { $0.contains("\"" + member + "\"") } ?? 0
+					parsed.symbols.append(Sym(kind: "package", name: member, container: module, line: at + 1, end: at + 1, exported: true, signature: "workspace member " + member))
+				}
+				for (key, command) in (object["scripts"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
+					let at = lines.firstIndex { $0.contains("\"" + key + "\"") } ?? 0
+					commands(command as? String ?? "", at + 1, &parsed)
+				}
 			}
+			parsed.symbols += jsonKeys(bytes, 3)
+			return parsed
+		case "markdown", "env", "json", "yaml", "toml", "plist", "just", "make", "docker", "compose", "workflow", "ignore":
+			config(language, name, bytes, &parsed)
 			return parsed
 		default:
 			break
@@ -1100,9 +1167,11 @@ enum Parse {
 			}
 			if name == "Package.swift" {
 				let table = starts(text)
-				for found in swiftTarget.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
-					let at = line(table, found.range.location)
-					parsed.symbols.append(Sym(kind: "module", name: text.substring(with: found.range(at: 1)), container: nil, line: at, end: at, exported: true, signature: signature(plain[at - 1])))
+				for (regex, kind) in [(swiftPackageName, "package"), (swiftProduct, "product"), (swiftTarget, "module")] {
+					for found in regex.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+						let at = line(table, found.range.location)
+						parsed.symbols.append(Sym(kind: kind, name: text.substring(with: found.range(at: 1)), container: nil, line: at, end: at, exported: true, signature: signature(plain[at - 1])))
+					}
 				}
 				for found in swiftPackage.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
 					var package = (text.substring(with: found.range(at: 1)) as NSString).lastPathComponent
@@ -1185,6 +1254,13 @@ enum Parse {
 		}
 		if language != "sql" {
 			parsed.literals = literals(codeBytes, plainBytes, language, importing)
+		}
+		if let regex = envReads[group(language)] {
+			let table = starts(text)
+			for found in regex.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+				guard let at = (1..<found.numberOfRanges).first(where: { found.range(at: $0).location != NSNotFound }) else { continue }
+				parsed.refs.append(Mention(name: text.substring(with: found.range(at: at)), line: line(table, found.range.location)))
+			}
 		}
 		return parsed
 	}
@@ -1380,5 +1456,524 @@ enum Parse {
 			out.append((name, line, qualified))
 		}
 		return out
+	}
+}
+
+extension Parse {
+	struct Entry {
+		var indent: Int
+		var key: String?
+		var item: Bool
+		var value: String
+		var body: [(line: Int, text: String)]
+		var line: Int
+		var end: Int
+		var path: [String]
+	}
+
+	static let envKey = cache(#"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*="#)
+	static let justAssign = cache(#"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_-]*)\s*:="#)
+	static let makeAssign = cache(#"^(?:export\s+|override\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*(?:[:?+!]|::)?="#)
+	static let identifier = cache(#"^[A-Za-z_][A-Za-z0-9_-]*$"#)
+	static let dockerAssign = cache(#"^([A-Za-z_][A-Za-z0-9_]*)="#)
+	static let plistToken = cache(#"<(/?)(?:dict|array)>|<key>([^<]*)</key>"#)
+	static let scripted: Set<String> = ["sh", "bash", "zsh", "js", "mjs", "cjs", "ts", "mts", "tsx", "jsx", "go", "swift", "rs", "sql", "json", "yaml", "yml", "toml"]
+
+	static func commands(_ text: String, _ line: Int, _ parsed: inout Parsed) {
+		let words = text.split(whereSeparator: { " \t;&|()\"'=".contains($0) }).map(String.init)
+		for (at, word) in words.enumerated() {
+			if word == "just", let target = words[(at + 1)...].first(where: { !$0.hasPrefix("-") }), fits(identifier, target) {
+				parsed.refs.append(Mention(name: target, line: line))
+			}
+			guard !word.hasPrefix("-"), !word.contains("://"), !word.contains("$"), !word.contains("{"), !word.contains("*"), word.contains(".") else { continue }
+			if scripted.contains((word as NSString).pathExtension.lowercased()) {
+				parsed.imports.append(Imp(raw: word, line: line))
+			}
+		}
+	}
+
+	static func fits(_ regex: NSRegularExpression, _ text: String) -> Bool {
+		regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+	}
+
+	static func capture(_ regex: NSRegularExpression, _ text: String) -> String? {
+		regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)).flatMap { Docs.group($0, 1, text) }
+	}
+
+	static func jsonKeys(_ bytes: [UInt8], _ limit: Int) -> [Sym] {
+		struct Open {
+			var owner: Int?
+			var array: Bool
+			var path: String
+		}
+		var out: [Sym] = []
+		var stack: [Open] = []
+		var line = 1
+		var pending: Int?
+		var named = ""
+		var i = 0
+		let n = bytes.count
+		while i < n, out.count < sections {
+			let c = bytes[i]
+			if c == 10 {
+				line += 1
+			} else if c == 47, i + 1 < n, bytes[i + 1] == 47 {
+				while i < n, bytes[i] != 10 { i += 1 }
+				continue
+			} else if c == 47, i + 1 < n, bytes[i + 1] == 42 {
+				i += 2
+				while i + 1 < n, !(bytes[i] == 42 && bytes[i + 1] == 47) {
+					if bytes[i] == 10 { line += 1 }
+					i += 1
+				}
+				i += 2
+				continue
+			} else if c == 34 {
+				var j = i + 1
+				while j < n, bytes[j] != 34 {
+					j += bytes[j] == 92 ? 2 : 1
+				}
+				var k = j + 1
+				while k < n, [32, 9, 10, 13].contains(bytes[k]) { k += 1 }
+				if k < n, bytes[k] == 58, let top = stack.last, !top.array {
+					named = String(decoding: bytes[(i + 1)..<min(j, n)], as: UTF8.self)
+					pending = nil
+					if stack.count <= limit {
+						out.append(Sym(kind: "key", name: named, container: top.path.isEmpty ? nil : top.path, line: line, end: line, exported: true, signature: top.path.isEmpty ? named : top.path + "." + named))
+						pending = out.count - 1
+					}
+				}
+				i = j
+			} else if c == 123 || c == 91 {
+				let path = stack.last?.path ?? ""
+				stack.append(Open(owner: pending, array: c == 91, path: pending == nil ? path : path.isEmpty ? named : path + "." + named))
+				pending = nil
+				named = ""
+			} else if c == 125 || c == 93 {
+				if let top = stack.popLast(), let owner = top.owner { out[owner].end = line }
+			} else if c == 44 {
+				pending = nil
+			}
+			i += 1
+		}
+		return out
+	}
+
+	static func yamlEntries(_ rows: [String]) -> [Entry] {
+		var out: [Entry] = []
+		var stack: [(indent: Int, key: String)] = []
+		var open: [Int] = []
+		var at = 0
+		while at < rows.count {
+			let row = rows[at]
+			at += 1
+			let lead = row.prefix { $0 == " " }.count
+			var indent = lead
+			var rest = row.trimmingCharacters(in: .whitespaces)
+			if rest.isEmpty || rest.hasPrefix("#") || rest == "---" || rest == "..." { continue }
+			var item = false
+			while rest.hasPrefix("-"), rest.count == 1 || rest.dropFirst().first == " " {
+				item = true
+				let after = rest.dropFirst()
+				let pad = after.prefix { $0 == " " }.count
+				indent += 1 + pad
+				rest = String(after.dropFirst(pad))
+			}
+			var key: String?
+			var value = rest
+			if let quote = rest.first, quote == "\"" || quote == "'" {
+				if let close = rest.dropFirst().firstIndex(of: quote), rest[rest.index(after: close)...].hasPrefix(":") {
+					key = String(rest[rest.index(after: rest.startIndex)..<close])
+					value = String(rest[rest.index(after: close)...].dropFirst())
+				}
+			} else if !rest.hasPrefix("{"), !rest.hasPrefix("[") {
+				var from = rest.startIndex
+				while let found = rest[from...].firstIndex(of: ":") {
+					let next = rest.index(after: found)
+					if next == rest.endIndex || rest[next] == " " {
+						key = String(rest[..<found]).trimmingCharacters(in: .whitespaces)
+						value = String(rest[next...])
+						break
+					}
+					from = next
+				}
+			}
+			value = value.trimmingCharacters(in: .whitespaces)
+			if let hash = value.range(of: " #") { value = String(value[..<hash.lowerBound]).trimmingCharacters(in: .whitespaces) }
+			var body: [(line: Int, text: String)] = []
+			let lineNo = at
+			if value.hasPrefix("|") || value.hasPrefix(">") {
+				while at < rows.count {
+					let next = rows[at].trimmingCharacters(in: .whitespaces)
+					if !next.isEmpty, rows[at].prefix(while: { $0 == " " }).count <= indent { break }
+					if !next.isEmpty { body.append((at + 1, next)) }
+					at += 1
+				}
+				value = body.map(\.text).joined(separator: "\n")
+			} else if !value.isEmpty {
+				if let quote = value.first, quote == "\"" || quote == "'", value.count >= 2, value.last == quote { value = String(value.dropFirst().dropLast()) }
+				body = [(lineNo, value)]
+			}
+			while let top = stack.last, top.indent >= indent { stack.removeLast() }
+			while let last = open.last, out[last].indent >= indent {
+				out[last].end = lineNo - 1
+				open.removeLast()
+			}
+			out.append(Entry(indent: indent, key: key, item: item, value: value, body: body, line: lineNo, end: rows.count, path: stack.map(\.key)))
+			open.append(out.count - 1)
+			if let key { stack.append((indent, key)) }
+		}
+		for index in out.indices {
+			while out[index].end > out[index].line, rows[out[index].end - 1].trimmingCharacters(in: .whitespaces).isEmpty || rows[out[index].end - 1].trimmingCharacters(in: .whitespaces).hasPrefix("#") { out[index].end -= 1 }
+		}
+		return out
+	}
+
+	static func config(_ language: String, _ name: String, _ bytes: [UInt8], _ parsed: inout Parsed) {
+		let text = String(decoding: bytes, as: UTF8.self)
+		let rows = text.components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
+		let total = rows.last == "" ? max(rows.count - 1, 1) : rows.count
+		switch language {
+		case "markdown":
+			var open: [(level: Int, index: Int)] = []
+			for heading in Docs.headings(text) where !heading.text.isEmpty {
+				while let top = open.last, top.level >= heading.level {
+					parsed.symbols[top.index].end = max(parsed.symbols[top.index].line, heading.line - 1)
+					open.removeLast()
+				}
+				let title = String(heading.text.prefix(200))
+				parsed.symbols.append(Sym(kind: "heading", name: title, container: open.last.map { parsed.symbols[$0.index].name }, line: heading.line, end: max(heading.line, total), exported: true, signature: String(repeating: "#", count: heading.level) + " " + title))
+				open.append((heading.level, parsed.symbols.count - 1))
+			}
+		case "env":
+			for (at, row) in rows.enumerated() {
+				guard let key = capture(envKey, row) else { continue }
+				parsed.symbols.append(Sym(kind: "const", name: key, container: nil, line: at + 1, end: at + 1, exported: true, signature: key))
+			}
+		case "json":
+			parsed.symbols = jsonKeys(bytes, name.hasPrefix("tsconfig") || name == "launch.json" || name == "tasks.json" ? 6 : 2)
+		case "yaml":
+			let entries = yamlEntries(rows)
+			for entry in entries {
+				if let key = entry.key, entry.path.count < 2 {
+					parsed.symbols.append(Sym(kind: "key", name: key, container: entry.path.isEmpty ? nil : entry.path.joined(separator: "."), line: entry.line, end: entry.end, exported: true, signature: (entry.path + [key]).joined(separator: ".")))
+				}
+				if name == "pnpm-workspace.yaml", entry.key == nil, entry.path == ["packages"] {
+					parsed.symbols.append(Sym(kind: "package", name: entry.value, container: nil, line: entry.line, end: entry.line, exported: true, signature: "workspace member " + entry.value))
+				}
+			}
+			parsed.symbols = Array(parsed.symbols.prefix(sections))
+		case "toml":
+			var table: [String] = []
+			var open: Int?
+			for (at, row) in rows.enumerated() {
+				let trimmed = row.trimmingCharacters(in: .whitespaces)
+				if trimmed.hasPrefix("[") {
+					if let open { parsed.symbols[open].end = max(parsed.symbols[open].line, at) }
+					open = nil
+					table = trimmed.drop { $0 == "[" }.prefix { $0 != "]" }.split(separator: ".").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }
+					if table.count <= 2, let last = table.last {
+						parsed.symbols.append(Sym(kind: "key", name: last, container: table.count > 1 ? table[0] : nil, line: at + 1, end: total, exported: true, signature: table.joined(separator: ".")))
+						open = parsed.symbols.count - 1
+					}
+				} else if table.count < 2, !trimmed.hasPrefix("#"), let eq = trimmed.firstIndex(of: "=") {
+					let key = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
+					guard !key.isEmpty, key.allSatisfy({ $0.isLetter || $0.isNumber || "_-.\"'".contains($0) }) else { continue }
+					parsed.symbols.append(Sym(kind: "key", name: key, container: table.isEmpty ? nil : table.joined(separator: "."), line: at + 1, end: at + 1, exported: true, signature: (table + [key]).joined(separator: ".")))
+				}
+			}
+			parsed.symbols = Array(parsed.symbols.prefix(sections))
+		case "plist":
+			var path: [String] = []
+			var last = ""
+			for (at, row) in rows.enumerated() {
+				for found in plistToken.matches(in: row, range: NSRange(row.startIndex..., in: row)) {
+					if let key = Docs.group(found, 2, row) {
+						last = key
+						if path.count == 1 || path.count == 2 {
+							let parent = path.filter { !$0.isEmpty }.joined(separator: ".")
+							parsed.symbols.append(Sym(kind: "key", name: key, container: parent.isEmpty ? nil : parent, line: at + 1, end: at + 1, exported: true, signature: (parent.isEmpty ? "" : parent + ".") + key))
+						}
+					} else if Docs.group(found, 1, row) == "/" {
+						_ = path.popLast()
+					} else {
+						path.append(last)
+						last = ""
+					}
+				}
+			}
+			parsed.symbols = Array(parsed.symbols.prefix(sections))
+		case "just": just(rows, &parsed)
+		case "make": make(rows, &parsed)
+		case "docker": docker(rows, total, &parsed)
+		case "compose": compose(rows, &parsed)
+		case "workflow": workflow(rows, &parsed)
+		default: break
+		}
+	}
+
+	static func just(_ rows: [String], _ parsed: inout Parsed) {
+		var current: Int?
+		for (at, row) in rows.enumerated() {
+			let trimmed = row.trimmingCharacters(in: .whitespaces)
+			if row.hasPrefix(" ") || row.hasPrefix("\t") {
+				if let current, !trimmed.isEmpty {
+					parsed.symbols[current].end = at + 1
+					commands(trimmed, at + 1, &parsed)
+				}
+				continue
+			}
+			if trimmed.isEmpty { continue }
+			current = nil
+			if trimmed.hasPrefix("#") || trimmed.hasPrefix("[") || trimmed.hasPrefix("set ") || trimmed.hasPrefix("alias ") || trimmed.hasPrefix("mod ") { continue }
+			if trimmed.hasPrefix("import ") {
+				let target = trimmed.dropFirst(7).trimmingCharacters(in: CharacterSet(charactersIn: " \"'?"))
+				if !target.isEmpty { parsed.imports.append(Imp(raw: target, line: at + 1)) }
+				continue
+			}
+			if let key = capture(justAssign, trimmed) {
+				parsed.symbols.append(Sym(kind: "const", name: key, container: nil, line: at + 1, end: at + 1, exported: false, signature: key))
+				continue
+			}
+			let header = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+			var quote: Character?
+			var colon: String.Index?
+			for index in header.indices {
+				let ch = header[index]
+				if let open = quote {
+					if ch == open { quote = nil }
+				} else if ch == "\"" || ch == "'" || ch == "`" {
+					quote = ch
+				} else if ch == ":" {
+					colon = index
+					break
+				}
+			}
+			guard let colon, !header[header.index(after: colon)...].hasPrefix("="), let recipe = header[..<colon].split(separator: " ").first.map(String.init), fits(identifier, recipe) else { continue }
+			parsed.symbols.append(Sym(kind: "function", name: recipe, container: nil, line: at + 1, end: at + 1, exported: false, signature: String(trimmed.prefix(140))))
+			current = parsed.symbols.count - 1
+			var depth = 0
+			var expect = false
+			for token in header[header.index(after: colon)...].replacingOccurrences(of: "(", with: " ( ").replacingOccurrences(of: ")", with: " ) ").split(separator: " ").map(String.init) {
+				if token == "(" {
+					depth += 1
+					expect = true
+				} else if token == ")" {
+					depth = max(depth - 1, 0)
+				} else if depth == 0 || expect {
+					expect = false
+					if fits(identifier, token) { parsed.refs.append(Mention(name: token, line: at + 1)) }
+				}
+			}
+		}
+	}
+
+	static func make(_ rows: [String], _ parsed: inout Parsed) {
+		var current: Int?
+		for (at, row) in rows.enumerated() {
+			let trimmed = row.trimmingCharacters(in: .whitespaces)
+			if row.hasPrefix("\t") {
+				if let current, !trimmed.isEmpty {
+					parsed.symbols[current].end = at + 1
+					commands(trimmed, at + 1, &parsed)
+				}
+				continue
+			}
+			if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+			current = nil
+			for include in ["include ", "-include ", "sinclude "] where trimmed.hasPrefix(include) {
+				for word in trimmed.dropFirst(include.count).split(separator: " ") where !word.contains("$") { parsed.imports.append(Imp(raw: String(word), line: at + 1)) }
+			}
+			if let key = capture(makeAssign, trimmed) {
+				parsed.symbols.append(Sym(kind: "variable", name: key, container: nil, line: at + 1, end: at + 1, exported: false, signature: key))
+				continue
+			}
+			guard let colon = trimmed.firstIndex(of: ":") else { continue }
+			let targets = trimmed[..<colon].split(separator: " ").map(String.init).filter { !$0.hasPrefix(".") && !$0.contains("%") && !$0.contains("$") }
+			for target in targets {
+				parsed.symbols.append(Sym(kind: "function", name: target, container: nil, line: at + 1, end: at + 1, exported: false, signature: String(trimmed.prefix(140))))
+				if current == nil { current = parsed.symbols.count - 1 }
+			}
+			let right = trimmed[trimmed.index(after: colon)...]
+			for prerequisite in (right.components(separatedBy: "#")[0].components(separatedBy: ";")[0]).split(separator: " ") where !prerequisite.contains("$") && !prerequisite.contains("%") && !targets.isEmpty {
+				parsed.refs.append(Mention(name: String(prerequisite), line: at + 1))
+			}
+		}
+	}
+
+	static func docker(_ rows: [String], _ total: Int, _ parsed: inout Parsed) {
+		var stage: String?
+		var stages: [String] = []
+		var open: Int?
+		var at = 0
+		while at < rows.count {
+			let start = at
+			var text = rows[at].trimmingCharacters(in: .whitespaces)
+			at += 1
+			if text.isEmpty || text.hasPrefix("#") { continue }
+			while text.hasSuffix("\\"), at < rows.count {
+				text = String(text.dropLast()).trimmingCharacters(in: .whitespaces) + " " + rows[at].trimmingCharacters(in: .whitespaces)
+				at += 1
+			}
+			let words = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+			let rest = Array(words.dropFirst())
+			switch words[0].uppercased() {
+			case "FROM":
+				let args = rest.filter { !$0.hasPrefix("--") }
+				guard let image = args.first else { continue }
+				let alias = args.count >= 3 && args[1].uppercased() == "AS" ? args[2] : "stage\(stages.count)"
+				if let open { parsed.symbols[open].end = max(parsed.symbols[open].line, start) }
+				parsed.symbols.append(Sym(kind: "component", name: alias, container: nil, line: start + 1, end: total, exported: false, signature: "FROM " + image))
+				if stages.contains(image) { parsed.refs.append(Mention(name: image, line: start + 1)) }
+				stages.append(alias)
+				stage = alias
+				open = parsed.symbols.count - 1
+			case "ARG", "ENV":
+				let assigned = rest.contains { fits(dockerAssign, $0) }
+				for token in assigned ? rest.filter({ fits(dockerAssign, $0) }) : Array(rest.prefix(1)) {
+					let key = String(token.prefix { Cursor.ident($0.asciiValue ?? 128) })
+					if !key.isEmpty { parsed.symbols.append(Sym(kind: "const", name: key, container: stage, line: start + 1, end: at, exported: false, signature: words[0].uppercased() + " " + key)) }
+				}
+			case "EXPOSE":
+				for token in rest {
+					let port = String(token.prefix { $0.isNumber })
+					if !port.isEmpty { parsed.symbols.append(Sym(kind: "const", name: port, container: stage, line: start + 1, end: at, exported: false, signature: "EXPOSE " + port)) }
+				}
+			case "COPY", "ADD":
+				for token in rest where token.hasPrefix("--from=") { parsed.refs.append(Mention(name: String(token.dropFirst(7)), line: start + 1)) }
+			case "RUN", "CMD", "ENTRYPOINT":
+				commands(rest.joined(separator: " "), start + 1, &parsed)
+			default:
+				break
+			}
+		}
+	}
+
+	static func port(_ text: String) -> String? {
+		let parts = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")).components(separatedBy: "/")[0].components(separatedBy: ":")
+		let host = parts.count >= 2 ? parts[parts.count - 2] : parts[0]
+		return Int(host) == nil ? nil : host
+	}
+
+	static func listed(_ text: String) -> [String] {
+		text.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).split(separator: ",").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) }.filter { !$0.isEmpty }
+	}
+
+	static func compose(_ rows: [String], _ parsed: inout Parsed) {
+		for entry in yamlEntries(rows) where entry.path.first == "services" {
+			if entry.path.count == 1, let key = entry.key {
+				parsed.symbols.append(Sym(kind: "component", name: key, container: nil, line: entry.line, end: entry.end, exported: false, signature: "service " + key))
+				continue
+			}
+			guard entry.path.count >= 2, entry.path.count <= 3 else { continue }
+			let service = entry.path[1]
+			let section = entry.path.count == 3 ? entry.path[2] : entry.key ?? ""
+			let values = entry.path.count == 3 ? (entry.key == nil ? [entry.value] : []) : listed(entry.value)
+			func constant(_ name: String, _ signature: String) {
+				parsed.symbols.append(Sym(kind: "const", name: name, container: service, line: entry.line, end: entry.line, exported: false, signature: signature))
+			}
+			switch section {
+			case "ports", "expose":
+				for value in values {
+					if let number = port(value) { constant(number, section + " " + value) }
+				}
+				if entry.path.count == 3, entry.key == "published" || entry.key == "target", let number = port(entry.value) { constant(number, section + " " + number) }
+			case "environment":
+				for value in values {
+					let key = String(value.prefix { Cursor.ident($0.asciiValue ?? 128) })
+					if !key.isEmpty { constant(key, "environment " + key) }
+				}
+				if entry.path.count == 3, let key = entry.key { constant(key, "environment " + key) }
+			case "env_file":
+				for value in values { parsed.imports.append(Imp(raw: value, line: entry.line)) }
+			case "depends_on":
+				for value in values { parsed.refs.append(Mention(name: value, line: entry.line)) }
+				if entry.path.count == 3, let key = entry.key { parsed.refs.append(Mention(name: key, line: entry.line)) }
+			default:
+				break
+			}
+		}
+	}
+
+	static func workflow(_ rows: [String], _ parsed: inout Parsed) {
+		let entries = yamlEntries(rows)
+		for (at, entry) in entries.enumerated() {
+			if entry.path == ["env"], let key = entry.key {
+				parsed.symbols.append(Sym(kind: "const", name: key, container: nil, line: entry.line, end: entry.line, exported: false, signature: "env " + key))
+				continue
+			}
+			guard entry.path.first == "jobs" else { continue }
+			if entry.path.count == 1, let key = entry.key {
+				parsed.symbols.append(Sym(kind: "function", name: key, container: nil, line: entry.line, end: entry.end, exported: false, signature: "job " + key))
+				continue
+			}
+			guard entry.path.count >= 2 else { continue }
+			let job = entry.path[1]
+			if entry.path.last == "env", let key = entry.key {
+				parsed.symbols.append(Sym(kind: "const", name: key, container: job, line: entry.line, end: entry.line, exported: false, signature: "env " + key))
+				continue
+			}
+			if entry.path.count == 2, entry.key == "needs" {
+				for value in listed(entry.value) { parsed.refs.append(Mention(name: value, line: entry.line)) }
+			}
+			if entry.path.count == 3, entry.path[2] == "needs", entry.key == nil {
+				parsed.refs.append(Mention(name: entry.value, line: entry.line))
+			}
+			guard entry.path.count == 3, entry.path[2] == "steps" else { continue }
+			if entry.item {
+				var title = ""
+				var fallback = ""
+				var end = entry.end
+				for next in entries[at...].enumerated() {
+					let found = next.element
+					if next.offset > 0, found.path.count < 3 || found.path.count == 3 && found.item || found.path[0] != "jobs" || found.path[1] != job || found.path[2] != "steps" { break }
+					end = max(end, found.end)
+					if found.path.count == 3, found.key == "name" { title = found.value }
+					if found.path.count == 3, fallback.isEmpty, found.key == "uses" || found.key == "run" { fallback = String(found.value.components(separatedBy: "\n")[0].prefix(60)) }
+				}
+				let named = title.isEmpty ? fallback : title
+				parsed.symbols.append(Sym(kind: "function", name: named.isEmpty ? "step" : named, container: job, line: entry.line, end: end, exported: false, signature: "step"))
+			}
+			if entry.key == "run" {
+				for body in entry.body { commands(body.text, body.line, &parsed) }
+			}
+			if entry.key == "uses", entry.value.hasPrefix("./") {
+				parsed.imports.append(Imp(raw: entry.value, line: entry.line))
+			}
+		}
+	}
+}
+
+enum Cache {
+	static func key(_ path: String) -> String {
+		(Parse.language(path) ?? "text") + ":" + (path as NSString).lastPathComponent
+	}
+
+	static func get(_ store: Store, _ hash: String, _ path: String) -> Parsed? {
+		guard let row = store.rows("SELECT parsed, view FROM parse_cache WHERE hash = ? AND key = ? AND version = ?", [hash, key(path), Parse.version]).first,
+			let packed = try? (row.data(0) as NSData).decompressed(using: .lzfse),
+			var parsed = try? JSONDecoder().decode(Parsed.self, from: packed as Data) else { return nil }
+		if !row.data(1).isEmpty {
+			guard let view = try? (row.data(1) as NSData).decompressed(using: .lzfse) else { return nil }
+			parsed.view = [UInt8](view as Data)
+		}
+		return parsed
+	}
+
+	static func put(_ store: Store, _ entries: [(hash: String, path: String, parsed: Parsed)]) {
+		store.many("INSERT OR REPLACE INTO parse_cache (hash, key, version, parsed, view, at) VALUES (?, ?, ?, ?, ?, ?)", entries.compactMap { entry in
+			guard let json = try? JSONEncoder().encode(entry.parsed), let packed = try? (json as NSData).compressed(using: .lzfse) else { return nil }
+			var view: Data?
+			if !entry.parsed.view.isEmpty {
+				guard let squeezed = try? (Data(entry.parsed.view) as NSData).compressed(using: .lzfse) else { return nil }
+				view = squeezed as Data
+			}
+			return [entry.hash, key(entry.path), Parse.version, packed as Data, view, Tasks.stamp()]
+		})
+	}
+
+	static func prune(_ store: Store) {
+		store.exec("DELETE FROM parse_cache WHERE version != ?", [Parse.version])
+		store.exec("DELETE FROM parse_cache WHERE at < ? AND hash NOT IN (SELECT hash FROM files)", [ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30 * 86400))])
 	}
 }

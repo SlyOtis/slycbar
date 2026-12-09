@@ -152,6 +152,20 @@ enum Tasks {
 	static func set(_ store: Store, _ task: Int, _ key: String, _ value: String) {
 		guard fields.contains(key), key != "id" else { return }
 		store.exec("UPDATE tasks SET \(key) = ? WHERE project_id = ? AND id = ?", [value, project, task])
+		related(project, task, [key: value])
+	}
+
+	static let relational = ["parent": "task", "depends": "task", "relations": "task", "session": "session", "review": "review", "commits": "commit", "images": "image", "repos": "repo", "assignee": "person"]
+
+	static func related(_ project: Int, _ task: Int, _ values: [String: String]) {
+		let held = values.filter { relational[$0.key] != nil }
+		guard !held.isEmpty, let graph = Index.graph() else { return }
+		var edges: [GraphEdge] = []
+		for (key, value) in held {
+			let targets = ["session", "review", "assignee"].contains(key) ? [value.trimmingCharacters(in: .whitespaces)] : value.filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init)
+			edges += targets.filter { !$0.isEmpty }.map { GraphEdge(project, "task", task, key, relational[key] ?? "", $0) }
+		}
+		graph.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: Array(held.keys))], add: edges)
 	}
 
 	static func put(_ file: String, _ key: String, _ value: String) {
@@ -596,6 +610,7 @@ enum Tasks {
 			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "updated_at": now, "images": "[]"]
 		let columns = fields.filter { $0 != "id" && $0 != "created_at" }
 		store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, words, now] + columns.map { (values[$0] ?? "") as Any? })
+		related(project, id, values)
 		revise(id, "take", nil, title)
 		return (id, "\(id)-\(slug)", follows)
 	}
@@ -1603,6 +1618,7 @@ enum Tasks {
 			store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'question' AND source_id = ?", [project, id])
 			store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'question', ?, ?, ?, ?, ?, '', ?)", links)
 		}
+		Index.graph()?.write(drop: [Drop(project, sourceKind: "question", sources: [id])], add: links.map { GraphEdge(project, "question", id, $0[2] as? String ?? "", $0[3] as? String ?? "", $0[4] as? String ?? "", path: $0[5] as? String ?? "", at: now) })
 	}
 
 	static func links() -> Int32 {
@@ -2456,7 +2472,7 @@ enum Tasks {
 					var seen: Set<String> = []
 					var symbols: [[Any?]] = []
 					for hunk in hunks[cols[2]] ?? [] {
-						for found in store.rows("SELECT s.kind, coalesce(s.container || '.', '') || s.name, s.line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.path = ? AND s.kind IN ('function','method','type','const','component') AND s.line <= ? AND s.end_line >= ? ORDER BY s.line", [project, cols[2], hunk.end, hunk.start]) where seen.insert(found.text(1) + ":\(found.int(2))").inserted {
+						for found in store.rows("SELECT s.kind, coalesce(s.container || '.', '') || s.name, s.line, s.end_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND f.path = ? AND s.kind IN ('function','method','type','const','variable','component') AND s.line <= ? AND s.end_line >= ? ORDER BY s.line", [project, cols[2], hunk.end, hunk.start]) where seen.insert(found.text(1) + ":\(found.int(2))").inserted {
 							symbols.append([change, found.text(0), found.text(1), found.int(2), found.int(3)])
 						}
 					}
@@ -2487,6 +2503,7 @@ enum Tasks {
 			store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ?", [project, task])
 			store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'task', ?, ?, ?, ?, ?, ?, ?)", links)
 		}
+		Index.graph()?.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: ["parent", "depends", "relations", "changes"])], add: links.map { GraphEdge(project, "task", task, $0[2] as? String ?? "", $0[3] as? String ?? "", $0[4] as? String ?? "", path: $0[5] as? String ?? "", commit: head, at: now) })
 	}
 
 	static func upgrade() -> Int32 {
@@ -2555,6 +2572,7 @@ enum Tasks {
 				store.many("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, 'upgrade', ?)", kept.map { [project, task, $0.heading, $0.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at] })
 				store.many("INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", notes)
 			}
+			related(project, task, Dictionary(values.map { ($0.key, $0.value) }, uniquingKeysWith: { $1 }))
 			revise(task, "upgrade", nil, name, by: "upgrade")
 			taken += 1
 		}

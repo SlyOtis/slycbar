@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import tray
 import SceneKit
 
 struct WorktreeSection: View {
@@ -342,6 +343,7 @@ struct WorktreeSection: View {
 					}
 				}
 				.animation(.spring(response: 0.45, dampingFraction: 0.82), value: shown.map(\.id))
+				.background(Thin())
 			}
 			.scrollIndicators(.visible)
 		}
@@ -411,6 +413,7 @@ struct WorktreeSection: View {
 					ForEach(sorted) { line($0) }
 				}
 				.animation(.spring(response: 0.45, dampingFraction: 0.82), value: sorted.map(\.id))
+				.background(Thin())
 			}
 			.scrollIndicators(.visible)
 		}
