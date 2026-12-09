@@ -346,7 +346,7 @@ struct MemoryPanel: View {
 		VStack(spacing: 0) {
 			HStack(alignment: .top, spacing: 0) {
 				VStack(alignment: .leading, spacing: 3) {
-					head("Repos · \(repos.count)")
+					head("Repos · \(repos.count)").padding(.horizontal, 10).padding(.top, 6)
 					ScrollView {
 						VStack(spacing: 0) {
 							entry("brain", "Every repo", "\(recall.memos.count)", recall.store.isEmpty, "Every store") {
@@ -358,10 +358,12 @@ struct MemoryPanel: View {
 								tree(store, tasks[store.id] ?? [], talks).padding(.vertical, 4)
 							}
 						}
+						.padding(.horizontal, 10).padding(.bottom, 10)
+						.background(Thin())
 					}
 					.scrollIndicators(.never).frame(maxHeight: .infinity)
 				}
-				.padding(10).frame(width: 250).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
+				.frame(width: 250).frame(maxHeight: .infinity, alignment: .top).background(Ink.pane)
 				Rectangle().fill(Ink.line).frame(width: 1)
 				VStack(alignment: .leading, spacing: 3) {
 					HStack(spacing: 8) {
@@ -373,11 +375,12 @@ struct MemoryPanel: View {
 							}
 						}
 					}
+					.padding(.horizontal, 10).padding(.top, 6)
 					if recall.graph {
 						if drawn, !recall.query.trimmingCharacters(in: .whitespaces).isEmpty {
-							Drawing(model: model, scope: "find " + recall.query.trimmingCharacters(in: .whitespaces))
+							Drawing(model: model, scope: "find " + recall.query.trimmingCharacters(in: .whitespaces)).padding(.horizontal, 10).padding(.bottom, 10)
 						} else {
-							chart(shown)
+							chart(shown).padding(.horizontal, 10).padding(.bottom, 10)
 						}
 					} else {
 						ScrollView {
@@ -392,12 +395,13 @@ struct MemoryPanel: View {
 									}
 								}
 							}
-							.padding(.trailing, 6)
+							.padding(.horizontal, 10).padding(.bottom, 10)
+							.background(Thin())
 						}
 						.scrollIndicators(.visible)
 					}
 				}
-				.padding(10).frame(maxWidth: .infinity)
+				.frame(maxWidth: .infinity)
 				Rectangle().fill(Ink.line).frame(width: 1)
 				VStack(alignment: .leading, spacing: 10) {
 					if recall.drafts, let one = recall.drafted {
