@@ -9,6 +9,8 @@ struct Composer: ViewModifier {
 			.frame(maxHeight: deep > 0 ? .infinity : nil)
 			.padding(8)
 			.background(RoundedRectangle(cornerRadius: Ink.float).fill(LinearGradient(colors: [Ink.hover, Ink.tile], startPoint: .top, endPoint: .bottom)))
+			.background(.regularMaterial, in: RoundedRectangle(cornerRadius: Ink.float))
+			.shadow(color: .black.opacity(0.35), radius: 10, y: 3)
 			.modifier(Glow(radius: Ink.float, on: true))
 	}
 }
