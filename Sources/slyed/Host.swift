@@ -4320,8 +4320,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			var signs: [String: String] = [:]
 			let stamp = ISO8601DateFormatter()
 			for repo in repos {
-				signs[repo] = ""
-				each("SELECT (SELECT count(*) FROM tasks WHERE project_id = p.id), (SELECT coalesce(max(updated_at), '') FROM tasks WHERE project_id = p.id), (SELECT coalesce(max(id), 0) FROM task_revisions WHERE project_id = p.id), (SELECT count(*) FROM questions WHERE project_id = p.id AND task_id IS NOT NULL AND answer IS NULL), (SELECT coalesce(max(id), 0) FROM task_board_revisions WHERE project_id = p.id AND key = 'focus') FROM projects p WHERE p.root = ?", [repo]) { signs[repo] = $0.joined(separator: "\t") }
+				signs[repo] = taskSign(repo)
 				if signs[repo] == seen[repo] {
 					cards += shown.cards.filter { $0.repo == repo }
 					focus[repo] = shown.focus[repo]

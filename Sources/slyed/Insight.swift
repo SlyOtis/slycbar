@@ -343,9 +343,12 @@ final class Insight: ObservableObject {
 		var made = Reading()
 		let fm = FileManager.default
 		let store = library()
-		for row in store?.rows("SELECT session, id, title FROM tasks WHERE status IN ('doing', 'review', 'testing', 'blocked') AND session != '' ORDER BY id") ?? [] {
-			for agent in agents where agent.sid == row.text(0) || agent.name == row.text(0) {
-				made.held[agent.sid, default: []].append("#\(row.int(1)) " + row.text(2))
+		let roots = store?.rows("SELECT root FROM projects ORDER BY root").map { $0.text(0) } ?? []
+		for root in roots {
+			for row in taskRows(root, ["title", "status", "session"]) where ["doing", "review", "testing", "blocked"].contains(row["status"] ?? "") && !(row["session"] ?? "").isEmpty {
+				for agent in agents where agent.sid == row["session"] || agent.name == row["session"] {
+					made.held[agent.sid, default: []].append("#" + (row["id"] ?? "") + " " + (row["title"] ?? ""))
+				}
 			}
 		}
 		func hand(_ log: String, _ id: String, _ role: String, _ named: String, _ task: String, _ started: Date?, _ busy: Bool, _ worker: Agent?) -> Hand {
@@ -384,7 +387,7 @@ final class Insight: ObservableObject {
 				log = folders.map { home + "/projects/" + $0 + "/" + session + ".jsonl" }.first { fm.fileExists(atPath: $0) } ?? ""
 			}
 			made.located[session] = log
-			let titled = store?.rows("SELECT id, title FROM tasks WHERE session = ?", [session]).first.map { "#\($0.int(0)) " + $0.text(1) } ?? "#" + (stem.split(separator: "-").last.map(String.init) ?? "")
+			let titled = roots.lazy.compactMap { root in taskRows(root, ["title", "session"]).first { $0["session"] == session } }.first.map { "#" + ($0["id"] ?? "") + " " + ($0["title"] ?? "") } ?? "#" + (stem.split(separator: "-").last.map(String.init) ?? "")
 			let owner = store?.rows("SELECT from_value FROM task_revisions WHERE key = 'session' AND to_value = ? ORDER BY id DESC LIMIT 1", [session]).first?.text(0) ?? ""
 			let parent = agents.first { !owner.isEmpty && ($0.sid == owner || $0.name == owner) }?.sid
 			let started = (try? fm.attributesOfItem(atPath: runs + "/" + stem + ".prompt")[.modificationDate]) as? Date

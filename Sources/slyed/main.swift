@@ -118,20 +118,27 @@ func each(_ sql: String, _ args: [String] = [], _ body: ([String]) -> Void) {
 	}
 }
 
-func taskRows(_ main: String, _ keys: [String] = ["parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images"]) -> [[String: String]] {
-	var known = false
-	each("SELECT id FROM projects WHERE root = ?", [main]) { _ in known = true }
-	guard known else { return [] }
-	var order: [String] = []
-	var found: [String: [String: String]] = [:]
-	each("SELECT t.id, " + keys.map { "t." + $0 }.joined(separator: ", ") + " FROM tasks t WHERE t.project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY t.id", [main]) { row in
-		order.append(row[0])
-		found[row[0]] = ["id": row[0], "asked": "0"].merging(zip(keys, row.dropFirst()).map { ($0, $1) }) { _, new in new }
+let tasking = NSLock()
+var tasked: [String: (sign: String, rows: [[String: String]])] = [:]
+let taskKeys = ["parent", "depends", "relations", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images"]
+
+func taskSign(_ main: String) -> String {
+	var sign = ""
+	each("SELECT (SELECT count(*) FROM tasks WHERE project_id = p.id), (SELECT coalesce(max(updated_at), '') FROM tasks WHERE project_id = p.id), (SELECT coalesce(max(id), 0) FROM task_revisions WHERE project_id = p.id), (SELECT count(*) FROM questions WHERE project_id = p.id AND task_id IS NOT NULL AND answer IS NULL), (SELECT coalesce(max(id), 0) FROM task_board_revisions WHERE project_id = p.id AND key = 'focus') FROM projects p WHERE p.root = ?", [main]) { sign = $0.joined(separator: "\t") }
+	return sign
+}
+
+func taskRows(_ main: String, _ keys: [String] = taskKeys) -> [[String: String]] {
+	let sign = taskSign(main)
+	guard !sign.isEmpty else { return [] }
+	tasking.lock()
+	defer { tasking.unlock() }
+	if tasked[main]?.sign != sign {
+		let ran = call(NSHomeDirectory() + "/.local/bin/slybar", ["tasks", "rows", "--json", "--keys", taskKeys.joined(separator: ",")], dir: main)
+		guard ran.code == 0, let list = (try? JSONSerialization.jsonObject(with: ran.out)) as? [[String: Any]] else { return [] }
+		tasked[main] = (sign, list.map { $0.compactMapValues { $0 as? String } })
 	}
-	each("SELECT task_id, count(*) FROM questions WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND task_id IS NOT NULL AND answer IS NULL GROUP BY task_id", [main]) { row in
-		found[row[0]]?["asked"] = row[1]
-	}
-	return order.compactMap { found[$0] }
+	return (tasked[main]?.rows ?? []).map { $0.filter { $0.key == "id" || $0.key == "asked" || keys.contains($0.key) } }
 }
 
 func taskText(_ main: String, _ id: String) -> String {
