@@ -1184,11 +1184,13 @@ public enum Memory {
 		return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".jsonl") }.map { folder + "/" + $0 }.max { Base.modified($0) < Base.modified($1) }
 	}
 
-	static func ask(_ text: String, _ system: String = judgment) -> String? {
+	static func ask(_ text: String, _ system: String = judgment, log: String? = nil) -> String? {
 		var env = Base.tools()
 		env["MEMORY_JUDGE"] = "1"
-		let ran = Base.run(Tasks.program, ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--settings", "{\"disableAllHooks\":true}", "--system-prompt", system], input: text, env: env)
-		return ran.code == 0 ? ran.out : nil
+		let ran = Base.run(Tasks.program, ["-p", "--model", model, "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--settings", "{\"disableAllHooks\":true}", "--system-prompt", system] + (log == nil ? [] : ["--output-format", "json"]), input: text, env: env)
+		if let log { Base.write(log, ran.out) }
+		guard ran.code == 0 else { return nil }
+		return log == nil ? ran.out : Base.parse(ran.out)?["result"] as? String
 	}
 
 	static func array(_ out: String?) -> [Json] {

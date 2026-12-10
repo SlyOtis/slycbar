@@ -413,11 +413,11 @@ enum Loop {
 
 	static func stage(_ file: String, _ held: [Run]) -> (name: String, run: Run?) {
 		switch Tasks.get(file, "status") {
-		case "done": return (!Tasks.local && !Tasks.get(file, "tree").isEmpty && held.contains { $0.task == Tasks.get(file, "id") } ? "land" : "done", nil)
+		case "done": return (!Tasks.local && !Tasks.get(file, "tree").isEmpty && held.contains { $0.task == Tasks.get(file, "id") && $0.text("mode") != "process" } ? "land" : "done", nil)
 		case "blocked": return ("blocked", nil)
 		default: break
 		}
-		guard let tail = held.filter({ $0.task == Tasks.get(file, "id") }).last else { return ("criteria", nil) }
+		guard let tail = held.filter({ $0.task == Tasks.get(file, "id") && $0.text("mode") != "process" }).last else { return ("criteria", nil) }
 		if tail.open { return ("running", tail) }
 		if tail.outcome == "timeout" { return ("revise", tail) }
 		switch (tail.role, tail.outcome) {
@@ -513,7 +513,7 @@ enum Loop {
 	static func advance(_ graph: GraphStore, _ store: Store, _ exe: String) {
 		let everything = Roles.runs(graph)
 		var free = Tasks.workers - everything.filter { $0.open && Base.alive($0.pid) }.count
-		var held = everything.filter { $0.project == Tasks.project }
+		var held = everything.filter { $0.project == Tasks.project && $0.text("mode") != "process" }
 		let day = daily(held)
 		if day.limit > 0 { free = min(free, day.limit - day.used) }
 		let all = plans(store)

@@ -61,7 +61,7 @@ enum Roles {
 	name: worker
 	description: Builds one task in its worktree and hands back with a note.
 	---
-	You are the worker of one task, launched fresh for it. Read every file you will edit in full before the first edit, change only what the task's scope owns, and match the nearest existing implementation. Follow the look section for the tools and the places to read, and build to the criteria. Run slybar tasks gate <id> before you hand back, commit in the worktree, and hand back with slybar tasks report <id> put worker <done|partial> <commit> "<one sentence>" with the full report on stdin: what changed, what you did not do and what you could not find. Git config is never changed: commit with the identity git already resolves. When the work cannot be committed, or waits on a name or a choice only the user holds, hand back partial at once and say why.
+	You are the worker of one task, launched fresh for it. Read every file you will edit in full before the first edit, change only what the task's scope owns, and match the nearest existing implementation. Follow the look section for the tools and the places to read, and build to the criteria. Run slybar tasks gate <id> before you hand back, commit in the worktree with a one line message and no trailer, written as the commit line of the brief says, and hand back with slybar tasks report <id> put worker <done|partial> <commit> "<one sentence>" with the full report on stdin: what changed, what you did not do and what you could not find. Git config is never changed: commit with the identity git already resolves. When the work cannot be committed, or waits on a name or a choice only the user holds, hand back partial at once and say why.
 	"""
 
 	static let reviewer = """
@@ -182,10 +182,10 @@ enum Roles {
 		return ((usage["input_tokens"] as? Int ?? 0) + write + read, usage["output_tokens"] as? Int ?? 0, write, read)
 	}
 
-	static func recorded(_ graph: GraphStore, _ project: Int, plan: Int, model: String, start: String, wrap: Json, reason: String) -> Bool {
+	static func recorded(_ graph: GraphStore, _ project: Int, id: String = UUID().uuidString.lowercased(), role: String, mode: String, of: (kind: String, id: String), model: String, start: String, wrap: Json, log: String, reason: String, outcome: String = "ok") -> Bool {
 		let used = spent(wrap["usage"] as? Json ?? [:])
-		let attrs: Json = ["role": "planner", "task": "", "plan": String(plan), "mode": "draft", "model": model, "rung": 0, "escalated": false, "definition": Boxes.latest(graph, project, "agent", "planner")?.rev ?? 0, "start": start, "end": now(), "outcome": "ok", "reason": reason, "tokens_in": used.input, "tokens_out": used.output, "cache_write": used.cacheWrite, "cache_read": used.cacheRead, "tool_calls": 0, "turns": wrap["num_turns"] as? Int ?? 0, "pid": 0, "log": "", "dir": Tasks.main, "after": ""]
-		return begin(graph, project, UUID().uuidString.lowercased(), attrs, of: ("plan", String(plan)))
+		let attrs: Json = ["role": role, "task": of.kind == "task" ? of.id : "", "plan": of.kind == "plan" ? of.id : "", "mode": mode, "model": model, "rung": 0, "escalated": false, "definition": Boxes.latest(graph, project, "agent", role)?.rev ?? 0, "start": start, "end": now(), "outcome": outcome, "reason": reason, "tokens_in": used.input, "tokens_out": used.output, "cache_write": used.cacheWrite, "cache_read": used.cacheRead, "tool_calls": Loop.heard(log).tools, "turns": wrap["num_turns"] as? Int ?? 0, "pid": 0, "log": log, "dir": Tasks.main, "after": ""]
+		return begin(graph, project, id, attrs, of: of)
 	}
 
 	static func put(_ graph: GraphStore, _ run: Run, _ more: Json) -> Bool {

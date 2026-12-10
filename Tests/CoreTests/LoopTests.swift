@@ -521,6 +521,8 @@ private func stubbed(_ x: Served) throws {
 		let landed = driven(x, 1) { false }
 		#expect(landed.contains("task 1: done and landed"), "\(landed)")
 		#expect(field("tree") == "" && field("status") == "done")
+		let commits = field("commits")
+		#expect(commits != "[]" && x.slybar(["tasks", "show", "1"]).out.contains("  commits: " + commits) && commits.dropFirst().dropLast().split(separator: ",").allSatisfy { x.slybar(["tasks", "show", "1"]).out.contains("  " + $0.trimmingCharacters(in: .whitespaces).prefix(9) + "\t") })
 		#expect(x.git(x.app, ["branch", "--list", "feat/1-one"]).isEmpty && x.git(x.root + "/origin", ["branch", "--list", "feat/1-one"]).isEmpty)
 		#expect(x.git(x.root + "/origin", ["rev-parse", "main"]) == x.git(x.app, ["rev-parse", "main"]))
 		let after = x.slybar(["loop", "status"], in: x.root).out
@@ -658,7 +660,12 @@ private func stubbed(_ x: Served) throws {
 		try #require(x.prepare("{\"gate\": \"true\"}"))
 		try stubbed(x)
 		let drawn = Base.text(["title": "Three files", "spec": "Add the three files so that each one stands alone.", "tasks": [x.entry("a"), x.entry("b"), x.entry("c")]] as Json)
-		Base.write(x.root + "/reply-plan", Base.text(["result": "Here is the plan.\n" + drawn + "\nDone.", "usage": ["input_tokens": 7, "output_tokens": 3] as Json, "num_turns": 2] as Json))
+		let session = UUID().uuidString.lowercased()
+		let folder = x.root + "/claude/projects/" + x.checkout.map { $0 == "/" || $0 == "." ? "-" : String($0) }.joined()
+		try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+		let used = Base.text(["type": "assistant", "message": ["role": "assistant", "content": [["type": "tool_use", "id": "t1", "name": "Bash", "input": [:] as Json] as Json]] as Json] as Json)
+		Base.write(folder + "/" + session + ".jsonl", used + "\n" + used + "\n")
+		Base.write(x.root + "/reply-plan", Base.text(["result": "Here is the plan.\n" + drawn + "\nDone.", "usage": ["input_tokens": 7, "output_tokens": 3] as Json, "num_turns": 2, "session_id": session] as Json))
 		let made = x.slybar(["tasks", "plan", "three", "files"])
 		#expect(made.code == 0 && made.out.contains("task 3\tc"), "\(made)")
 		let store = try #require(Store(x.root + "/store/slycbar.db"))
@@ -677,7 +684,7 @@ private func stubbed(_ x: Served) throws {
 		let prompt = Base.read(x.root + "/prompt-lead-1")
 		#expect(prompt.contains("You check the division of one plan") && prompt.contains("PLAN 1:") && prompt.contains("TASK:\n") && prompt.contains("Make a") && prompt.contains("Make b") && prompt.contains("Make c"))
 		let planner = runs.filter { $0.role == "planner" }
-		#expect(planner.count == 1 && planner[0].plan == "1" && planner[0].outcome == "ok" && planner[0].text("mode") == "draft" && !planner[0].open && planner[0].number("tokens_in") == 7 && planner[0].number("tokens_out") == 3 && planner[0].number("turns") == 2)
+		#expect(planner.count == 1 && planner[0].plan == "1" && planner[0].outcome == "ok" && planner[0].text("mode") == "draft" && !planner[0].open && planner[0].number("tokens_in") == 7 && planner[0].number("tokens_out") == 3 && planner[0].number("turns") == 2 && planner[0].number("tool_calls") == 2 && planner[0].log == folder + "/" + session + ".jsonl")
 		let graph = try #require(GraphStore(home, remote: false))
 		#expect(graph.rows("SELECT target FROM edges WHERE source_kind = 'plan' AND source = '1' AND rel = 'planned' ORDER BY target").map { $0.text(0) } == ["1", "3", "4"])
 		let one = x.slybar(["tasks", "show", "1"]).out
@@ -686,7 +693,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["tasks", "show", "4"]).out.contains("## Look\tlead") && x.slybar(["tasks", "show", "2"]).out.contains("folded into task 1 by the lead, no longer a task of plan 1"))
 		#expect(runs.filter { $0.role == "tester" }.allSatisfy { ["1", "3", "4"].contains($0.task) } && runs.filter { $0.role == "tester" }.first?.after == leads[0].id)
 		let listed = x.slybar(["loop", "runs", "--here", "--plan", "1"]).out
-		#expect(listed.contains("app\tplanner\tplan 1\t") && listed.contains("\t7\t3\t0\t2"))
+		#expect(listed.contains("app\tplanner\tplan 1\t") && listed.contains("\t7\t3\t2\t2"))
 	}
 
 	@Test func aServedTaskIsPushedByTheLoopOnlyWhenTheProjectSwitchedItOnAndTheMergeCommitIsALandedCommitOfThePlan() throws {
@@ -732,7 +739,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.git(x.app, ["branch", "--list", "feat/1-one"]).isEmpty && x.git(x.root + "/origin", ["branch", "--list", "feat/1-one"]).isEmpty)
 	}
 
-	@Test func theProcessReviewOfAPlanStartsInTheBackgroundWhenTheLastTaskOfALoopRunPlanIsDone() throws {
+	@Test func theProcessReviewOfAPlanStartsInTheBackgroundWhenTheLastTaskOfALoopRunPlanIsDoneAndLanded() throws {
 		let home = clusterHome()
 		let x = Served(pg: home)
 		defer {
@@ -751,6 +758,11 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt.\n").code == 0)
 		driven(x) { states() == ["done", "done"] }
 		#expect(states() == ["done", "done"])
-		#expect(started() == ["process.plan.1.started"], "\(started())")
+		#expect(started().filter { $0.hasPrefix("process.plan") }.isEmpty, "\(started())")
+		x.git(x.app, ["push", "-q", "origin", "main"])
+		x.git(x.app, ["fetch", "-q", "origin"])
+		driven(x, 2) { false }
+		#expect(x.slybar(["tasks", "get", "1", "tree"]).out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && x.slybar(["tasks", "get", "2", "tree"]).out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+		#expect(started().filter { $0.hasPrefix("process.plan") } == ["process.plan.1.started"], "\(started())")
 	}
 }

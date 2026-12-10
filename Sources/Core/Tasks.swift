@@ -711,7 +711,8 @@ enum Tasks {
 		if !attach(graph, store, plan, given, ids, spec: said(drawn, "spec"), who: "plan") {
 			_ = Base.fail("plan: the graph store did not take the boxes: " + (graph?.error ?? ""))
 		}
-		if let graph, !Roles.recorded(graph, project, plan: plan, model: rung.spec, start: began, wrap: wrap, reason: "spec written, \(given.count) tasks") {
+		let transcript = projects.map { $0 + "/" + (wrap["session_id"] as? String ?? "") + ".jsonl" }.first { FileManager.default.fileExists(atPath: $0) } ?? ""
+		if let graph, !Roles.recorded(graph, project, role: "planner", mode: "draft", of: ("plan", String(plan)), model: rung.spec, start: began, wrap: wrap, log: transcript, reason: "spec written, \(given.count) tasks") {
 			_ = Base.fail("plan: the planner run was not recorded: " + graph.error)
 		}
 		var changes: [Json] = [["title": "The spec", "why": "1. What is to be built and why.", "path": "/plan-\(plan)/spec", "contents": "# " + said(drawn, "title") + "\n\n" + said(drawn, "spec") + "\n"]]
@@ -2126,6 +2127,7 @@ enum Tasks {
 			Base.say("task \(id): \(branch) has commits that are not on origin/main, push main first")
 			return 4
 		}
+		let waiting = Loop.stage(file, Index.graph().map { Roles.runs($0, project) } ?? []).name == "land"
 		let stale = Ledger.stale(row(file), "origin/main")
 		if !stale.isEmpty {
 			stale.forEach { Base.say("task \(id): " + $0) }
@@ -2151,6 +2153,7 @@ enum Tasks {
 		put(file, "tree", "")
 		put(file, "session", "")
 		put(file, "status", "done")
+		if waiting { ProcessReview.closed(file, landing: true) }
 		Base.say("task \(id): done and landed, \(branch.isEmpty ? "no branch" : branch) removed")
 		Base.say("main: " + git(["log", "--oneline", "-1", "origin/main"]).out)
 		return 0
@@ -2416,6 +2419,7 @@ enum Tasks {
 		let cut = role.isEmpty ? scope : scope.filter { covers(reach, $0) }
 		say("task \(id)\t\(get(file, "type"))\t\(get(file, "domain"))\t\(get(file, "status"))\t\(get(file, "tree"))\t\(get(file, "title"))")
 		say("base \(get(file, "base").prefix(9))\tgithub \(get(file, "github").isEmpty ? "-" : issue(file))\tparent \(get(file, "parent"))\tdepends \(get(file, "depends"))\trelations \(get(file, "relations"))\tcreated \(get(file, "created_at"))")
+		say("commit: one line, no trailer, " + (get(file, "github").isEmpty ? "the subject alone, the task holds no issue" : "#\(issue(file)): <subject>"))
 		say(role.isEmpty ? "for: the orchestrator, the whole task" : "for: \(role), \(cut.count) of \(scope.count) scope files, the rules it names")
 		if let budget = sized(get(file, "size")) {
 			say("budget: " + (["\(budget.turns) turns", budget.model, budget.effort].filter { !$0.isEmpty }.joined(separator: ", ")))
@@ -3524,7 +3528,7 @@ enum Tasks {
 		guard !shas.isEmpty else { return }
 		if let failed = History.run(store, project, main, shas) { Base.say("history: \(failed.prefix(9)) was not recorded") }
 		let plans = edges(project, task, "plan")
-		graph.write(add: shas.flatMap { sha in [GraphEdge(project, "task", task, "landed in", "commit", sha)] + plans.map { GraphEdge(project, "plan", $0, "landed in", "commit", sha) } }, who: agent)
+		graph.write(add: shas.flatMap { sha in [GraphEdge(project, "task", task, "landed in", "commit", sha), GraphEdge(project, "task", task, "commits", "commit", sha)] + plans.map { GraphEdge(project, "plan", $0, "landed in", "commit", sha) } }, who: agent)
 		for other in files() where !served.contains(get(other, "id")) && ["doing", "review"].contains(get(other, "status")) {
 			let scope = items(other, "scope")
 			for sha in shas {

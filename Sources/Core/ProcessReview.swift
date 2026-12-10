@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum ProcessReview {
-	static let usage = "usage: slybar review process task|plan <id> [--json]|--list [--json]|--accept <proposal>|--reject <proposal>"
+	static let usage = "usage: slybar review process task|plan <id> [--json]|--list [task|plan <id>] [--json]|--accept <proposal>|--reject <proposal>"
 	static let limit = 400
 	static let incidents = 12
 	static let checks = try! NSRegularExpression(pattern: "\\b(just (test|build|lint|check)|swift (test|build)|go (test|build|vet)|pnpm (test|build|lint|check|typecheck)|cargo (test|build|check)|make (test|build)|slybar tasks gate|vue-tsc|tsc|eslint)\\b")
@@ -19,7 +19,7 @@ enum ProcessReview {
 	static let judging = """
 	You review the process of one closed task or plan of a software project as a reviewer who was not there. You are given the TRAIL, numbered lines each starting with the run it belongs to in brackets, then the DEFINITIONS of the agents of the project and the BRIEF of the work. Find where the AI went wrong, which tool, file or fact was missing, and which passage of which agent definition or brief was too weak or absent. You use no tool and never talk to the user. Your last message is one JSON object and nothing around it:
 	{"wrong": [{"run": "<run label>", "line": <trail line number>, "what": "<what went wrong and why, one sentence>"}], "missing": [{"run": "<run label>", "line": <trail line number>, "kind": "tool" | "file" | "fact", "name": "<the tool, file or fact that was missing>", "words": "<three to six words to search existing skills or tools for this job, or empty>", "q": "<only for a fact: the question the next session would ask>", "a": "<only for a fact: the answer the trail shows>"}], "weak": [{"run": "<run label>", "line": <trail line number>, "target": "definition" | "brief", "role": "<the agent role, for a definition>", "was": "<the exact passage of the definition or brief that was too weak, or empty when it says nothing of it>", "add": "<the passage that replaces it, or the line added when was is empty>"}]}
-	Every entry names a run label and the number of a TRAIL line of that run that shows it; an entry that cites anything else is dropped. A fact is stated in the trail, never guessed. A list stays empty when the trail shows nothing for it.
+	Every entry names a run label and the number of a TRAIL line of that run that shows it; an entry that cites anything else is dropped. Each run line gives the run start and end; an entry about the order of runs that those times contradict is not given. A fact is stated in the trail, never guessed. A list stays empty when the trail shows nothing for it.
 	"""
 
 	struct Trail {
@@ -63,8 +63,8 @@ enum ProcessReview {
 		guard let store = Tasks.store(), let graph = Boxes.opened(store) else { return Base.fail("review: no project for \(Tasks.main) in \(Index.database), or its graph store does not open", 1) }
 		switch words.first ?? "" {
 		case "--list":
-			guard words.count == 1 else { return Base.fail(usage, 2) }
-			return list(graph, json)
+			guard words.count == 1 || words.count == 3 && ["task", "plan"].contains(words[1]) && Int(words[2]) != nil else { return Base.fail(usage, 2) }
+			return list(store, graph, json, subject: words.count == 3 ? words[1] + " " + words[2] : nil)
 		case "--accept", "--reject":
 			guard words.count == 2 else { return Base.fail(usage, 2) }
 			return settle(graph, words[1], accept: words[0] == "--accept")
@@ -76,12 +76,13 @@ enum ProcessReview {
 		}
 	}
 
-	static func closed(_ file: String) {
+	static func closed(_ file: String, landing: Bool = false) {
 		guard Consent.allows(Tasks.main, "improve") else { return }
 		let asked = Tasks.facts(of: Tasks.main)["improve"] as? Bool == true
 		let id = Tasks.get(file, "id")
-		if asked { Improve.start(Tasks.main, ["review", "process", "task", id], "process.task." + id) }
-		for plan in Tasks.edges(Tasks.project, Tasks.row(file), "plan").compactMap({ Int($0) }) where (asked || Tasks.kept("loop") == "on") && Tasks.members(Tasks.project, plan).allSatisfy({ Tasks.find(String($0)).map { Tasks.get($0, "status") == "done" } ?? true }) {
+		if asked, !landing { Improve.start(Tasks.main, ["review", "process", "task", id], "process.task." + id) }
+		let held = Index.graph().map { Roles.runs($0, Tasks.project) } ?? []
+		for plan in Tasks.edges(Tasks.project, Tasks.row(file), "plan").compactMap({ Int($0) }) where (asked || Tasks.kept("loop") == "on") && Tasks.members(Tasks.project, plan).allSatisfy({ Tasks.find(String($0)).map { Tasks.get($0, "status") == "done" && Loop.stage($0, held).name == "done" } ?? true }) {
 			Improve.start(Tasks.main, ["review", "process", "plan", String(plan)], "process.plan." + String(plan))
 		}
 	}
@@ -149,7 +150,7 @@ enum ProcessReview {
 		let project = Tasks.project
 		return graph.neighbours(project, kind, id, depth: 1, both: true).filter { $0.kind == "run" && $0.rel == "of" }.compactMap { hop in
 			graph.rows("SELECT attrs::text FROM nodes WHERE project = $1::int AND kind = 'run' AND id = $2::text", [project, hop.id]).first.flatMap { Base.parse($0.text(0)) }.map { (hop.id, $0) }
-		}.sorted { ($0.attrs["start"] as? String ?? "") < ($1.attrs["start"] as? String ?? "") }
+		}.filter { $0.attrs["mode"] as? String != "process" }.sorted { ($0.attrs["start"] as? String ?? "") < ($1.attrs["start"] as? String ?? "") }
 	}
 
 	static func work(_ graph: GraphStore, _ kind: String, _ id: String, _ gathered: inout Gathered) {
@@ -159,7 +160,7 @@ enum ProcessReview {
 			let attrs = found.attrs
 			let role = attrs["role"] as? String ?? ""
 			gathered.roles.insert(role)
-			gathered.trail.add(run, "\(role) \(attrs["model"] as? String ?? "") rung \(attrs["rung"] as? Int ?? 0)\(attrs["escalated"] as? Bool == true ? " a rung up" : ""), \((attrs["end"] as? String ?? "").isEmpty ? "still open" : attrs["outcome"] as? String ?? "") \(attrs["reason"] as? String ?? ""), definition revision \(attrs["definition"] as? Int ?? 0), \(attrs["tokens_in"] as? Int ?? 0) in \(attrs["tokens_out"] as? Int ?? 0) out, \(attrs["tool_calls"] as? Int ?? 0) tool calls, \(attrs["turns"] as? Int ?? 0) turns, for \(kind) \(id)")
+			gathered.trail.add(run, "\(role) \(attrs["model"] as? String ?? "") rung \(attrs["rung"] as? Int ?? 0)\(attrs["escalated"] as? Bool == true ? " a rung up" : ""), \(attrs["start"] as? String ?? "") to \((attrs["end"] as? String ?? "").isEmpty ? "now" : attrs["end"] as? String ?? ""), \((attrs["end"] as? String ?? "").isEmpty ? "still open" : attrs["outcome"] as? String ?? "") \(attrs["reason"] as? String ?? ""), definition revision \(attrs["definition"] as? Int ?? 0), \(attrs["tokens_in"] as? Int ?? 0) in \(attrs["tokens_out"] as? Int ?? 0) out, \(attrs["tool_calls"] as? Int ?? 0) tool calls, \(attrs["turns"] as? Int ?? 0) turns, for \(kind) \(id)")
 			for item in attrs["criteria"] as? [Json] ?? [] where item["pass"] as? Bool == false {
 				gathered.trail.add(run, "criterion \(item["id"] as? String ?? "") failed, cause \(item["cause"] as? String ?? ""): \(item["note"] as? String ?? "")")
 			}
@@ -267,8 +268,17 @@ enum ProcessReview {
 		var input = "SUBJECT: \(kind) \(id) \(title)\n\nTRAIL:\n" + gathered.trail.text
 		input += "\n\nDEFINITIONS:\n" + (given.isEmpty ? "none stored" : given.joined(separator: "\n"))
 		input += "\n\nBRIEF:\n" + (brief.isEmpty ? "none" : brief) + "\n"
-		guard let out = Memory.ask(input, judging) else { return Base.fail("review: claude -p --model \(Memory.model) failed") }
-		guard let said = Tasks.object(out) else { return Base.fail("review: the model answered no json object") }
+		let began = Roles.now()
+		let call = UUID().uuidString.lowercased()
+		let folder = Tasks.runs + "/" + call
+		try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+		let out = Memory.ask(input, judging, log: folder + "/log")
+		let said = out.flatMap { Tasks.object($0) }
+		if !Roles.recorded(graph, project, id: call, role: "reviewer", mode: "process", of: (kind, String(id)), model: Memory.model, start: began, wrap: Base.json(folder + "/log"), log: folder + "/log", reason: "reviewed \(kind) \(id), \(gathered.trail.lines.count) trail lines", outcome: out == nil ? "error" : said == nil ? "unparsed" : "ok") {
+			_ = Base.fail("review: the process review run was not recorded: " + graph.error)
+		}
+		guard out != nil else { return Base.fail("review: claude -p --model \(Memory.model) failed") }
+		guard let said else { return Base.fail("review: the model answered no json object") }
 		var dropped = 0
 		func entries(_ key: String) -> [(item: Json, line: Int)] {
 			(said[key] as? [Json] ?? []).compactMap { item in
@@ -366,20 +376,47 @@ enum ProcessReview {
 		return 0
 	}
 
-	static func list(_ graph: GraphStore, _ json: Bool) -> Int32 {
+	static func list(_ store: Store, _ graph: GraphStore, _ json: Bool, subject: String?) -> Int32 {
 		let project = Tasks.project
-		for row in graph.rows("SELECT id, attrs::text FROM nodes WHERE project = $1::int AND kind = 'process review' ORDER BY attrs ->> 'at', id", [project]) {
+		let held = graph.rows("SELECT id, attrs::text FROM nodes WHERE project = $1::int AND kind = 'process review' AND ($2::text IS NULL OR attrs ->> 'subject' = $2::text) ORDER BY attrs ->> 'at', id", [project, subject])
+		guard !held.isEmpty || subject == nil else { return Base.fail("review: no process review of \(subject ?? "") for \(Tasks.main)", 1) }
+		for row in held {
 			guard let attrs = Base.parse(row.text(1)) else { continue }
 			let open = graph.rows("SELECT count(*) FROM edges p JOIN edges o ON o.project = p.project AND o.source_kind = 'agent' AND o.rel = 'proposed' AND o.target_kind = 'agent' AND o.target = p.target WHERE p.project = $1::int AND p.source_kind = 'process review' AND p.source = $2::text AND p.rel = 'proposed'", [project, row.text(0)]).first?.int(0) ?? 0
 			let found = (attrs["findings"] as? [Int])?.count ?? 0
 			let drafted = (attrs["drafts"] as? [Int])?.count ?? 0
 			let proposed = (attrs["proposals"] as? [String])?.count ?? 0
 			let wrong = (attrs["wrong"] as? [Json])?.count ?? 0
-			if json {
-				Base.say(Base.text(["review": row.text(0), "subject": attrs["subject"] as? String ?? "", "at": attrs["at"] as? String ?? "", "runs": attrs["runs"] as? Int ?? 0, "wrong": wrong, "findings": found, "drafts": drafted, "proposals": proposed, "open": open] as Json))
-			} else {
-				Base.say("\(row.text(0))\t\(attrs["at"] as? String ?? "")\t\(attrs["runs"] as? Int ?? 0) runs\t\(wrong) wrong\t\(found) findings\t\(drafted) drafts\t\(proposed) proposals, \(open) open")
+			guard subject != nil else {
+				if json {
+					Base.say(Base.text(["review": row.text(0), "subject": attrs["subject"] as? String ?? "", "at": attrs["at"] as? String ?? "", "runs": attrs["runs"] as? Int ?? 0, "wrong": wrong, "findings": found, "drafts": drafted, "proposals": proposed, "open": open] as Json))
+				} else {
+					Base.say("\(row.text(0))\t\(attrs["at"] as? String ?? "")\t\(attrs["runs"] as? Int ?? 0) runs\t\(wrong) wrong\t\(found) findings\t\(drafted) drafts\t\(proposed) proposals, \(open) open")
+				}
+				continue
 			}
+			let findings = (attrs["findings"] as? [Int] ?? []).compactMap { store.rows("SELECT id, kind, key, title, extra, status, proposal_name, proposal_code FROM improve_findings WHERE id = ?", [$0]).first }
+			let trail = (attrs["trail"] as? String ?? "").components(separatedBy: "\n")
+			if json {
+				Base.say(Base.text(["review": row.text(0), "subject": attrs["subject"] as? String ?? "", "at": attrs["at"] as? String ?? "", "model": attrs["model"] as? String ?? "", "runs": attrs["runs"] as? Int ?? 0, "sessions": attrs["sessions"] as? Int ?? 0, "trail": trail, "wrong": attrs["wrong"] ?? [], "dropped": attrs["dropped"] as? Int ?? 0, "findings": findings.map { ["id": $0.int(0), "kind": $0.text(1), "key": $0.text(2), "title": $0.text(3), "extra": $0.text(4), "status": $0.text(5), "proposal": $0.text(6), "code": $0.text(7)] as Json }, "drafts": attrs["drafts"] ?? [], "proposals": attrs["proposals"] ?? [], "open": open, "improve": attrs["improve"] as? Int ?? 0] as Json))
+				continue
+			}
+			Base.say("\(row.text(0))\t\(attrs["at"] as? String ?? "")\t\(attrs["runs"] as? Int ?? 0) runs\t\(attrs["sessions"] as? Int ?? 0) sessions\tmodel \(attrs["model"] as? String ?? "")\t\(open) proposals open, improve run \(attrs["improve"] as? Int ?? 0)")
+			Base.say("wrong" + ((attrs["wrong"] as? [Json] ?? []).isEmpty ? "\n  none" : ""))
+			for item in attrs["wrong"] as? [Json] ?? [] {
+				Base.say("  \(item["run"] as? String ?? "") line \(item["line"] as? Int ?? 0): \(item["what"] as? String ?? "")")
+			}
+			Base.say("dropped: \(attrs["dropped"] as? Int ?? 0) entries that cite no line of the trail")
+			Base.say("findings" + (findings.isEmpty ? "\n  none" : ""))
+			for item in findings {
+				Base.say("  #\(item.int(0)) \(item.text(1)): \(item.text(3))")
+				if !item.text(4).isEmpty { Base.say("    " + item.text(4)) }
+				if !item.text(6).isEmpty { Base.say("    proposal \(item.text(6)): \(item.text(7))") }
+			}
+			Base.say("drafts: " + ((attrs["drafts"] as? [Int] ?? []).isEmpty ? "none" : (attrs["drafts"] as? [Int] ?? []).map { "d\($0)" }.joined(separator: ", ")))
+			Base.say("proposals: " + ((attrs["proposals"] as? [String] ?? []).isEmpty ? "none" : (attrs["proposals"] as? [String] ?? []).joined(separator: ", ") + ", slybar loop agent show <proposal> reads one"))
+			Base.say("trail")
+			trail.forEach { Base.say("  " + $0) }
 		}
 		return 0
 	}
