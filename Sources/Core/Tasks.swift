@@ -2359,8 +2359,8 @@ enum Tasks {
 		var full = false
 		var heading = ""
 		var omitted: [String] = []
-		func say(_ line: String) {
-			let line = line.count > 240 ? String(line.prefix(239)) + "…" : line
+		func say(_ line: String, whole: Bool = false) {
+			let line = whole || line.count <= 240 ? line : String(line.prefix(239)) + "…"
 			if !line.hasPrefix(" ") { heading = line.split(whereSeparator: { ",\t".contains($0) }).first.map(String.init) ?? line }
 			guard !full, size + line.utf8.count + 1 <= limit else {
 				full = true
@@ -2424,9 +2424,9 @@ enum Tasks {
 			say("budget: no size, slybar tasks label \(id) <feature|bug|check> <domain> <" + sizes.joined(separator: "|") + ">")
 		}
 		say("words")
-		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(12).forEach { say("  " + $0) }
+		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.forEach { say("  " + $0, whole: true) }
 		if let graph {
-			Boxes.brief(graph, store, project, task, (limit - size) / 4).forEach(say)
+			Boxes.brief(graph, store, project, task, (limit - size) / 4).forEach { say($0) }
 		}
 		let open = asked.filter { !$0.has(2) }
 		if !open.isEmpty {
@@ -2453,13 +2453,13 @@ enum Tasks {
 		for (name, title) in [("Stopped", "handoff, what the last agent left"), ("Trace", "trace, what the code read showed"), ("Look", "look, the tools to use and where to look"), ("Criteria", "criteria, what the reviewer tests the task against"), ("Revision", "revision, what the project lead changed after the last review")] {
 			guard let section = sections.last(where: { $0.text(0) == name }) else { continue }
 			say(title)
-			section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(10).forEach { say("  " + $0) }
+			section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.forEach { say("  " + $0, whole: true) }
 		}
 		if ["doing", "review", "testing", "blocked"].contains(get(file, "status")) {
 			let results = sections.filter { $0.text(0).hasPrefix("Result") }.map { "  ## \($0.text(0)) by \($0.text(2)): " + first($0.text(1)) } + store.rows("SELECT n, agent, state, line FROM task_notes WHERE project_id = ? AND task_id = ? ORDER BY n DESC LIMIT 3", [project, task]).map { "  report \($0.int(0)) \($0.text(1)) \($0.text(2)): \($0.text(3))" } + store.rows("SELECT ran, status, exit, cause, head, output FROM task_gates WHERE project_id = ? AND task_id = ? ORDER BY id DESC LIMIT 3", [project, task]).map { "  gate \($0.text(1)) exit \($0.int(2)) \($0.text(3)) at \($0.text(4).prefix(9)), \($0.text(0)): " + ($0.text(5).components(separatedBy: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "") }
 			if !results.isEmpty {
 				say("results waiting")
-				results.forEach(say)
+				results.forEach { say($0) }
 			}
 		}
 		var landed: [String] = []

@@ -87,6 +87,7 @@ enum Loop {
 		guard !on || Roles.open(graph, Tasks.project, Tasks.main) else { return Base.fail("loop: the agent definitions were not stored: " + graph.error, 4) }
 		Tasks.keep("loop", on ? "on" : "off")
 		Base.say("loop: \(on ? "on" : "off") for \(Tasks.name)")
+		if on, !Consent.allows(Tasks.main, "improve") { Base.say("loop: improve is off for \(Tasks.name), so a closed plan gets no process review; slybar project on improve turns it on") }
 		return 0
 	}
 
