@@ -80,6 +80,11 @@ private func stubbed(_ x: Served) throws {
 		worker)
 			[ -e "$ROOT/deaf" ] && trap '' TERM
 			while [ -e "$ROOT/hold" ]; do sleep 0.2; done
+			if [ -e "$ROOT/empty-$id" ]; then
+				echo built > "task-$id.txt"
+				echo "git has no identity here" | '\(products)/slybar' tasks report "$id" put worker partial none "nothing committed, git has no identity here" > /dev/null
+				cat "$ROOT/reply-lead-revise"; rm -f "$ROOT/in-$$"; exit 0
+			fi
 			echo built > "task-$id.txt"
 			[ -e "$ROOT/stray-$id" ] && { echo x > "stray-$id.txt"; git add "stray-$id.txt"; }
 			git add "task-$id.txt" && git commit -q -m "task $id"
@@ -254,7 +259,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(Base.read(x.root + "/prompt-lead-").contains("PLAN 1:") && Base.read(x.root + "/prompt-lead-").contains("Add task-1.txt and task-2.txt, one task each."))
 
 		let status = x.slybar(["loop", "status"], in: x.root).out
-		#expect(status.contains("loop\tapp\ton\tworkers 3") && status.contains("plan 1\tTwo files\tclosed\tdone 2"))
+		#expect(status.contains("/app\ton\tworkers 3") && status.contains("plan 1\tTwo files\tclosed\tdone 2"))
 		#expect(status.contains("worker\tsonnet\ttask 1\tok\thanded back with a note\ta rung up") && status.contains("reviewer\thaiku\ttask 1\tfail\tC2 model"))
 		#expect(status.contains("  worker\thaiku\t2\t2\t0\t60\t10\t") && status.contains("  worker\tsonnet\t1\t1\t1\t30\t5\t"))
 		#expect(!status.contains("more, slybar loop runs"))
@@ -441,7 +446,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(Base.read(x.root + "/prompt-lead-2").contains("serve fail code task 2: the gate is stale"))
 		let store = try #require(Store(x.root + "/store/slycbar.db"))
 		let asked = store.rows("SELECT task_id, label, shape, text, summary FROM questions ORDER BY task_id").map { "\($0.int(0)) \($0.text(1)) \($0.text(2))" }
-		#expect(asked == ["1 Q1 text", "2 Q1 text"])
+		#expect(asked == ["1 Q1 text", "2 Q2 text"])
 		let questions = store.rows("SELECT text FROM questions ORDER BY task_id").map { $0.text(0) }
 		#expect(questions[0].contains("went back to the lead 1 times and still fails: serve failed 2 times (change needed elsewhere 2).") && questions[1].contains("serve failed 2 times (code 2).") && questions[0].contains("Make one"))
 		let status = x.slybar(["loop", "status"], in: x.root).out
@@ -566,6 +571,33 @@ private func stubbed(_ x: Served) throws {
 		let said = driven(x) { field("status") == "blocked" }
 		#expect(said.contains("origin/main does not merge into main"), "\(said)")
 		#expect(field("status") == "blocked")
+	}
+
+	@Test func aWorkerThatHandsBackWithNothingCommittedIsNotReviewedAndTheSameStopTwiceIsAskedOfTheUser() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+		replied(x, "lead-divide-1", ["tasks": [task("one", 1)], "parts": [] as [Json]])
+		Base.write(x.root + "/empty-1", "")
+		#expect(x.slybar(["box", "new", "plan", "One file"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt.\n").code == 0)
+		func field(_ key: String) -> String { x.slybar(["tasks", "get", "1", key]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
+		let said = driven(x) { field("status") == "blocked" }
+		#expect(field("status") == "blocked" && said.contains("task 1: stopped twice on nothing committed, blocked, Q1 is asked of the user"), "\(said)")
+		let runs = GraphStore(home, remote: false).map { Roles.runs($0) } ?? []
+		#expect(runs.filter { $0.role == "reviewer" }.isEmpty)
+		#expect(runs.filter { $0.role == "worker" }.map(\.outcome) == ["empty", "empty"] && runs.filter { $0.role == "worker" }.allSatisfy { $0.reason.contains("nothing committed") })
+		#expect(runs.filter { $0.role == "lead" && $0.text("mode") == "revise" }.count == 1)
+		#expect(Base.read(x.root + "/prompt-lead-1").contains("the worker handed back with nothing committed"))
+		let store = try #require(Store(x.root + "/store/slycbar.db"))
+		#expect(store.rows("SELECT text FROM questions WHERE task_id = 1").first?.text(0).contains("nothing committed") == true)
 	}
 
 	@Test func aReviewFailedWithTheCauseCriteriaSendsOnlyTheFailedCriteriaToTheTesterAndTheWorkerIsNotRunAgainAndACriterionFailingTwiceIsDropped() throws {

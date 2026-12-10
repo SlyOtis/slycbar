@@ -36,14 +36,14 @@ enum Loop {
 
 	static let revising = """
 	A task failed its review. You are the project lead: you write no file and no code. Read the task and the reviewer's result below and check whether a tool is missing, whether a change is needed elsewhere, whether the criteria are wrong, or whether the task is. Your last message is one JSON object and nothing around it:
-	{"revise": {"words": "<what the task does now>", "scope": ["<path>"], "trace": "<what you read>", "look": "<the tools to use and where to look>"}, "tasks": [<tasks that must be done first, each as in a division, depends only on each other>], "criteria": "keep" | "revise", "note": "<what you changed and why, one paragraph>"}
-	revise and tasks may be left out. criteria revise sends the task to the tester again with your note.
+	{"revise": {"words": "<what the task does now>", "scope": ["<repo relative path or glob, nothing else>"], "trace": "<what you read>", "look": "<the tools to use and where to look>"}, "tasks": [<tasks that must be done first, each as in a division, depends only on each other>], "criteria": "keep" | "revise", "note": "<what you changed and why, one paragraph>"}
+	revise and tasks may be left out. criteria revise sends the task to the tester again with your note. A stop the worker cannot change, the machine, the git setup or a name or choice only the user holds, is said in the note and not worked around in the task.
 	"""
 
 	static let testing = """
 	You write the test criteria of one task before any work is done, and you write no file. Read the task below and the code it touches. Your last message is one JSON object and nothing around it:
 	{"criteria": [{"run": "<a command a reviewer runs in the task's tree>", "expect": "<what it prints or the exit status it returns>"} | {"confirm": "<a statement a reviewer confirms in the diff>"}]}
-	Every criterion can fail, can be checked by someone who has not seen the work, and names a path, a symbol, a command or a number. At least one.
+	Every criterion can fail, can be checked by someone who has not seen the work, and names a path, a symbol, a command or a number. At least one. Every behaviour, error case and test the task's words name has a criterion of its own.
 	A criterion is a command with the result it must give, or a statement that can be checked in the diff of the task's commits against its base. It never depends on the state of the working tree after a commit (git status, git diff HEAD), on a fixed line number, on a literal input or a count the task did not name, or on the exact number of tests.
 	"""
 
@@ -209,8 +209,11 @@ enum Loop {
 		let task = Int(run.task) ?? 0
 		switch run.role {
 		case "worker":
-			let noted = !store.rows("SELECT 1 FROM task_notes WHERE project_id = ? AND task_id = ? AND at >= ?", [project, task, run.start]).isEmpty
-			return ("ok", noted ? "handed back with a note" : "handed back without a note", [:])
+			let note = store.rows("SELECT body FROM task_notes WHERE project_id = ? AND task_id = ? AND at >= ? ORDER BY n DESC LIMIT 1", [project, task, run.start]).first?.text(0)
+			let base = Tasks.find(run.task).map { Tasks.get($0, "base") } ?? ""
+			let ahead = Int(Tasks.git(["rev-list", "--count", (base.isEmpty ? Tasks.dev : base) + "..HEAD"], run.text("dir")).out) ?? 0
+			guard ahead > 0 else { return ("empty", "handed back with nothing committed: " + String((note ?? said.text).prefix(600)), [:]) }
+			return ("ok", note == nil ? "handed back without a note" : "handed back with a note", [:])
 		case "planner":
 			guard let spec = parsed.map({ Tasks.said($0, "spec") }), !spec.isEmpty, Boxes.put(graph, project, "spec", run.plan, spec, who: "planner", commit: Boxes.head(Tasks.main)) != nil else { return ("unparsed", "the reply holds no spec", [:]) }
 			return ("ok", "spec written", [:])
@@ -297,7 +300,8 @@ enum Loop {
 		guard ["keep", "revise"].contains(criteria) else { return ("unparsed", "criteria is keep or revise", [:]) }
 		if let failed = Tasks.checked(added) { return ("unparsed", failed.message, [:]) }
 		if let paths = change?["scope"] as? [String] {
-			guard !paths.isEmpty, paths.allSatisfy({ Tasks.outside($0) == nil }) else { return ("unparsed", "the revised scope is empty or outside the repo", [:]) }
+			guard !paths.isEmpty else { return ("unparsed", "the revised scope is empty", [:]) }
+			if let wrong = paths.lazy.compactMap(Tasks.outside).first { return ("unparsed", "the revised scope holds a path that is not a repo path: " + wrong, [:]) }
 		}
 		let task = Int(run.task) ?? 0
 		if let change {
@@ -417,6 +421,7 @@ enum Loop {
 		case ("lead", "ok"): return (tail.text("criteria") == "revise" ? "criteria" : "work", tail)
 		case ("lead", _): return ("revise", tail)
 		case ("worker", "ok"): return ("review", tail)
+		case ("worker", "empty"): return ("revise", tail)
 		case ("worker", _): return ("work", tail)
 		case ("reviewer", "pass"): return ("serve", tail)
 		case ("reviewer", "fail"): return (tail.causes == ["criteria"] ? "retest" : "revise", tail)
@@ -587,9 +592,22 @@ enum Loop {
 						free -= 1
 					case "revise":
 						let sent = Loop.sent(held, id)
+						let since = Tasks.kept("limit " + id)
+						let last = held.filter { $0.task == id && $0.start > since && ($0.role == "reviewer" || $0.role == "worker" && $0.outcome == "empty") }.suffix(2)
+						let stuck = last.compactMap { run -> String? in
+							if run.outcome == "empty" { return "nothing committed" }
+							let ids = run.verdicts.filter { $0["pass"] as? Bool == false && $0["cause"] as? String == "environment" }.compactMap { $0["id"] as? String }.sorted()
+							return ids.isEmpty ? nil : "environment " + ids.joined(separator: ",")
+						}
+						if last.count == 2, stuck.count == 2, stuck[0] == stuck[1], let tail = last.last {
+							let said = tail.outcome == "empty" ? tail.reason : tail.verdicts.filter { $0["cause"] as? String == "environment" }.map { "\($0["id"] ?? ""): \($0["note"] ?? "")" }.joined(separator: "; ")
+							let label = Tasks.question(file, "Task \(id), \(Tasks.get(file, "title")), stopped twice in a row on the same thing the worker cannot change (\(stuck[0])): \(String(said.prefix(900))). What does the task need from you?", "the same stop came back unchanged after the lead revised the task, so another round would spend the same tokens again", "text", [], options: ["I fixed it, carry on", "The task is wrong and I will rewrite it", "Stop the task, it is not needed"], summary: "task \(id) stopped twice on \(stuck[0])")
+							Tasks.keep("limit " + id, Roles.now())
+							Base.say("task \(id): stopped twice on \(stuck[0]), blocked, \(label) is asked of the user")
+							continue
+						}
 						if sent.count >= Int(Tools.number("loop.sendbacks")) {
 							var kinds: [String: [String: Int]] = [:]
-							let since = Tasks.kept("limit " + id)
 							for run in held where run.task == id && run.start > since {
 								for item in run.verdicts where item["pass"] as? Bool == false { kinds[item["id"] as? String ?? "", default: [:]][item["cause"] as? String ?? "", default: 0] += 1 }
 							}
@@ -606,6 +624,7 @@ enum Loop {
 								let mark: String = item["pass"] as? Bool == true ? "pass" : "fail"
 								result += "\(item["id"] ?? "") \(mark) \(item["cause"] ?? "") \(item["note"] ?? "")\n"
 							}
+							if failed.outcome == "empty" { result += "the worker " + failed.reason + "\n" }
 							result += "causes: " + failed.causes.joined(separator: ", ") + "\n\(failed.role) model: " + failed.model
 						}
 						guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: id, mode: "revise", brief: revising + "\n\nTASK:\n" + briefed(exe, id) + "\n\nREVIEWER RESULT:\n" + result, dir: Tasks.main, held: held, after: found.run?.id) else { continue }
@@ -732,7 +751,7 @@ enum Loop {
 	static func status() -> Int32 {
 		guard let store = Tasks.store(), let graph = Boxes.opened(store) else { return Base.fail("loop: the stores of \(Index.database) do not open", 4) }
 		let held = Roles.runs(graph, Tasks.project)
-		Base.say("loop\t\(Tasks.name)\t\(Tasks.kept("loop") == "on" ? "on" : "off")\tworkers \(Tasks.workers)\tladder " + Roles.names.map { $0 + " " + Roles.rungs($0).joined(separator: ">") }.joined(separator: ", "))
+		Base.say("loop\t\(Tasks.main)\t\(Tasks.kept("loop") == "on" ? "on" : "off")\tworkers \(Tasks.workers)\tladder " + Roles.names.map { $0 + " " + Roles.rungs($0).joined(separator: ">") }.joined(separator: ", "))
 		let day = daily(held)
 		Base.say("caps\tminutes " + Roles.names.map { $0 + " " + (Roles.cap($0) > 0 ? Roles.shown(Roles.cap($0)) : "none") }.joined(separator: ", ") + "\tgrace \(Roles.shown(Tools.number("timeout.grace"))) s\tsend backs \(Int(Tools.number("loop.sendbacks")))\tdaily runs " + (day.limit > 0 ? "\(day.used) of \(day.limit)" : "off, \(day.used) today"))
 		for plan in plans(store) {

@@ -1571,7 +1571,7 @@ enum Tasks {
 		guard let store = store() else { return "" }
 		let task = file.map(row)
 		let prefix = ["todo": "T", "decision": "D"][shape] ?? "Q"
-		let kept = task == nil ? store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ?", [project, session]) : store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id = ?", [project, task])
+		let kept = task == nil ? store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ?", [project, session]) : store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id IS NOT NULL", [project])
 		let label = label ?? prefix + String((kept.compactMap { $0.text(0).hasPrefix(prefix) ? Int($0.text(0).dropFirst()) : nil }.max() ?? 0) + 1)
 		let id: Int
 		if !session.isEmpty, let again = store.rows("SELECT id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND task_id IS NOT DISTINCT FROM ? AND answer IS NULL", [project, session, label, task]).first {
@@ -3370,6 +3370,10 @@ enum Tasks {
 			}
 		}
 		Base.say("total: \(chosen.count) tasks, in \(sum.input), out \(sum.output), cache_write \(sum.cacheWrite), cache_read \(sum.cacheRead), \(sum.turns) turns")
+		if args.first == nil, let graph = Boxes.opened(store) {
+			let planned = Roles.runs(graph, project).filter { $0.task.isEmpty }
+			if !planned.isEmpty { Base.say("plans: \(planned.count) loop runs on no task, in \(planned.reduce(0) { $0 + $1.number("tokens_in") }), out \(planned.reduce(0) { $0 + $1.number("tokens_out") })") }
+		}
 		return 0
 	}
 
