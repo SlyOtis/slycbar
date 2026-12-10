@@ -176,13 +176,15 @@ enum Roles {
 		return graph.write(add: edges, put: [GraphNode(project, "run", id, attrs: Base.text(attrs))], who: role)
 	}
 
-	static func spent(_ usage: Json) -> (input: Int, output: Int) {
-		((usage["input_tokens"] as? Int ?? 0) + (usage["cache_creation_input_tokens"] as? Int ?? 0) + (usage["cache_read_input_tokens"] as? Int ?? 0), usage["output_tokens"] as? Int ?? 0)
+	static func spent(_ usage: Json) -> (input: Int, output: Int, cacheWrite: Int, cacheRead: Int) {
+		let write = usage["cache_creation_input_tokens"] as? Int ?? 0
+		let read = usage["cache_read_input_tokens"] as? Int ?? 0
+		return ((usage["input_tokens"] as? Int ?? 0) + write + read, usage["output_tokens"] as? Int ?? 0, write, read)
 	}
 
 	static func recorded(_ graph: GraphStore, _ project: Int, plan: Int, model: String, start: String, wrap: Json, reason: String) -> Bool {
 		let used = spent(wrap["usage"] as? Json ?? [:])
-		let attrs: Json = ["role": "planner", "task": "", "plan": String(plan), "mode": "draft", "model": model, "rung": 0, "escalated": false, "definition": Boxes.latest(graph, project, "agent", "planner")?.rev ?? 0, "start": start, "end": now(), "outcome": "ok", "reason": reason, "tokens_in": used.input, "tokens_out": used.output, "tool_calls": 0, "turns": wrap["num_turns"] as? Int ?? 0, "pid": 0, "log": "", "dir": Tasks.main, "after": ""]
+		let attrs: Json = ["role": "planner", "task": "", "plan": String(plan), "mode": "draft", "model": model, "rung": 0, "escalated": false, "definition": Boxes.latest(graph, project, "agent", "planner")?.rev ?? 0, "start": start, "end": now(), "outcome": "ok", "reason": reason, "tokens_in": used.input, "tokens_out": used.output, "cache_write": used.cacheWrite, "cache_read": used.cacheRead, "tool_calls": 0, "turns": wrap["num_turns"] as? Int ?? 0, "pid": 0, "log": "", "dir": Tasks.main, "after": ""]
 		return begin(graph, project, UUID().uuidString.lowercased(), attrs, of: ("plan", String(plan)))
 	}
 

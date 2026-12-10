@@ -59,6 +59,8 @@ enum Loop {
 		var failed = false
 		var tokensIn = 0
 		var tokensOut = 0
+		var cacheWrite = 0
+		var cacheRead = 0
 		var turns = 0
 		var tools = 0
 	}
@@ -170,6 +172,8 @@ enum Loop {
 				one.turns = entry["num_turns"] as? Int ?? 0
 				one.tokensIn = used.input
 				one.tokensOut = used.output
+				one.cacheWrite = used.cacheWrite
+				one.cacheRead = used.cacheRead
 			default: break
 			}
 		}
@@ -199,7 +203,7 @@ enum Loop {
 			let said = heard(run.log)
 			let slow = every.contains { $0.id != run.id && $0.role == run.role && $0.task == run.task && $0.plan == run.plan && $0.rung == run.rung && $0.outcome == "timeout" } ? "model" : "environment"
 			let result: (String, String, Json) = !run.text("stopped").isEmpty ? ("timeout", "stopped past its cap of \(Roles.shown(Roles.cap(run.role))) minutes", ["causes": [slow]]) : !said.seen ? ("died", "the log holds no result", Json()) : said.failed ? ("error", String(said.text.prefix(200)), Json()) : settle(run, said, graph, store)
-			_ = Roles.put(graph, run, ["end": Roles.now(), "outcome": result.0, "reason": result.1, "tokens_in": said.tokensIn, "tokens_out": said.tokensOut, "tool_calls": said.tools, "turns": said.turns].merging(result.2) { $1 })
+			_ = Roles.put(graph, run, ["end": Roles.now(), "outcome": result.0, "reason": result.1, "tokens_in": said.tokensIn, "tokens_out": said.tokensOut, "cache_write": said.cacheWrite, "cache_read": said.cacheRead, "tool_calls": said.tools, "turns": said.turns].merging(result.2) { $1 })
 			Base.say("run \(run.id.prefix(8)): \(run.role) \(run.model) \(result.0), \(result.1)")
 		}
 	}

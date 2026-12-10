@@ -3307,7 +3307,7 @@ enum Tasks {
 		if let from, let to, to >= from { made.seconds = Int(to.timeIntervalSince(from)) }
 		let session = get(file, "session")
 		let ran = (Index.graph().map { Roles.runs($0, project) } ?? []).filter { $0.task == id && !$0.open }
-		made.used += ran.map { ($0.role, $0.model, Spent(input: $0.number("tokens_in"), output: $0.number("tokens_out"), turns: $0.number("turns"))) }
+		made.used += ran.map { ($0.role, $0.model, Spent(input: $0.number("tokens_in") - $0.number("cache_write") - $0.number("cache_read"), output: $0.number("tokens_out"), cacheWrite: $0.number("cache_write"), cacheRead: $0.number("cache_read"), turns: $0.number("turns"))) }
 		if UUID(uuidString: session) != nil, !ran.contains(where: { $0.id == session }) {
 			for project in projects where FileManager.default.fileExists(atPath: project + "/" + session + ".jsonl") {
 				made.used += usage(project + "/" + session + ".jsonl", from, to).map { ("session", $0.key, $0.value) }
