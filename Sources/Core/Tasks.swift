@@ -2426,7 +2426,7 @@ enum Tasks {
 		say("words")
 		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.forEach { say("  " + $0, whole: true) }
 		if let graph {
-			Boxes.brief(graph, store, project, task, (limit - size) / 4).forEach { say($0) }
+			Boxes.brief(graph, store, project, task, (limit - size) / 4).forEach { say($0, whole: true) }
 		}
 		let open = asked.filter { !$0.has(2) }
 		if !open.isEmpty {
@@ -3372,7 +3372,7 @@ enum Tasks {
 		Base.say("total: \(chosen.count) tasks, in \(sum.input), out \(sum.output), cache_write \(sum.cacheWrite), cache_read \(sum.cacheRead), \(sum.turns) turns")
 		if args.first == nil, let graph = Boxes.opened(store) {
 			let planned = Roles.runs(graph, project).filter { $0.task.isEmpty }
-			if !planned.isEmpty { Base.say("plans: \(planned.count) loop runs on no task, in \(planned.reduce(0) { $0 + $1.number("tokens_in") }), out \(planned.reduce(0) { $0 + $1.number("tokens_out") })") }
+			if !planned.isEmpty { Base.say("plans: \(planned.count) loop runs on no task, in \(planned.reduce(0) { $0 + $1.number("tokens_in") - $1.number("cache_write") - $1.number("cache_read") }), out \(planned.reduce(0) { $0 + $1.number("tokens_out") }), cache_write \(planned.reduce(0) { $0 + $1.number("cache_write") }), cache_read \(planned.reduce(0) { $0 + $1.number("cache_read") })") }
 		}
 		return 0
 	}

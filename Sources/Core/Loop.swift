@@ -819,7 +819,7 @@ enum Loop {
 		if !json { Base.say("project\trole\ttask\tmodel\trung\tstart\tend\toutcome\treason\ttokens in\ttokens out\ttool calls\tturns") }
 		for run in held {
 			if json {
-				Base.say(Base.text(["id": run.id, "project": names[run.project] ?? "", "role": run.role, "plan": run.plan, "task": run.task, "mode": run.text("mode"), "model": run.model, "rung": run.rung, "escalated": run.escalated, "start": run.start, "end": run.end, "outcome": run.outcome, "reason": run.reason, "tokens_in": run.number("tokens_in"), "tokens_out": run.number("tokens_out"), "tool_calls": run.number("tool_calls"), "turns": run.number("turns")] as Json))
+				Base.say(Base.text(["id": run.id, "project": names[run.project] ?? "", "role": run.role, "plan": run.plan, "task": run.task, "mode": run.text("mode"), "model": run.model, "rung": run.rung, "escalated": run.escalated, "start": run.start, "end": run.end, "outcome": run.outcome, "reason": run.reason, "tokens_in": run.number("tokens_in"), "tokens_out": run.number("tokens_out"), "cache_write": run.number("cache_write"), "cache_read": run.number("cache_read"), "tool_calls": run.number("tool_calls"), "turns": run.number("turns")] as Json))
 			} else {
 				Base.say([names[run.project] ?? "", run.role, run.task.isEmpty ? "plan " + run.plan : "task " + run.task, run.model, String(run.rung), run.start, run.open ? "running" : run.end, run.outcome, run.reason.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " "), String(run.number("tokens_in")), String(run.number("tokens_out")), String(run.number("tool_calls")), String(run.number("turns"))].joined(separator: "\t"))
 			}
