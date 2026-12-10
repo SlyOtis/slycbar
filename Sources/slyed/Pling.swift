@@ -4,8 +4,6 @@ import AVKit
 import CoreAudio
 
 enum Pling {
-	static let engine = AVAudioEngine()
-	static let player = AVAudioPlayerNode()
 	static let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
 	static let notes: [String: [Double]] = ["draft": [392], "open": [440], "doing": [523.25], "staged": [587.33], "review": [659.25, 783.99], "testing": [698.46], "blocked": [440, 349.23], "done": [523.25, 659.25, 783.99], "question": [659.25, 880], "waiting": [587.33, 739.99]]
 
@@ -36,14 +34,8 @@ enum Pling {
 				samples[n * step + at] += Float(0.09 * min(1, time / 0.012) * exp(-time * 9) * wave)
 			}
 		}
-		if player.engine == nil {
-			engine.attach(player)
-			engine.connect(player, to: engine.mainMixerNode, format: format)
-		}
-		if !engine.isRunning {
-			try? engine.start()
-		}
-		player.scheduleBuffer(buffer)
-		player.play()
+		let path = NSTemporaryDirectory() + "slyed-pling-" + name + ".caf"
+		guard let file = try? AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: format.settings), (try? file.write(from: buffer)) != nil else { return }
+		NSSound(contentsOfFile: path, byReference: false)?.play()
 	}
 }
