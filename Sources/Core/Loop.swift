@@ -17,13 +17,13 @@ enum Loop {
 	"""
 
 	static let dividing = """
-	You divide one plan into tasks, best effort, and you write no file and no code. Read the plan, the spec and the architecture below and the code the plan touches; slybar index find <name> says where a symbol is defined and used. Your last message is one JSON object and nothing around it:
+	You divide one plan into tasks, best effort, and you write no file and no code. Read the plan, the spec and the architecture below and the code the plan touches; Your last message is one JSON object and nothing around it:
 	{"tasks": [{"title": "<one line>", "slug": "<lowercase words joined by hyphens>", "kind": "feature" | "bug" | "check", "domain": "frontend" | "data" | "access" | "backend" | "documentation", "size": "s" | "m" | "l" | "xl", "words": "<what the task does, plain text>", "scope": ["<repo relative path or glob the task owns>"], "trace": "<what you read: path:line and what it does there>", "look": "<the tools to use and where to look: files and symbols from the index, and why>", "depends": ["<slug of a task of this plan that is done first>"]}], "parts": [{"title": "<one line>", "order": "<a part too large to divide here, in words>"}]}
 	One task is one unit of work on one surface, and no two tasks that run side by side own the same path. A part is handed to a planner and becomes a plan of its own. tasks and parts may each be empty, never both.
 	"""
 
 	static let checking = """
-	You check the division of one plan whose tasks the planner drafted, and you write no file and no code. Read the plan, the spec and the architecture below, every task, and the code each task touches; slybar index find <name> says where a symbol is defined and used. For every task you name the tools to use and where to look, and you may split a task by narrowing it and adding the rest as a new task, or merge two tasks into one. A plan of one task is checked the same way. Your last message is one JSON object and nothing around it:
+	You check the division of one plan whose tasks the planner drafted, and you write no file and no code. Read the plan, the spec and the architecture below, every task, and the code each task touches; For every task you name the tools to use and where to look, and you may split a task by narrowing it and adding the rest as a new task, or merge two tasks into one. A plan of one task is checked the same way. Your last message is one JSON object and nothing around it:
 	{"tasks": [{"task": <id of a task below>, "look": "<the tools to use and where to look: files and symbols from the index, and why>", "words": "<what the task does now, only when it changes>", "scope": ["<repo relative path or glob>"], "trace": "<what you read, only when it adds to the task's>"}], "add": [{"title": "<one line>", "slug": "<lowercase words joined by hyphens>", "kind": "feature" | "bug" | "check", "domain": "frontend" | "data" | "access" | "backend" | "documentation", "size": "s" | "m" | "l" | "xl", "words": "<what the task does, plain text>", "scope": ["<repo relative path or glob the task owns>"], "trace": "<what you read: path:line and what it does there>", "look": "<the tools to use and where to look>", "depends": ["<slug of a task in add that is done first>"]}], "merge": [{"into": <task id>, "from": <task id>}], "note": "<what you changed and why, or that the division stands, one paragraph>"}
 	Every task that is not merged into another has one entry in tasks, with a look; scope is left out unless it changes; add and merge may be left out. One task is one unit of work on one surface, and no two tasks that run side by side own the same path.
 	"""
@@ -505,6 +505,8 @@ enum Loop {
 		Base.run(exe, ["tasks", "brief", id], dir: Tasks.main).out
 	}
 
+	static var finding: String { Consent.allows(Tasks.main, "index") ? "\n\nslybar index find <name> says where a symbol is defined and used." : "\n\nThe code index is off for this project: find symbols with Read and Grep, and name no slybar index command in a look." }
+
 	static func boxes(_ graph: GraphStore, _ plan: Int) -> String {
 		let project = Tasks.project
 		return ["PLAN \(plan): " + (Boxes.text(graph, project, "plan", String(plan)) ?? ""), "SPEC:\n" + (Boxes.text(graph, project, "spec", String(plan)) ?? ""), "ARCHITECTURE:\n" + (Boxes.text(graph, project, "architecture", Boxes.only) ?? "")].joined(separator: "\n\n")
@@ -530,12 +532,12 @@ enum Loop {
 				free -= 1
 			case "divide":
 				let spent = plan.files.map { "- #\(Tasks.get($0, "id")) \(Tasks.get($0, "title"))" }.joined(separator: "\n")
-				guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: "", mode: "divide", brief: dividing + "\n\n" + boxes(graph, plan.id) + (spent.isEmpty ? "" : "\n\nTASKS SO FAR:\n" + spent), dir: Tasks.main, held: held, after: nil) else { continue }
+				guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: "", mode: "divide", brief: dividing + finding + "\n\n" + boxes(graph, plan.id) + (spent.isEmpty ? "" : "\n\nTASKS SO FAR:\n" + spent), dir: Tasks.main, held: held, after: nil) else { continue }
 				held.append(run)
 				free -= 1
 			case "check":
 				let listed = plan.files.map { "TASK:\n" + briefed(exe, Tasks.get($0, "id")) }.joined(separator: "\n\n")
-				guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: "", mode: "check", brief: checking + "\n\n" + boxes(graph, plan.id) + "\n\n" + listed, dir: Tasks.main, held: held, after: nil) else { continue }
+				guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: "", mode: "check", brief: checking + finding + "\n\n" + boxes(graph, plan.id) + "\n\n" + listed, dir: Tasks.main, held: held, after: nil) else { continue }
 				held.append(run)
 				free -= 1
 			case "tasks", "closed":
@@ -816,12 +818,12 @@ enum Loop {
 		guard let store = here ? Tasks.store() : Index.open(), let graph = Boxes.opened(store) else { return Base.fail("loop: the stores of \(Index.database) do not open", 4) }
 		let names = Dictionary(store.rows("SELECT id, root FROM projects").map { ($0.int(0), ($0.text(1) as NSString).lastPathComponent) }) { $1 }
 		let held = Roles.runs(graph, here ? Tasks.project : nil).filter { (plan == nil || $0.plan == plan) && (task == nil || $0.task == task) }
-		if !json { Base.say("project\trole\ttask\tmodel\trung\tstart\tend\toutcome\treason\ttokens in\ttokens out\ttool calls\tturns") }
+		if !json { Base.say("project\trole\ttask\tmodel\trung\tstart\tend\toutcome\treason\ttokens in\ttokens out\tcache write\tcache read\ttool calls\tturns") }
 		for run in held {
 			if json {
 				Base.say(Base.text(["id": run.id, "project": names[run.project] ?? "", "role": run.role, "plan": run.plan, "task": run.task, "mode": run.text("mode"), "model": run.model, "rung": run.rung, "escalated": run.escalated, "start": run.start, "end": run.end, "outcome": run.outcome, "reason": run.reason, "tokens_in": run.number("tokens_in"), "tokens_out": run.number("tokens_out"), "cache_write": run.number("cache_write"), "cache_read": run.number("cache_read"), "tool_calls": run.number("tool_calls"), "turns": run.number("turns")] as Json))
 			} else {
-				Base.say([names[run.project] ?? "", run.role, run.task.isEmpty ? "plan " + run.plan : "task " + run.task, run.model, String(run.rung), run.start, run.open ? "running" : run.end, run.outcome, run.reason.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " "), String(run.number("tokens_in")), String(run.number("tokens_out")), String(run.number("tool_calls")), String(run.number("turns"))].joined(separator: "\t"))
+				Base.say([names[run.project] ?? "", run.role, run.task.isEmpty ? "plan " + run.plan : "task " + run.task, run.model, String(run.rung), run.start, run.open ? "running" : run.end, run.outcome, run.reason.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " "), String(run.number("tokens_in")), String(run.number("tokens_out")), String(run.number("cache_write")), String(run.number("cache_read")), String(run.number("tool_calls")), String(run.number("turns"))].joined(separator: "\t"))
 			}
 		}
 		if held.isEmpty, !json { Base.say("runs: none") }

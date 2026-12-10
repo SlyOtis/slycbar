@@ -2452,7 +2452,7 @@ enum Tasks {
 		let review = sections.filter { $0.text(0).hasPrefix("Review") }
 		if !review.isEmpty {
 			say("review rejections")
-			review.forEach { section in section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(8).forEach { say("  " + $0) } }
+			review.forEach { section in section.text(1).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.prefix(8).forEach { say("  " + $0, whole: true) } }
 		}
 		for (name, title) in [("Stopped", "handoff, what the last agent left"), ("Trace", "trace, what the code read showed"), ("Look", "look, the tools to use and where to look"), ("Criteria", "criteria, what the reviewer tests the task against"), ("Revision", "revision, what the project lead changed after the last review")] {
 			guard let section = sections.last(where: { $0.text(0) == name }) else { continue }

@@ -264,8 +264,8 @@ private func stubbed(_ x: Served) throws {
 		#expect(status.contains("  worker\thaiku\t2\t2\t0\t60\t10\t") && status.contains("  worker\tsonnet\t1\t1\t1\t30\t5\t"))
 		#expect(!status.contains("more, slybar loop runs"))
 		let listed = x.slybar(["loop", "runs", "--here"]).out.components(separatedBy: "\n").filter { !$0.isEmpty }
-		#expect(listed.first == "project\trole\ttask\tmodel\trung\tstart\tend\toutcome\treason\ttokens in\ttokens out\ttool calls\tturns" && listed.count == runs.count + 1)
-		#expect(listed.contains { $0.hasPrefix("app\tworker\ttask 1\tsonnet\t1\t") && $0.hasSuffix("\tok\thanded back with a note\t30\t5\t1\t3") })
+		#expect(listed.first == "project\trole\ttask\tmodel\trung\tstart\tend\toutcome\treason\ttokens in\ttokens out\tcache write\tcache read\ttool calls\tturns" && listed.count == runs.count + 1)
+		#expect(listed.contains { $0.hasPrefix("app\tworker\ttask 1\tsonnet\t1\t") && $0.hasSuffix("\tok\thanded back with a note\t30\t5\t0\t20\t1\t3") })
 		#expect(x.slybar(["loop", "runs", "--here", "--task", "1"]).out.components(separatedBy: "\n").filter { !$0.isEmpty }.count == runs.filter { $0.task == "1" }.count + 1)
 		let json = x.slybar(["loop", "runs", "--plan", "1", "--json"], in: x.root).out.components(separatedBy: "\n").compactMap { Base.parse($0) }
 		#expect(json.count == runs.count && json.allSatisfy { $0["project"] as? String == "app" && $0["tokens_in"] as? Int == 30 } && json.filter { $0["role"] as? String == "worker" && $0["task"] as? String == "1" }.map { $0["model"] as? String } == ["haiku", "sonnet"])
@@ -693,7 +693,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["tasks", "show", "4"]).out.contains("## Look\tlead") && x.slybar(["tasks", "show", "2"]).out.contains("folded into task 1 by the lead, no longer a task of plan 1"))
 		#expect(runs.filter { $0.role == "tester" }.allSatisfy { ["1", "3", "4"].contains($0.task) } && runs.filter { $0.role == "tester" }.first?.after == leads[0].id)
 		let listed = x.slybar(["loop", "runs", "--here", "--plan", "1"]).out
-		#expect(listed.contains("app\tplanner\tplan 1\t") && listed.contains("\t7\t3\t2\t2"))
+		#expect(listed.contains("app\tplanner\tplan 1\t") && listed.contains("\t7\t3\t0\t0\t2\t2"))
 	}
 
 	@Test func aServedTaskIsPushedByTheLoopOnlyWhenTheProjectSwitchedItOnAndTheMergeCommitIsALandedCommitOfThePlan() throws {
