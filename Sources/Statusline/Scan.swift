@@ -224,7 +224,7 @@ struct Tally {
 	}
 
 	func write(_ store: Store, _ session: String) {
-		store.exec("INSERT OR IGNORE INTO statusline_sessions (session) VALUES (?)", [session])
+		store.exec("INSERT INTO statusline_sessions (session) VALUES (?) ON CONFLICT DO NOTHING", [session])
 		if !mode.isEmpty {
 			store.exec("UPDATE statusline_sessions SET mode = ? WHERE session = ?", [mode, session])
 		}

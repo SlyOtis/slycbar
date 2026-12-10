@@ -91,8 +91,7 @@ func tone(_ hertz: Float, _ seconds: Float, rate: Int = 8000, level: Float = 0.5
 @Test func scoutShowsTheChangeOverAWeek() throws {
 	let store = try scratchStore()
 	func item(_ key: String, _ score: Int, _ snapshots: [(Double, Int)]) -> Int {
-		store.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, 's', 'repo', ?, '', '', '', ?, '', '', '', '', '', '', '', '', '')", [key, key, score])
-		let id = store.last
+		let id = store.rows("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, 's', 'repo', ?, '', '', '', ?, '', '', '', '', '', '', '', '', '') RETURNING id", [key, key, score]).first?.int(0) ?? 0
 		for (back, value) in snapshots { store.exec("INSERT INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [id, Scout.day(back), value]) }
 		return id
 	}
@@ -114,7 +113,7 @@ func tone(_ hertz: Float, _ seconds: Float, rate: Int = 8000, level: Float = 0.5
 		["key": key, "source": "s", "kind": "repo", "title": key, "url": "u", "link": "", "image": "", "score": score, "description": "", "language": "", "topics": "x,y", "readme": "r", "first_seen": "2026-01-01T00:00:00Z", "last_seen": "2026-01-02T00:00:00Z", "week": week]
 	}
 	let body = Base.text([fetched("github:a", 900, 5), fetched("github:b", 60, 50), fetched("github:c", 300, 20), fetched("github:d", 40, 20)])
-	store.exec("INSERT INTO feeds (name, body, at) VALUES ('scout', ?, 't')", [body])
+	store.exec("INSERT INTO feeds (name, body, at) VALUES ('scout', ?, '2026-01-01T00:00:00Z')", [body])
 	#expect(Scout.found(store, 0, 2).map { $0["key"] as? String } == ["github:b", "github:c"])
 	#expect(Scout.found(store, 2, 2).map { $0["key"] as? String } == ["github:d", "github:a"])
 	#expect(Scout.found(store, 4, 2).isEmpty)

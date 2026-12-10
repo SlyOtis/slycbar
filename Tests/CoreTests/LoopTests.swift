@@ -53,12 +53,13 @@ private func stubbed(_ x: Served) throws {
 	let script = """
 	#!/bin/sh
 	ROOT='\(x.root)'
-	role=""; model=""; agents=""
+	role=""; model=""; agents=""; sid=""
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			--agent) role="$2"; shift ;;
 			--model) model="$2"; shift ;;
 			--agents) agents="$2"; shift ;;
+			--session-id) sid="$2"; shift ;;
 		esac
 		shift
 	done
@@ -70,21 +71,26 @@ private func stubbed(_ x: Served) throws {
 		lead)
 			plan=$(sed -n 's/^PLAN \\([0-9][0-9]*\\):.*/\\1/p' "$ROOT/in-$$" | head -1)
 			f="$ROOT/reply-lead-divide-$plan"; [ -e "$f" ] || f="$ROOT/reply-lead-divide"
-			if grep -q 'You divide one plan' "$ROOT/in-$$"; then cat "$f"; else cat "$ROOT/reply-lead-revise"; fi ;;
+			if grep -q 'You divide one plan' "$ROOT/in-$$"; then cat "$f"; elif grep -q 'You check the division' "$ROOT/in-$$"; then cat "$ROOT/reply-lead-check"; else cat "$ROOT/reply-lead-revise"; fi ;;
 		planner) cat "$ROOT/reply-planner" ;;
-		tester) cat "$ROOT/reply-tester" ;;
+		"") cat "$ROOT/reply-plan" ;;
+		tester)
+			f="$ROOT/reply-tester-replace-$id"
+			if grep -q 'You replace the criteria' "$ROOT/in-$$" && [ -e "$f" ]; then cat "$f"; else cat "$ROOT/reply-tester"; fi ;;
 		worker)
 			[ -e "$ROOT/deaf" ] && trap '' TERM
 			while [ -e "$ROOT/hold" ]; do sleep 0.2; done
 			echo built > "task-$id.txt"
 			[ -e "$ROOT/stray-$id" ] && { echo x > "stray-$id.txt"; git add "stray-$id.txt"; }
 			git add "task-$id.txt" && git commit -q -m "task $id"
+			git update-ref "refs/slyed/$sid" HEAD
 			echo "what changed" | '\(products)/slybar' tasks report "$id" put worker done "$(git rev-parse HEAD)" "built task $id" > /dev/null
 			cat "$ROOT/reply-lead-revise" ;;
 		reviewer)
 			n=$(cat "$ROOT/seen-$id" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$ROOT/seen-$id"
 			[ -e "$ROOT/late-$id" ] && { mkdir -p test; echo $n > test/late.txt; git add test/late.txt; git commit -q -m "late $n"; }
-			if [ "$id" = 1 ] && [ "$n" = 1 ] && [ ! -e "$ROOT/passes" ]; then cat "$ROOT/reply-reviewer-fail"; else cat "$ROOT/reply-reviewer-pass"; fi ;;
+			if [ -e "$ROOT/reply-reviewer-$id-$n" ]; then cat "$ROOT/reply-reviewer-$id-$n"
+			elif [ "$id" = 1 ] && [ "$n" = 1 ] && [ ! -e "$ROOT/passes" ]; then cat "$ROOT/reply-reviewer-fail"; else cat "$ROOT/reply-reviewer-pass"; fi ;;
 	esac
 	rm -f "$ROOT/in-$$"
 	"""
@@ -251,6 +257,14 @@ private func stubbed(_ x: Served) throws {
 		#expect(status.contains("loop\tapp\ton\tworkers 3") && status.contains("plan 1\tTwo files\tclosed\tdone 2"))
 		#expect(status.contains("worker\tsonnet\ttask 1\tok\thanded back with a note\ta rung up") && status.contains("reviewer\thaiku\ttask 1\tfail\tC2 model"))
 		#expect(status.contains("  worker\thaiku\t2\t2\t0\t60\t10\t") && status.contains("  worker\tsonnet\t1\t1\t1\t30\t5\t"))
+		#expect(!status.contains("more, slybar loop runs"))
+		let listed = x.slybar(["loop", "runs", "--here"]).out.components(separatedBy: "\n").filter { !$0.isEmpty }
+		#expect(listed.first == "project\trole\ttask\tmodel\trung\tstart\tend\toutcome\treason\ttokens in\ttokens out\ttool calls\tturns" && listed.count == runs.count + 1)
+		#expect(listed.contains { $0.hasPrefix("app\tworker\ttask 1\tsonnet\t1\t") && $0.hasSuffix("\tok\thanded back with a note\t30\t5\t1\t3") })
+		#expect(x.slybar(["loop", "runs", "--here", "--task", "1"]).out.components(separatedBy: "\n").filter { !$0.isEmpty }.count == runs.filter { $0.task == "1" }.count + 1)
+		let json = x.slybar(["loop", "runs", "--plan", "1", "--json"], in: x.root).out.components(separatedBy: "\n").compactMap { Base.parse($0) }
+		#expect(json.count == runs.count && json.allSatisfy { $0["project"] as? String == "app" && $0["tokens_in"] as? Int == 30 } && json.filter { $0["role"] as? String == "worker" && $0["task"] as? String == "1" }.map { $0["model"] as? String } == ["haiku", "sonnet"])
+		#expect(x.slybar(["loop", "runs", "--task", "x"], in: x.root).code == 2)
 		#expect(x.slybar(["loop", "off"]).out.contains("loop: off for app") && x.slybar(["loop", "step"]).out.contains("loop: off"))
 	}
 
@@ -268,9 +282,9 @@ private func stubbed(_ x: Served) throws {
 		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
 		func ticked(_ done: () -> Bool) {
 			var rounds = 0
-			while rounds < 90, !done() {
+			while rounds < 360, !done() {
 				_ = x.slybar(["loop", "tick"], in: x.root)
-				Thread.sleep(forTimeInterval: 1)
+				Thread.sleep(forTimeInterval: 0.25)
 				rounds += 1
 			}
 		}
@@ -311,9 +325,9 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["loop", "on"]).code == 0)
 		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt.\n").code == 0)
 		var rounds = 0
-		while rounds < 60, every().filter({ $0.role == "lead" && $0.text("mode") == "divide" && $0.outcome == "ok" }).count < 2 {
+		while rounds < 240, every().filter({ $0.role == "lead" && $0.text("mode") == "divide" && $0.outcome == "ok" }).count < 2 {
 			_ = x.slybar(["loop", "tick"], in: x.root)
-			Thread.sleep(forTimeInterval: 1)
+			Thread.sleep(forTimeInterval: 0.25)
 			rounds += 1
 		}
 		let runs = every()
@@ -366,31 +380,31 @@ private func stubbed(_ x: Served) throws {
 		Base.write(x.root + "/hold", "")
 		Base.write(x.root + "/deaf", "")
 		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
-		#expect(x.slybar(["settings", "timeout.worker", "0.02"]).code == 0 && x.slybar(["settings", "timeout.grace", "1"]).code == 0)
+		#expect(x.slybar(["settings", "timeout.worker", "0.005"]).code == 0 && x.slybar(["settings", "timeout.grace", "0.3"]).code == 0)
 		#expect(x.slybar(["box", "new", "plan", "One file"]).code == 0)
 		#expect(x.slybar(["loop", "on"]).code == 0)
 		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt.\n").code == 0)
 		var said = ""
 		var rounds = 0
-		while rounds < 120, every().filter({ $0.role == "worker" }).count < 3 {
+		while rounds < 480, every().filter({ $0.role == "worker" }).count < 3 {
 			said += x.slybar(["loop", "step"]).out
-			Thread.sleep(forTimeInterval: 1)
+			Thread.sleep(forTimeInterval: 0.25)
 			rounds += 1
 		}
 		let workers = every().filter { $0.role == "worker" }
 		#expect(workers.count >= 3, "after \(rounds) rounds: \(said)")
 		let first = workers[0]
-		#expect(first.outcome == "timeout" && first.causes == ["environment"] && first.reason == "stopped past its cap of 0.02 minutes" && !Base.alive(first.pid))
-		#expect(!first.text("stopped").isEmpty && (Roles.moment(first.end)?.timeIntervalSince(Roles.moment(first.text("stopped")) ?? Date()) ?? 0) >= 1)
-		#expect(said.contains("is past its cap of 0.02 minutes, stopped") && said.contains("did not stop within 1 s, killed"))
+		#expect(first.outcome == "timeout" && first.causes == ["environment"] && first.reason == "stopped past its cap of 0.005 minutes" && !Base.alive(first.pid))
+		#expect(!first.text("stopped").isEmpty && (Roles.moment(first.end)?.timeIntervalSince(Roles.moment(first.text("stopped")) ?? Date()) ?? 0) >= 0.3)
+		#expect(said.contains("is past its cap of 0.005 minutes, stopped") && said.contains("did not stop within 0.3 s, killed"))
 		#expect(workers[1].outcome == "timeout" && workers[1].causes == ["model"] && workers[1].rung == 0 && !workers[1].escalated)
 		#expect(workers[2].rung == 1 && workers[2].escalated && workers[2].model == "sonnet")
 		let leads = every().filter { $0.role == "lead" && $0.text("mode") == "revise" }
 		#expect(leads.count >= 2 && leads[0].after == first.id && leads[1].after == workers[1].id)
-		#expect(Base.read(x.root + "/prompt-lead-1").contains("timeout fail model the worker run on haiku was stopped past its cap of 0.02 minutes"))
+		#expect(Base.read(x.root + "/prompt-lead-1").contains("timeout fail model the worker run on haiku was stopped past its cap of 0.005 minutes"))
 		let status = x.slybar(["loop", "status"], in: x.root).out
-		#expect(status.contains("caps\tminutes planner 10, lead 10, tester 10, worker 0.02, reviewer 15\tgrace 1 s\tsend backs 5\tdaily runs off") && status.contains("  task 1\t") && status.contains("sent back 2 of 5"))
-		#expect(status.contains("\tworker\thaiku\ttask 1\ttimeout\tstopped past its cap of 0.02 minutes"))
+		#expect(status.contains("caps\tminutes planner 10, lead 10, tester 10, worker 0.005, reviewer 15\tgrace 0.3 s\tsend backs 5\tdaily runs off") && status.contains("  task 1\t") && status.contains("sent back 2 of 5"))
+		#expect(status.contains("\tworker\thaiku\ttask 1\ttimeout\tstopped past its cap of 0.005 minutes"))
 	}
 
 	@Test func aServeRefusedTwiceForTheSameReasonGoesBackToTheLeadWithTheRefusalAndATaskSentBackTooOftenIsBlockedWithAQuestion() throws {
@@ -468,7 +482,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("\tdaily runs off, \(every().count) today"))
 	}
 
-	@Test func aServedTaskIsLandedOnceItsBranchIsOnTheRemoteMainAndTheLoopNeverPushes() throws {
+	@Test func aServedTaskWaitsForAPushOfMainTheLoopFetchesAtMostOnceAMinuteAndLandsOnItsOwnWhenTheRemoteMainMoved() throws {
 		let home = clusterHome()
 		let x = Served(pg: home)
 		defer {
@@ -487,11 +501,18 @@ private func stubbed(_ x: Served) throws {
 		func field(_ key: String) -> String { x.slybar(["tasks", "get", "1", key]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
 		let said = driven(x) { field("status") == "done" }
 		#expect(field("status") == "done" && field("tree") == "feat/1-one")
-		let waiting = driven(x, 2) { false }
-		#expect((said + waiting).contains("waits: task 1 is served and waits for feat/1-one to be on origin/main, then it is landed"))
+		#expect(said.contains("waits: task 1 is served and waits for a push of main to origin/main by the user: the loop does not push"), "\(said)")
 		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("plan 1\tOne file\tclosed\tdone 1") && x.slybar(["loop", "status"], in: x.root).out.contains("  task 1\tland\t"))
+		let first = driven(x, 1) { false }
+		#expect(first.contains("waits: task 1 is served and waits for a push of main to origin/main by the user: the loop does not push") && !first.contains("main pushed"))
 		#expect(x.git(x.root + "/origin", ["rev-parse", "main"]) == before && field("tree") == "feat/1-one")
-		x.git(x.app, ["push", "-q", "origin", "main"])
+		x.git(x.app, ["push", "-q", x.root + "/origin", "main"])
+		#expect(x.git(x.root + "/origin", ["rev-parse", "main"]) == x.git(x.app, ["rev-parse", "main"]) && x.git(x.app, ["rev-parse", "origin/main"]) == before)
+		let throttled = driven(x, 1) { false }
+		#expect(!throttled.contains("done and landed") && field("tree") == "feat/1-one" && x.git(x.app, ["rev-parse", "origin/main"]) == before, "\(throttled)")
+		x.git(x.app, ["fetch", "-q", "origin"])
+		let ready = x.slybar(["loop", "status"], in: x.root).out
+		#expect(ready.contains("task 1: feat/1-one is on origin/main, it is landed at the next step") && !ready.contains("land refused"), "\(ready)")
 		let landed = driven(x, 1) { false }
 		#expect(landed.contains("task 1: done and landed"), "\(landed)")
 		#expect(field("tree") == "" && field("status") == "done")
@@ -545,5 +566,159 @@ private func stubbed(_ x: Served) throws {
 		let said = driven(x) { field("status") == "blocked" }
 		#expect(said.contains("origin/main does not merge into main"), "\(said)")
 		#expect(field("status") == "blocked")
+	}
+
+	@Test func aReviewFailedWithTheCauseCriteriaSendsOnlyTheFailedCriteriaToTheTesterAndTheWorkerIsNotRunAgainAndACriterionFailingTwiceIsDropped() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+		replied(x, "lead-divide-1", ["tasks": [task("one", 1), task("two", 2)], "parts": [] as [Json]])
+		let failing: Json = ["criteria": [["id": "C1", "pass": true, "note": "exit 0"] as Json, ["id": "C2", "pass": false, "cause": "criteria", "note": "the confirm names no file"] as Json]]
+		replied(x, "reviewer-1-1", failing)
+		replied(x, "reviewer-2-1", failing)
+		replied(x, "reviewer-1-2", ["criteria": [["id": "C2", "pass": true, "note": "task-1.txt is added"] as Json]])
+		replied(x, "reviewer-2-2", ["criteria": [["id": "C2", "pass": false, "cause": "criteria", "note": "still names no file"] as Json]])
+		replied(x, "tester-replace-1", ["criteria": [["id": "C2", "confirm": "the diff of the task's commits against its base adds task-1.txt"] as Json]])
+		replied(x, "tester-replace-2", ["criteria": [["id": "C2", "confirm": "the diff of the task's commits against its base adds task-2.txt"] as Json]])
+		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
+		func states() -> [String] { ["1", "2"].map { x.slybar(["tasks", "get", $0, "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) } }
+		#expect(x.slybar(["box", "new", "plan", "Two files"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt.\n").code == 0)
+		let said = driven(x) { states() == ["done", "done"] }
+		#expect(states() == ["done", "done"], "\(said)\n\(x.slybar(["loop", "status"], in: x.root).out)")
+		let runs = every()
+		func of(_ role: String, _ task: String) -> [Run] { runs.filter { $0.role == role && $0.task == task } }
+		#expect(of("worker", "1").count == 1 && of("worker", "2").count == 1 && runs.filter { $0.role == "lead" }.map { $0.text("mode") } == ["divide"])
+		#expect(of("tester", "1").map { $0.text("mode") } == ["criteria", "replace"] && of("tester", "2").map { $0.text("mode") } == ["criteria", "replace"])
+		#expect(of("tester", "1").last?.after == of("reviewer", "1").first?.id && of("reviewer", "1").last?.after == of("tester", "1").last?.id)
+		#expect(of("tester", "1").last?.attrs["replaced"] as? [String] == ["C2"] && of("tester", "1").last?.attrs["dropped"] as? [String] == [])
+		#expect(of("reviewer", "1").map { $0.outcome } == ["fail", "pass"] && of("reviewer", "1").map { $0.criteria.count } == [2, 1] && of("reviewer", "1").last?.text("head") == of("reviewer", "1").first?.text("head"))
+		#expect(of("reviewer", "2").map { $0.outcome } == ["fail", "pass"] && of("reviewer", "2").last?.reason.contains("C2 dropped after failing twice with the cause criteria") == true)
+		let replacing = Base.read(x.root + "/prompt-tester-1")
+		#expect(replacing.contains("You replace the criteria") && replacing.contains("FAILED CRITERIA:\nC2 confirm: the diff adds one file\n    reviewer: the confirm names no file") && !(replacing.components(separatedBy: "FAILED CRITERIA:\n").last ?? "").contains("C1"))
+		let rechecking = Base.read(x.root + "/prompt-reviewer-1")
+		#expect(rechecking.contains("CRITERIA, replacing failed ones; the others passed on this same commit and are not judged again:\nC2 confirm: the diff of the task's commits against its base adds task-1.txt") && !(rechecking.components(separatedBy: "CRITERIA, replacing").last?.components(separatedBy: "WORKER NOTE:").first ?? "").contains("C1"))
+		let shown = x.slybar(["tasks", "show", "2"]).out
+		let kept = (shown.components(separatedBy: "## Criteria\t").last ?? "").components(separatedBy: "\n  ## ").first ?? ""
+		#expect(kept.contains("C1 run: test -f task-1.txt") && !kept.contains("C2"), "\(kept)")
+		#expect(shown.contains("## Criteria dropped\tloop") && shown.contains("C2 failed twice with the cause criteria and is dropped, not rewritten again: still names no file"))
+		#expect(said.contains("task 2: C2 failed twice with the cause criteria, dropped and noted on the task") && !said.contains("went back to the lead"))
+		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("  1 more, slybar loop runs --here lists them"))
+		let words = Roles.defaults("tester") + Loop.testing
+		#expect(["git status", "git diff HEAD", "fixed line number", "literal input", "exact number of tests", "diff of the task's commits against its base"].allSatisfy { words.contains($0) })
+	}
+
+	@Test func aPlanWhoseTasksCameFromThePlannerGetsOneLeadRunThatWritesTheLookMergesAndSplitsAndThePlannerRunIsRecorded() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+		let drawn = Base.text(["title": "Three files", "spec": "Add the three files so that each one stands alone.", "tasks": [x.entry("a"), x.entry("b"), x.entry("c")]] as Json)
+		Base.write(x.root + "/reply-plan", Base.text(["result": "Here is the plan.\n" + drawn + "\nDone.", "usage": ["input_tokens": 7, "output_tokens": 3] as Json, "num_turns": 2] as Json))
+		let made = x.slybar(["tasks", "plan", "three", "files"])
+		#expect(made.code == 0 && made.out.contains("task 3\tc"), "\(made)")
+		let store = try #require(Store(x.root + "/store/slycbar.db"))
+		let review = try #require(store.rows("SELECT id FROM reviews WHERE plan_id = 1").first?.int(0))
+		var sheet = Review.read(store, review)
+		sheet["changes"] = (sheet["changes"] as? [Json] ?? []).map { $0.merging(["status": "accepted"]) { $1 } }
+		Review.write(store, review, sheet)
+		replied(x, "lead-check", ["tasks": [["task": 1, "look": "slybar index find take, a.txt and b.txt belong together"] as Json, ["task": 3, "look": "slybar index find take, Sources/Core/Tasks.swift", "scope": ["c.txt", "c-more.txt"]] as Json], "add": [task("d", 4)], "merge": [["into": 1, "from": 2] as Json], "note": "b is folded into a, c keeps a wider scope and d is split off c"] as Json)
+		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		driven(x, 6) { every().contains { $0.role == "lead" && $0.outcome == "ok" } && every().contains { $0.role == "tester" } }
+		let runs = every()
+		let leads = runs.filter { $0.role == "lead" }
+		#expect(leads.count == 1 && leads[0].text("mode") == "check" && leads[0].outcome == "ok" && leads[0].task.isEmpty && leads[0].plan == "1", "\(leads.map { $0.outcome + $0.reason })")
+		#expect(leads[0].attrs["tasks"] as? [Int] == [1, 3, 4] && leads[0].attrs["merged"] as? [Int] == [2] && leads[0].attrs["added"] as? [Int] == [4])
+		let prompt = Base.read(x.root + "/prompt-lead-1")
+		#expect(prompt.contains("You check the division of one plan") && prompt.contains("PLAN 1:") && prompt.contains("TASK:\n") && prompt.contains("Make a") && prompt.contains("Make b") && prompt.contains("Make c"))
+		let planner = runs.filter { $0.role == "planner" }
+		#expect(planner.count == 1 && planner[0].plan == "1" && planner[0].outcome == "ok" && planner[0].text("mode") == "draft" && !planner[0].open && planner[0].number("tokens_in") == 7 && planner[0].number("tokens_out") == 3 && planner[0].number("turns") == 2)
+		let graph = try #require(GraphStore(home, remote: false))
+		#expect(graph.rows("SELECT target FROM edges WHERE source_kind = 'plan' AND source = '1' AND rel = 'planned' ORDER BY target").map { $0.text(0) } == ["1", "3", "4"])
+		let one = x.slybar(["tasks", "show", "1"]).out
+		#expect(one.contains("## Look\tlead") && one.contains("a.txt and b.txt belong together") && one.contains("## Merged\tlead") && one.contains("  scope: [a.txt, b.txt]"), "\(one)")
+		#expect(x.slybar(["tasks", "show", "3"]).out.contains("  scope: [c.txt, c-more.txt]") && x.slybar(["tasks", "show", "3"]).out.contains("## Look\tlead"))
+		#expect(x.slybar(["tasks", "show", "4"]).out.contains("## Look\tlead") && x.slybar(["tasks", "show", "2"]).out.contains("folded into task 1 by the lead, no longer a task of plan 1"))
+		#expect(runs.filter { $0.role == "tester" }.allSatisfy { ["1", "3", "4"].contains($0.task) } && runs.filter { $0.role == "tester" }.first?.after == leads[0].id)
+		let listed = x.slybar(["loop", "runs", "--here", "--plan", "1"]).out
+		#expect(listed.contains("app\tplanner\tplan 1\t") && listed.contains("\t7\t3\t0\t2"))
+	}
+
+	@Test func aServedTaskIsPushedByTheLoopOnlyWhenTheProjectSwitchedItOnAndTheMergeCommitIsALandedCommitOfThePlan() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\", \"push\": true}"))
+		try stubbed(x)
+		replied(x, "lead-divide-1", ["tasks": [task("one", 1)], "parts": [] as [Json]])
+		Base.write(x.root + "/passes", "")
+		Base.write(x.root + "/hold", "")
+		func field(_ key: String) -> String { x.slybar(["tasks", "get", "1", key]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
+		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
+		#expect(x.slybar(["box", "new", "plan", "One file"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt.\n").code == 0)
+		var rounds = 0
+		while rounds < 240, every().filter({ $0.role == "worker" && $0.open && Base.alive($0.pid) }).isEmpty {
+			_ = x.slybar(["loop", "step"])
+			Thread.sleep(forTimeInterval: 0.25)
+			rounds += 1
+		}
+		x.commit(x.app, "other.txt")
+		x.git(x.app, ["update-ref", "refs/slyed/not-a-run", "HEAD"])
+		try? FileManager.default.removeItem(atPath: x.root + "/hold")
+		let said = driven(x) { field("status") == "done" }
+		#expect(field("status") == "done" && said.contains("task 1: reviewed and passed, served"), "\(said)")
+		let merge = x.git(x.app, ["rev-parse", "main"])
+		#expect(x.git(x.app, ["rev-list", "--parents", "-n", "1", merge]).split(separator: " ").count == 3)
+		let graph = try #require(GraphStore(home, remote: false))
+		let landed = graph.rows("SELECT target FROM edges WHERE source_kind = 'plan' AND source = '1' AND rel = 'landed in' AND target_kind = 'commit'").map { $0.text(0) }
+		#expect(landed.contains(merge) && landed.count == Set(landed).count && landed.count >= 2, "\(landed)")
+		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("landed ") && x.slybar(["loop", "status"], in: x.root).out.contains(String(merge.prefix(9))))
+		#expect(x.git(x.app, ["for-each-ref", "--format=%(refname)", "refs/slyed"]) == "refs/slyed/not-a-run")
+		#expect(field("tree") == "feat/1-one" && x.git(x.root + "/origin", ["rev-parse", "main"]) != merge)
+		let pushed = driven(x, 1) { false }
+		#expect(pushed.contains("task 1: main pushed to origin") && pushed.contains("task 1: done and landed"), "\(pushed)")
+		#expect(x.git(x.root + "/origin", ["rev-parse", "main"]) == merge && field("tree") == "" && field("status") == "done")
+		#expect(x.git(x.app, ["branch", "--list", "feat/1-one"]).isEmpty && x.git(x.root + "/origin", ["branch", "--list", "feat/1-one"]).isEmpty)
+	}
+
+	@Test func theProcessReviewOfAPlanStartsInTheBackgroundWhenTheLastTaskOfALoopRunPlanIsDone() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+		replied(x, "lead-divide-1", ["tasks": [task("one", 1), task("two", 2)], "parts": [] as [Json]])
+		Base.write(x.root + "/passes", "")
+		func states() -> [String] { ["1", "2"].map { x.slybar(["tasks", "get", $0, "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) } }
+		func started() -> [String] { (Store(x.root + "/store/slycbar.db")?.rows("SELECT name FROM feeds WHERE name LIKE 'process.%.started' ORDER BY name") ?? []).map { $0.text(0) } }
+		#expect(x.slybar(["box", "new", "plan", "Two files"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt.\n").code == 0)
+		driven(x) { states() == ["done", "done"] }
+		#expect(states() == ["done", "done"])
+		#expect(started() == ["process.plan.1.started"], "\(started())")
 	}
 }

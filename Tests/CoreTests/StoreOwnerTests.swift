@@ -24,12 +24,12 @@ private struct Owned {
 	}
 
 	func behind(_ db: String) -> Int {
-		let store = Store(db, migrations: Array(Store.migrations.prefix(Store.migrations.count - 1)))
+		let store = Store(db, migrations: Array(Store.migrations.prefix(Store.migrations.count - 1)), postgres: false)
 		return store?.version ?? -1
 	}
 
 	func step(_ db: String) -> Int {
-		Store(reading: db)?.version ?? -1
+		Store(reading: db, postgres: false)?.version ?? -1
 	}
 
 	func run(_ binary: String, _ db: String, _ args: [String]) -> (code: Int32, out: String) {
@@ -48,7 +48,7 @@ private struct Owned {
 	#expect(!Store.installed)
 }
 
-@Test func aBuildAtAnotherPathLeavesTheLiveStoreAtItsStepAndSaysSo() throws {
+@Test(.enabled(if: sqliteStore)) func aBuildAtAnotherPathLeavesTheLiveStoreAtItsStepAndSaysSo() throws {
 	let x = Owned()
 	defer { x.remove() }
 	let before = x.behind(x.live)
@@ -61,7 +61,7 @@ private struct Owned {
 	#expect(x.step(x.live) == before)
 }
 
-@Test func aBuildAtAnotherPathWorksOnTheLiveStoreAtItsOwnStep() throws {
+@Test(.enabled(if: sqliteStore)) func aBuildAtAnotherPathWorksOnTheLiveStoreAtItsOwnStep() throws {
 	let x = Owned()
 	defer { x.remove() }
 	#expect(Store(x.live)?.version == Store.migrations.count)
@@ -70,7 +70,7 @@ private struct Owned {
 	#expect(x.run(x.built, x.live, ["settings", "zoom"]).out.contains("1.5"))
 }
 
-@Test func theInstalledPathMigratesTheLiveStoreAndSaysFromAndTo() throws {
+@Test(.enabled(if: sqliteStore)) func theInstalledPathMigratesTheLiveStoreAndSaysFromAndTo() throws {
 	let x = Owned()
 	defer { x.remove() }
 	let before = x.behind(x.live)
@@ -80,7 +80,7 @@ private struct Owned {
 	#expect(x.step(x.live) == Store.migrations.count)
 }
 
-@Test func aStoreNamedBySlycbarDbMigratesFromAnyPath() throws {
+@Test(.enabled(if: sqliteStore)) func aStoreNamedBySlycbarDbMigratesFromAnyPath() throws {
 	let x = Owned()
 	defer { x.remove() }
 	let before = x.behind(x.apart)

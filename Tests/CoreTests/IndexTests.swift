@@ -257,16 +257,16 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	let dir = NSTemporaryDirectory() + "slycbar-store-\(getpid())-\(UInt32.random(in: 0..<100000))"
 	defer { try? FileManager.default.removeItem(atPath: dir) }
 	let path = dir + "/x.db"
-	let first = try #require(Store(path))
+	let first = try #require(Store(path, postgres: false))
 	#expect(first.version == Store.migrations.count)
-	#expect(first.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
-	#expect(first.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [first.last, "a.go", "go", "h", 1, 2.5, 3, "t"]))
+	let project = first.rows("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z') RETURNING id").first?.int(0) ?? 0
+	#expect(first.exec("INSERT INTO files (project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [project, "a.go", "go", "h", 1, 2.5, 3, "t"]))
 	#expect(first.rows("SELECT path, mtime FROM files").first?.text(0) == "a.go")
 	let more = Store.migrations + ["CREATE TABLE extra (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"]
-	let second = try #require(Store(path, migrations: more))
+	let second = try #require(Store(path, migrations: more, postgres: false))
 	#expect(second.version == more.count)
 	#expect(second.rows("SELECT count(*) FROM files").first?.int(0) == 1)
-	#expect(Store(path, migrations: []) == nil)
+	#expect(Store(path, migrations: [], postgres: false) == nil)
 }
 
 @Test func indexRunsFindsAndRefreshes() throws {

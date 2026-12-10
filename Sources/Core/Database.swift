@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Database {
-	static let usage = "usage: slybar store start|stop|status [--json]|migrate|import [--dry]; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
+	static let usage = "usage: slybar store start|stop|status [--json]|migrate|import [--dry]|cutover; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
 
 	static func status(_ home: String) -> Json {
 		let cluster = Cluster(home)
@@ -48,12 +48,46 @@ enum Database {
 		return target.absorb(source, dry: dry) { Base.say($0) } ? 0 : 1
 	}
 
+	static func cutover() -> Int32 {
+		let path = Index.database
+		let fm = FileManager.default
+		guard Store.live(path), Store.installed else { return Base.fail("store: only the installed slybar moves the live store, just install does that", 2) }
+		guard let home = GraphStore.home(path) else { return Base.fail("store: the graph store of \(path) is not kept, SLYCBAR_PG names its folder", 2) }
+		if Store.cluster(path) != nil {
+			Base.say("store: \(path) is kept in PostgreSQL at \(home) already")
+			return 0
+		}
+		guard Cluster.installed else { return Base.fail("store: PostgreSQL 18 is not at \(Cluster.prefix), brew install postgresql@18 pgvector") }
+		guard fm.fileExists(atPath: path) else {
+			Base.write(Cluster(home).mark, "postgres\n")
+			Base.say("store: \(path) does not exist, the store is PostgreSQL at \(home)")
+			return 0
+		}
+		guard let source = Store(reading: path, postgres: false), source.version == Store.migrations.count else { return Base.fail("store: \(path) is not at step \(Store.migrations.count), slybar store migrate moves it first, SQLite stays the store") }
+		guard Cluster(home).start(), let target = Store(path, into: home) else { return Base.fail("store: the cluster at \(home) did not start or the store did not open, SQLite stays the store, see \(Cluster(home).log)") }
+		let copied = target.absorb(source, dry: false) { Base.say($0) }
+		let differing = Store.copied.filter { source.rows("SELECT count(*) FROM \($0)").first?.int(0) != target.rows("SELECT count(*) FROM \($0)").first?.int(0) }
+		guard copied, differing.isEmpty else {
+			for table in differing {
+				Base.say("store: \(table) holds \(source.rows("SELECT count(*) FROM \(table)").first?.int(0) ?? -1) rows in SQLite and \(target.rows("SELECT count(*) FROM \(table)").first?.int(0) ?? -1) in PostgreSQL")
+			}
+			return Base.fail("store: the copy differs from \(path), SQLite stays the store")
+		}
+		Base.write(Cluster(home).mark, "postgres\n")
+		for suffix in ["", "-wal", "-shm"] where fm.fileExists(atPath: path + suffix) {
+			try? fm.moveItem(atPath: path + suffix, toPath: path + suffix + ".before-postgres")
+		}
+		Base.say("store: \(Store.copied.count) tables copied to PostgreSQL at \(home), \(path) is kept as \(path).before-postgres")
+		return 0
+	}
+
 	static func run(_ args: [String]) -> Int32 {
 		let piped = args.contains("--json") || isatty(1) == 0
 		let words = args.filter { $0 != "--json" && $0 != "--dry" }
-		guard words.count == 1, ["start", "stop", "status", "migrate", "import"].contains(words[0]), !args.contains("--dry") || words[0] == "import" else { return Base.fail(usage, 2) }
+		guard words.count == 1, ["start", "stop", "status", "migrate", "import", "cutover"].contains(words[0]), !args.contains("--dry") || words[0] == "import" else { return Base.fail(usage, 2) }
 		if words[0] == "migrate" { return migrate() }
 		if words[0] == "import" { return absorb(args.contains("--dry")) }
+		if words[0] == "cutover" { return cutover() }
 		guard let home = GraphStore.home(Index.database) else { return Base.fail("store: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 2) }
 		let cluster = Cluster(home)
 		switch words[0] {

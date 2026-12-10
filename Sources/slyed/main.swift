@@ -114,7 +114,7 @@ func library() -> Store? {
 
 func each(_ sql: String, _ args: [String] = [], _ body: ([String]) -> Void) {
 	for row in library()?.rows(sql, args) ?? [] {
-		body(row.map { ($0 as? String) ?? ($0 as? Int64).map { String($0) } ?? ($0 as? Double).map { String($0) } ?? "" })
+		body(row.map { ($0 as? String) ?? ($0 as? Int64).map { String($0) } ?? ($0 as? Double).map { $0.rounded() == $0 ? String(Int64($0)) : String($0) } ?? "" })
 	}
 }
 

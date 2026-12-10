@@ -38,8 +38,7 @@ public enum Changelog {
 	static func entry(_ store: Store, _ project: Int, _ version: String, create: Bool) -> Int? {
 		if let id = store.rows("SELECT id FROM changelog_entries WHERE project_id = ? AND version = ?", [project, version]).first?.int(0) { return id }
 		guard create else { return nil }
-		store.exec("INSERT INTO changelog_entries (project_id, version, description, at) VALUES (?, ?, '', ?)", [project, version, Tasks.stamp()])
-		return store.last
+		return store.rows("INSERT INTO changelog_entries (project_id, version, description, at) VALUES (?, ?, '', ?) RETURNING id", [project, version, Tasks.stamp()]).first?.int(0) ?? 0
 	}
 
 	static func routes(_ store: Store, _ project: Int) -> [String] {
@@ -87,7 +86,7 @@ public enum Changelog {
 			out["example"] = ["file": found.file, "stem": ((found.file as NSString).lastPathComponent as NSString).deletingPathExtension, "keys": found.fields.map(\.key), "values": found.fields.map(\.value), "linked": found.body.range(of: "(?m)^- \\[.*\\]\\(/", options: .regularExpression) != nil] as Json
 		}
 		var written: Json = ["version": version, "description": "", "not_before": "", "lines": [] as [Json]]
-		if let id, let row = store.rows("SELECT description, coalesce(written_path, ''), coalesce(written_at, ''), not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [project, id]).first {
+		if let id, let row = store.rows("SELECT description, coalesce(written_path, ''), written_at, not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [project, id]).first {
 			written["description"] = row.text(0)
 			written["written"] = row.text(1)
 			written["written_at"] = row.text(2)
@@ -152,8 +151,7 @@ public enum Changelog {
 				guard !text.isEmpty else { continue }
 				n += 1
 				let task = (line["task"] as? Int) ?? Int(line["task"] as? String ?? "")
-				store.exec("INSERT INTO changelog_lines (entry_id, n, text, route, task_id, origin, status, comment, at) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)", [id, n, text, line["route"] as? String ?? "", task, origin, origin == "user" ? "accepted" : "pending", Tasks.stamp()])
-				made.append(store.last)
+				made.append(store.rows("INSERT INTO changelog_lines (entry_id, n, text, route, task_id, origin, status, comment, at) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?) RETURNING id", [id, n, text, line["route"] as? String ?? "", task, origin, origin == "user" ? "accepted" : "pending", Tasks.stamp()]).first?.int(0) ?? 0)
 			}
 		}
 		return made
@@ -387,7 +385,7 @@ public enum Changelog {
 		let marks = Array(repeating: "?", count: max(commits.count, 1)).joined(separator: ", ")
 		var held: [String: Int] = [:]
 		var info: [Int: Json] = [:]
-		for row in commits.isEmpty ? [] : store.rows("SELECT c.commit_sha, c.task_id, t.title, t.type FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ? AND c.commit_sha IN (\(marks)) GROUP BY c.commit_sha, c.task_id ORDER BY c.task_id = ? DESC, c.task_id", [Tasks.project as Any?] + commits.map { $0["sha"] as Any? } + [task]) where held[row.text(0)] == nil && !Consent.ruled(Tasks.main, "task", String(row.int(1)), "changelog") {
+		for row in commits.isEmpty ? [] : store.rows("SELECT c.commit_sha, c.task_id, t.title, t.type FROM task_changes c JOIN tasks t ON t.project_id = c.project_id AND t.id = c.task_id WHERE c.project_id = ? AND c.commit_sha IN (\(marks)) GROUP BY c.commit_sha, c.task_id, t.title, t.type ORDER BY c.task_id = ? DESC, c.task_id", [Tasks.project as Any?] + commits.map { $0["sha"] as Any? } + [task]) where held[row.text(0)] == nil && !Consent.ruled(Tasks.main, "task", String(row.int(1)), "changelog") {
 			held[row.text(0)] = row.int(1)
 			if info[row.int(1)] == nil {
 				let result = store.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading LIKE 'Result%' ORDER BY id DESC LIMIT 1", [Tasks.project, row.int(1)]).first?.text(0) ?? ""

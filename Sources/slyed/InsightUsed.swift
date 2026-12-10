@@ -31,7 +31,7 @@ struct InsightUsed: View, Equatable {
 
 	func row(_ rank: Insight.Rank, _ item: Insight.Item, _ top: Int) -> some View {
 		let whole = CGFloat(max(top, 1))
-		return linked(item, rank.title + ": " + item.label + ", \(item.value) " + rank.unit + (item.failed > 0 ? ", \(item.failed) failed" : "") + (item.note.isEmpty ? "" : "\n" + item.note)) {
+		return linked(item, rank.title + ": " + item.label + ", \(item.value) " + rank.unit + (item.failed > 0 ? ", \(item.failed) failed" : "") + (item.timeouts > 0 ? ", \(item.timeouts) of them timed out" : "") + (item.note.isEmpty ? "" : "\n" + item.note)) {
 			ZStack(alignment: .leading) {
 				GeometryReader { box in
 					HStack(spacing: 0) {

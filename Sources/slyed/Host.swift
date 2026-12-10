@@ -537,7 +537,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		hush = true
 		DispatchQueue.global().async {
 			var found: [(root: String, open: Int, todos: Int)] = []
-			each("SELECT p.root, count(DISTINCT CASE WHEN q.shape != 'todo' THEN q.label || char(31) || lower(trim(q.text)) END), count(DISTINCT CASE WHEN q.shape = 'todo' THEN q.label || char(31) || lower(trim(q.text)) END) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
+			each("SELECT p.root, count(DISTINCT CASE WHEN q.shape != 'todo' THEN q.label || '\u{1f}' || lower(trim(q.text)) END), count(DISTINCT CASE WHEN q.shape = 'todo' THEN q.label || '\u{1f}' || lower(trim(q.text)) END) FROM questions q JOIN projects p ON p.id = q.project_id WHERE q.answer IS NULL AND p.state = 'on' AND NOT EXISTS (SELECT 1 FROM project_systems s WHERE s.project_id = p.id AND s.system = 'tasks' AND s.state = 'off') GROUP BY p.root ORDER BY p.root") { row in
 				found.append((row[0], Int(row[1]) ?? 0, Int(row[2]) ?? 0))
 			}
 			DispatchQueue.main.async {
@@ -3084,7 +3084,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		guard ready else { return }
 		let seen = tuned
 		DispatchQueue.global(qos: .utility).async {
-			guard let held = library()?.rows("SELECT count(*), coalesce(max(at), '') FROM settings").first else { return }
+			guard let held = library()?.rows("SELECT count(*), max(at) FROM settings").first else { return }
 			let changed = "\(held.int(0)) \(held.text(1))"
 			guard changed != seen else { return }
 			var given: [String: Any] = [:]

@@ -10,7 +10,7 @@ private func fresh() throws -> (store: Store, dir: String) {
 	let dir = NSTemporaryDirectory() + "slycbar-design-\(getpid())-\(UInt32.random(in: 0..<1000000))"
 	try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 	let store = try #require(Store(dir + "/x.db"))
-	#expect(store.exec("INSERT INTO projects (id, root, state, at) VALUES (0, '/design', '', 't')"))
+	#expect(store.exec("INSERT INTO projects (id, root, state, at) VALUES (0, '/design', '', '2026-01-01T00:00:00Z')"))
 	return (store, dir)
 }
 
@@ -300,11 +300,11 @@ private let homeScreen = "Sources/App/HomeView.swift#HomeView"
 private func code(_ store: Store) {
 	let views = [(1, "Sources/App/HomeView.swift", "HomeView"), (2, "Sources/App/CardView.swift", "CardView"), (3, "Sources/App/ButtonView.swift", "ButtonView"), (4, "Sources/App/SettingsView.swift", "SettingsView")]
 	for (id, path, name) in views {
-		#expect(store.exec("INSERT INTO files (id, project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, 0, ?, 'swift', 'h', 1, 0, 9, 't')", [id, path]))
-		#expect(store.exec("INSERT INTO symbols (id, file_id, kind, name, container, line, end_line, exported, signature) VALUES (?, ?, 'type', ?, NULL, 1, 9, 1, ?)", [id, id, name, "struct \(name): View"]))
+		#expect(store.exec("INSERT INTO files (id, project_id, path, language, hash, size, mtime, lines, indexed_at) VALUES (?, 0, ?, 'swift', 'h', 1, 0, 9, '2026-01-01T00:00:00Z')", [id, path]))
+		#expect(store.exec("INSERT INTO symbols (id, file_id, kind, name, container, line, end_line, exported, signature) VALUES (?, ?, 'type', ?, NULL, 1, 9, true, ?)", [id, id, name, "struct \(name): View"]))
 	}
 	for (caller, target) in [(1, 2), (1, 3), (2, 3), (4, 3)] {
-		#expect(store.exec("INSERT INTO refs (file_id, line, name, qualified, symbol_id, caller_id) VALUES (?, 2, 'x', 0, ?, ?)", [caller, target, caller]))
+		#expect(store.exec("INSERT INTO refs (file_id, line, name, qualified, symbol_id, caller_id) VALUES (?, 2, 'x', false, ?, ?)", [caller, target, caller]))
 	}
 }
 
@@ -424,7 +424,7 @@ private func edges(_ graph: GraphStore, _ rels: [String]) -> Set<String> {
 			#expect(store.exec("UPDATE tasks SET domain = 'frontend', status = 'doing' WHERE project_id = 0 AND id = ?", [id]))
 		}
 		for (task, path) in [(1, "Sources/App/CardView.swift"), (2, "Sources/App/SettingsView.swift"), (3, "Sources/App/HomeView.swift"), (4, "Sources/App/Other.swift")] {
-			#expect(store.exec("INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (0, ?, 'c', 'a', 't', 's', ?, 1, 0)", [task, path]))
+			#expect(store.exec("INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (0, ?, 'c', 'a', '2026-01-01T00:00:00Z', 's', ?, 1, 0)", [task, path]))
 		}
 
 		let done = Design.capture(store, graph, 0, dir, 1, who: "agent-a")

@@ -153,7 +153,7 @@ public enum Memory {
 	}
 
 	static func rows(_ store: Store, _ bank: Bank, replaced: Bool = false) -> [Row] {
-		store.rows("SELECT \(Row.columns) FROM memory_records WHERE project_id IS ?" + (replaced ? "" : " AND replaced_by IS NULL") + " ORDER BY t, id", [bank.project]).map { Row($0) }
+		store.rows("SELECT \(Row.columns) FROM memory_records WHERE project_id IS NOT DISTINCT FROM ?" + (replaced ? "" : " AND replaced_by IS NULL") + " ORDER BY t, id", [bank.project]).map { Row($0) }
 	}
 
 	static func fetch(_ store: Store, _ ids: [Int]) -> [Int: Row] {
@@ -170,7 +170,7 @@ public enum Memory {
 
 	static func locate(_ store: Store, _ ref: String, _ banks: [Bank]) -> Row? {
 		for bank in banks {
-			if let found = store.rows("SELECT \(Row.columns) FROM memory_records WHERE project_id IS ?1 AND (n = ?2 OR ?2 = ?3 || n)", [bank.project, ref, bank.mark]).first {
+			if let found = store.rows("SELECT \(Row.columns) FROM memory_records WHERE project_id IS NOT DISTINCT FROM ?1 AND (n = ?2 OR ?2 = ?3 || n)", [bank.project, ref, bank.mark]).first {
 				return Row(found)
 			}
 		}
@@ -178,7 +178,7 @@ public enum Memory {
 	}
 
 	static func touch(_ store: Store, _ project: Int?) {
-		store.exec("DELETE FROM packs WHERE kind = 'brief' AND (?1 IS NULL OR project_id = ?1)", [project])
+		store.exec("DELETE FROM packs WHERE kind = 'brief' AND (CAST(?1 AS bigint) IS NULL OR project_id = ?1)", [project])
 	}
 
 	static func target(_ named: [String: String], _ dir: String) -> String? {
@@ -301,7 +301,7 @@ public enum Memory {
 			for (item, vector) in zip(part, made) {
 				all.append([item.key, model, vector.count, vector.withUnsafeBufferPointer { Data(buffer: $0) }, now()])
 			}
-			store.many("INSERT OR REPLACE INTO vectors (hash, model, size, vector, at) VALUES (?, ?, ?, ?, ?)", all)
+			store.many("INSERT INTO vectors (hash, model, size, vector, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO UPDATE SET model = excluded.model, size = excluded.size, vector = excluded.vector, at = excluded.at", all)
 			step(part.count)
 		}
 	}
@@ -515,8 +515,9 @@ public enum Memory {
 			let a = (verdict?["a"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? row.a
 			let near = "{\"ref\":" + enc(row.ref) + ",\"q\":" + enc(row.q) + "}"
 			let at = place(store, row.project)
-			func close(_ status: String, _ reason: String) {
-				store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'challenge', '', '', ?, ?, ?, ?, ?, ?)", [project, q, a, row.c ?? "", row.k.joined(separator: ","), row.graph, row.decision, near, status, row.ref, reason, now(), status == "waiting" ? nil : now()])
+			@discardableResult
+			func close(_ status: String, _ reason: String) -> Int {
+				store.rows("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'challenge', '', '', ?, ?, ?, ?, ?, ?)", [project, q, a, row.c ?? "", row.k.joined(separator: ","), row.graph, row.decision, near, status, row.ref, reason, now(), status == "waiting" ? nil : now()]).first?.int(0) ?? 0
 			}
 			var done = false
 			if certain {
@@ -538,8 +539,7 @@ public enum Memory {
 				}
 			}
 			guard !done else { continue }
-			close("waiting", "challenged by " + by + ": " + (why.isEmpty ? (verdict == nil ? "the model gave no answer" : "the model was not certain") : why))
-			waiting.append(store.last)
+			waiting.append(close("waiting", "challenged by " + by + ": " + (why.isEmpty ? (verdict == nil ? "the model gave no answer" : "the model was not certain") : why)))
 		}
 		return waiting
 	}
@@ -590,7 +590,7 @@ public enum Memory {
 					q += "?"
 				}
 				let n = hash(q, a)
-				guard store.rows("SELECT 1 FROM memory_records WHERE project_id IS ? AND n = ?", [bank.project, n]).isEmpty else { continue }
+				guard store.rows("SELECT 1 FROM memory_records WHERE project_id IS NOT DISTINCT FROM ? AND n = ?", [bank.project, n]).isEmpty else { continue }
 				let t: String = (record["t"] as? String).flatMap { $0 <= stamp ? $0 : nil } ?? stamp
 				let own: String = record["p"] as? String ?? p ?? ""
 				let by: String = record["s"] as? String ?? session ?? ""
@@ -598,8 +598,7 @@ public enum Memory {
 				let k = seeded(tags(record["k"], keep), record["sem"], q).joined(separator: ",")
 				let graph = (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge"
 				let decision = (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? ""
-				guard store.exec("INSERT INTO memory_records (project_id, n, t, p, c, k, q, a, s, graph, decision) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM memory_records WHERE project_id IS ?1 AND n = ?2)", [bank.project, n, t, own, c, k, q, a, by, graph, decision]) else { continue }
-				let id = store.last
+				guard let id = store.rows("INSERT INTO memory_records (project_id, n, t, p, c, k, q, a, s, graph, decision) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE NOT EXISTS (SELECT 1 FROM memory_records WHERE project_id IS NOT DISTINCT FROM ?1 AND n = ?2) RETURNING id", [bank.project, n, t, own, c, k, q, a, by, graph, decision]).first?.int(0) else { continue }
 				made.append(id)
 				if let uuid = record["turn"] as? String, !uuid.isEmpty {
 					turns[id] = (uuid, record["transcript"] as? String ?? "")
@@ -712,12 +711,12 @@ public enum Memory {
 			let index = Dictionary(uniqueKeysWithValues: pool.enumerated().map { ($0.element.id, $0.offset) })
 			var values: [Any?] = [plain.map { "\"" + $0 + "\"" }.joined(separator: " OR ")]
 			values += banks.map { $0.project as Any? }
-			let found = store.rows("SELECT r.id, bm25(search, 0.0, 0.0, 3.0, 1.0) FROM search JOIN memory_records r ON r.id = CAST(search.ref AS INTEGER) WHERE search MATCH ? AND search.kind = 'record' AND r.replaced_by IS NULL AND (" + banks.map { _ in "r.project_id IS ?" }.joined(separator: " OR ") + ")", values)
-			let best = found.map { -$0.real(1) }.max() ?? 0
+			let found = store.rows("SELECT r.id, " + (store.postgres ? "ts_rank_cd('{0.0, 0.0, 0.33333, 1.0}', search.tsv, websearch_to_tsquery('english', ?1), 2) FROM search JOIN memory_records r ON r.id = CAST(search.ref AS bigint) WHERE search.tsv @@ websearch_to_tsquery('english', ?1)" : "-bm25(search, 0.0, 0.0, 3.0, 1.0) FROM search JOIN memory_records r ON r.id = CAST(search.ref AS INTEGER) WHERE search MATCH ?1") + " AND search.kind = 'record' AND r.replaced_by IS NULL AND (" + banks.enumerated().map { "r.project_id IS NOT DISTINCT FROM ?\($0.offset + 2)" }.joined(separator: " OR ") + ")", values)
+			let best = found.map { $0.real(1) }.max() ?? 0
 			if best > 0 {
-				for hit in found where -hit.real(1) > 0 {
+				for hit in found where hit.real(1) > 0 {
 					if let at = index[hit.int(0)] {
-						extra[at, default: 0] += ceiling * -hit.real(1) / best
+						extra[at, default: 0] += ceiling * hit.real(1) / best
 					}
 				}
 			}
@@ -898,7 +897,7 @@ public enum Memory {
 		The project's own words and what they mean are listed by slybar memory glossary; things are named by them.
 		"""]).joined(separator: "\n")
 		if let project {
-			store.exec("INSERT OR REPLACE INTO packs (project_id, kind, commit_sha, body, at) VALUES (?, 'brief', ?, ?, ?)", [project, head, body, now()])
+			store.exec("INSERT INTO packs (project_id, kind, commit_sha, body, at) VALUES (?, 'brief', ?, ?, ?) ON CONFLICT (project_id, kind) DO UPDATE SET commit_sha = excluded.commit_sha, body = excluded.body, at = excluded.at", [project, head, body, now()])
 		}
 		return body
 	}
@@ -1053,7 +1052,7 @@ public enum Memory {
 		}
 		row.n = hash(row.q, row.a)
 		let at = Bank(found.project)
-		guard row.n == found.n || store.rows("SELECT 1 FROM memory_records WHERE project_id IS ? AND n = ?", [found.project, row.n]).isEmpty else { return Base.fail("memory: \(at.mark)\(row.n) already holds that question and answer") }
+		guard row.n == found.n || store.rows("SELECT 1 FROM memory_records WHERE project_id IS NOT DISTINCT FROM ? AND n = ?", [found.project, row.n]).isEmpty else { return Base.fail("memory: \(at.mark)\(row.n) already holds that question and answer") }
 		let done = store.transaction {
 			store.exec("UPDATE memory_records SET n = ?1, q = ?2, a = ?3, c = ?4, k = ?5, graph = ?6, decision = ?7, linked_at = CASE WHEN n = ?1 THEN linked_at ELSE '' END WHERE id = ?8", [row.n, row.q, row.a, row.c ?? "", row.k.joined(separator: ","), row.graph, row.decision, row.id])
 			if row.replaced == nil {
@@ -1256,10 +1255,10 @@ public enum Memory {
 				given["transcript"] = path
 				said += append(store, Bank(repoId), [given], tag(top), owned)
 			}
-			store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
-				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", seeded(tags(record["k"], keep), record["sem"], q).joined(separator: ","), (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge", (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? "", owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil])
+			let candidate = store.rows("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?) RETURNING id",
+				[repoId, q, a, (record["c"] as? String).flatMap { domains.contains($0) ? $0 : nil } ?? "", seeded(tags(record["k"], keep), record["sem"], q).joined(separator: ","), (record["graph"] as? String).flatMap { graphs.contains($0) ? $0 : nil } ?? "knowledge", (record["decision"] as? String).flatMap { decisions.contains($0) ? $0 : nil } ?? "", owned, path, turn.uuid, near, on ? "auto" : "waiting", on ? "p" + hash(q, a) : "", now(), on ? now() : nil]).first?.int(0) ?? 0
 			if !on {
-				proposed.append((store.last, q))
+				proposed.append((candidate, q))
 			}
 		}
 		let left = Set(deciding(store, repoId))
@@ -1347,7 +1346,7 @@ public enum Memory {
 
 	static func drafted(_ store: Store, _ project: Int, _ wanted: String) -> [(top: String, row: [Any?])] {
 		let top = place(store, project)
-		return store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, coalesce(decided_at, ''), graph, decision FROM memory_candidates WHERE project_id = ? AND (? = '' OR status = ?) ORDER BY status != 'waiting', id DESC", [project, wanted, wanted]).filter { !Consent.ruled(top, "draft", "d\($0.int(0))", "memory") }.map { (top, $0) }
+		return store.rows("SELECT id, q, a, c, k, session, transcript, turn, near, status, ref, reason, at, decided_at, graph, decision FROM memory_candidates WHERE project_id = ? AND (? = '' OR status = ?) ORDER BY status != 'waiting', id DESC", [project, wanted, wanted]).filter { !Consent.ruled(top, "draft", "d\($0.int(0))", "memory") }.map { (top, $0) }
 	}
 
 	static func drafting(_ store: Store) -> [Int] {
@@ -1882,7 +1881,7 @@ public enum Memory {
 		}
 		func symbol(_ name: String, _ container: String?) -> [Link] {
 			held("s\t" + name + "\t" + (container ?? "")) {
-				let hits = store.rows("SELECT DISTINCT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ?3 AND s.name = ?1 AND s.kind IN (\(Index.named)) AND (?2 IS NULL OR s.container = ?2) LIMIT 4", [name, container, project])
+				let hits = store.rows("SELECT DISTINCT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ?3 AND s.name = ?1 AND s.kind IN (\(Index.named)) AND (CAST(?2 AS text) IS NULL OR s.container = ?2) LIMIT 4", [name, container, project])
 				return hits.count <= 3 ? hits.map { Link(kind: "symbol", target: name, path: $0.text(0)) } : []
 			}
 		}
@@ -1921,7 +1920,7 @@ public enum Memory {
 					if let commit = full[sha] { links.insert(Link(kind: "commit", target: commit, path: "")) }
 				}
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'record' AND source_id = ?", [project, row.id])
-				store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, at) VALUES (?, 'record', ?, 'mentions', ?, ?, ?, ?)", links.map { [project, row.id, $0.kind, $0.target, $0.path, stamp] })
+				store.many("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, at) VALUES (?, 'record', ?, 'mentions', ?, ?, ?, ?) ON CONFLICT DO NOTHING", links.map { [project, row.id, $0.kind, $0.target, $0.path, stamp] })
 				edges += links.map { GraphEdge(project, "record", row.id, "mentions", $0.kind, $0.target, path: $0.path, at: stamp) }
 				var touched = links.filter { ["file", "symbol", "task", "commit"].contains($0.kind) }
 				for path in turned[row.id] ?? [] {
@@ -1962,13 +1961,13 @@ public enum Memory {
 			args.append(String(task))
 		}
 		guard !clauses.isEmpty, !banks.isEmpty else { return [] }
-		let owned = "(" + banks.map { _ in "r.project_id IS ?" }.joined(separator: " OR ") + ")"
+		let owned = "(" + banks.map { _ in "r.project_id IS NOT DISTINCT FROM ?" }.joined(separator: " OR ") + ")"
 		let owners = banks.map { $0.project as Any? }
 		var values: [Any?] = [project]
 		values += owners
 		values += args
 		values.append(top)
-		let direct = store.rows("SELECT l.source_id, count(*), group_concat(DISTINCT l.target_kind || ' ' || l.target) FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.project_id = ? AND l.source_kind = 'record' AND r.replaced_by IS NULL AND \(owned) AND (\(clauses.joined(separator: " OR "))) GROUP BY l.source_id ORDER BY count(*) DESC, r.t DESC LIMIT ?", values)
+		let direct = store.rows("SELECT r.id, sum(x.n), string_agg(x.v, ',') FROM (SELECT l.source_id AS id, l.target_kind || ' ' || l.target AS v, count(*) AS n FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.project_id = ? AND l.source_kind = 'record' AND r.replaced_by IS NULL AND \(owned) AND (\(clauses.joined(separator: " OR "))) GROUP BY l.source_id, l.target_kind, l.target) x JOIN memory_records r ON r.id = x.id GROUP BY r.id ORDER BY sum(x.n) DESC, r.t DESC LIMIT ?", values)
 		guard !direct.isEmpty else { return [] }
 		let ids = direct.map { $0.int(0) }
 		var next: [Any?] = [project]
@@ -1995,9 +1994,9 @@ public enum Memory {
 		if let wanted = rest.first {
 			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slybar memory private [on|off] [--store repo|global]", 2) }
 			if wanted == "on" {
-				store.exec("INSERT OR REPLACE INTO memory_private (store, at) VALUES (?, ?)", [place(store, at.project), now()])
-				let cut = store.rows("SELECT DISTINCT l.project_id, l.source_id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS ?1 OR l.project_id IS ?1)", [at.project])
-				store.exec("DELETE FROM links WHERE id IN (SELECT l.id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS ?1 OR l.project_id IS ?1))", [at.project])
+				store.exec("INSERT INTO memory_private (store, at) VALUES (?, ?) ON CONFLICT (store) DO UPDATE SET at = excluded.at", [place(store, at.project), now()])
+				let cut = store.rows("SELECT DISTINCT l.project_id, l.source_id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS NOT DISTINCT FROM ?1 OR l.project_id IS NOT DISTINCT FROM ?1)", [at.project])
+				store.exec("DELETE FROM links WHERE id IN (SELECT l.id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS NOT DISTINCT FROM ?1 OR l.project_id IS NOT DISTINCT FROM ?1))", [at.project])
 				Index.graph()?.write(drop: Dictionary(grouping: cut, by: { $0.int(0) }).map { Drop($0.key, sourceKind: "record", sources: $0.value.map { $0.int(1) }) })
 			} else {
 				store.exec("DELETE FROM memory_private WHERE store = ?", [place(store, at.project)])
@@ -2091,7 +2090,7 @@ public enum Memory {
 		}
 		guard let id = held ?? store.rows("SELECT id FROM memory_records WHERE project_id = ? AND n = ?", [project, hash(q, a)]).first?.int(0) else { return Base.fail("memory: cannot read the record back") }
 		let head = Base.run("/usr/bin/git", ["-C", top, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
-		store.exec("INSERT OR REPLACE INTO memory_proofs (record_id, rule, what, model, command, covers, commit_sha, stale, at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)", [id, rule, what, model, check, fingerprint(top, paths).joined(separator: "\n"), head, now()])
+		store.exec("INSERT INTO memory_proofs (record_id, rule, what, model, command, covers, commit_sha, stale, at) VALUES (?, ?, ?, ?, ?, ?, ?, false, ?) ON CONFLICT (record_id) DO UPDATE SET rule = excluded.rule, what = excluded.what, model = excluded.model, command = excluded.command, covers = excluded.covers, commit_sha = excluded.commit_sha, stale = excluded.stale, at = excluded.at", [id, rule, what, model, check, fingerprint(top, paths).joined(separator: "\n"), head, now()])
 		stale(store, id, false)
 		_ = link(top, store, project)
 		return 0

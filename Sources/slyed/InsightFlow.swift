@@ -31,7 +31,7 @@ struct InsightFlow: View, Equatable {
 				Text(days.last ?? "")
 			}
 			.frame(maxWidth: .infinity)
-			.tip("The time axis every row shares, the last \(range) days, a bar a day; green passed, red failed, orange stale, amber open, accent revisions, commits or reviews, the blue line tokens, a triangle a task that moved up a rung")
+			.tip("The time axis every row shares, the last \(range) days, a bar a day; green passed, red failed, a run stopped past its time cap counts as failed, orange stale, amber open, accent revisions, commits or reviews, the blue line tokens, a triangle a task that moved up a rung")
 			HStack(spacing: 0) {
 				ForEach(InsightFlow.captions, id: \.0) { caption in
 					Text(caption.0).frame(maxWidth: .infinity, alignment: .trailing).tip(caption.1)
@@ -70,7 +70,7 @@ struct InsightFlow: View, Equatable {
 		.padding(.horizontal, 6).padding(.vertical, 3)
 		.frame(height: 32)
 		.background(RoundedRectangle(cornerRadius: Ink.card).fill(on ? Ink.hover : Ink.tile))
-		.modifier(Glow(radius: Ink.card, on: phase.lit))
+		.overlay { RoundedRectangle(cornerRadius: Ink.card).strokeBorder(phase.lit ? Ink.accent.opacity(0.75) : Ink.line, lineWidth: phase.lit ? 1.5 : 1).allowsHitTesting(false) }
 		.contentShape(Rectangle())
 		.cursor(.pointingHand).onTapGesture { select(on ? "" : phase.id) }
 	}

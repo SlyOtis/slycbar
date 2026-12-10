@@ -139,7 +139,7 @@ enum Docs {
 			return FileManager.default.contents(atPath: root + "/" + target).map { Index.digest($0) }
 		}
 		let (name, container) = History.target(target)
-		let defs = store.rows("SELECT f.path, s.signature FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (? IS NULL OR s.container = ?)", [project, name, container, container]).map { $0.text(0) + " " + $0.text(1) }.sorted()
+		let defs = store.rows("SELECT f.path, s.signature FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (CAST(? AS text) IS NULL OR s.container = ?)", [project, name, container, container]).map { $0.text(0) + " " + $0.text(1) }.sorted()
 		return defs.isEmpty ? nil : Index.digest(Data(defs.joined(separator: "\n").utf8))
 	}
 

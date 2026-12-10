@@ -53,9 +53,9 @@ public enum Scout {
 		let hash = Memory.sha([item["title"] as? String ?? "", item["description"] as? String ?? "", item["topics"] as? String ?? "", image].joined(separator: "\n") + "\n\(score)", 16)
 		let now = Tasks.stamp()
 		guard let held else {
-			store.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)",
-				[key, item["source"] as? String ?? "", item["kind"] as? String ?? "", item["title"] as? String ?? "", item["url"] as? String ?? "", item["link"] as? String ?? "", image, score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", readme, hash, item["first_seen"] as? String ?? now, now])
-			store.exec("INSERT OR REPLACE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [store.last, day(), score])
+			let made = store.rows("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?) RETURNING id",
+				[key, item["source"] as? String ?? "", item["kind"] as? String ?? "", item["title"] as? String ?? "", item["url"] as? String ?? "", item["link"] as? String ?? "", image, score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", readme, hash, item["first_seen"] as? String ?? now, now]).first?.int(0) ?? 0
+			store.exec("INSERT INTO scout_scores (item_id, day, score) VALUES (?, ?, ?) ON CONFLICT (item_id, day) DO UPDATE SET score = excluded.score", [made, day(), score])
 			return "fresh"
 		}
 		guard held.text(1) != hash else {
@@ -64,7 +64,7 @@ public enum Scout {
 		}
 		store.exec("UPDATE scout_items SET title = ?, image = ?, score = ?, description = ?, language = ?, topics = ?, readme = CASE WHEN ? = '' THEN readme ELSE ? END, hash = ?, last_seen = ? WHERE id = ?",
 			[item["title"] as? String ?? "", image, score, item["description"] as? String ?? "", item["language"] as? String ?? "", item["topics"] as? String ?? "", readme, readme, hash, now, held.int(0)])
-		store.exec("INSERT OR REPLACE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [held.int(0), day(), score])
+		store.exec("INSERT INTO scout_scores (item_id, day, score) VALUES (?, ?, ?) ON CONFLICT (item_id, day) DO UPDATE SET score = excluded.score", [held.int(0), day(), score])
 		return "changed"
 	}
 
@@ -193,7 +193,7 @@ public enum Scout {
 		if bearer == nil {
 			Base.say("scout: the reddit sources require a reddit account and are skipped; slybar scout reddit login stores its app and login")
 		}
-		for source in store.rows("SELECT kind, name, query FROM scout_sources WHERE active = 1 ORDER BY id") {
+		for source in store.rows("SELECT kind, name, query FROM scout_sources WHERE active ORDER BY id") {
 			let name = source.text(1)
 			if source.text(0) == "reddit" {
 				guard let bearer else {
@@ -339,7 +339,7 @@ public enum Scout {
 		guard let id = store.rows("SELECT id FROM scout_items WHERE key = ?", [word]).first?.int(0) else { return nil }
 		let week = item["week"] as? Int ?? 0
 		if week > 0 {
-			store.exec("INSERT OR IGNORE INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [id, day(recent), max((item["score"] as? Int ?? 0) - week, 0)])
+			store.exec("INSERT INTO scout_scores (item_id, day, score) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", [id, day(recent), max((item["score"] as? Int ?? 0) - week, 0)])
 		}
 		return id
 	}
@@ -524,12 +524,12 @@ public enum Scout {
 			return 0
 		case "source":
 			if words.first == "add", words.count >= 3, ["reddit", "github", "trending"].contains(words[1]), words[1] != "trending" || ["daily", "weekly", "monthly"].contains(words[2]) {
-				store.exec("INSERT OR IGNORE INTO scout_sources (kind, name, query, active, at) VALUES (?, ?, ?, 1, ?)", [words[1], words[2], named["query"] ?? (words[1] == "github" ? "topic:" + words[2] : ""), Tasks.stamp()])
+				store.exec("INSERT INTO scout_sources (kind, name, query, active, at) VALUES (?, ?, ?, true, ?) ON CONFLICT DO NOTHING", [words[1], words[2], named["query"] ?? (words[1] == "github" ? "topic:" + words[2] : ""), Tasks.stamp()])
 				Base.say("scout: source \(words[1]) \(words[2])")
 				return 0
 			}
 			if words.first == "drop", words.count == 2, let id = Int(words[1]) {
-				store.exec("UPDATE scout_sources SET active = 0 WHERE id = ?", [id])
+				store.exec("UPDATE scout_sources SET active = false WHERE id = ?", [id])
 				Base.say("scout: source \(id) off")
 				return 0
 			}

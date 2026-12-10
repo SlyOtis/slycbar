@@ -189,7 +189,7 @@ struct Place {
 			found = symbols("f.path = ?3 AND s.line <> ?4", [relative, String(line)])
 		}
 		if found.isEmpty {
-			found = symbols("s.exported = 1 AND f.path <> ?3", [relative])
+			found = symbols("s.exported AND f.path <> ?3", [relative])
 		}
 		if !found.isEmpty, let at = found[0].line {
 			found[0].doc = Place.doc(found[0].path, at)

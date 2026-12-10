@@ -143,7 +143,8 @@ enum Tasks {
 			let held = edges(project, row(file), key)
 			return GraphStore.single.contains(key) || key == "plan" ? held.first ?? "" : "[" + held.joined(separator: ", ") + "]"
 		}
-		return store()?.rows("SELECT CAST(\(key) AS TEXT) FROM tasks WHERE project_id = ? AND id = ?", [project, row(file)]).first?.text(0) ?? ""
+		guard let held = store()?.rows("SELECT \(key) FROM tasks WHERE project_id = ? AND id = ?", [project, row(file)]).first?[0] else { return "" }
+		return (held as? String) ?? (held as? Int64).map { String($0) } ?? (held as? Double).map { String($0) } ?? ""
 	}
 
 	static func edges(_ project: Int, _ task: Int, _ key: String, graph: GraphStore? = Index.graph()) -> [String] {
@@ -694,6 +695,7 @@ enum Tasks {
 		guard !order.isEmpty else { return Base.fail("usage: slybar tasks plan \"<the order in words>\"", 2) }
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let rung = Roles.rung("planner", 0)
+		let began = Roles.now()
 		let ran = Base.run(program, ["-p", "--model", rung.model, "--permission-mode", "plan", "--permission-prompts", "none", "--output-format", "json"], input: planning + "\n\nORDER:\n" + order, dir: main, env: rung.env)
 		guard ran.code == 0, let wrap = Base.parse(ran.out), let text = wrap["result"] as? String, let drawn = object(text) else { return Base.fail("plan: claude gave no json object") }
 		let given = drawn["tasks"] as? [Json] ?? []
@@ -708,6 +710,9 @@ enum Tasks {
 		let graph = Boxes.opened(store)
 		if !attach(graph, store, plan, given, ids, spec: said(drawn, "spec"), who: "plan") {
 			_ = Base.fail("plan: the graph store did not take the boxes: " + (graph?.error ?? ""))
+		}
+		if let graph, !Roles.recorded(graph, project, plan: plan, model: rung.spec, start: began, wrap: wrap, reason: "spec written, \(given.count) tasks") {
+			_ = Base.fail("plan: the planner run was not recorded: " + graph.error)
 		}
 		var changes: [Json] = [["title": "The spec", "why": "1. What is to be built and why.", "path": "/plan-\(plan)/spec", "contents": "# " + said(drawn, "title") + "\n\n" + said(drawn, "spec") + "\n"]]
 		for (at, one) in given.enumerated() {

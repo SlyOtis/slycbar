@@ -46,6 +46,7 @@ struct Shell: View {
 				LazyVStack(spacing: 1) {
 					ForEach(model.tree) { Row(model: model, node: $0).transition(.opacity.combined(with: .move(edge: .top))) }
 				}
+				.padding(.bottom, 6)
 				.background(Thin())
 			}
 			.scrollIndicators(.visible)
@@ -514,7 +515,7 @@ struct Shell: View {
 							}
 						}
 						if !model.plan.isEmpty || !model.waiting.isEmpty {
-							Color.clear.frame(height: 7)
+							Color.clear.frame(height: 12)
 								.contentShape(Rectangle())
 								.cursor(.resizeUpDown)
 								.onHover { over in
@@ -549,7 +550,7 @@ struct Shell: View {
 						if !model.hidden.contains("agents") {
 							Crew(tick: model.tick) { crew in
 								if !model.tick.shown.isEmpty {
-									Color.clear.frame(height: 7)
+									Color.clear.frame(height: 12)
 										.contentShape(Rectangle())
 										.cursor(.resizeUpDown)
 										.onHover { over in

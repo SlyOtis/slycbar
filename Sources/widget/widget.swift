@@ -1,4 +1,3 @@
-import SQLite3
 import SwiftUI
 import WidgetKit
 
@@ -124,16 +123,7 @@ func named(_ row: Reading.Row) -> String {
 }
 
 func feed(_ name: String, _ home: String) -> Data? {
-	var db: OpaquePointer?
-	guard sqlite3_open_v2(home + "/.slycbar/slycbar.db", &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
-	defer { sqlite3_close(db) }
-	sqlite3_busy_timeout(db, 500)
-	var stmt: OpaquePointer?
-	guard sqlite3_prepare_v2(db, "SELECT body FROM feeds WHERE name = ?", -1, &stmt, nil) == SQLITE_OK else { return nil }
-	defer { sqlite3_finalize(stmt) }
-	sqlite3_bind_text(stmt, 1, name, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-	guard sqlite3_step(stmt) == SQLITE_ROW, let text = sqlite3_column_text(stmt, 0) else { return nil }
-	return Data(String(cString: text).utf8)
+	FileManager.default.contents(atPath: home + "/.cache/slycbar/" + name + ".json")
 }
 
 func entry(at date: Date) -> Entry {

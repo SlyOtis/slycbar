@@ -245,15 +245,15 @@ enum Tools {
 		let apart = Base.env["SLYCBAR_DB"] != nil && Base.env["SLYCBAR_CACHE"] == nil
 		let marked = Set(store.rows("SELECT path FROM legacy_files").map { $0.text(0) })
 		var legacy: [(path: String, table: String, sql: String, rows: [[Any?]])] = []
-		let usage = "INSERT OR IGNORE INTO account_usage (\(Accounts.usageColumns)) SELECT " + (1...17).map { "?\($0)" }.joined(separator: ", ") + " WHERE EXISTS (SELECT 1 FROM accounts WHERE email = ?1)"
-		let facts = "INSERT OR IGNORE INTO project_facts (project_id, key, name, kind, value) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?, ?)"
+		let usage = "INSERT INTO account_usage (\(Accounts.usageColumns)) SELECT " + (1...17).map { "?\($0)" }.joined(separator: ", ") + " WHERE EXISTS (SELECT 1 FROM accounts WHERE email = ?1) ON CONFLICT DO NOTHING"
+		let facts = "INSERT INTO project_facts (project_id, key, name, kind, value) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?, ?) ON CONFLICT DO NOTHING"
 		var sources: [(String, String, String)] = [
-			(folder + "/hosts.json", "hosts", "INSERT OR IGNORE INTO hosts (host, version, at) VALUES (?, ?, ?)"),
-			(folder + "/settings.json", "settings", "INSERT OR IGNORE INTO settings (key, value, at) VALUES (?, ?, ?)"),
-			(Base.cache + "/impact.json", "transcript_tallies", "INSERT OR IGNORE INTO transcript_tallies (path, size, changed, input, cache_write, cache_read, output) VALUES (?, ?, ?, ?, ?, ?, ?)"),
-			(Base.tray + "/accounts.json", "accounts", "INSERT OR IGNORE INTO accounts (email, name, org, plan) VALUES (?, ?, ?, ?)"),
+			(folder + "/hosts.json", "hosts", "INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"),
+			(folder + "/settings.json", "settings", "INSERT INTO settings (key, value, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"),
+			(Base.cache + "/impact.json", "transcript_tallies", "INSERT INTO transcript_tallies (path, size, changed, input, cache_write, cache_read, output) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"),
+			(Base.tray + "/accounts.json", "accounts", "INSERT INTO accounts (email, name, org, plan) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING"),
 			(Base.tray + "/usage.json", "account_usage", usage),
-			(Base.tray + "/active", "accounts.active", "UPDATE accounts SET active = 1 WHERE email = ? AND NOT EXISTS (SELECT 1 FROM accounts WHERE active = 1)"),
+			(Base.tray + "/active", "accounts.active", "UPDATE accounts SET active = true WHERE email = ? AND NOT EXISTS (SELECT 1 FROM accounts WHERE active)"),
 		]
 		for root in roots {
 			sources.append((root + "/.claude/slyed.json", "project_facts", facts))
@@ -304,7 +304,7 @@ enum Tools {
 		guard store.transaction({
 			for one in legacy where store.rows("SELECT 1 FROM legacy_files WHERE path = ?", [one.path]).isEmpty {
 				if one.table == "project_facts" {
-					store.exec("INSERT OR IGNORE INTO projects (root, state, at) VALUES (?, '', ?)", [((one.path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent, stamp])
+					store.exec("INSERT INTO projects (root, state, at) VALUES (?, '', ?) ON CONFLICT DO NOTHING", [((one.path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent, stamp])
 				}
 				store.many(one.sql, one.rows)
 				store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [one.path, stamp])
@@ -341,7 +341,7 @@ enum Tools {
 		if !apart, fm.fileExists(atPath: index), !marked.contains(index), let held = Base.parse(Base.read(index)) {
 			for (sid, path) in held {
 				if let path = path as? String, let made = imported[path] {
-					store.exec("UPDATE reviews SET gated = 1 WHERE id = ? AND session = ?", [made, sid])
+					store.exec("UPDATE reviews SET gated = true WHERE id = ? AND session = ?", [made, sid])
 				}
 			}
 			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [index, stamp])
@@ -350,7 +350,7 @@ enum Tools {
 		for name in apart ? [] : ["resources", "space", "doctor"] {
 			let path = Base.tray + "/" + name + ".tsv"
 			guard fm.fileExists(atPath: path), !marked.contains(path) else { continue }
-			store.exec("INSERT OR IGNORE INTO feeds (name, body, at) VALUES (?, ?, ?)", [name, Base.read(path), ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(path)))])
+			store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", [name, Base.read(path), ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(path)))])
 			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [path, stamp])
 			FileHandle.standardError.write(Data("store: \(path) taken in as the feed \(name)\n  rm \(path)\n".utf8))
 		}
@@ -382,15 +382,14 @@ enum Tools {
 				guard store.rows("SELECT 1 FROM legacy_files WHERE path = ?", [folder]).isEmpty else { return }
 				took = true
 				if fm.fileExists(atPath: folder + "/started") {
-					store.exec("INSERT OR IGNORE INTO feeds (name, body, at) VALUES (?, '', ?)", ["improve." + name + ".started", ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(folder + "/started")))])
+					store.exec("INSERT INTO feeds (name, body, at) VALUES (?, '', ?) ON CONFLICT DO NOTHING", ["improve." + name + ".started", ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(folder + "/started")))])
 				}
 				for line in Base.read(folder + "/runs.jsonl").split(separator: "\n") {
 					guard let run = Base.parse(String(line)), let root = run["root"] as? String, let project = Index.project(store, root, create: true) else { continue }
 					let report = run["report"] as? String ?? ""
 					let full = Base.json((report as NSString).deletingPathExtension + ".json")
 					let review = Int(run["plan"] as? String ?? "").flatMap { store.rows("SELECT 1 FROM reviews WHERE id = ?", [$0]).isEmpty ? nil : $0 }
-					store.exec("INSERT INTO improve_runs (project_id, since, seconds, transcripts, calls, dropped, review_id, report, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, (run["since"] as? NSNumber)?.doubleValue ?? 0, (run["seconds"] as? NSNumber)?.doubleValue ?? 0, (run["transcripts"] as? NSNumber)?.intValue ?? 0, (run["calls"] as? NSNumber)?.intValue ?? 0, (run["dropped"] as? NSNumber)?.intValue ?? 0, review, Base.read(report), ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: (run["at"] as? NSNumber)?.doubleValue ?? 0))])
-					let id = store.last
+					let id = store.rows("INSERT INTO improve_runs (project_id, since, seconds, transcripts, calls, dropped, review_id, report, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id", [project, (run["since"] as? NSNumber)?.doubleValue ?? 0, (run["seconds"] as? NSNumber)?.doubleValue ?? 0, (run["transcripts"] as? NSNumber)?.intValue ?? 0, (run["calls"] as? NSNumber)?.intValue ?? 0, (run["dropped"] as? NSNumber)?.intValue ?? 0, review, Base.read(report), ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: (run["at"] as? NSNumber)?.doubleValue ?? 0))]).first?.int(0) ?? 0
 					store.many("INSERT INTO improve_findings (run_id, kind, key, title, count, sessions, seconds, tokens, examples, extra, status, proposal_kind, proposal_name, proposal_path, proposal_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (full["findings"] as? [Json] ?? run["findings"] as? [Json] ?? []).map { found in
 						let proposal = found["proposal"] as? Json ?? [:]
 						return [id, found["kind"] as? String ?? "", found["key"] as? String ?? "", found["title"] as? String ?? "", (found["count"] as? NSNumber)?.intValue ?? 0, (found["sessions"] as? NSNumber)?.intValue ?? 0, (found["seconds"] as? NSNumber)?.doubleValue ?? 0, (found["tokens"] as? NSNumber)?.doubleValue ?? 0, Base.text(found["examples"] as? [String] ?? []), found["extra"] as? String ?? "", found["status"] as? String ?? "", proposal["kind"] as? String ?? "", proposal["name"] as? String ?? "", proposal["path"] as? String ?? "", proposal["code"] as? String ?? ""]
@@ -405,7 +404,7 @@ enum Tools {
 		}
 		let started = Base.cache + "/scout/started"
 		if !apart, fm.fileExists(atPath: started), !marked.contains(started) {
-			store.exec("INSERT OR IGNORE INTO feeds (name, body, at) VALUES ('scout.started', '', ?)", [ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(started)))])
+			store.exec("INSERT INTO feeds (name, body, at) VALUES ('scout.started', '', ?) ON CONFLICT DO NOTHING", [ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Base.modified(started)))])
 			store.exec("INSERT INTO legacy_files (path, at) VALUES (?, ?)", [started, stamp])
 			FileHandle.standardError.write(Data("store: \(started) taken in as the feed scout.started\n  rm \(started)\n".utf8))
 		}

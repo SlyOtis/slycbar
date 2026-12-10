@@ -301,7 +301,7 @@ enum Retrieve {
 			let body = concept.text(1) + "\n" + concept.text(2)
 			more.append(Entry(project: project, kind: "concept", id: String(concept.int(0)), attrs: json(["name": concept.text(1), "digest": Memory.digest(body)]), body: body, names: [concept.text(1)]))
 		}
-		for image in store.rows("SELECT i.id, i.name, i.note, coalesce((SELECT group_concat(p.text, char(10)) FROM design_pins p WHERE p.image_id = i.id), '') FROM design_images i JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ?", [project]) {
+		for image in store.rows("SELECT i.id, i.name, i.note, coalesce((SELECT string_agg(p.text, chr(10)) FROM design_pins p WHERE p.image_id = i.id), '') FROM design_images i JOIN design_boards b ON b.id = i.board_id WHERE b.project_id = ?", [project]) {
 			let body = [image.text(2), image.text(3)].filter { !$0.isEmpty }.joined(separator: "\n")
 			guard !body.isEmpty else { continue }
 			more.append(Entry(project: project, kind: "image", id: String(image.int(0)), attrs: json(["name": image.text(1), "digest": Memory.digest(body)]), body: body, names: [image.text(1)]))

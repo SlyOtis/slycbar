@@ -1524,7 +1524,7 @@ public final class Store {
 			refs_out integer NOT NULL,
 			used_by integer NOT NULL,
 			uses integer NOT NULL,
-			unused boolean NOT NULL,
+			unused integer NOT NULL,
 			tasks integer NOT NULL,
 			commits integer NOT NULL
 		);
@@ -1540,7 +1540,7 @@ public final class Store {
 			used_by integer NOT NULL,
 			uses integer NOT NULL,
 			importers integer NOT NULL,
-			unused boolean NOT NULL,
+			unused integer NOT NULL,
 			tasks integer NOT NULL,
 			PRIMARY KEY (project_id, dir)
 		);
@@ -2402,7 +2402,7 @@ public final class Store {
 		);
 		CREATE TABLE feeds (
 			name text PRIMARY KEY,
-			body jsonb NOT NULL,
+			body text NOT NULL,
 			at timestamptz NOT NULL
 		);
 		CREATE TABLE accounts (
@@ -2519,7 +2519,11 @@ public final class Store {
 	public static let copied = ["projects", "project_systems", "project_rules", "project_facts", "files", "symbol_keys", "symbols", "dependencies", "imports", "refs", "literals", "index_runs", "index_run_files", "index_run_uses", "symbol_uses", "file_uses", "dir_uses", "file_links", "file_pairs", "dependency_uses", "literal_uses", "commits", "blobs", "trees", "blob_symbols", "parse_cache", "recurrences", "recurrence_uses", "doc_baselines", "tasks", "task_revisions", "task_board_revisions", "questions", "task_sections", "task_notes", "task_changes", "task_change_symbols", "task_steps", "task_gates", "task_outcomes", "task_outcome_models", "task_contexts", "plans", "plan_nodes", "solutions", "task_accepts", "task_properties", "task_property_blobs", "task_suites", "task_schedules", "reviews", "review_changes", "review_comments", "review_hunks", "review_watches", "review_focus", "review_groups", "review_group_hunks", "review_reminders", "memory_records", "memory_candidates", "memory_modes", "memory_private", "memory_proofs", "links", "search", "vectors", "packs", "evaluations", "evaluation_runs", "changelog_targets", "changelog_entries", "changelog_lines", "design_boards", "design_images", "design_pins", "design_concepts", "design_ledger", "design_rules", "scout_sources", "scout_items", "scout_scores", "scout_runs", "improve_runs", "improve_findings", "hosts", "settings", "transcript_tallies", "legacy_files", "feeds", "accounts", "account_usage", "account_switches", "statusline_sessions", "statusline_files", "statusline_messages", "statusline_background"]
 
 	public static func cluster(_ path: String) -> String? {
-		guard let home = ProcessInfo.processInfo.environment["SLYCBAR_STORE"], !home.isEmpty, !live(path) else { return nil }
+		if live(path) {
+			guard let home = GraphStore.home(path), FileManager.default.fileExists(atPath: Cluster(home).mark) else { return nil }
+			return home
+		}
+		guard let home = ProcessInfo.processInfo.environment["SLYCBAR_STORE"], !home.isEmpty else { return nil }
 		return home
 	}
 
@@ -2564,6 +2568,7 @@ public final class Store {
 	public let reading: Bool
 	public private(set) var held = false
 	public private(set) var refused = false
+	public var postgres: Bool { graph != nil }
 	private var db: OpaquePointer?
 	private var graph: GraphStore?
 	private var session: Connection?
@@ -2572,10 +2577,10 @@ public final class Store {
 	private var failed = false
 	private let lock = NSRecursiveLock()
 
-	public init?(_ path: String, wait: Int32 = 10000, migrations: [String] = Store.migrations, postgres: Bool = true) {
+	public init?(_ path: String, wait: Int32 = 10000, migrations: [String] = Store.migrations, postgres: Bool = true, into: String? = nil) {
 		self.path = path
 		self.reading = false
-		if postgres, let home = Store.cluster(path) {
+		if postgres, let home = into ?? Store.cluster(path) {
 			guard let made = GraphStore(home), attach(made) else { return nil }
 			return
 		}
@@ -2585,6 +2590,7 @@ public final class Store {
 		}
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (owns ? SQLITE_OPEN_CREATE : 0), nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, wait)
+		functions()
 		if !owns, version != migrations.count {
 			Store.mismatch(path, version, migrations.count)
 			held = true
@@ -2609,10 +2615,19 @@ public final class Store {
 		}
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, 2000)
+		functions()
 	}
 
 	deinit {
 		sqlite3_close(db)
+	}
+
+	private func functions() {
+		sqlite3_create_function_v2(db, "strpos", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil, { context, _, values in
+			guard let values, let hay = sqlite3_value_text(values[0]), let needle = sqlite3_value_text(values[1]) else { return sqlite3_result_null(context) }
+			let found = strstr(UnsafeRawPointer(hay).assumingMemoryBound(to: CChar.self), UnsafeRawPointer(needle).assumingMemoryBound(to: CChar.self))
+			sqlite3_result_int64(context, found.map { Int64(UnsafeRawPointer($0) - UnsafeRawPointer(hay)) + 1 } ?? 0)
+		}, nil, nil, nil)
 	}
 
 	private func attach(_ made: GraphStore) -> Bool {
@@ -2792,10 +2807,6 @@ public final class Store {
 			return false
 		}
 		return true
-	}
-
-	public var last: Int {
-		Int(sqlite3_last_insert_rowid(db))
 	}
 
 	public func rows(_ sql: String, _ args: [Any?] = []) -> [Row] {

@@ -77,10 +77,11 @@ enum ProcessReview {
 	}
 
 	static func closed(_ file: String) {
-		guard Consent.allows(Tasks.main, "improve"), Tasks.facts(of: Tasks.main)["improve"] as? Bool == true else { return }
+		guard Consent.allows(Tasks.main, "improve") else { return }
+		let asked = Tasks.facts(of: Tasks.main)["improve"] as? Bool == true
 		let id = Tasks.get(file, "id")
-		Improve.start(Tasks.main, ["review", "process", "task", id], "process.task." + id)
-		for plan in Tasks.edges(Tasks.project, Tasks.row(file), "plan").compactMap({ Int($0) }) where Tasks.members(Tasks.project, plan).allSatisfy({ Tasks.find(String($0)).map { Tasks.get($0, "status") == "done" } ?? true }) {
+		if asked { Improve.start(Tasks.main, ["review", "process", "task", id], "process.task." + id) }
+		for plan in Tasks.edges(Tasks.project, Tasks.row(file), "plan").compactMap({ Int($0) }) where (asked || Tasks.kept("loop") == "on") && Tasks.members(Tasks.project, plan).allSatisfy({ Tasks.find(String($0)).map { Tasks.get($0, "status") == "done" } ?? true }) {
 			Improve.start(Tasks.main, ["review", "process", "plan", String(plan)], "process.plan." + String(plan))
 		}
 	}
@@ -339,8 +340,7 @@ enum ProcessReview {
 		var saved: [Int] = []
 		for draft in drafts {
 			guard store.rows("SELECT 1 FROM memory_records WHERE project_id = ? AND n = ?", [project, Memory.hash(draft.q, draft.a)]).isEmpty, store.rows("SELECT 1 FROM memory_candidates WHERE project_id = ? AND q = ? AND a = ? AND status IN ('waiting', 'rejected')", [project, draft.q, draft.a]).isEmpty else { continue }
-			store.exec("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, '', ?, 'knowledge', '', ?, '', '', '', 'waiting', '', '', ?, NULL)", [project, draft.q, draft.a, draft.keys.joined(separator: ","), "process review " + subject, Memory.now()])
-			saved.append(store.last)
+			saved.append(store.rows("INSERT INTO memory_candidates (project_id, q, a, c, k, graph, decision, session, transcript, turn, near, status, ref, reason, at, decided_at) VALUES (?, ?, ?, '', ?, 'knowledge', '', ?, '', '', '', 'waiting', '', '', ?, NULL) RETURNING id", [project, draft.q, draft.a, draft.keys.joined(separator: ","), "process review " + subject, Memory.now()]).first?.int(0) ?? 0)
 		}
 		let number = (graph.rows("SELECT count(*) FROM nodes WHERE project = $1::int AND kind = 'process review' AND id LIKE $2::text", [project, subject + "#%"]).first?.int(0) ?? 0) + 1
 		let node = subject + "#" + String(number)

@@ -219,7 +219,7 @@ enum Graph {
 	}
 
 	static func score(_ terms: [String], _ expression: String) -> String {
-		terms.map { _ in "(instr(lower(\(expression)), ?) > 0)" }.joined(separator: " + ")
+		terms.map { _ in "(CASE WHEN strpos(lower(\(expression)), ?) > 0 THEN 1 ELSE 0 END)" }.joined(separator: " + ")
 	}
 
 	static func relative(_ given: String, _ root: String) -> String {
@@ -267,10 +267,10 @@ enum Graph {
 	}
 
 	static func reach(_ store: Store, _ project: Int, _ model: inout Model, _ id: Int, _ top: Int) {
-		for row in store.rows("SELECT \(columns("c", "cf")) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files cf ON cf.id = c.file_id WHERE cf.project_id = ? AND r.symbol_id = ? GROUP BY c.id ORDER BY count(*) DESC LIMIT ?", [project, id, top]) {
+		for row in store.rows("SELECT \(columns("c", "cf")) FROM refs r JOIN symbols c ON c.id = r.caller_id JOIN files cf ON cf.id = c.file_id WHERE cf.project_id = ? AND r.symbol_id = ? GROUP BY c.id, cf.path ORDER BY count(*) DESC LIMIT ?", [project, id, top]) {
 			model.symbol(row)
 		}
-		for row in store.rows("SELECT \(columns("t", "tf")) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files tf ON tf.id = t.file_id WHERE tf.project_id = ? AND r.caller_id = ? GROUP BY t.id ORDER BY count(*) DESC LIMIT ?", [project, id, top]) {
+		for row in store.rows("SELECT \(columns("t", "tf")) FROM refs r JOIN symbols t ON t.id = r.symbol_id JOIN files tf ON tf.id = t.file_id WHERE tf.project_id = ? AND r.caller_id = ? GROUP BY t.id, tf.path ORDER BY count(*) DESC LIMIT ?", [project, id, top]) {
 			model.symbol(row)
 		}
 	}
@@ -291,7 +291,7 @@ enum Graph {
 		case "symbol":
 			let parts = target.replacingOccurrences(of: "::", with: ".").components(separatedBy: ".")
 			let container = parts.count > 1 ? parts[parts.count - 2] : nil
-			guard let row = store.rows("SELECT f.path, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (? IS NULL OR s.container = ?) ORDER BY s.exported DESC, f.path, s.line LIMIT 1", [project, parts.last ?? target, container, container]).first else { return ("", nil) }
+			guard let row = store.rows("SELECT f.path, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (CAST(? AS text) IS NULL OR s.container = ?) ORDER BY s.exported DESC, f.path, s.line LIMIT 1", [project, parts.last ?? target, container, container]).first else { return ("", nil) }
 			return (row.text(0), row.int(1))
 		case "dependency":
 			guard let row = store.rows("SELECT m.path, d.line FROM dependencies d JOIN files m ON m.id = d.file_id WHERE m.project_id = ? AND d.name = ? ORDER BY m.path, d.line LIMIT 1", [project, target]).first else { return ("", nil) }
@@ -333,7 +333,7 @@ enum Graph {
 	static func plans(_ store: Store, _ project: Int, _ model: inout Model, _ terms: [String], _ paths: [String], _ names: [String], _ tasks: [Int]) {
 		if !terms.isEmpty {
 			let bound: [Any?] = terms
-			for row in store.rows("SELECT p.id, p.title, p.task_id, (\(score(terms, "p.title"))) AS hit FROM plans p WHERE p.project_id = ? AND hit > 0 ORDER BY hit DESC, p.id DESC LIMIT 4", bound + [project]) {
+			for row in store.rows("SELECT p.id, p.title, p.task_id, (\(score(terms, "p.title"))) AS hit FROM plans p WHERE p.project_id = ? AND (\(score(terms, "p.title"))) > 0 ORDER BY hit DESC, p.id DESC LIMIT 4", bound + [project] + bound) {
 				let id = "plan:\(row.int(0))"
 				model.node(id, "plan", row.text(1), layer: 0)
 				if row.has(2) {
@@ -397,10 +397,10 @@ enum Graph {
 		var files: [(id: Int, path: String)] = []
 		var symbols: [Row] = []
 		if !terms.isEmpty {
-			for row in store.rows("SELECT f.id, f.path, (\(score(terms, "f.path"))) AS hit FROM files f WHERE f.project_id = ? AND hit > 0 ORDER BY hit DESC, length(f.path) LIMIT ?", bound + [project, top]) {
+			for row in store.rows("SELECT f.id, f.path, (\(score(terms, "f.path"))) AS hit FROM files f WHERE f.project_id = ? AND (\(score(terms, "f.path"))) > 0 ORDER BY hit DESC, length(f.path) LIMIT ?", bound + [project] + bound + [top]) {
 				files.append((row.int(0), row.text(1)))
 			}
-			symbols += store.rows("SELECT \(columns()), (\(score(terms, "s.name"))) AS hit FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN (\(Index.named)) AND hit > 0 ORDER BY hit DESC, length(s.name), f.path LIMIT ?", bound + [project, top])
+			symbols += store.rows("SELECT \(columns()), (\(score(terms, "s.name"))) AS hit FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.kind IN (\(Index.named)) AND (\(score(terms, "s.name"))) > 0 ORDER BY hit DESC, length(s.name), f.path LIMIT ?", bound + [project] + bound + [top])
 		}
 		if let file, let row = store.rows("SELECT id, path FROM files WHERE project_id = ? AND path = ?", [project, file]).first, !files.contains(where: { $0.id == row.int(0) }) {
 			files.append((row.int(0), row.text(1)))
@@ -427,7 +427,7 @@ enum Graph {
 		}
 		var tasks: [Int] = wanted.map { [$0] } ?? []
 		if !terms.isEmpty {
-			for row in store.rows("SELECT t.id, (\(score(terms, "t.title || ' ' || t.slug"))) AS hit FROM tasks t WHERE t.project_id = ? AND hit > 0 ORDER BY hit DESC, t.id DESC LIMIT ?", bound + [project, top]) where !tasks.contains(row.int(0)) {
+			for row in store.rows("SELECT t.id, (\(score(terms, "t.title || ' ' || t.slug"))) AS hit FROM tasks t WHERE t.project_id = ? AND (\(score(terms, "t.title || ' ' || t.slug"))) > 0 ORDER BY hit DESC, t.id DESC LIMIT ?", bound + [project] + bound + [top]) where !tasks.contains(row.int(0)) {
 				tasks.append(row.int(0))
 			}
 		}
@@ -568,7 +568,7 @@ enum Graph {
 		let parts = given.replacingOccurrences(of: "::", with: ".").components(separatedBy: ".")
 		let name = parts.last ?? given
 		let container = parts.count > 1 ? parts[parts.count - 2] : nil
-		let defs = store.rows("SELECT \(columns()), s.file_id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (? IS NULL OR s.container = ? OR f.path LIKE '%' || ? || '%') ORDER BY f.path, s.line LIMIT 4", [project, name, container, container, container])
+		let defs = store.rows("SELECT \(columns()), s.file_id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (CAST(? AS text) IS NULL OR s.container = ? OR f.path LIKE '%' || ? || '%') ORDER BY f.path, s.line LIMIT 4", [project, name, container, container, container])
 		guard !defs.isEmpty else {
 			_ = Base.fail("graph: \(given) is no file, folder or symbol in the index")
 			return nil
@@ -949,7 +949,7 @@ enum Graph {
 			guard let from = ends[0] else { return Base.fail("graph: plan \(plan.id) has no node named \(args[2])") }
 			guard let to = ends[1] else { return Base.fail("graph: plan \(plan.id) has no node named \(args[3])") }
 			let rel = named["rel"].flatMap { $0.isEmpty ? nil : $0 } ?? "uses"
-			guard store.exec("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'plan_node', ?, ?, 'plan_node', ?, '', '', ?)", [project, from, rel, String(to), Tasks.stamp()]) else { return Base.fail("graph: cannot write the edge") }
+			guard store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'plan_node', ?, ?, 'plan_node', ?, '', '', ?) ON CONFLICT DO NOTHING", [project, from, rel, String(to), Tasks.stamp()]) else { return Base.fail("graph: cannot write the edge") }
 			Index.graph()?.write(add: [GraphEdge(project, "plan_node", from, rel, "plan_node", to)])
 			Base.say("graph: \(args[2]) \(rel) \(args[3]) in plan \(plan.id)")
 			return 0

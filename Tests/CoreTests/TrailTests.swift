@@ -37,7 +37,7 @@ func trailProject(_ files: [String: String]) throws -> (root: String, store: Sto
 }
 
 func trailTask(_ store: Store, _ project: Int, _ id: Int, session: String = "", status: String = "doing", graph: GraphStore? = nil) {
-	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, status, title) VALUES (?, ?, ?, '', '', ?, 'trail')", [project, id, "trail-\(id)", status]))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, status, title) VALUES (?, ?, ?, '', '2026-01-01T00:00:00Z', ?, 'trail')", [project, id, "trail-\(id)", status]))
 	Tasks.related(project, id, ["session": session], graph: graph)
 }
 
@@ -142,17 +142,17 @@ func trailTexts(_ source: String, _ language: String) -> [String] {
 @Test func trailSolutionChainsPlanLookupsAndCommits() throws {
 	let (_, store, project) = try trailProject(["trail/sol.go": "package sol\n\nfunc Idle() int { return 3 }\n"])
 	trailTask(store, project, 8)
-	for (title, at) in [("first plan", "a"), ("second plan", "b")] {
+	for (title, at) in [("first plan", "2026-01-01T00:00:00Z"), ("second plan", "2026-01-02T00:00:00Z")] {
 		#expect(store.exec("INSERT INTO plans (project_id, title, task_id, commit_sha, at) VALUES (?, ?, 8, '', ?)", [project, title, at]))
 	}
-	let newest = store.last
+	let newest = store.rows("SELECT max(id) FROM plans").first?.int(0) ?? 0
 	for tool in ["Read", "Read", "Grep"] {
-		#expect(store.exec("INSERT INTO task_contexts (project_id, task_id, session, tool, target, transcript, start, length, at) VALUES (?, 8, '', ?, 't', '', 0, 1, '')", [project, tool]))
+		#expect(store.exec("INSERT INTO task_contexts (project_id, task_id, session, tool, target, transcript, start, length, at) VALUES (?, 8, '', ?, 't', '', 0, 1, '2026-01-01T00:00:00Z')", [project, tool]))
 	}
 	for (sha, path) in [("aaaaaaaaaaaa1", "trail/sol.go"), ("aaaaaaaaaaaa1", "trail/other.go"), ("bbbbbbbbbbbb2", "trail/sol.go")] {
 		#expect(store.exec("INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (?, 8, ?, 'me', '2026-12-03T12:00:00Z', 'subject', ?, 1, 0)", [project, sha, path]))
 	}
-	#expect(store.exec("INSERT INTO solutions (project_id, task_id, plan_id, commit_sha, contexts, tools, at) VALUES (?, 8, NULL, 'aaaaaaaaaaaa1', 9, 'Bash:1', 'x')", [project]))
+	#expect(store.exec("INSERT INTO solutions (project_id, task_id, plan_id, commit_sha, contexts, tools, at) VALUES (?, 8, NULL, 'aaaaaaaaaaaa1', 9, 'Bash:1', '2026-01-01T00:00:00Z')", [project]))
 	#expect(Trail.solution(store, project, 8) == 1)
 	#expect(Trail.solution(store, project, 8) == 0)
 	let rows = store.rows("SELECT commit_sha, plan_id, contexts, tools FROM solutions WHERE project_id = ? AND task_id = 8 ORDER BY id", [project])

@@ -1961,7 +1961,7 @@ enum Cache {
 	}
 
 	static func put(_ store: Store, _ entries: [(hash: String, path: String, parsed: Parsed)]) {
-		store.many("INSERT OR REPLACE INTO parse_cache (hash, key, version, parsed, view, at) VALUES (?, ?, ?, ?, ?, ?)", entries.compactMap { entry in
+		store.many("INSERT INTO parse_cache (hash, key, version, parsed, view, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash, key, version) DO UPDATE SET parsed = excluded.parsed, view = excluded.view, at = excluded.at", entries.compactMap { entry in
 			guard let json = try? JSONEncoder().encode(entry.parsed), let packed = try? (json as NSData).compressed(using: .lzfse) else { return nil }
 			var view: Data?
 			if !entry.parsed.view.isEmpty {

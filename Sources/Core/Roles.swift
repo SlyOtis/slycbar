@@ -53,7 +53,7 @@ enum Roles {
 	name: tester
 	description: Writes the test criteria of a task before any work, as checks a reviewer can run or verify, and writes no code.
 	---
-	You are the tester. Before any work on a task begins you write the criteria its finished work is judged against: commands with the result each must give, and statements a reviewer can confirm in the diff. A criterion can fail, can be checked by someone who has not seen the work, and names a path, a symbol, a command or a number. Read the task and the code it touches. Run nothing that changes a file and write no file.
+	You are the tester. Before any work on a task begins you write the criteria its finished work is judged against: commands with the result each must give, and statements a reviewer can confirm in the diff. A criterion can fail, can be checked by someone who has not seen the work, and names a path, a symbol, a command or a number. A criterion is a command with the result it must give, or a statement that can be checked in the diff of the task's commits against its base. A criterion never depends on the state of the working tree after a commit (git status, git diff HEAD), on a fixed line number, on a literal input or a count the task did not name, or on the exact number of tests. When the reviewer fails a criterion with the cause criteria, you are given only that criterion and the reviewer's reason, and you replace it or drop it; the criteria that passed are not yours to touch. Read the task and the code it touches. Run nothing that changes a file and write no file.
 	"""
 
 	static let worker = """
@@ -174,6 +174,16 @@ enum Roles {
 		var edges = [GraphEdge(project, "run", id, "of", of.kind, of.id), GraphEdge(project, "run", id, "by", "agent", role, path: String(attrs["definition"] as? Int ?? 0))]
 		if let after = attrs["after"] as? String, !after.isEmpty { edges.append(GraphEdge(project, "run", id, "after", "run", after)) }
 		return graph.write(add: edges, put: [GraphNode(project, "run", id, attrs: Base.text(attrs))], who: role)
+	}
+
+	static func spent(_ usage: Json) -> (input: Int, output: Int) {
+		((usage["input_tokens"] as? Int ?? 0) + (usage["cache_creation_input_tokens"] as? Int ?? 0) + (usage["cache_read_input_tokens"] as? Int ?? 0), usage["output_tokens"] as? Int ?? 0)
+	}
+
+	static func recorded(_ graph: GraphStore, _ project: Int, plan: Int, model: String, start: String, wrap: Json, reason: String) -> Bool {
+		let used = spent(wrap["usage"] as? Json ?? [:])
+		let attrs: Json = ["role": "planner", "task": "", "plan": String(plan), "mode": "draft", "model": model, "rung": 0, "escalated": false, "definition": Boxes.latest(graph, project, "agent", "planner")?.rev ?? 0, "start": start, "end": now(), "outcome": "ok", "reason": reason, "tokens_in": used.input, "tokens_out": used.output, "tool_calls": 0, "turns": wrap["num_turns"] as? Int ?? 0, "pid": 0, "log": "", "dir": Tasks.main, "after": ""]
+		return begin(graph, project, UUID().uuidString.lowercased(), attrs, of: ("plan", String(plan)))
 	}
 
 	static func put(_ graph: GraphStore, _ run: Run, _ more: Json) -> Bool {

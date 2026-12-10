@@ -25,8 +25,7 @@ public enum Design {
 
 	static func board(_ store: Store, _ name: String, project: Int = Tasks.project) -> (id: Int, round: Int) {
 		if let found = store.rows("SELECT id, round FROM design_boards WHERE project_id = ? AND name = ?", [project, name]).first { return (found.int(0), found.int(1)) }
-		store.exec("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, ?, ?, 1, ?)", [project, name, name == screens ? "screens" : "inspiration", Tasks.stamp()])
-		return (store.last, 1)
+		return (store.rows("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, ?, ?, 1, ?) RETURNING id", [project, name, name == screens ? "screens" : "inspiration", Tasks.stamp()]).first?.int(0) ?? 0, 1)
 	}
 
 	static func hex(_ r: Double, _ g: Double, _ b: Double) -> String {
@@ -123,7 +122,7 @@ public enum Design {
 	}
 
 	static func record(_ store: Store, _ kind: String, _ subject: String, _ image: Int?, _ source: String, _ given: [String: String], project: Int = Tasks.project) {
-		store.exec("INSERT OR IGNORE INTO design_ledger (project_id, kind, subject, image_id, source, licence, author, at) VALUES (?, ?, ?, ?, ?, '', '', ?)", [project, kind, subject, image, source, Tasks.stamp()])
+		store.exec("INSERT INTO design_ledger (project_id, kind, subject, image_id, source, licence, author, at) VALUES (?, ?, ?, ?, ?, '', '', ?) ON CONFLICT DO NOTHING", [project, kind, subject, image, source, Tasks.stamp()])
 		for key in ["source", "licence", "author"] {
 			if let value = given[key] { store.exec("UPDATE design_ledger SET \(key) = ?, at = ? WHERE project_id = ? AND kind = ? AND subject = ?", [value, Tasks.stamp(), project, kind, subject]) }
 		}
@@ -132,7 +131,7 @@ public enum Design {
 	static func hold(_ store: Store, _ held: (id: Int, round: Int), _ found: (data: Data, name: String, source: String), _ board: String, _ note: String, _ given: [String: String], project: Int = Tasks.project) -> (said: String, image: Int)? {
 		guard let made = picture(found.data) else { return nil }
 		let hash = Insecure.SHA1.hash(data: found.data).map { String(format: "%02x", $0) }.joined()
-		store.exec("INSERT OR IGNORE INTO design_images (board_id, name, source, hash, width, height, image, thumb, tab, small, palette, note, round, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		store.exec("INSERT INTO design_images (board_id, name, source, hash, width, height, image, thumb, tab, small, palette, note, round, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
 			[held.id, found.name, found.source, hash, made.width, made.height, found.data, made.thumb, made.tab, made.check, made.palette.joined(separator: ","), note, held.round, Tasks.stamp()])
 		let id = store.rows("SELECT id FROM design_images WHERE board_id = ? AND hash = ?", [held.id, hash]).first?.int(0) ?? 0
 		record(store, "image", String(id), id, found.source, given, project: project)
@@ -564,7 +563,7 @@ public enum Design {
 	}
 
 	static func spec(_ store: Store, _ project: Int, _ name: String?) -> Json? {
-		let row = name.map { store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND name = ?", [project, $0]).first } ?? store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND chosen = 1", [project]).first
+		let row = name.map { store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND name = ?", [project, $0]).first } ?? store.rows("SELECT id, name, palette, spec, entry FROM design_concepts WHERE project_id = ? AND chosen = true", [project]).first
 		guard let row else { return nil }
 		var out = Base.parse(row.text(3)).flatMap { $0.isEmpty ? nil : $0 } ?? build(row.text(1), row.text(2).split(separator: ",").map(String.init), shown(store, project, row.int(0)))
 		if let entry = Base.parse(row.text(4)), !entry.isEmpty { out["entry"] = entry }
@@ -625,7 +624,7 @@ public enum Design {
 	}
 
 	static func entries(_ store: Store, _ kind: String?) -> [Json] {
-		store.rows("SELECT l.kind, l.subject, coalesce(i.name, ''), l.source, l.licence, l.author, l.at FROM design_ledger l LEFT JOIN design_images i ON i.id = l.image_id WHERE l.project_id = ? AND (?2 IS NULL OR l.kind = ?2) ORDER BY l.kind, coalesce(l.image_id, 0), l.subject", [Tasks.project, kind]).map {
+		store.rows("SELECT l.kind, l.subject, coalesce(i.name, ''), l.source, l.licence, l.author, l.at FROM design_ledger l LEFT JOIN design_images i ON i.id = l.image_id WHERE l.project_id = ? AND (CAST(?2 AS text) IS NULL OR l.kind = ?2) ORDER BY l.kind, coalesce(l.image_id, 0), l.subject", [Tasks.project, kind]).map {
 			["kind": $0.text(0), "subject": $0.text(1), "name": $0.text(2), "source": $0.text(3), "licence": $0.text(4), "author": $0.text(5), "at": $0.text(6)] as Json
 		}
 	}
@@ -675,9 +674,9 @@ public enum Design {
 			Base.say("design: concept \(name) dropped")
 			return 0
 		}
-		store.exec("INSERT OR IGNORE INTO design_concepts (project_id, name, chosen, palette, spec, at) VALUES (?, ?, 0, '', '', ?)", [Tasks.project, name, Tasks.stamp()])
+		store.exec("INSERT INTO design_concepts (project_id, name, chosen, palette, spec, at) VALUES (?, ?, false, '', '', ?) ON CONFLICT DO NOTHING", [Tasks.project, name, Tasks.stamp()])
 		guard let id = store.rows("SELECT id FROM design_concepts WHERE project_id = ? AND name = ?", [Tasks.project, name]).first?.int(0) else { return Base.fail("design: concept \(name) could not be written") }
-		ids(named["add"]).forEach { store.exec("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) SELECT ?1, 'concept', ?2, 'takes', 'image', CAST(id AS TEXT), ?4 FROM design_images WHERE id = ?3", [Tasks.project, id, $0, Tasks.stamp()]) }
+		ids(named["add"]).forEach { store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) SELECT ?1, 'concept', ?2, 'takes', 'image', CAST(id AS TEXT), ?4 FROM design_images WHERE id = ?3 ON CONFLICT DO NOTHING", [Tasks.project, id, $0, Tasks.stamp()]) }
 		Index.graph()?.write(add: ids(named["add"]).filter { !store.rows("SELECT 1 FROM design_images WHERE id = ?", [$0]).isEmpty }.map { GraphEdge(Tasks.project, "concept", id, "takes", "image", $0) })
 		ids(named["remove"]).forEach { store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'takes' AND target_kind = 'image' AND target = ?", [Tasks.project, id, String($0)]) }
 		Index.graph()?.write(drop: [Drop(Tasks.project, sourceKind: "concept", sources: [id], rels: ["takes"], targetKind: "image", targets: ids(named["remove"]))])
@@ -888,7 +887,7 @@ public enum Design {
 			if let made { store.exec("UPDATE design_concepts SET spec = ?, at = ? WHERE project_id = ? AND id = ?", [Base.text(made), Tasks.stamp(), Tasks.project, row.int(0)]) }
 			if named["rule"] != nil {
 				store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'concept' AND source_id = ? AND rel = 'rules'", [Tasks.project, row.int(0)])
-				picked.forEach { store.exec("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) VALUES (?, 'concept', ?, 'rules', 'rule', ?, ?)", [Tasks.project, row.int(0), String($0), Tasks.stamp()]) }
+				picked.forEach { store.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, at) VALUES (?, 'concept', ?, 'rules', 'rule', ?, ?) ON CONFLICT DO NOTHING", [Tasks.project, row.int(0), String($0), Tasks.stamp()]) }
 			}
 		}
 		if named["rule"] != nil {

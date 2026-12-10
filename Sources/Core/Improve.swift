@@ -135,8 +135,7 @@ enum Improve {
 	static func record(_ store: Store, _ project: Int, _ found: Analysis, seconds: Double, text: String, review: Int?) -> Int? {
 		var id = 0
 		guard store.transaction({
-			store.exec("INSERT INTO improve_runs (project_id, since, seconds, transcripts, calls, dropped, review_id, report, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, found.since, seconds, found.transcripts, found.calls, found.findings.first { $0.kind == "dropped" }?.count ?? 0, review, text, Tasks.stamp()])
-			id = store.last
+			id = store.rows("INSERT INTO improve_runs (project_id, since, seconds, transcripts, calls, dropped, review_id, report, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id", [project, found.since, seconds, found.transcripts, found.calls, found.findings.first { $0.kind == "dropped" }?.count ?? 0, review, text, Tasks.stamp()]).first?.int(0) ?? 0
 			store.many("INSERT INTO improve_findings (run_id, kind, key, title, count, sessions, seconds, tokens, examples, extra, status, proposal_kind, proposal_name, proposal_path, proposal_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", found.findings.filter { $0.kind != "dropped" }.map { [id, $0.kind, $0.key, $0.title, $0.count, $0.sessions, $0.seconds, $0.tokens, Base.text($0.examples), $0.extra, $0.status, $0.proposal.kind, $0.proposal.name, $0.proposal.path, $0.proposal.code] })
 		}) else { return nil }
 		return id
@@ -873,8 +872,8 @@ enum Improve {
 		for row in reopened {
 			out.append(Finding(kind: "reopened", key: "reopened " + row[0], title: row[0], count: Int(row[1]) ?? 1, sessions: 1, examples: [row[0]]))
 		}
-		for table in query(store, "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE '%gate%' OR name LIKE '%outcome%')").map({ $0[0] }) {
-			let columns = query(store, "SELECT name FROM pragma_table_info('\(table)')").map { $0[0] }
+		for table in query(store, "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND (table_name LIKE '%gate%' OR table_name LIKE '%outcome%') ORDER BY table_name").map({ $0[0] }) {
+			let columns = query(store, "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '\(table)' ORDER BY ordinal_position").map { $0[0] }
 			let keys = columns.filter { ["gate", "name", "kind", "status", "result", "outcome"].contains($0) }
 			guard !keys.isEmpty else { continue }
 			let list = keys.joined(separator: ", ")

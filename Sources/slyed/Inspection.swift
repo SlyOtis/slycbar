@@ -123,12 +123,12 @@ struct Inspection {
 		for row in rows("SELECT s.id, c.at FROM task_change_symbols x JOIN task_changes c ON c.id = x.change_id JOIN symbols s ON s.name = x.name AND s.file_id = ?2 WHERE c.project_id = (SELECT id FROM projects WHERE root = ?1) AND c.path = ?3", [file, out.relative]) {
 			if let at = stamp(row[1]) { changed[n(row[0]), default: []].append(at) }
 		}
-		for row in rows("SELECT s.id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, coalesce(u.refs, 0), coalesce(u.files, 0), coalesce(u.unused, 0) FROM symbols s LEFT JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id = ?2 AND s.kind IN (\(named), 'const', 'variable') ORDER BY s.line", [file]) {
+		for row in rows("SELECT s.id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, coalesce(u.refs, 0), coalesce(u.files, 0), coalesce(CAST(u.unused AS integer), 0) FROM symbols s LEFT JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id = ?2 AND s.kind IN (\(named), 'const', 'variable') ORDER BY s.line", [file]) {
 			let id = n(row[0])
 			let symbol = Symbol(id: id, kind: row[1], name: row[2], line: n(row[3]), refs: n(row[4]), files: n(row[5]), unused: row[6] == "1", callers: callers[id] ?? [], calls: calls[id] ?? [], changes: weeks(changed[id] ?? []))
 			if ["const", "variable"].contains(row[1]) { out.constants.append(symbol) } else { out.symbols.append(symbol) }
 		}
-		for row in rows("SELECT l.kind, l.value, group_concat(DISTINCT l.line), u.places, u.files FROM literals l JOIN literal_uses u ON u.project_id = (SELECT id FROM projects WHERE root = ?1) AND u.kind = l.kind AND u.value = l.value WHERE l.file_id = ?2 GROUP BY l.kind, l.value ORDER BY u.files DESC, u.places DESC LIMIT 60", [file]) {
+		for row in rows("SELECT l.kind, l.value, (SELECT string_agg(CAST(x.line AS text), ',' ORDER BY x.line) FROM (SELECT DISTINCT m.line FROM literals m WHERE m.file_id = l.file_id AND m.kind = l.kind AND m.value = l.value) x), u.places, u.files FROM literals l JOIN literal_uses u ON u.project_id = (SELECT id FROM projects WHERE root = ?1) AND u.kind = l.kind AND u.value = l.value WHERE l.file_id = ?2 GROUP BY l.kind, l.value, l.file_id, u.places, u.files ORDER BY u.files DESC, u.places DESC LIMIT 60", [file]) {
 			let elsewhere = rows("SELECT f.path, l.line FROM literals l JOIN files f ON f.id = l.file_id WHERE f.project_id = (SELECT id FROM projects WHERE root = ?1) AND l.kind = ?2 AND l.value = ?3 AND l.file_id != ?4 ORDER BY f.path LIMIT 6", [row[0], row[1], file]).map { Link(id: $0[0] + ":" + $0[1], title: $0[0], path: $0[0], line: n($0[1]), count: 1, symbol: 0) }
 			out.values.append(Value(id: row[0] + ":" + row[1], kind: row[0], value: row[1], lines: row[2], places: n(row[3]), files: n(row[4]), elsewhere: elsewhere))
 		}

@@ -9,7 +9,7 @@ struct InsightGraph: View {
 	func words(_ at: Int) -> String {
 		let day = course.days[at]
 		var said = ["\(day.total) " + (day.plain > 0 ? unit : "runs")]
-		for (count, name) in [(day.passed, "passed"), (day.failed, "failed"), (day.stale, "stale"), (day.open, "open")] where count > 0 {
+		for (count, name) in [(day.passed, "passed"), (day.failed, "failed"), (day.timeouts, "of them timed out"), (day.stale, "stale"), (day.open, "open")] where count > 0 {
 			said.append("\(count) " + name)
 		}
 		if day.tokens > 0 {

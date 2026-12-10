@@ -50,8 +50,7 @@ enum Evaluate {
 			numbers[parts[0]] = value
 		}
 		guard let name = words.first, let ran = named["ran"], !ran.isEmpty, let verdict = named["verdict"], verdict.range(of: "^[a-z][a-z-]*$", options: .regularExpression) != nil, let project = Index.project(store, root, create: true) else { return Base.fail(Scout.evaluateUsage, 2) }
-		store.exec("INSERT INTO evaluation_runs (project_id, bench, ran, numbers, verdict, at) VALUES (?, ?, ?, ?, ?, ?)", [project, name, ran, Base.text(numbers as Json), verdict, Tasks.stamp()])
-		Base.say("evaluate: run \(store.last) of \(name) kept, \(verdict)")
+		Base.say("evaluate: run \(store.rows("INSERT INTO evaluation_runs (project_id, bench, ran, numbers, verdict, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id", [project, name, ran, Base.text(numbers as Json), verdict, Tasks.stamp()]).first?.int(0) ?? 0) of \(name) kept, \(verdict)")
 		return 0
 	}
 

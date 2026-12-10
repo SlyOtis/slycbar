@@ -67,6 +67,7 @@ final class Insight: ObservableObject {
 		let label: String
 		let value: Int
 		var failed = 0
+		var timeouts = 0
 	}
 
 	struct Cluster: Identifiable, Equatable {
@@ -162,6 +163,7 @@ final class Insight: ObservableObject {
 		let plan: String
 		let model: String
 		let outcome: String
+		let reason: String
 		let escalated: Bool
 		let tokensIn: Int
 		let tokensOut: Int
@@ -180,6 +182,7 @@ final class Insight: ObservableObject {
 	struct Day: Equatable {
 		var passed = 0
 		var failed = 0
+		var timeouts = 0
 		var stale = 0
 		var open = 0
 		var plain = 0
@@ -222,6 +225,7 @@ final class Insight: ObservableObject {
 		let label: String
 		let value: Int
 		var failed = 0
+		var timeouts = 0
 		var note = ""
 		var at: Date?
 		var target = Target.none
@@ -288,6 +292,7 @@ final class Insight: ObservableObject {
 		var history: [Cluster] = []
 		var boxes: [Box] = []
 		var trouble = ""
+		var waits: [String] = []
 		var stale: [String: String] = [:]
 		var phases: [Phase] = []
 		var pass: Pass?
@@ -333,6 +338,11 @@ final class Insight: ObservableObject {
 		return made
 	}()
 
+	static func elapsed(_ row: [Any?]) -> Double {
+		guard let end = plain.date(from: row.text(0)), let start = plain.date(from: row.text(1)) else { return 0 }
+		return end.timeIntervalSince(start)
+	}
+
 	@Published var project = "" {
 		didSet {
 			opened = ""
@@ -355,6 +365,7 @@ final class Insight: ObservableObject {
 	@Published var history: [Cluster] = []
 	@Published var boxes: [Box] = []
 	@Published var trouble = ""
+	@Published var waits: [String] = []
 	@Published var stale: [String: String] = [:]
 	@Published var phases: [Phase] = []
 	@Published var pass: Pass?
@@ -423,6 +434,7 @@ final class Insight: ObservableObject {
 		}
 		if read.parts.contains("flow") {
 			if stale != read.stale { stale = read.stale }
+			if waits != read.waits { waits = read.waits }
 			if pass != read.pass { pass = read.pass }
 			if doubt != read.doubt { doubt = read.doubt }
 			if courses != read.courses { courses = read.courses }
@@ -723,6 +735,7 @@ final class Insight: ObservableObject {
 		let shelved = made.parts.contains("boxes") ? made.boxes : ask.boxed
 		if fresh("flow", [base, nodes, edits, edges, lit.sorted().joined(separator: ",")].joined(separator: "|")) {
 			made.stale = staling(graph, pid)
+			made.waits = ask.project.isEmpty ? [] : String(decoding: call(Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", ["loop", "status", "--here"], dir: ask.project).out, as: UTF8.self).components(separatedBy: "\n").drop { $0 != "waits" }.dropFirst().prefix { $0.hasPrefix("  ") }.map { $0.trimmingCharacters(in: .whitespaces) }
 			made.pass = reviewing(store, ask.project)
 			made.doubt = doubting(store, ask.project)
 			let tail = runs()
@@ -751,7 +764,7 @@ final class Insight: ObservableObject {
 		}
 		if ask.shown.contains("measures") {
 			let wide = graph?.rows("SELECT string_agg(relname || ':' || n_tup_ins || '.' || n_tup_upd || '.' || n_tup_del, ',' ORDER BY relname) FROM pg_stat_user_tables WHERE relname IN ('nodes', 'edges', 'revisions', 'blobs', 'file_revisions')").first?.text(0) ?? ""
-			if fresh("measures", [base, ask.wanted, store.rows("PRAGMA data_version").first?.text(0) ?? "", wide].joined(separator: "|")) {
+			if fresh("measures", [base, ask.wanted, String(store.rows("SELECT coalesce(max(id), 0) FROM task_revisions").first?.int(0) ?? 0), wide].joined(separator: "|")) {
 				made.measures = measuring(store, graph, ask.project, ask.wanted)
 				send(false)
 			}
@@ -815,7 +828,7 @@ final class Insight: ObservableObject {
 		guard let graph else { return [] }
 		return graph.rows("SELECT project, id, attrs::text FROM nodes WHERE kind = 'run' AND ($1::int IS NULL OR project = $1::int) ORDER BY attrs ->> 'start', id", [project]).compactMap { row in
 			guard let attrs = (try? JSONSerialization.jsonObject(with: Data(row.text(2).utf8))) as? [String: Any] else { return nil }
-			return Run(project: row.int(0), id: row.text(1), role: attrs["role"] as? String ?? "", task: attrs["task"] as? String ?? "", plan: attrs["plan"] as? String ?? "", model: attrs["model"] as? String ?? "", outcome: attrs["outcome"] as? String ?? "",
+			return Run(project: row.int(0), id: row.text(1), role: attrs["role"] as? String ?? "", task: attrs["task"] as? String ?? "", plan: attrs["plan"] as? String ?? "", model: attrs["model"] as? String ?? "", outcome: attrs["outcome"] as? String ?? "", reason: attrs["reason"] as? String ?? "",
 				escalated: attrs["escalated"] as? Bool == true, tokensIn: attrs["tokens_in"] as? Int ?? 0, tokensOut: attrs["tokens_out"] as? Int ?? 0, calls: attrs["tool_calls"] as? Int ?? 0, turns: attrs["turns"] as? Int ?? 0, start: attrs["start"] as? String ?? "", end: attrs["end"] as? String ?? "")
 		}
 	}
@@ -858,7 +871,7 @@ final class Insight: ObservableObject {
 	static func figuring(_ store: Store, _ project: String, _ days: [String], _ stale: [String: String]) -> Figures {
 		func number(_ sql: String, _ args: [Any?]) -> Int { store.rows(sql, args).first?.int(0) ?? 0 }
 		let prior = dated.string(from: Date().addingTimeInterval(-Double(2 * days.count - 1) * 86400))
-		let first = store.rows(landed + "SELECT coalesce(sum(o.first_pass = 1), 0), count(o.first_pass) FROM landed l JOIN task_outcomes o ON o.project_id = l.pid AND o.task_id = l.tid WHERE l.at >= ?2", [project, days[0]]).first
+		let first = store.rows(landed + "SELECT coalesce(sum(CASE WHEN o.first_pass THEN 1 ELSE 0 END), 0), count(o.first_pass) FROM landed l JOIN task_outcomes o ON o.project_id = l.pid AND o.task_id = l.tid WHERE l.at >= ?2", [project, days[0]]).first
 		let spent = "SELECT coalesce(sum(m.input + m.output + m.cache_write + m.cache_read), 0) FROM landed l JOIN task_outcome_models m ON m.project_id = l.pid AND m.task_id = l.tid WHERE l.at >= ?2 AND l.at < ?3"
 		let judged = first?.int(1) ?? 0
 		return Figures(first: judged == 0 ? nil : (first?.int(0) ?? 0) * 100 / judged, landed: number(landed + "SELECT count(*) FROM landed WHERE at >= ?2", [project, days[0]]),
@@ -893,12 +906,12 @@ final class Insight: ObservableObject {
 		let used = [
 			Rank(title: "Tools", unit: "calls", tip: "Tools by calls in the transcripts of the sessions running now, a failed call in red", items: top(tools) { Item(label: $0, value: $1, failed: failed[$0] ?? 0) }),
 			Rank(title: "Models", unit: "tokens", tip: "Models by tokens, over the tasks landed in the range", items: spent.map { Item(label: $0.text(0).replacingOccurrences(of: "claude-", with: ""), value: $0.int(1)) }),
-			Rank(title: "Roles", unit: "runs", tip: "Roles by runs started in the range, a run that did not pass in red", items: ranged.sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.prefix(6).map { Item(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.open && !$0.passed }.count) }),
+			Rank(title: "Roles", unit: "runs", tip: "Roles by runs started in the range, a run that did not pass in red", items: ranged.sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.prefix(6).map { Item(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.open && !$0.passed }.count, timeouts: $0.value.filter { $0.outcome == "timeout" }.count) }),
 			Rank(title: "Files", unit: "touches", tip: "Files read, written or edited most in the transcripts of the sessions running now, click to open", items: top(files) { Item(label: ($0 as NSString).lastPathComponent, value: $1, note: ($0 as NSString).deletingLastPathComponent, target: .file($0)) }),
 			Rank(title: "Commands", unit: "runs", tip: "Shell commands run most in the transcripts of the sessions running now", items: top(commands) { Item(label: $0, value: $1) }),
 			Rank(title: "Skills and agents", unit: "uses", tip: "Skills and subagents invoked most in the transcripts of the sessions running now", items: top(skills) { Item(label: $0, value: $1) })]
 		let tail = runs.filter { !$0.start.isEmpty }.suffix(6).reversed().map { run in
-			Item(label: run.role + " · " + (run.task.isEmpty ? "plan " + run.plan : "#" + run.task), value: 0, failed: !run.open && !run.passed ? 1 : 0, note: run.open ? "running" : run.outcome, at: moment(run.start), target: run.task.isEmpty ? .none : .task(roots[run.project] ?? "", run.task))
+			Item(label: run.role + " · " + (run.task.isEmpty ? "plan " + run.plan : "#" + run.task), value: 0, failed: !run.open && !run.passed ? 1 : 0, note: run.open ? "running" : run.outcome == "timeout" ? "timeout, " + run.reason : run.outcome, at: moment(run.start), target: run.task.isEmpty ? .none : .task(roots[run.project] ?? "", run.task))
 		}
 		let commits = graph?.rows("SELECT e.project, e.target, c.attrs ->> 'subject', c.attrs ->> 'at' FROM (SELECT DISTINCT project, target FROM edges WHERE rel = 'landed in' AND target_kind = 'commit' AND ($1::int IS NULL OR project = $1::int)) e JOIN nodes c ON c.project = e.project AND c.kind = 'commit' AND c.id = e.target ORDER BY 4 DESC LIMIT 6", [pid]) ?? []
 		let boxes = graph?.rows("SELECT project, kind, id, who, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM revisions WHERE kind IN " + kinds + " AND change ->> 'box' = 'put' AND ($1::int IS NULL OR project = $1::int) ORDER BY rev DESC LIMIT 6", [pid]) ?? []
@@ -952,6 +965,7 @@ final class Insight: ObservableObject {
 					course.days[at].stale += 1
 				} else {
 					course.days[at].failed += 1
+					course.days[at].timeouts += run.outcome == "timeout" ? 1 : 0
 				}
 				course.days[at].tokens += run.tokens
 				course.days[at].climbed += run.escalated ? 1 : 0
@@ -987,9 +1001,9 @@ final class Insight: ObservableObject {
 				courses["landed"]?.runs += 1
 			}
 		}
-		let over = store.rows(landed + "SELECT (julianday(at) - julianday(made)) * 86400 FROM landed WHERE at IS NOT NULL AND made != '' AND at >= ?2", [project, days[0]]).map { $0.real(0) }.filter { $0 > 0 }.sorted()
+		let over = store.rows(landed + "SELECT at, made FROM landed WHERE at IS NOT NULL AND at >= ?2", [project, days[0]]).map { elapsed($0) }.filter { $0 > 0 }.sorted()
 		courses["landed"]?.median = over.isEmpty ? nil : over[over.count / 2]
-		for row in store.rows(landed + "SELECT substr(l.at, 1, 10), sum(m.input + m.output + m.cache_write + m.cache_read) FROM landed l JOIN task_outcome_models m ON m.project_id = l.pid AND m.task_id = l.tid WHERE l.at >= ?2 GROUP BY 1", [project, days[0]]) {
+		for row in store.rows(landed + "SELECT substr(CAST(l.at AS text), 1, 10), sum(m.input + m.output + m.cache_write + m.cache_read) FROM landed l JOIN task_outcome_models m ON m.project_id = l.pid AND m.task_id = l.tid WHERE l.at >= ?2 GROUP BY 1", [project, days[0]]) {
 			guard let at = index[row.text(0)] else { continue }
 			courses["landed"]?.days[at].tokens += row.int(1)
 			courses["landed"]?.tokens += row.int(1)
@@ -1014,12 +1028,12 @@ final class Insight: ObservableObject {
 			return days.map { by[$0] ?? 0 }
 		}
 		func per(_ value: Double) -> String { String(format: "%.1f", value) }
-		let over = store.rows(landed + "SELECT (julianday(at) - julianday(made)) * 86400 FROM landed WHERE at IS NOT NULL AND made != ''", [project]).map { $0.real(0) }.filter { $0 > 0 }.sorted()
+		let over = store.rows(landed + "SELECT at, made FROM landed WHERE at IS NOT NULL", [project]).map { elapsed($0) }.filter { $0 > 0 }.sorted()
 		let done = store.rows("SELECT count(*) FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.status = 'done' AND " + outside, [project]).first?.int(0) ?? 0
-		let outcome = store.rows("SELECT count(*), coalesce(avg(o.turns), 0), coalesce(avg(o.gate_runs), 0), coalesce(avg(o.reopens), 0), coalesce(avg(o.rejections), 0), coalesce(avg(o.first_pass), 0), count(o.first_pass) FROM task_outcomes o JOIN projects p ON p.id = o.project_id WHERE " + outside, [project]).first
+		let outcome = store.rows("SELECT count(*), coalesce(avg(o.turns), 0), coalesce(avg(o.gate_runs), 0), coalesce(avg(o.reopens), 0), coalesce(avg(o.rejections), 0), coalesce(avg(CASE WHEN o.first_pass THEN 1.0 WHEN NOT o.first_pass THEN 0.0 END), 0), count(o.first_pass) FROM task_outcomes o JOIN projects p ON p.id = o.project_id WHERE " + outside, [project]).first
 		let rounds = store.rows("SELECT coalesce(avg(c), 0) FROM (SELECT count(*) AS c FROM task_notes n JOIN projects p ON p.id = n.project_id WHERE " + outside + " GROUP BY n.project_id, n.task_id)", [project]).first?.real(0) ?? 0
 		let causes = store.rows("SELECT g.cause, count(*) FROM task_gates g JOIN projects p ON p.id = g.project_id WHERE g.status NOT IN ('passed', 'accepted') AND " + outside + " GROUP BY g.cause ORDER BY 2 DESC", [project])
-		let reports = series(store.rows("SELECT substr(n.at, 1, 10), count(*) FROM task_notes n JOIN projects p ON p.id = n.project_id WHERE n.at >= ?2 AND " + outside + " GROUP BY 1", [project, days[0]]))
+		let reports = series(store.rows("SELECT substr(CAST(n.at AS text), 1, 10), count(*) FROM task_notes n JOIN projects p ON p.id = n.project_id WHERE n.at >= ?2 AND " + outside + " GROUP BY 1", [project, days[0]]))
 		let spread = store.rows("SELECT min(c, 5), count(*) FROM (SELECT count(*) AS c FROM task_notes n JOIN projects p ON p.id = n.project_id WHERE " + outside + " GROUP BY n.project_id, n.task_id) GROUP BY 1 ORDER BY 1", [project])
 		let passed = store.rows("SELECT coalesce(sum(o.first_pass = 1), 0), coalesce(sum(o.first_pass = 0), 0) FROM task_outcomes o JOIN projects p ON p.id = o.project_id WHERE o.first_pass IS NOT NULL AND " + outside, [project]).first
 		let cuts = [0, 600, 3600, 14400, 86400, Double.infinity]
@@ -1033,15 +1047,15 @@ final class Insight: ObservableObject {
 				bars: passed.map { [Bar(label: "first pass", value: $0.int(0)), Bar(label: "sent back", value: $0.int(1))] } ?? []),
 			Cluster(title: "Time to land", lines: [Line(label: "tasks landed", value: "\(done)"), Line(label: "take to land, median", value: over.isEmpty ? "-" : span(over[over.count / 2])),
 				Line(label: "take to land, mean", value: over.isEmpty ? "-" : span(over.reduce(0, +) / Double(over.count))), Line(label: "take to land, longest", value: over.last.map(span) ?? "-")],
-				trends: [Trend(title: "landed per day", values: series(store.rows(landed + "SELECT substr(at, 1, 10), count(*) FROM landed WHERE at >= ?2 GROUP BY 1", [project, days[0]])))],
+				trends: [Trend(title: "landed per day", values: series(store.rows(landed + "SELECT substr(CAST(at AS text), 1, 10), count(*) FROM landed WHERE at >= ?2 GROUP BY 1", [project, days[0]])))],
 				bars: ages.indices.map { at in Bar(label: ages[at], value: over.filter { $0 >= cuts[at] && $0 < cuts[at + 1] }.count) }),
 			Cluster(title: "Failures by cause", lines: causes.map { Line(label: $0.text(0), value: "\($0.int(1))") },
-				trends: [Trend(title: "gate failures per day", values: series(store.rows("SELECT substr(g.at, 1, 10), count(*) FROM task_gates g JOIN projects p ON p.id = g.project_id WHERE g.status NOT IN ('passed', 'accepted') AND g.at >= ?2 AND " + outside + " GROUP BY 1", [project, days[0]])))],
+				trends: [Trend(title: "gate failures per day", values: series(store.rows("SELECT substr(CAST(g.at AS text), 1, 10), count(*) FROM task_gates g JOIN projects p ON p.id = g.project_id WHERE g.status NOT IN ('passed', 'accepted') AND g.at >= ?2 AND " + outside + " GROUP BY 1", [project, days[0]])))],
 				bars: causes.map { Bar(label: $0.text(0), value: $0.int(1)) })]
 		for (title, column) in [("Tokens by role", "m.agent"), ("Tokens by model", "m.model")] {
 			let rows = store.rows("SELECT " + column + ", sum(m.input), sum(m.output), sum(m.cache_write + m.cache_read), sum(m.turns), count(DISTINCT m.task_id) FROM task_outcome_models m JOIN projects p ON p.id = m.project_id WHERE " + outside + " GROUP BY " + column + " ORDER BY sum(m.input + m.output + m.cache_write + m.cache_read) DESC", [project])
 			groups.append(Cluster(title: title, lines: rows.map { Line(label: $0.text(0), value: count($0.int(1) + $0.int(2) + $0.int(3)) + " · in " + count($0.int(1)) + " · out " + count($0.int(2)) + " · cache " + count($0.int(3)) + " · \($0.int(4)) turns · \($0.int(5)) tasks") },
-				trends: title == "Tokens by role" ? [Trend(title: "k tokens of the tasks landed per day", values: series(store.rows(landed + "SELECT substr(l.at, 1, 10), sum(m.input + m.output + m.cache_write + m.cache_read) / 1000 FROM landed l JOIN task_outcome_models m ON m.project_id = l.pid AND m.task_id = l.tid WHERE l.at >= ?2 GROUP BY 1", [project, days[0]])))] : [],
+				trends: title == "Tokens by role" ? [Trend(title: "k tokens of the tasks landed per day", values: series(store.rows(landed + "SELECT substr(CAST(l.at AS text), 1, 10), sum(m.input + m.output + m.cache_write + m.cache_read) / 1000 FROM landed l JOIN task_outcome_models m ON m.project_id = l.pid AND m.task_id = l.tid WHERE l.at >= ?2 GROUP BY 1", [project, days[0]])))] : [],
 				bars: rows.map { Bar(label: $0.text(0), value: $0.int(1) + $0.int(2) + $0.int(3)) }))
 		}
 		if !runs.isEmpty {
@@ -1054,9 +1068,9 @@ final class Insight: ObservableObject {
 				let outcomes = Dictionary(grouping: entry.value) { $0.open ? "running" : $0.outcome }.sorted { ($1.value.count, $0.key) < ($0.value.count, $1.key) }
 				return Line(label: entry.key, value: "\(entry.value.count) runs · " + outcomes.map { "\($0.key) \($0.value.count)" }.joined(separator: ", "))
 			}, trends: [Trend(title: "runs per day", values: series(Dictionary(grouping: runs, by: \.day).map { [$0.key, Int64($0.value.count)] as [Any?] }))],
-				bars: kept.map { Bar(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.open && !$0.passed }.count) }))
+				bars: kept.map { Bar(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.open && !$0.passed }.count, timeouts: $0.value.filter { $0.outcome == "timeout" }.count) }))
 			groups.append(Cluster(title: "Passed first time", lines: [Line(label: "every role", value: share(first))] + roles.map { Line(label: $0.key, value: share($0.value)) },
-				bars: roles.map { Bar(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.passed }.count) }))
+				bars: roles.map { Bar(label: $0.key, value: $0.value.count, failed: $0.value.filter { !$0.passed }.count, timeouts: $0.value.filter { $0.outcome == "timeout" }.count) }))
 			groups.append(Cluster(title: "Escalations", lines: [Line(label: "runs started a rung up", value: "\(runs.filter(\.escalated).count) of \(runs.count)")] + kept.map { Line(label: $0.key, value: "\($0.value.filter(\.escalated).count) of \($0.value.count)") },
 				bars: climbed.map { Bar(label: $0.key, value: $0.value.filter(\.escalated).count) }))
 			groups.append(Cluster(title: "Run tokens and tool calls", lines: kept.sorted { $0.value.reduce(0) { $0 + $1.tokens } > $1.value.reduce(0) { $0 + $1.tokens } }.map { entry in

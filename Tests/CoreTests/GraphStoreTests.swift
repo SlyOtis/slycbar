@@ -5,15 +5,56 @@ import Testing
 
 private final class Anchor {}
 
-func clusterHome() -> String {
-	NSTemporaryDirectory() + "slycbar-pg-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
+private let sharedCluster: String = {
+	let fm = FileManager.default
+	let tmp = NSTemporaryDirectory()
+	for name in (try? fm.contentsOfDirectory(atPath: tmp)) ?? [] where name.hasPrefix("slycbar-pg-") {
+		guard let pid = Int32(name.dropFirst("slycbar-pg-".count).prefix { $0.isNumber }), kill(pid, 0) != 0, errno == ESRCH else { continue }
+		let left = Cluster(tmp + name)
+		left.stop()
+		try? fm.removeItem(atPath: tmp + name)
+		try? fm.removeItem(atPath: left.home)
+		try? fm.removeItem(atPath: left.socket)
+	}
+	let home = tmp + "slycbar-pg-\(getpid())"
+	atexit {
+		let own = Cluster(NSTemporaryDirectory() + "slycbar-pg-\(getpid())")
+		own.stop()
+		try? FileManager.default.removeItem(atPath: own.home)
+		try? FileManager.default.removeItem(atPath: own.socket)
+	}
+	Cluster(home).start()
+	return home
+}()
+
+let sqliteStore = (ProcessInfo.processInfo.environment["SLYCBAR_STORE"] ?? "").isEmpty
+
+func storeSteps(_ store: Store) -> Int {
+	store.postgres ? Store.tables.count : Store.migrations.count
+}
+
+func storeTables(_ store: Store) -> Set<String> {
+	Set(store.rows(store.postgres ? "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()" : "SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
+}
+
+func storeColumns(_ store: Store, _ table: String) -> [String] {
+	store.rows(store.postgres ? "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position" : "SELECT name FROM pragma_table_info(?) ORDER BY cid", [table]).map { $0.text(0) }
+}
+
+func clusterHome(alone: Bool = false) -> String {
+	let serial = UInt32.random(in: 0..<1_000_000)
+	return alone ? NSTemporaryDirectory() + "slycbar-pg-\(getpid())-\(serial)" : sharedCluster + "#t\(serial)"
 }
 
 func clusterDiscard(_ home: String) {
 	let cluster = Cluster(home)
-	cluster.stop()
-	try? FileManager.default.removeItem(atPath: home)
-	try? FileManager.default.removeItem(atPath: cluster.socket)
+	if home.contains("#") {
+		cluster.drop()
+	} else {
+		cluster.stop()
+		try? FileManager.default.removeItem(atPath: home)
+		try? FileManager.default.removeItem(atPath: cluster.socket)
+	}
 	try? FileManager.default.removeItem(atPath: home + "-db")
 	try? FileManager.default.removeItem(atPath: home + "-home")
 }
@@ -33,7 +74,7 @@ private func awaited(_ what: () -> Bool) -> Bool {
 
 @Suite(.serialized) struct GraphStoreTests {
 	@Test func clusterStartsStopsAndReportsThroughTheCli() throws {
-		let home = clusterHome()
+		let home = clusterHome(alone: true)
 		defer { clusterDiscard(home) }
 		let cluster = Cluster(home)
 		#expect(Cluster.installed && !cluster.created && !cluster.ready)
@@ -62,7 +103,7 @@ private func awaited(_ what: () -> Bool) -> Bool {
 	}
 
 	@Test func ownerServesOtherProcessesOverItsSocket() throws {
-		let home = clusterHome()
+		let home = clusterHome(alone: true)
 		defer { clusterDiscard(home) }
 		let owner = GraphStore.Owner(home, links: nil)
 		owner.start()
@@ -141,8 +182,8 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		defer { clusterDiscard(home) }
 		let file = NSTemporaryDirectory() + "slycbar-links-\(getpid())-\(UInt32.random(in: 0..<1_000_000))/slycbar.db"
 		defer { try? FileManager.default.removeItem(atPath: (file as NSString).deletingLastPathComponent) }
-		let old = try #require(Store(file))
-		#expect(old.exec("INSERT INTO projects (id, root, state, at) VALUES (1, '/r', 'on', 't')"))
+		let old = try #require(Store(file, postgres: false))
+		#expect(old.exec("INSERT INTO projects (id, root, state, at) VALUES (1, '/r', 'on', '2026-01-01T00:00:00Z')"))
 		let rows: [[Any?]] = [
 			[1, "task", 5, "depends", "task", "4", "", "", "2026-12-09T10:00:00Z"],
 			[1, "task", 5, "changes", "file", "core/a.go", "core/a.go", "abc", "2026-12-09T10:00:01Z"],
@@ -204,7 +245,7 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		let project = try #require(Index.project(store, root, create: true))
 		let columns = Tasks.columns.filter { $0 != "id" && $0 != "created_at" }
 		for id in 1...3 {
-			#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, "t\(id)", "", "t"] + columns.map { _ in "" as Any? }))
+			#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(columns.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(columns.map { _ in "?" }.joined(separator: ", ")))", [project, id, "t\(id)", "", "2026-01-01T00:00:00Z"] + columns.map { _ in "" as Any? }))
 		}
 		Tasks.related(project, 2, ["depends": "[1, 3]", "assignee": "Martin Ottersland", "session": "abc", "title": "ignored"])
 		Tasks.related(project, 3, ["parent": "2", "commits": "[\"c1\", \"c2\"]", "images": "[]"])

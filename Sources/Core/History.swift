@@ -58,7 +58,7 @@ enum History {
 	}
 
 	static func resolve(_ store: Store, _ project: Int) {
-		store.exec("INSERT OR IGNORE INTO symbol_keys (project_id, key) SELECT DISTINCT ?1, \(sql("f.language", "s.container", "s.name", "s.kind")) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ?1 AND s.key_id IS NULL", [project])
+		store.exec("INSERT INTO symbol_keys (project_id, key) SELECT DISTINCT CAST(?1 AS bigint), \(sql("f.language", "s.container", "s.name", "s.kind")) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ?1 AND s.key_id IS NULL ON CONFLICT DO NOTHING", [project])
 		store.exec("UPDATE symbols SET key_id = k.id FROM files f, symbol_keys k WHERE f.id = symbols.file_id AND f.project_id = ?1 AND symbols.key_id IS NULL AND k.project_id = ?1 AND k.key = \(sql("f.language", "symbols.container", "symbols.name", "symbols.kind"))", [project])
 	}
 
@@ -276,8 +276,7 @@ enum History {
 			Cache.put(store, contents.indices.compactMap { at in parsed[at].flatMap { $0.fresh ? (hash: $0.digest, path: named[contents[at].hash] ?? "", parsed: $0.parsed) : nil } })
 			for (at, item) in contents.enumerated() {
 				guard let found = parsed[at] else { continue }
-				store.exec("INSERT INTO blobs (hash, language, size, lines, parsed_at) VALUES (?, ?, ?, ?, ?)", [item.hash, found.parsed.language, item.data.count, found.parsed.lines, stamp])
-				let id = store.last
+				let id = store.rows("INSERT INTO blobs (hash, language, size, lines, parsed_at) VALUES (?, ?, ?, ?, ?) RETURNING id", [item.hash, found.parsed.language, item.data.count, found.parsed.lines, stamp]).first?.int(0) ?? 0
 				ids[item.hash] = id
 				store.many("INSERT INTO blob_symbols (blob_id, kind, name, container, line, end_line, signature, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", found.parsed.symbols.enumerated().map { [id, $0.element.kind, $0.element.name, $0.element.container, $0.element.line, $0.element.end, $0.element.signature, found.bodies[$0.offset]] })
 				done.blobs += 1
@@ -285,18 +284,18 @@ enum History {
 			}
 			store.many("INSERT INTO trees (project_id, commit_sha, path, blob_id) VALUES (?, ?, ?, ?)", entries.compactMap { entry in ids[entry.hash].map { [project, sha, entry.path, $0] } })
 			done.files = entries.filter { ids[$0.hash] != nil }.count
-			store.exec("INSERT OR IGNORE INTO symbol_keys (project_id, key) SELECT DISTINCT ?1, \(sql("b.language", "bs.container", "bs.name", "bs.kind")) FROM trees t JOIN blobs b ON b.id = t.blob_id JOIN blob_symbols bs ON bs.blob_id = b.id WHERE t.project_id = ?1 AND t.commit_sha = ?2", [project, sha])
+			store.exec("INSERT INTO symbol_keys (project_id, key) SELECT DISTINCT CAST(?1 AS bigint), \(sql("b.language", "bs.container", "bs.name", "bs.kind")) FROM trees t JOIN blobs b ON b.id = t.blob_id JOIN blob_symbols bs ON bs.blob_id = b.id WHERE t.project_id = ?1 AND t.commit_sha = ?2 ON CONFLICT DO NOTHING", [project, sha])
 		}
 		return stored ? done : nil
 	}
 
 	static func definitions(_ store: Store, _ project: Int, _ sha: String, _ query: String) -> [Row] {
 		let (name, container) = target(query)
-		return store.rows("SELECT bs.kind, bs.container, bs.name, t.path, bs.line, bs.end_line, bs.signature FROM trees t JOIN blob_symbols bs ON bs.blob_id = t.blob_id WHERE t.project_id = ? AND t.commit_sha = ? AND bs.name = ? AND (? IS NULL OR bs.container = ? OR t.path LIKE '%' || ? || '%') ORDER BY t.path, bs.line", [project, sha, name, container, container, container])
+		return store.rows("SELECT bs.kind, bs.container, bs.name, t.path, bs.line, bs.end_line, bs.signature FROM trees t JOIN blob_symbols bs ON bs.blob_id = t.blob_id WHERE t.project_id = ? AND t.commit_sha = ? AND bs.name = ? AND (CAST(? AS text) IS NULL OR bs.container = ? OR t.path LIKE '%' || ? || '%') ORDER BY t.path, bs.line", [project, sha, name, container, container, container])
 	}
 
 	static func files(_ store: Store, _ project: Int, _ sha: String, _ dir: String?) -> [Row] {
-		store.rows("SELECT t.path, b.language, b.lines FROM trees t JOIN blobs b ON b.id = t.blob_id WHERE t.project_id = ?1 AND t.commit_sha = ?2 AND (?3 IS NULL OR t.path = ?3 OR t.path LIKE ?3 || '/%') ORDER BY t.path", [project, sha, dir])
+		store.rows("SELECT t.path, b.language, b.lines FROM trees t JOIN blobs b ON b.id = t.blob_id WHERE t.project_id = ?1 AND t.commit_sha = ?2 AND (CAST(?3 AS text) IS NULL OR t.path = ?3 OR t.path LIKE ?3 || '/%') ORDER BY t.path", [project, sha, dir])
 	}
 
 	static func events(_ store: Store, _ project: Int, _ query: String) -> [Event] {
@@ -318,7 +317,7 @@ enum History {
 		let order = commits.sorted { ($0.at, depth($0.sha), $0.sha) < ($1.at, depth($1.sha), $1.sha) }
 		var held: [String: [String: [String: [String]]]] = [:]
 		var shown: [String: (kind: String, label: String)] = [:]
-		for row in store.rows("SELECT t.commit_sha, \(sql("b.language", "bs.container", "bs.name", "bs.kind")), bs.kind, bs.container, bs.name, t.path, bs.body FROM trees t JOIN blobs b ON b.id = t.blob_id JOIN blob_symbols bs ON bs.blob_id = t.blob_id WHERE t.project_id = ? AND bs.name = ? AND (? IS NULL OR bs.container = ? OR t.path LIKE '%' || ? || '%')", [project, name, container, container, container]) {
+		for row in store.rows("SELECT t.commit_sha, \(sql("b.language", "bs.container", "bs.name", "bs.kind")), bs.kind, bs.container, bs.name, t.path, bs.body FROM trees t JOIN blobs b ON b.id = t.blob_id JOIN blob_symbols bs ON bs.blob_id = t.blob_id WHERE t.project_id = ? AND bs.name = ? AND (CAST(? AS text) IS NULL OR bs.container = ? OR t.path LIKE '%' || ? || '%')", [project, name, container, container, container]) {
 			held[row.text(0), default: [:]][row.text(1), default: [:]][row.text(5), default: []].append(row.text(6))
 			shown[row.text(1)] = (row.text(2), (row.has(3) ? row.text(3) + "." : "") + row.text(4))
 		}

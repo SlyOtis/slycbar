@@ -1162,6 +1162,11 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 
 	func feed(_ name: String, _ body: String) {
 		feeds?.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at", [name, body, ISO8601DateFormatter().string(from: Date())])
+		if name == "state" {
+			let folder = NSHomeDirectory() + "/.cache/slycbar"
+			try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+			try? body.write(toFile: folder + "/state.json", atomically: true, encoding: .utf8)
+		}
 	}
 
 	@discardableResult

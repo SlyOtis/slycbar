@@ -34,7 +34,7 @@ struct InsightClusters: View, Equatable {
 					.frame(height: 10)
 					Text("\(bar.value)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).frame(minWidth: 24, alignment: .trailing)
 				}
-				.tip(bar.label + ": \(bar.value)" + (bar.failed > 0 ? ", \(bar.failed) failed" : ""))
+				.tip(bar.label + ": \(bar.value)" + (bar.failed > 0 ? ", \(bar.failed) failed" : "") + (bar.timeouts > 0 ? ", \(bar.timeouts) of them timed out" : ""))
 			}
 		}
 	}
@@ -348,6 +348,9 @@ struct InsightSection: View {
 							model.openQuestions()
 						}
 						.equatable()
+						ForEach(insight.waits, id: \.self) { line in
+							Text(line).font(.system(size: 11)).foregroundStyle(Ink.warn).lineLimit(1).truncationMode(.tail).padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading).tip("The loop waits: " + line)
+						}
 						part("used", "Most used and latest", summary("used")) {
 							InsightUsed(used: insight.used, latest: insight.latest, range: insight.range, follow: follow).equatable()
 						}

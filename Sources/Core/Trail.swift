@@ -244,7 +244,7 @@ enum Trail {
 			for run in runs {
 				for place in run.places { uses.append([held[run.hash], project, place.path, place.line, place.end]) }
 			}
-			store.many("INSERT OR IGNORE INTO recurrence_uses (recurrence_id, project_id, path, line, end_line) VALUES (?, ?, ?, ?, ?)", uses)
+			store.many("INSERT INTO recurrence_uses (recurrence_id, project_id, path, line, end_line) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", uses)
 			store.exec("DELETE FROM recurrences WHERE id NOT IN (SELECT recurrence_id FROM recurrence_uses)")
 			store.exec("UPDATE recurrences SET count = (SELECT count(*) FROM recurrence_uses u WHERE u.recurrence_id = recurrences.id)")
 		}
@@ -436,7 +436,7 @@ enum Trail {
 		let tools = called.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")
 		let plan = store.rows("SELECT id FROM plans WHERE project_id = ? AND task_id = ? ORDER BY id DESC LIMIT 1", [project, task]).first?.int(0)
 		let looked = store.rows("SELECT count(*) FROM task_contexts WHERE project_id = ? AND task_id = ?", [project, task]).first?.int(0) ?? 0
-		store.many("INSERT OR IGNORE INTO solutions (project_id, task_id, plan_id, commit_sha, contexts, tools, at) VALUES (?, ?, ?, ?, ?, ?, ?)", shas.map { [project, task, plan, $0, looked, tools, Tasks.stamp()] })
+		store.many("INSERT INTO solutions (project_id, task_id, plan_id, commit_sha, contexts, tools, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", shas.map { [project, task, plan, $0, looked, tools, Tasks.stamp()] })
 		return shas.count
 	}
 

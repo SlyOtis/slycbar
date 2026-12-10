@@ -359,7 +359,7 @@ final class Bar {
 		var acct = "start"
 		var mail = ""
 		if let pid = store?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0), Sys.alive(pid) {
-			if let one = store?.rows("SELECT name, email FROM accounts WHERE active = 1").first {
+			if let one = store?.rows("SELECT name, email FROM accounts WHERE active").first {
 				acct = one.text(0)
 				mail = one.text(1)
 			} else {

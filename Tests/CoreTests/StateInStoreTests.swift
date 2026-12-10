@@ -14,7 +14,7 @@ private struct Scratch {
 	var home: String { root + "/home" }
 	var cache: String { root + "/cache" }
 	var claude: String { root + "/claude" }
-	var pg: String { root + "-pg" }
+	let pg = clusterHome()
 
 	init() {
 		try? FileManager.default.createDirectory(atPath: root + "/home/.slycbar", withIntermediateDirectories: true)
@@ -55,12 +55,12 @@ private struct Scratch {
 	let x = Scratch()
 	defer { x.remove() }
 	let store = try x.store()
-	#expect(store.version == Store.migrations.count)
-	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
+	#expect(store.version == storeSteps(store))
+	let tables = storeTables(store)
 	#expect(tables.isSuperset(of: ["hosts", "settings", "transcript_tallies"]))
-	#expect(store.rows("SELECT name FROM pragma_table_info('hosts')").map { $0.text(0) } == ["host", "version", "at"])
-	#expect(store.rows("SELECT name FROM pragma_table_info('settings')").map { $0.text(0) } == ["key", "value", "at"])
-	#expect(store.rows("SELECT name FROM pragma_table_info('transcript_tallies')").map { $0.text(0) } == ["path", "size", "changed", "input", "cache_write", "cache_read", "output"])
+	#expect(storeColumns(store, "hosts") == ["host", "version", "at"])
+	#expect(storeColumns(store, "settings") == ["key", "value", "at"])
+	#expect(storeColumns(store, "transcript_tallies") == ["path", "size", "changed", "input", "cache_write", "cache_read", "output"])
 }
 
 @Test func aSettingWrittenIsReadBackAndADefaultLeavesNoRow() throws {
@@ -131,6 +131,7 @@ private func legacy(_ x: Scratch) -> (hosts: String, settings: String, impact: S
 	let hosts = x.root + "/store/hosts.json"
 	let settings = x.root + "/store/settings.json"
 	let impact = x.cache + "/impact.json"
+	try? FileManager.default.createDirectory(atPath: x.root + "/store", withIntermediateDirectories: true)
 	Base.write(hosts, Base.text(["codex": "v1-aaa", "claude": "v1-bbb"] as Json, pretty: true))
 	Base.write(settings, Base.text(["zoom": 1.5, "traces": false, "accent": "#112233", "zoom.code.swift": 1.3, "font": "Liga Roboto Mono", "split.review": 0.5, "bogus": 3] as Json, pretty: true))
 	Base.write(impact, Base.text(["/a.jsonl": ["stamp": "100 200", "input_tokens": 1, "cache_creation_input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": 4] as Json, "/b.jsonl": ["stamp": "broken"] as Json] as Json))
@@ -141,7 +142,7 @@ private func legacy(_ x: Scratch) -> (hosts: String, settings: String, impact: S
 	let x = Scratch()
 	defer { x.remove() }
 	let store = try x.store()
-	#expect(store.version == Store.migrations.count)
+	#expect(store.version == storeSteps(store))
 	#expect(store.rows("SELECT count(*) FROM hosts").first?.int(0) == 0)
 	#expect(store.rows("SELECT count(*) FROM settings").first?.int(0) == 0)
 	#expect(store.rows("SELECT count(*) FROM transcript_tallies").first?.int(0) == 0)
@@ -167,7 +168,7 @@ private func legacy(_ x: Scratch) -> (hosts: String, settings: String, impact: S
 	let x = Scratch()
 	defer { x.remove() }
 	let store = try x.store()
-	#expect(store.exec("INSERT INTO hosts (host, version, at) VALUES ('codex', 'v2-new', 't')"))
+	#expect(store.exec("INSERT INTO hosts (host, version, at) VALUES ('codex', 'v2-new', '2026-01-01T00:00:00Z')"))
 	let files = legacy(x)
 	Base.write(files.impact, "not json")
 	let said = x.complained(["settings"])
@@ -193,7 +194,7 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 	defer { x.remove() }
 	let app = facted(x)
 	let store = try x.store()
-	#expect(store.rows("SELECT name FROM pragma_table_info('project_facts')").map { $0.text(0) } == ["project_id", "key", "name", "kind", "value"])
+	#expect(storeColumns(store, "project_facts") == ["project_id", "key", "name", "kind", "value"])
 	#expect(x.said(["project", "facts", "-", "--root", app], input: Base.text(sample)).code == 0)
 	let read = try #require(Base.parse(x.said(["project", "facts", "--root", app]).out))
 	#expect(NSDictionary(dictionary: read).isEqual(to: sample))
@@ -284,40 +285,39 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 	#expect(FileManager.default.fileExists(atPath: folder + "/plan.json"))
 }
 
-@Test func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
+@Test(.enabled(if: sqliteStore)) func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
 	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
 	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(7 + 1))))
 	#expect(before.version == Store.migrations.count - 7 - 1)
-	#expect(before.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").isEmpty)
+	#expect(!storeColumns(before, "questions").contains("skipped_at"))
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
-	let tables = Set(after.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
+	let tables = storeTables(after)
 	#expect(tables.isSuperset(of: ["reviews", "review_changes", "review_comments", "review_hunks", "review_watches", "review_focus", "review_groups", "review_group_hunks", "review_reminders"]))
-	#expect(after.rows("SELECT name FROM pragma_table_info('questions') WHERE name = 'skipped_at'").count == 1)
+	#expect(storeColumns(after, "questions").contains("skipped_at"))
 }
 
-@Test func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
+@Test(.enabled(if: sqliteStore)) func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
 	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
 	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(6 + 1))))
 	#expect(before.version == Store.migrations.count - 6 - 1)
-	#expect(before.rows("SELECT name FROM sqlite_master WHERE name = 'feeds'").isEmpty)
+	#expect(!storeTables(before).contains("feeds"))
 	let after = try #require(Store(path))
-	#expect(after.rows("SELECT name FROM pragma_table_info('feeds')").map { $0.text(0) } == ["name", "body", "at"])
-	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{}', 't') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
+	#expect(storeColumns(after, "feeds") == ["name", "body", "at"])
+	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{}', '2026-01-01T00:00:00Z') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
 	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{\"a\":1}', 'u') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
 	#expect(after.rows("SELECT name, body FROM feeds").map { [$0.text(0), $0.text(1)] } == [["state", "{\"a\":1}"]])
 }
 
-@Test func theScoutStepKeepsOnlyTheItemsSomeoneTouchedAndMovesTheRestIntoTheFeed() throws {
+@Test(.enabled(if: sqliteStore)) func theScoutStepKeepsOnlyTheItemsSomeoneTouchedAndMovesTheRestIntoTheFeed() throws {
 	let path = NSTemporaryDirectory() + "slycbar-scout-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
 	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3 + 1))))
 	#expect(before.version == Store.migrations.count - 3 - 1)
 	func item(_ key: String, _ score: Int, mark: String = "", note: String = "", image: String = "") -> Int {
-		before.exec("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, 's', 'repo', ?, 'u', '', ?, ?, 'd', 'Go', 'x,y', 'r', '', ?, ?, 'f', 'l')", [key, key, image, score, mark, note])
-		return before.last
+		return before.rows("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, 's', 'repo', ?, 'u', '', ?, ?, 'd', 'Go', 'x,y', 'r', '', ?, ?, 'f', 'l') RETURNING id", [key, key, image, score, mark, note]).first?.int(0) ?? 0
 	}
 	let marked = item("a", 10, mark: "look")
 	let noted = item("b", 10, note: "n")
@@ -327,10 +327,10 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 	for (id, day, score) in [(rising, Scout.day(20), 50), (rising, Scout.day(2), 900), (rising, Scout.day(0), 1200), (flat, Scout.day(0), 7), (marked, Scout.day(0), 10)] {
 		before.exec("INSERT INTO scout_scores (item_id, day, score) VALUES (?, ?, ?)", [id, day, score])
 	}
-	before.exec("INSERT INTO projects (root, state, at) VALUES ('/r', 'on', 't')")
-	before.exec("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, 'inspiration', 'inspiration', 1, 't')", [before.last])
-	before.exec("INSERT INTO design_images (board_id, name, source, hash, width, height, image, thumb, palette, note, round, at) VALUES (?, 'c.png', 'https://x/c.png', 'h', 1, 1, zeroblob(1), zeroblob(1), '', '', 1, 't')", [before.last])
-	before.exec("INSERT INTO project_rules (project_id, kind, target, systems, at) VALUES ((SELECT id FROM projects WHERE root = '/r'), 'item', ?, '', 't')", [String(rising)])
+	let project = before.rows("INSERT INTO projects (root, state, at) VALUES ('/r', 'on', '2026-01-01T00:00:00Z') RETURNING id").first?.int(0) ?? 0
+	let board = before.rows("INSERT INTO design_boards (project_id, name, kind, round, at) VALUES (?, 'inspiration', 'inspiration', 1, '2026-01-01T00:00:00Z') RETURNING id", [project]).first?.int(0) ?? 0
+	before.exec("INSERT INTO design_images (board_id, name, source, hash, width, height, image, thumb, palette, note, round, at) VALUES (?, 'c.png', 'https://x/c.png', 'h', 1, 1, zeroblob(1), zeroblob(1), '', '', 1, '2026-01-01T00:00:00Z')", [board])
+	before.exec("INSERT INTO project_rules (project_id, kind, target, systems, at) VALUES ((SELECT id FROM projects WHERE root = '/r'), 'item', ?, '', '2026-01-01T00:00:00Z')", [String(rising)])
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
 	#expect(after.rows("SELECT key FROM scout_items ORDER BY key").map { $0.text(0) } == ["a", "b", "c"])
@@ -342,7 +342,7 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 	#expect(feed.first?["week"] as? Int == 1150)
 	#expect(feed.last?["week"] as? Int == 0)
 	#expect(feed.first?["topics"] as? String == "x,y")
-	#expect(after.rows("SELECT name FROM pragma_table_info('account_switches')").map { $0.text(0) } == ["id", "email", "at"])
+	#expect(storeColumns(after, "account_switches") == ["id", "email", "at"])
 }
 
 private func picture() throws -> Data {
@@ -371,7 +371,7 @@ private func picture() throws -> Data {
 	#expect(!first.contains("rm -r"))
 	#expect(store.rows("SELECT to_value FROM task_board_revisions WHERE project_id = ? AND key = 'focus'", [project]).map { $0.text(0) } == ["frontend"])
 	#expect(store.rows("SELECT count(*) FROM design_images").first?.int(0) == 0)
-	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (?, 1, 'first', 'words', 't')", [project]))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (?, 1, 'first', 'words', '2026-01-01T00:00:00Z')", [project]))
 	let second = x.complained(["project", "facts", "--root", app])
 	#expect(second.contains("  rm -r \(board)\n"))
 	#expect(second.contains("1 images"))
@@ -394,7 +394,7 @@ private func picture() throws -> Data {
 	Base.write(board + "/2-second.md", "# Second\n")
 	let store = try x.store()
 	let project = try #require(Index.project(store, app, create: true))
-	#expect(store.exec("INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) VALUES (?, 'focus', 'me', 't', NULL, 'data')", [project]))
+	#expect(store.exec("INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) VALUES (?, 'focus', 'me', '2026-01-01T00:00:00Z', NULL, 'data')", [project]))
 	let said = x.complained(["project", "facts", "--root", app])
 	#expect(!said.contains("rm -r"))
 	#expect(store.rows("SELECT to_value FROM task_board_revisions WHERE project_id = ? AND key = 'focus' ORDER BY id DESC", [project]).first?.text(0) == "data")

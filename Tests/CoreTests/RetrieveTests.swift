@@ -91,8 +91,7 @@ private func quiet() {
 }
 
 private func record(_ store: Store, _ project: Int, _ n: String, _ q: String, _ a: String, at: String = "2026-01-01T00:00:00Z") -> Int {
-	store.exec("INSERT INTO memory_records (project_id, n, t, q, a, s) VALUES (?, ?, ?, ?, ?, 'sess-1')", [project, n, at, q, a])
-	return store.last
+	return store.rows("INSERT INTO memory_records (project_id, n, t, q, a, s) VALUES (?, ?, ?, ?, ?, 'sess-1') RETURNING id", [project, n, at, q, a]).first?.int(0) ?? 0
 }
 
 @Suite(.serialized) struct RetrieveTests {
@@ -150,7 +149,7 @@ private func record(_ store: Store, _ project: Int, _ n: String, _ q: String, _ 
 		defer { clusterDiscard(home) }
 		let graph = try #require(GraphStore(home, remote: false))
 		let store = try scratchStore()
-		store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')")
+		store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')")
 		let old = record(store, 1, "aaaa0001", "Which branch ships?", "main.")
 		let new = record(store, 1, "aaaa0002", "Which branch ships to production?", "release.")
 		store.exec("UPDATE memory_records SET replaced_by = ? WHERE id = ?", [new, old])
@@ -169,7 +168,7 @@ private func record(_ store: Store, _ project: Int, _ n: String, _ q: String, _ 
 		defer { clusterDiscard(home) }
 		let graph = try #require(GraphStore(home, remote: false))
 		let store = try scratchStore()
-		store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')")
+		store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')")
 		let touching = record(store, 1, "aaaa0001", "How are rows fetched?", "Through fetchRows in lib.swift.")
 		let named = record(store, 1, "aaaa0002", "What does other.swift hold?", "The helper that other.swift names in prose.")
 		let early = record(store, 1, "aaaa0003", "Who calls the list?", "list.swift does.", at: "2026-12-01T00:00:00Z")

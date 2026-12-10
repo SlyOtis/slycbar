@@ -17,7 +17,7 @@ enum Ledger {
 	}
 
 	static func held(_ store: Store, _ task: Int? = nil) -> [(name: String, path: String, blob: String)] {
-		store.rows("SELECT p.name, b.path, b.blob FROM task_properties p JOIN task_property_blobs b ON b.property_id = p.id WHERE p.project_id = ?1 AND (?2 IS NULL OR p.task_id = ?2) ORDER BY p.name, b.path", [Tasks.project, task]).map { ($0.text(0), $0.text(1), $0.text(2)) }
+		store.rows("SELECT p.name, b.path, b.blob FROM task_properties p JOIN task_property_blobs b ON b.property_id = p.id WHERE p.project_id = ?1 AND (CAST(?2 AS bigint) IS NULL OR p.task_id = ?2) ORDER BY p.name, b.path", [Tasks.project, task]).map { ($0.text(0), $0.text(1), $0.text(2)) }
 	}
 
 	static func current(_ file: String) -> String {
@@ -66,7 +66,7 @@ enum Ledger {
 			let task = rest.first.flatMap { Tasks.find($0) }.map { Tasks.row($0) }
 			if let given = rest.first, task == nil { return Tasks.missing(given) }
 			let loose = drifted(held(store, task)) { blob(Tasks.exists(Tasks.dev) ? Tasks.dev : "HEAD", $0) }
-			let rows = store.rows("SELECT p.id, p.name, p.task_id, p.says, p.commit_sha, p.at FROM task_properties p WHERE p.project_id = ?1 AND (?2 IS NULL OR p.task_id = ?2) ORDER BY p.id", [Tasks.project, task])
+			let rows = store.rows("SELECT p.id, p.name, p.task_id, p.says, p.commit_sha, p.at FROM task_properties p WHERE p.project_id = ?1 AND (CAST(?2 AS bigint) IS NULL OR p.task_id = ?2) ORDER BY p.id", [Tasks.project, task])
 			for one in rows {
 				let paths = store.rows("SELECT path FROM task_property_blobs WHERE property_id = ? ORDER BY path", [one.int(0)]).map { $0.text(0) }
 				let late = loose.filter { $0.name == one.text(1) }

@@ -259,8 +259,8 @@ public final class GraphStore {
 
 	static func connect(_ cluster: Cluster) -> Connection? {
 		if let made = Connection(cluster.info) { return made }
-		guard Connection.problem(cluster.info).contains("does not exist"), let admin = Connection(cluster.info.replacingOccurrences(of: "dbname=" + Cluster.database, with: "dbname=postgres")) else { return nil }
-		_ = admin.script("CREATE DATABASE " + Cluster.database)
+		guard Connection.problem(cluster.info).contains("does not exist"), let admin = Connection(cluster.info.replacingOccurrences(of: "dbname=" + cluster.database, with: "dbname=postgres")) else { return nil }
+		_ = admin.script("CREATE DATABASE " + cluster.database)
 		return Connection(cluster.info)
 	}
 
@@ -316,6 +316,7 @@ public final class GraphStore {
 		switch value {
 		case let text as String: return text
 		case let flag as Bool: return flag ? "true" : "false"
+		case let number as Double where number.rounded() == number && abs(number) < 1e15: return String(Int64(number))
 		case let data as Data: return "\\x" + data.map { String(format: "%02x", $0) }.joined()
 		default: return "\(value)"
 		}

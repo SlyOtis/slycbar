@@ -22,10 +22,10 @@ enum Install {
 		return (try? fm.copyItem(atPath: Base.here + "/.build/release/" + product, toPath: target)) != nil
 	}
 
-	static func install() -> Int32 {
+	static func install(cutover: Bool) -> Int32 {
 		let fm = FileManager.default
-		if let kept = Store(reading: Index.database), kept.version > Store.migrations.count {
-			return Base.fail("install: \(Index.database) is at step \(kept.version) and this build knows \(Store.migrations.count), a build with a lower store step is not installed")
+		if let kept = Store(reading: Index.database), kept.version > (Store.cluster(Index.database) == nil ? Store.migrations.count : Store.tables.count) {
+			return Base.fail("install: \(Index.database) is at step \(kept.version) and this build knows \(Store.cluster(Index.database) == nil ? Store.migrations.count : Store.tables.count), a build with a lower store step is not installed")
 		}
 		var given: [String: String] = [:]
 		for line in Base.read(Base.here + "/.env").split(separator: "\n") {
@@ -114,6 +114,13 @@ enum Install {
 		let moved = Base.run(Base.bin, ["store", "migrate"], quiet: false)
 		guard moved.code == 0 else { return Base.fail("install: \(Base.bin) did not migrate \(Index.database)") }
 		Base.say(moved.out.trimmingCharacters(in: .whitespacesAndNewlines))
+		if cutover {
+			let cut = Base.run(Base.bin, ["store", "cutover"], quiet: false)
+			guard cut.code == 0 else { return Base.fail("install: \(Base.bin) did not move \(Index.database) to PostgreSQL, the store stays as it was") }
+			Base.say(cut.out.trimmingCharacters(in: .whitespacesAndNewlines))
+		} else if Store.cluster(Index.database) == nil {
+			Base.say("store: \(Index.database) stays SQLite, slybar install --cutover or slybar store cutover moves it to PostgreSQL")
+		}
 		Base.run("/bin/launchctl", ["bootstrap", domain, Base.plist])
 		Base.say("installed \(Base.editApp), \(Base.bin) and \(Base.plist)")
 		return 0

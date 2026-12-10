@@ -87,17 +87,17 @@ import Testing
 		Issue.record("store did not open")
 		return
 	}
-	#expect(store.version == Store.migrations.count)
-	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
+	#expect(store.version == storeSteps(store))
+	let tables = storeTables(store)
 	#expect(tables.isSuperset(of: ["task_gates", "task_outcomes", "task_outcome_models"]))
-	let columns = Set(store.rows("SELECT name FROM pragma_table_info('questions')").map { $0.text(0) })
+	let columns = Set(storeColumns(store, "questions"))
 	#expect(columns.isSuperset(of: ["project_id", "task_id", "why", "shape", "choices", "suggestion", "options", "summary", "unchecked"]))
 	#expect(Index.project(store, "/tmp/one") == nil)
 	let one = Index.project(store, "/tmp/one", create: true)
 	let two = Index.project(store, "/tmp/two", create: true)
 	#expect(one != nil && two != nil && one != two)
 	for project in [one, two] {
-		#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (?, 1, 'a', '', '')", [project]))
+		#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (?, 1, 'a', '', '2026-01-01T00:00:00Z')", [project]))
 	}
 	#expect(store.rows("SELECT count(*) FROM tasks WHERE id = 1").first?.int(0) == 2)
 }
@@ -172,15 +172,15 @@ import Testing
 	let path = NSTemporaryDirectory() + "slycbar-append-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
 	let store = try #require(Store(path))
-	#expect(store.version == Store.migrations.count)
-	let tables = Set(store.rows("SELECT name FROM sqlite_master WHERE type = 'table'").map { $0.text(0) })
+	#expect(store.version == storeSteps(store))
+	let tables = storeTables(store)
 	#expect(tables.isSuperset(of: ["task_accepts", "task_properties", "task_property_blobs", "task_suites", "task_schedules"]))
-	#expect(store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
-	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (1, 1, 'a', '', 't')"))
-	#expect(store.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key) VALUES (1, 1, 'me', 't', 'take')"))
+	#expect(store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (1, 1, 'a', '', '2026-01-01T00:00:00Z')"))
+	#expect(store.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key) VALUES (1, 1, 'me', '2026-01-01T00:00:00Z', 'take')"))
 	#expect(!store.exec("UPDATE task_revisions SET agent = 'you'"))
 	#expect(!store.exec("DELETE FROM task_revisions"))
-	#expect(store.exec("INSERT INTO task_accepts (project_id, task_id, who, reason, head, at) VALUES (1, 1, 'martin', 'flaky by nature of the clock', 'abc', 't')"))
+	#expect(store.exec("INSERT INTO task_accepts (project_id, task_id, who, reason, head, at) VALUES (1, 1, 'martin', 'flaky by nature of the clock', 'abc', '2026-01-01T00:00:00Z')"))
 	#expect(store.exec("DELETE FROM tasks WHERE id = 1"))
 	#expect(store.rows("SELECT count(*) FROM task_revisions").first?.int(0) == 0)
 	#expect(store.rows("SELECT count(*) FROM task_accepts").first?.int(0) == 0)
@@ -325,7 +325,7 @@ final class Served {
 	let store = try #require(Store(x.root + "/store/slycbar.db"))
 	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
 	for label in ["Q1", "Q2"] {
-		#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (?, 'abc-123', ?, 'which name does the column take', 't')", [project, label]))
+		#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (?, 'abc-123', ?, 'which name does the column take', '2026-01-01T00:00:00Z')", [project, label]))
 	}
 	let session = x.slybar(["tasks", "answer", "abc-123", "Q1", "the", "name", "is", "held"])
 	#expect(session.code == 0)
@@ -618,7 +618,7 @@ private func stored(_ x: Served) -> Store? {
 	let store = try #require(stored(x))
 	#expect(store.rows("SELECT answer, answered_by FROM questions").map { "\($0.text(0)) \($0.text(1))" } == ["the column is called label session"])
 	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
-	#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at, answer, answered_by, answered_at) VALUES (?, 'abc-123', 'Q2', 'which name does the table take', 't', 'you decide', 'session', 't')", [project]))
+	#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at, answer, answered_by, answered_at) VALUES (?, 'abc-123', 'Q2', 'which name does the table take', '2026-01-01T00:00:00Z', 'you decide', 'session', '2026-01-01T00:00:00Z')", [project]))
 	let decided = x.slybar(["tasks", "answer", "abc-123", "Q2", "the", "table", "is", "called", "sheet"])
 	#expect(decided.code == 0)
 	#expect(store.rows("SELECT answer FROM questions WHERE label = 'Q2'").first?.text(0) == "the table is called sheet")
@@ -915,7 +915,7 @@ private func sessioned(_ x: Served, _ id: String, socket: String = "") {
 	#expect(x.slybar(["tasks", "ask", "1", "Q4", "which", "other", "name", "does", "the", "file", "take", "--why", "the name is not in the task or the code", "--about", "contract"] + Served.given).code == 3)
 	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
 	for session in ["s3", "s4"] {
-		#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (?, ?, 'Q4', 'Which other name does the file take', 't')", [project, session]))
+		#expect(store.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (?, ?, 'Q4', 'Which other name does the file take', '2026-01-01T00:00:00Z')", [project, session]))
 	}
 	_ = x.slybar(["tasks", "questions"])
 	let asked = try #require(x.sheet["questions"] as? [Json])
@@ -1060,8 +1060,8 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
 	let store = try #require(stored(x))
 	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
-	#expect(store.exec("INSERT INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, 's9', 'Q3', '4 to 5', 'are the default and the limit the values you want, or which ones instead?', 't')", [project]))
-	#expect(store.exec("INSERT INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, 'gone', 'Q1', '2', 'is the table called sheet or something else here?', 't')", [project]))
+	#expect(store.exec("INSERT INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, 's9', 'Q3', '4 to 5', 'are the default and the limit the values you want, or which ones instead?', '2026-01-01T00:00:00Z')", [project]))
+	#expect(store.exec("INSERT INTO questions (project_id, session, label, point, text, asked_at) VALUES (?, 'gone', 'Q1', '2', 'is the table called sheet or something else here?', '2026-01-01T00:00:00Z')", [project]))
 	let first = x.slybar(["tasks", "points"])
 	#expect(first.code == 0)
 	#expect(first.out.contains("points: 1 filled, 1 not found"))
@@ -1077,12 +1077,12 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 @Test func theFillerWhyStepEmptiesTheFillerWhyAndKeepsEveryOtherQuestionColumn() throws {
 	let path = NSTemporaryDirectory() + "slycbar-why-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(9 + 1))))
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(9 + 1)), postgres: false))
 	#expect(before.version == Store.migrations.count - 9 - 1)
-	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
-	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why, options, summary, unchecked) VALUES (1, 's1', 'Q1', 'a', 't', 'asked in the chat of session s1', 'a\nb\nc', 'two', 'one')"))
-	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why) VALUES (1, 's1', 'Q2', 'b', 't', 'the name is not in the task or the code')"))
-	let after = try #require(Store(path))
+	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
+	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why, options, summary, unchecked) VALUES (1, 's1', 'Q1', 'a', '2026-01-01T00:00:00Z', 'asked in the chat of session s1', 'a\nb\nc', 'two', 'one')"))
+	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why) VALUES (1, 's1', 'Q2', 'b', '2026-01-01T00:00:00Z', 'the name is not in the task or the code')"))
+	let after = try #require(Store(path, postgres: false))
 	#expect(after.version == Store.migrations.count)
 	let held = after.rows("SELECT label, why, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, '') FROM questions ORDER BY id").map { [$0.text(0), $0.text(1), $0.text(2), $0.text(3), $0.text(4)] }
 	#expect(held == [["Q1", "", "a\nb\nc", "two", "one"], ["Q2", "the name is not in the task or the code", "", "", ""]])
@@ -1116,16 +1116,16 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(store.rows("SELECT answer FROM questions WHERE label = 'Q1'").first?.text(0) == "label")
 }
 
-@Test func theLinksStepFillsTheAsksRowOfEveryStoredQuestionOnATaskAndNothingElse() throws {
+@Test(.enabled(if: sqliteStore)) func theLinksStepFillsTheAsksRowOfEveryStoredQuestionOnATaskAndNothingElse() throws {
 	let path = NSTemporaryDirectory() + "slycbar-links-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
 	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(8 + 1))))
 	#expect(before.version == Store.migrations.count - 8 - 1)
-	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
-	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', '', 't')"))
+	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
+	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', '', '2026-01-01T00:00:00Z')"))
 	#expect(before.exec("INSERT INTO questions (project_id, task_id, label, text, asked_at) VALUES (1, 7, 'Q1', 'a', '2026-01-02T03:04:05Z')"))
-	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (1, 's1', 'Q1', 'b', 't')"))
-	let after = try #require(Store(path))
+	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (1, 's1', 'Q1', 'b', '2026-01-01T00:00:00Z')"))
+	let after = try #require(Store(path, postgres: false))
 	#expect(after.version == Store.migrations.count)
 	let held = after.rows("SELECT source_kind, source_id, rel, target_kind, target, path, commit_sha, at FROM links").map { [$0.text(0), String($0.int(1)), $0.text(2), $0.text(3), $0.text(4), $0.text(5), $0.text(6), $0.text(7)] }
 	#expect(held == [["question", "1", "asks", "task", "7", "", "", "2026-01-02T03:04:05Z"]])
@@ -1174,7 +1174,7 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(!FileManager.default.fileExists(atPath: x.app + "/.claude/tasks"))
 	#expect(x.must(["tasks", "path", "1"])?.trimmingCharacters(in: .whitespacesAndNewlines) == "1-first-file")
 	let store = try #require(stored(x))
-	#expect(!store.rows("SELECT name FROM pragma_table_info('tasks')").map { $0.text(0) }.contains("file"))
+	#expect(!storeColumns(store, "tasks").contains("file"))
 	#expect(store.rows("SELECT words FROM tasks WHERE id = 1").first?.text(0) == "the words as said")
 	#expect(x.must(["tasks", "show", "1"])?.contains("words, 1-first-file\n    the words as said") == true)
 	let held = x.slybar(["tasks", "take", "Another title", "first-file", "feature", "backend"])
@@ -1236,18 +1236,18 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(store.rows("SELECT id, round FROM reviews WHERE kind = 'questions'").map { "\($0.int(0)) \($0.int(1))" } == rows.map { "\($0.int(0)) \($0.int(1))" })
 }
 
-@Test func theLastStepDropsTheFileColumnOfTasksAndTheFileLinksUnderTheTaskFolder() throws {
+@Test(.enabled(if: sqliteStore)) func theLastStepDropsTheFileColumnOfTasksAndTheFileLinksUnderTheTaskFolder() throws {
 	let path = NSTemporaryDirectory() + "slycbar-drop-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
 	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(5 + 1))))
-	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', 't')"))
-	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', 'w', 't')"))
+	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
+	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', 'w', '2026-01-01T00:00:00Z')"))
 	for (target, path) in [("57-a", ".claude/tasks/57-a.md"), ("57-a", "/x/.claude/tasks/57-a.md"), ("a", "Sources/a.swift")] {
-		#expect(before.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (1, 'question', 1, 'names', 'file', ?, ?, '', 't')", [target, path]))
+		#expect(before.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (1, 'question', 1, 'names', 'file', ?, ?, '', '2026-01-01T00:00:00Z')", [target, path]))
 	}
-	let after = try #require(Store(path))
+	let after = try #require(Store(path, postgres: false))
 	#expect(after.version == Store.migrations.count)
-	#expect(!after.rows("SELECT name FROM pragma_table_info('tasks')").map { $0.text(0) }.contains("file"))
+	#expect(!storeColumns(after, "tasks").contains("file"))
 	#expect(after.rows("SELECT words FROM tasks WHERE id = 7").first?.text(0) == "w")
 	#expect(after.rows("SELECT path FROM links").map { $0.text(0) } == ["Sources/a.swift"])
 }
@@ -1415,7 +1415,7 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	func get(_ key: String) -> String { x.slybar(["tasks", "get", "2", key]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
 	#expect(get("depends") == "[1]" && get("parent") == "1" && get("plan") == "7" && get("images") == "[]")
 	let store = try #require(stored(x))
-	let columns = Set(store.rows("SELECT name FROM pragma_table_info('tasks')").map { $0.text(0) })
+	let columns = Set(storeColumns(store, "tasks"))
 	#expect(columns.isDisjoint(with: ["parent", "depends", "relations", "session", "review", "commits", "images", "repos", "assignee"]))
 	let graph = try #require(GraphStore(x.pg, remote: false))
 	let project = try #require(store.rows("SELECT id FROM projects").first?.int(0))
@@ -1480,7 +1480,7 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	#expect(stale().isEmpty)
 }
 
-@Test func stepTwentyNineCopiesTheRelationalColumnsToTheGraphAndDropsThem() throws {
+@Test(.enabled(if: sqliteStore)) func stepTwentyNineCopiesTheRelationalColumnsToTheGraphAndDropsThem() throws {
 	let x = Served()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	try FileManager.default.createDirectory(atPath: x.root + "/home", withIntermediateDirectories: true)
@@ -1496,8 +1496,8 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	old = nil
 	try #require(x.must(["project", "on"]) != nil)
 	let store = try #require(stored(x))
-	#expect(store.version == Store.migrations.count)
-	#expect(Set(store.rows("SELECT name FROM pragma_table_info('tasks')").map { $0.text(0) }).isDisjoint(with: ["depends", "session", "assignee", "images", "commits"]))
+	#expect(store.version == storeSteps(store))
+	#expect(Set(storeColumns(store, "tasks")).isDisjoint(with: ["depends", "session", "assignee", "images", "commits"]))
 	func get(_ id: String, _ key: String) -> String { x.slybar(["tasks", "get", id, key]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
 	#expect(get("2", "depends") == "[1]" && get("2", "session") == "abc" && get("1", "assignee") == "Ann Lee" && get("2", "images") == "[9]" && get("1", "depends") == "[]")
 }

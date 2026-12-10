@@ -7,10 +7,13 @@ public struct Cluster {
 	public static let database = "slycbar"
 
 	public let home: String
+	public let database: String
 	public let socket: String
 
-	public init(_ home: String) {
-		self.home = home
+	public init(_ named: String) {
+		let parts = named.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+		home = parts[0]
+		database = parts.count > 1 && !parts[1].isEmpty ? parts[1] : Cluster.database
 		let near = home + "/s"
 		var hash: UInt64 = 14695981039346656037
 		for byte in home.utf8 {
@@ -21,8 +24,9 @@ public struct Cluster {
 
 	public var data: String { home + "/data" }
 	public var log: String { home + "/postgres.log" }
-	public var owner: String { socket + "/owner" }
-	public var info: String { "host=\(socket) port=\(Cluster.port) user=\(Cluster.user) dbname=\(Cluster.database) connect_timeout=5 options='-c client_min_messages=warning -c TimeZone=UTC'" }
+	public var mark: String { home + "/store" }
+	public var owner: String { socket + (database == Cluster.database ? "/owner" : "/owner-" + database) }
+	public var info: String { "host=\(socket) port=\(Cluster.port) user=\(Cluster.user) dbname=\(database) connect_timeout=5 options='-c client_min_messages=warning -c TimeZone=UTC'" }
 	public static var installed: Bool { FileManager.default.isExecutableFile(atPath: prefix + "/bin/initdb") }
 	public var created: Bool { FileManager.default.fileExists(atPath: data + "/PG_VERSION") }
 	public var held: Bool { FileManager.default.fileExists(atPath: home + "/stopped") }
@@ -54,13 +58,19 @@ public struct Cluster {
 		if !created {
 			let made = Cluster.run("initdb", ["-D", data, "-U", Cluster.user, "--auth-local=trust", "--auth-host=reject", "-E", "UTF8", "--locale-provider=builtin", "--locale=C.UTF-8"])
 			guard made.code == 0 else { return false }
-			let conf = "\nlisten_addresses = ''\nport = \(Cluster.port)\nunix_socket_directories = '\(socket)'\nunix_socket_permissions = 0700\nmax_connections = 40\n"
+			let conf = "\nlisten_addresses = ''\nport = \(Cluster.port)\nunix_socket_directories = '\(socket)'\nunix_socket_permissions = 0700\nmax_connections = 200\n"
 			guard let handle = FileHandle(forWritingAtPath: data + "/postgresql.conf") else { return false }
 			handle.seekToEndOfFile()
 			handle.write(Data(conf.utf8))
 			handle.closeFile()
 		}
 		return Cluster.run("pg_ctl", ["-D", data, "-l", log, "-w", "-t", "30", "start"]).code == 0 || ready
+	}
+
+	@discardableResult
+	public func drop() -> Bool {
+		guard let admin = Connection(info.replacingOccurrences(of: "dbname=" + database, with: "dbname=postgres")) else { return false }
+		return admin.script("DROP DATABASE IF EXISTS \(database) WITH (FORCE)").error == nil
 	}
 
 	@discardableResult

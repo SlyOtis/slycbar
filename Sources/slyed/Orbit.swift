@@ -697,7 +697,7 @@ extension Orbit {
 				let joined = ids.map(String.init).joined(separator: ",")
 				var index: [Int: Int] = [:]
 				var symbols: [Int] = []
-				for row in texts("SELECT s.id, s.file_id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, u.refs, u.files, u.callers, u.calls, u.tasks, u.unused FROM symbols s JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id IN (\(joined)) AND s.kind IN (\(Code.named)) ORDER BY s.file_id, s.line") {
+				for row in texts("SELECT s.id, s.file_id, s.kind, coalesce(s.container || '.', '') || s.name, s.line, u.refs, u.files, u.callers, u.calls, u.tasks, CAST(u.unused AS integer) FROM symbols s JOIN symbol_uses u ON u.symbol_id = s.id WHERE s.file_id IN (\(joined)) AND s.kind IN (\(Code.named)) ORDER BY s.file_id, s.line") {
 					let n = row.map { Int($0) ?? 0 }
 					guard let file = files[n[1]] else { continue }
 					let k = index[n[1], default: 0]
