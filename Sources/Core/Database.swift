@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Database {
-	static let usage = "usage: slybar store start|stop|status [--json]|migrate; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
+	static let usage = "usage: slybar store start|stop|status [--json]|migrate|import [--dry]; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
 
 	static func status(_ home: String) -> Json {
 		let cluster = Cluster(home)
@@ -41,11 +41,19 @@ enum Database {
 		return 0
 	}
 
+	static func absorb(_ dry: Bool) -> Int32 {
+		guard Store.cluster(Index.database) != nil else { return Base.fail("store: SLYCBAR_STORE names the folder of the cluster the import copies into, and the live store is not copied yet", 2) }
+		guard let source = Store(reading: Index.database, postgres: false) else { return Base.fail("store: \(Index.database) did not open", 1) }
+		guard let target = Store(Index.database) else { return Base.fail("store: the PostgreSQL store of \(Index.database) did not open", 1) }
+		return target.absorb(source, dry: dry) { Base.say($0) } ? 0 : 1
+	}
+
 	static func run(_ args: [String]) -> Int32 {
 		let piped = args.contains("--json") || isatty(1) == 0
-		let words = args.filter { $0 != "--json" }
-		guard words.count == 1, ["start", "stop", "status", "migrate"].contains(words[0]) else { return Base.fail(usage, 2) }
+		let words = args.filter { $0 != "--json" && $0 != "--dry" }
+		guard words.count == 1, ["start", "stop", "status", "migrate", "import"].contains(words[0]), !args.contains("--dry") || words[0] == "import" else { return Base.fail(usage, 2) }
 		if words[0] == "migrate" { return migrate() }
+		if words[0] == "import" { return absorb(args.contains("--dry")) }
 		guard let home = GraphStore.home(Index.database) else { return Base.fail("store: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 2) }
 		let cluster = Cluster(home)
 		switch words[0] {

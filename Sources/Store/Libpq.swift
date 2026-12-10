@@ -78,6 +78,7 @@ struct Reply {
 				case "f": return Double(text) as Any?
 				case "b": return Int64(text == "t" ? 1 : 0) as Any?
 				case "y": return Reply.bytes(text) as Any?
+				case "z": return Reply.stamp(text) as Any?
 				default: return text
 				}
 			}
@@ -99,12 +100,19 @@ struct Reply {
 		return data
 	}
 
+	static func stamp(_ text: String) -> String {
+		let parts = text.split(separator: " ", maxSplits: 1)
+		guard parts.count == 2, parts[1].hasSuffix("+00") else { return text }
+		return parts[0] + "T" + parts[1].prefix(8) + "Z"
+	}
+
 	static func code(_ kind: UInt32) -> Character {
 		switch kind {
 		case 20, 21, 23, 26: return "i"
 		case 700, 701, 1700: return "f"
 		case 16: return "b"
 		case 17: return "y"
+		case 1184: return "z"
 		default: return "t"
 		}
 	}

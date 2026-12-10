@@ -22,7 +22,7 @@ public struct Cluster {
 	public var data: String { home + "/data" }
 	public var log: String { home + "/postgres.log" }
 	public var owner: String { socket + "/owner" }
-	public var info: String { "host=\(socket) port=\(Cluster.port) user=\(Cluster.user) dbname=\(Cluster.database) connect_timeout=5 options='-c client_min_messages=warning'" }
+	public var info: String { "host=\(socket) port=\(Cluster.port) user=\(Cluster.user) dbname=\(Cluster.database) connect_timeout=5 options='-c client_min_messages=warning -c TimeZone=UTC'" }
 	public static var installed: Bool { FileManager.default.isExecutableFile(atPath: prefix + "/bin/initdb") }
 	public var created: Bool { FileManager.default.fileExists(atPath: data + "/PG_VERSION") }
 	public var held: Bool { FileManager.default.fileExists(atPath: home + "/stopped") }

@@ -156,7 +156,7 @@ private func reviews(_ dir: String) -> Store {
 	#expect(Review.gate(store, "s1")?.contains("was not put up for review") == true)
 	#expect(Review.gate(store, "s1") == nil)
 	let id = try #require(Review.place(store, ["session": "s1", "changes": [["path": "/repo/a.txt", "contents": "one\n"] as Json]] as Json, nil).id)
-	store.exec("UPDATE reviews SET gated = 1 WHERE id = ?", [id])
+	store.exec("UPDATE reviews SET gated = true WHERE id = ?", [id])
 	#expect(Review.gate(store, "s1")?.contains("review \(id), is open") == true)
 	Review.judge(store, id, ["changes": [["status": "accepted"] as Json]] as Json)
 	#expect(Review.gate(store, "s1") == nil)

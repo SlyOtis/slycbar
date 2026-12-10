@@ -91,8 +91,7 @@ public enum Review {
 			if let id {
 				store.exec("UPDATE reviews SET kind = ?, title = ?, session = ?, dir = ?, state = ?, round = ?, head = ?, view = ?, label = ?, plan_id = ?, sent_at = ?, at = ?, rev = rev + 1 WHERE id = ?", values + [id])
 			} else {
-				store.exec("INSERT INTO reviews (kind, title, session, dir, state, round, head, view, label, plan_id, sent_at, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values + [now])
-				made = store.last
+				made = store.rows("INSERT INTO reviews (kind, title, session, dir, state, round, head, view, label, plan_id, sent_at, at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id", values + [now]).first?.int(0)
 			}
 			guard let at = made else { return }
 			for table in ["review_comments", "review_changes", "review_watches", "review_focus", "review_groups"] {
@@ -106,8 +105,8 @@ public enum Review {
 			store.many("INSERT INTO review_watches (review_id, name, path) VALUES (?, ?, ?)", (plan["watch"] as? [String: String] ?? [:]).sorted { $0.key < $1.key }.map { [at, $0.key, $0.value] })
 			store.many("INSERT INTO review_focus (review_id, n, hunk) VALUES (?, ?, ?)", (plan["focus"] as? [String] ?? []).enumerated().map { [at, $0.offset, $0.element] })
 			for (n, group) in (plan["groups"] as? [Json] ?? []).enumerated() {
-				store.exec("INSERT INTO review_groups (review_id, n, title, collapsed) VALUES (?, ?, ?, ?)", [at, n, group["title"] as? String ?? "", group["collapsed"] as? Bool == true ? 1 : 0])
-				store.many("INSERT INTO review_group_hunks (group_id, n, hunk) VALUES (?, ?, ?)", (group["hunks"] as? [String] ?? []).enumerated().map { [store.last, $0.offset, $0.element] })
+				let added = store.rows("INSERT INTO review_groups (review_id, n, title, collapsed) VALUES (?, ?, ?, ?) RETURNING id", [at, n, group["title"] as? String ?? "", group["collapsed"] as? Bool == true ? 1 : 0]).first?.int(0) ?? 0
+				store.many("INSERT INTO review_group_hunks (group_id, n, hunk) VALUES (?, ?, ?)", (group["hunks"] as? [String] ?? []).enumerated().map { [added, $0.offset, $0.element] })
 			}
 		}
 		if kept, let made { Tasks.recorded(store, "review", made) }
@@ -202,8 +201,8 @@ public enum Review {
 			write(store, id, plan)
 		}
 		guard let sid = found["sessionId"] as? String ?? plan["session"] as? String, !sid.isEmpty else { return }
-		store.exec("UPDATE reviews SET gated = 0 WHERE session = ?", [sid])
-		store.exec("UPDATE reviews SET gated = 1 WHERE id = ?", [id])
+		store.exec("UPDATE reviews SET gated = false WHERE session = ?", [sid])
+		store.exec("UPDATE reviews SET gated = true WHERE id = ?", [id])
 		store.exec("DELETE FROM review_reminders WHERE session = ?", [sid])
 	}
 
@@ -599,7 +598,7 @@ public enum Review {
 
 	static func gate(_ store: Store, _ sid: String) -> String? {
 		guard !sid.isEmpty, !off() else { return nil }
-		let id = store.rows("SELECT id FROM reviews WHERE session = ? AND gated = 1 ORDER BY id DESC", [sid]).first?.int(0)
+		let id = store.rows("SELECT id FROM reviews WHERE session = ? AND gated ORDER BY id DESC", [sid]).first?.int(0)
 		let plan = id.map { read(store, $0) } ?? [:]
 		let changes = plan["changes"] as? [Json] ?? []
 		guard let id, !changes.isEmpty else {
@@ -613,7 +612,7 @@ public enum Review {
 		let marks = changes.map { $0["status"] as? String ?? "pending" }
 		let state = plan["state"] as? String ?? "open"
 		if state == "approved" || marks.allSatisfy({ $0 == "accepted" }) {
-			store.exec("UPDATE reviews SET gated = 0 WHERE id = ?", [id])
+			store.exec("UPDATE reviews SET gated = false WHERE id = ?", [id])
 			return nil
 		}
 		let accepted = marks.filter { $0 == "accepted" }.count

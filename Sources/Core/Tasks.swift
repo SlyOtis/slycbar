@@ -168,8 +168,8 @@ enum Tasks {
 
 	@discardableResult
 	static func revise(_ task: Int, _ key: String, _ from: String?, _ to: String?, by: String = agent) -> Int {
-		guard let store = store(), store.exec("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?, ?)", [project, task, by, stamp(), key, from, to]) else { return 0 }
-		return store.last
+		guard let store = store() else { return 0 }
+		return store.rows("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", [project, task, by, stamp(), key, from, to]).first?.int(0) ?? 0
 	}
 
 	static func governed(_ task: Int, _ domain: String) {
@@ -701,8 +701,8 @@ enum Tasks {
 		let slugs = given.map { said($0, "slug") }
 		if let failed = checked(given) { return Base.fail(failed.message, failed.code) }
 		guard let made = taken(store, given, by: "plan") else { return Base.fail("plan: a task was not taken") }
-		guard Graph.plan(store, project, main, ["new", said(drawn, "title")], [:], []) == 0 else { return Base.fail("plan: the plan was not stored") }
-		let plan = store.last
+		guard let plan = Graph.fresh(store, project, main, said(drawn, "title"), nil) else { return Base.fail("plan: the plan was not stored") }
+		Base.say(String(plan))
 		_ = Graph.plan(store, project, main, ["node", String(plan), "plan spec"], ["kind": "spec", "note": said(drawn, "spec")], [])
 		let ids = made.ids
 		let graph = Boxes.opened(store)
@@ -926,7 +926,7 @@ enum Tasks {
 		let task = row(file)
 		var paths: Set<String> = []
 		for entry in items(file, "scope") {
-			let found = store.rows("SELECT path FROM files WHERE project_id = ?2 AND (path = ?1 OR path LIKE ?1 || '/%' OR path GLOB ?1)", [entry, project]).map { $0.text(0) }
+			let found = store.rows("SELECT path FROM files WHERE project_id = ?2 AND (path = ?1 OR path LIKE ?1 || '/%')", [entry, project]).map { $0.text(0) } + (entry.contains { "*?[".contains($0) } ? store.rows("SELECT path FROM files WHERE project_id = ?", [project]).map { $0.text(0) }.filter { fnmatch(entry, $0, 0) == 0 } : [])
 			paths.formUnion(found.isEmpty ? [entry] : found)
 		}
 		paths.formUnion(store.rows("SELECT path FROM task_steps WHERE project_id = ?2 AND task_id = ?1 UNION SELECT path FROM task_changes WHERE project_id = ?2 AND task_id = ?1", [task, project]).map { $0.text(0) })
@@ -1569,12 +1569,11 @@ enum Tasks {
 		let kept = task == nil ? store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ?", [project, session]) : store.rows("SELECT label FROM questions WHERE project_id = ? AND task_id = ?", [project, task])
 		let label = label ?? prefix + String((kept.compactMap { $0.text(0).hasPrefix(prefix) ? Int($0.text(0).dropFirst()) : nil }.max() ?? 0) + 1)
 		let id: Int
-		if !session.isEmpty, let again = store.rows("SELECT id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND task_id IS ? AND answer IS NULL", [project, session, label, task]).first {
+		if !session.isEmpty, let again = store.rows("SELECT id FROM questions WHERE project_id = ? AND session = ? AND label = ? AND task_id IS NOT DISTINCT FROM ? AND answer IS NULL", [project, session, label, task]).first {
 			store.exec("UPDATE questions SET point = ?, context = ?, turn = ?, text = ?, asked_by = ?, asked_at = ?, why = ?, shape = ?, choices = ?, command = ?, link = ?, options = ?, summary = ?, unchecked = ?, delivered = NULL WHERE id = ?", [point, context, turn, text, agent, stamp(), why, shape, choices.joined(separator: "|"), command, link, options.isEmpty ? nil : options.joined(separator: "\n"), summary.isEmpty ? nil : summary, unchecked.isEmpty ? nil : unchecked.joined(separator: "\n"), again.int(0)])
 			id = again.int(0)
 		} else {
-			store.exec("INSERT INTO questions (project_id, task_id, session, label, point, context, turn, text, asked_by, asked_at, why, shape, choices, command, link, options, summary, unchecked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, task, session, label, point, context, turn, text, agent, stamp(), why, shape, choices.joined(separator: "|"), command, link, options.isEmpty ? nil : options.joined(separator: "\n"), summary.isEmpty ? nil : summary, unchecked.isEmpty ? nil : unchecked.joined(separator: "\n")])
-			id = store.last
+			id = store.rows("INSERT INTO questions (project_id, task_id, session, label, point, context, turn, text, asked_by, asked_at, why, shape, choices, command, link, options, summary, unchecked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id", [project, task, session, label, point, context, turn, text, agent, stamp(), why, shape, choices.joined(separator: "|"), command, link, options.isEmpty ? nil : options.joined(separator: "\n"), summary.isEmpty ? nil : summary, unchecked.isEmpty ? nil : unchecked.joined(separator: "\n")]).first?.int(0) ?? 0
 		}
 		linked(store, id)
 		recorded(store, "question", id)
@@ -1652,7 +1651,7 @@ enum Tasks {
 		let task = file.map(row)
 		let text = args.dropFirst(2).joined(separator: " ")
 		let owner = file.map { asker.isEmpty ? get($0, "session") : asker } ?? args[0]
-		let held = store.rows("SELECT text, session FROM questions WHERE project_id = ? AND task_id IS ? AND label = ? AND answer IS NULL AND (task_id IS NOT NULL OR session = ?)", [project, task, args[1], owner]).first
+		let held = store.rows("SELECT text, session FROM questions WHERE project_id = ? AND task_id IS NOT DISTINCT FROM ? AND label = ? AND answer IS NULL AND (task_id IS NOT NULL OR session = ?)", [project, task, args[1], owner]).first
 		let replaced = held.map { !owner.isEmpty && $0.text(1) == owner && $0.text(0) != text } ?? false
 		if held != nil, !replaced {
 			Base.say("\(file == nil ? "session " : "task ")\(args[0]): \(args[1]) is already open")
@@ -1699,7 +1698,7 @@ enum Tasks {
 			if FileManager.default.fileExists(atPath: main + "/" + path, isDirectory: &folder), !folder.boolValue {
 				at = path
 			} else {
-				let held = store.rows("SELECT path FROM files WHERE project_id = ?1 AND (path = ?2 OR substr(path, -length(?2) - 1) = '/' || ?2)", [project, path])
+				let held = store.rows("SELECT path FROM files WHERE project_id = ?1 AND (path = ?2 OR substr(path, length(path) - length(?2)) = '/' || ?2)", [project, path])
 				at = held.count == 1 && FileManager.default.fileExists(atPath: main + "/" + held[0].text(0)) ? held[0].text(0) : nil
 			}
 			if let at {
@@ -1712,7 +1711,7 @@ enum Tasks {
 			guard Docs.matches(Docs.named, written), Parse.language(written) == nil, !Parse.document(written) else { continue }
 			let (name, container) = History.target(written)
 			guard name.utf8.count >= 3 else { continue }
-			for defined in store.rows("SELECT DISTINCT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (? IS NULL OR s.container = ?) ORDER BY f.path LIMIT 5", [project, name, container, container]) {
+			for defined in store.rows("SELECT DISTINCT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? AND s.kind IN (\(Index.named)) AND (CAST(? AS TEXT) IS NULL OR s.container = ?) ORDER BY f.path LIMIT 5", [project, name, container, container]) {
 				links.append([project, id, "names", "symbol", written, defined.text(0), now])
 			}
 		}
@@ -1721,7 +1720,7 @@ enum Tasks {
 		}
 		store.transaction {
 			store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'question' AND source_id = ?", [project, id])
-			store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'question', ?, ?, ?, ?, ?, '', ?)", links)
+			store.many("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'question', ?, ?, ?, ?, ?, '', ?) ON CONFLICT DO NOTHING", links)
 		}
 		Index.graph()?.write(drop: [Drop(project, sourceKind: "question", sources: [id])], add: links.map { GraphEdge(project, "question", id, $0[2] as? String ?? "", $0[3] as? String ?? "", $0[4] as? String ?? "", path: $0[5] as? String ?? "", at: now) })
 	}
@@ -2313,7 +2312,7 @@ enum Tasks {
 		list("sections", store.rows("SELECT heading, agent, at, body FROM task_sections WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { "  ## \($0.text(0))\t\($0.text(1))\t\($0.text(2))\n" + indent($0.text(3)) })
 		list("notes", store.rows("SELECT n, agent, at, state, commit_sha, line FROM task_notes WHERE project_id = ? AND task_id = ? ORDER BY n", [project, task]).map { "  \($0.int(0))\t\($0.text(1))\t\($0.text(2))\t\($0.text(3))\t\($0.text(4).isEmpty ? "-" : String($0.text(4).prefix(9)))\t\($0.text(5))" })
 		list("accepted", store.rows("SELECT who, at, head, reason FROM task_accepts WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]).map { "  \($0.text(0))\t\($0.text(1))\t\($0.text(2).prefix(9))\t\($0.text(3))" })
-		list("properties", store.rows("SELECT p.name, p.commit_sha, p.at, p.says, (SELECT group_concat(path, ' ') FROM task_property_blobs WHERE property_id = p.id) FROM task_properties p WHERE p.project_id = ? AND p.task_id = ? ORDER BY p.id", [project, task]).map { "  \($0.text(0))\t\($0.text(1).prefix(9))\t\($0.text(2))\t\($0.text(3))\t\($0.text(4))" })
+		list("properties", store.rows("SELECT p.name, p.commit_sha, p.at, p.says, (SELECT string_agg(path, ' ') FROM task_property_blobs WHERE property_id = p.id) FROM task_properties p WHERE p.project_id = ? AND p.task_id = ? ORDER BY p.id", [project, task]).map { "  \($0.text(0))\t\($0.text(1).prefix(9))\t\($0.text(2))\t\($0.text(3))\t\($0.text(4))" })
 		list("changes", store.rows("SELECT id, commit_sha, at, author, path, added, removed, subject FROM task_changes WHERE project_id = ? AND task_id = ? ORDER BY at, id", [project, task]).map { c in
 			(["  \(c.text(1).prefix(9))\t\(c.text(2))\t\(c.text(3))\t\(c.text(4))\t+\(c.int(5)) -\(c.int(6))\t\(c.text(7))"] + store.rows("SELECT kind, name, line, end_line FROM task_change_symbols WHERE change_id = ? ORDER BY line", [c.int(0)]).map { "    \($0.text(0)) \($0.text(1))\t\(c.text(4)):\($0.int(2))-\($0.int(3))" }).joined(separator: "\n")
 		})
@@ -2494,7 +2493,7 @@ enum Tasks {
 		say("code, for " + (paths + names + nouns).joined(separator: " "))
 		if shown.isEmpty { say("  none in the index") }
 		shown.prefix(16).forEach { say($0.line) }
-		let touched = store.rows("SELECT c.task_id, c.commit_sha, c.at, c.path, coalesce(group_concat(DISTINCT x.name), '') FROM task_changes c LEFT JOIN task_change_symbols x ON x.change_id = c.id WHERE c.project_id = ? AND c.task_id != ? AND (c.path IN (\(marks(cut.count))) OR c.id IN (SELECT change_id FROM task_change_symbols WHERE name IN (\(marks(names.count))))) GROUP BY c.id ORDER BY c.at DESC LIMIT 10", [project, task] + cut.map { $0 as Any? } + names.map { $0 as Any? })
+		let touched = store.rows("SELECT c.task_id, c.commit_sha, c.at, c.path, coalesce((SELECT string_agg(d.name, ',') FROM (SELECT DISTINCT name FROM task_change_symbols WHERE change_id = c.id) d), '') FROM task_changes c WHERE c.project_id = ? AND c.task_id != ? AND (c.path IN (\(marks(cut.count))) OR c.id IN (SELECT change_id FROM task_change_symbols WHERE name IN (\(marks(names.count))))) ORDER BY c.at DESC LIMIT 10", [project, task] + cut.map { $0 as Any? } + names.map { $0 as Any? })
 		if !touched.isEmpty {
 			say("touched before")
 			var told: Set<Int> = []
@@ -2575,8 +2574,7 @@ enum Tasks {
 				for stat in git(["show", "--numstat", "--no-renames", "--format=", parts[0]]).out.split(separator: "\n") {
 					let cols = stat.split(separator: "\t", maxSplits: 2).map(String.init)
 					guard cols.count == 3 else { continue }
-					store.exec("INSERT OR IGNORE INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, task, parts[0], parts[1], parts[2], parts[3], cols[2], Int(cols[0]) ?? 0, Int(cols[1]) ?? 0])
-					let change = store.last
+					guard let change = store.rows("INSERT INTO task_changes (project_id, task_id, commit_sha, author, at, subject, path, added, removed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id", [project, task, parts[0], parts[1], parts[2], parts[3], cols[2], Int(cols[0]) ?? 0, Int(cols[1]) ?? 0]).first?.int(0) else { continue }
 					var seen: Set<String> = []
 					var symbols: [[Any?]] = []
 					for hunk in hunks[cols[2]] ?? [] {
@@ -2603,7 +2601,7 @@ enum Tasks {
 		let links: [[Any?]] = store.rows("SELECT DISTINCT path FROM task_changes WHERE project_id = ? AND task_id = ?", [project, task]).map { [project, task, "changes", "file", $0.text(0), $0.text(0), head, now] }
 		store.transaction {
 			store.exec("DELETE FROM links WHERE project_id = ? AND source_kind = 'task' AND source_id = ?", [project, task])
-			store.many("INSERT OR IGNORE INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'task', ?, ?, ?, ?, ?, ?, ?)", links)
+			store.many("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (?, 'task', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", links)
 		}
 		Index.graph()?.write(drop: [Drop(project, sourceKind: "task", sources: [task], rels: ["changes"])], add: links.map { GraphEdge(project, "task", task, $0[2] as? String ?? "", $0[3] as? String ?? "", $0[4] as? String ?? "", path: $0[5] as? String ?? "", commit: head, at: now) })
 	}
@@ -3395,15 +3393,11 @@ enum Tasks {
 		guard args.count <= 2, (1...longest).contains(seconds) else { return Base.fail("wait: seconds is a whole number from 1 to \(longest), 300 by default", 2) }
 		let states = ["draft", "doing", "review", "testing", "blocked", "done"]
 		guard target == "all" || states.contains(target) || find(target) != nil else { return Base.fail("usage: slybar tasks wait [id|" + states.joined(separator: "|") + "|all] [seconds]", 2) }
-		var version = store.rows("PRAGMA data_version").first?.int(0) ?? 0
 		var seen = store.rows("SELECT coalesce(max(id), 0) FROM task_revisions WHERE project_id = ?", [project]).first?.int(0) ?? 0
 		var board = store.rows("SELECT coalesce(max(id), 0) FROM task_board_revisions WHERE project_id = ?", [project]).first?.int(0) ?? 0
 		let end = Date().addingTimeInterval(TimeInterval(seconds))
 		while Date() < end {
 			sleep(1)
-			let now = store.rows("PRAGMA data_version").first?.int(0) ?? 0
-			guard now != version else { continue }
-			version = now
 			var lines: [String] = []
 			for r in store.rows("SELECT r.id, r.task_id, r.agent, r.at, r.key, r.from_value, r.to_value, coalesce(f.status, '') FROM task_revisions r LEFT JOIN tasks f ON f.project_id = r.project_id AND f.id = r.task_id WHERE r.project_id = ? AND r.id > ? ORDER BY r.id", [project, seen]) {
 				seen = r.int(0)

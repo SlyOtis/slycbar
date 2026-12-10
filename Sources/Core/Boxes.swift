@@ -359,8 +359,9 @@ enum Boxes {
 		}
 		if verb == "new" {
 			guard rest.count == 2, rest[0] == "plan", !rest[1].trimmingCharacters(in: .whitespaces).isEmpty else { return Base.fail(usage, 2) }
-			guard Graph.plan(store, project, Tasks.main, ["new", rest[1]], [:], []) == 0 else { return 1 }
-			guard plan(graph, project, Int(store.last), rest[1], "", tasks: [], who: who(named), commit: commit) else { return Base.fail("box: the graph store did not take the plan: " + graph.error, 1) }
+			guard let made = Graph.fresh(store, project, Tasks.main, rest[1], nil) else { return Base.fail("graph: cannot write the plan") }
+			Base.say(String(made))
+			guard plan(graph, project, made, rest[1], "", tasks: [], who: who(named), commit: commit) else { return Base.fail("box: the graph store did not take the plan: " + graph.error, 1) }
 			return 0
 		}
 		if verb == "diff" {

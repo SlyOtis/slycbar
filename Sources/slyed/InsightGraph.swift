@@ -27,11 +27,21 @@ struct InsightGraph: View {
 			Color.clear
 			VStack(spacing: 0) {
 				Spacer(minLength: 0)
-				Rectangle().fill(Ink.busy).frame(height: unit * CGFloat(day.open))
-				Rectangle().fill(Ink.warn).frame(height: unit * CGFloat(day.stale))
-				Rectangle().fill(Ink.bad).frame(height: unit * CGFloat(day.failed))
-				Rectangle().fill(Ink.accent).frame(height: unit * CGFloat(day.plain))
-				Rectangle().fill(Ink.good).frame(height: unit * CGFloat(day.passed))
+				if day.open > 0 {
+					Rectangle().fill(Ink.busy).frame(height: unit * CGFloat(day.open))
+				}
+				if day.stale > 0 {
+					Rectangle().fill(Ink.warn).frame(height: unit * CGFloat(day.stale))
+				}
+				if day.failed > 0 {
+					Rectangle().fill(Ink.bad).frame(height: unit * CGFloat(day.failed))
+				}
+				if day.plain > 0 {
+					Rectangle().fill(Ink.accent).frame(height: unit * CGFloat(day.plain))
+				}
+				if day.passed > 0 {
+					Rectangle().fill(Ink.good).frame(height: unit * CGFloat(day.passed))
+				}
 			}
 			.padding(.horizontal, 1)
 		}
@@ -44,8 +54,8 @@ struct InsightGraph: View {
 	}
 
 	var body: some View {
-		let top = max(course.days.map(\.total).max() ?? 0, 1)
-		let line = max(course.days.map(\.tokens).max() ?? 0, 1)
+		let top = course.top
+		let line = course.peak
 		GeometryReader { box in
 			let step = box.size.width / CGFloat(max(course.days.count, 1))
 			ZStack(alignment: .bottomLeading) {
@@ -86,6 +96,38 @@ struct InsightMini: View {
 				}
 			}
 			.frame(maxHeight: .infinity, alignment: .bottom)
+		}
+	}
+}
+
+struct InsightLine: View {
+	let points: [Double]
+
+	var body: some View {
+		GeometryReader { box in
+			let step = box.size.width / CGFloat(max(points.count - 1, 1))
+			let spot = { (at: Int) in CGPoint(x: step * CGFloat(at), y: box.size.height - 2 - (box.size.height - 4) * CGFloat(points[at])) }
+			ZStack {
+				Path { path in
+					path.move(to: CGPoint(x: 0, y: box.size.height))
+					for at in points.indices {
+						path.addLine(to: spot(at))
+					}
+					path.addLine(to: CGPoint(x: step * CGFloat(max(points.count - 1, 0)), y: box.size.height))
+					path.closeSubpath()
+				}
+				.fill(Ink.accent.opacity(0.22))
+				Path { path in
+					for at in points.indices {
+						if at == 0 {
+							path.move(to: spot(at))
+						} else {
+							path.addLine(to: spot(at))
+						}
+					}
+				}
+				.stroke(Ink.accent, lineWidth: 1.3)
+			}
 		}
 	}
 }

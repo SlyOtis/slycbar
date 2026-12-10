@@ -24,6 +24,7 @@ struct Run {
 	var open: Bool { end.isEmpty }
 	var criteria: [Json] { attrs["criteria"] as? [Json] ?? [] }
 	var causes: [String] { attrs["causes"] as? [String] ?? [] }
+	var verdicts: [Json] { outcome == "timeout" ? [["id": "timeout", "pass": false, "cause": causes.first ?? "", "note": "the \(role) run on \(model) was stopped past its cap of \(Roles.shown(Roles.cap(role))) minutes"] as Json] : criteria }
 }
 
 enum Roles {
@@ -95,6 +96,20 @@ enum Roles {
 		return iso.string(from: Date())
 	}
 
+	static func moment(_ text: String) -> Date? {
+		let iso = ISO8601DateFormatter()
+		iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+		return iso.date(from: text)
+	}
+
+	static func cap(_ role: String) -> Double {
+		Tools.number("timeout." + role)
+	}
+
+	static func shown(_ number: Double) -> String {
+		String(format: "%g", number)
+	}
+
 	static func open(_ graph: GraphStore, _ project: Int, _ root: String) -> Bool {
 		let commit = Boxes.head(root)
 		let held = Base.read(root + "/.claude/agents/task.md")
@@ -161,13 +176,11 @@ enum Roles {
 		return graph.write(add: edges, put: [GraphNode(project, "run", id, attrs: Base.text(attrs))], who: role)
 	}
 
-	static func finish(_ graph: GraphStore, _ run: Run, _ more: Json) -> Bool {
+	static func put(_ graph: GraphStore, _ run: Run, _ more: Json) -> Bool {
 		graph.write(put: [GraphNode(run.project, "run", run.id, attrs: Base.text(run.attrs.merging(more) { $1 }))], who: run.role)
 	}
 
 	static func statistics(_ held: [Run]) -> [(role: String, model: String, runs: Int, passed: Int, escalated: Int, tokensIn: Int, tokensOut: Int, seconds: Int)] {
-		let iso = ISO8601DateFormatter()
-		iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 		var grouped: [String: (runs: Int, passed: Int, escalated: Int, tokensIn: Int, tokensOut: Int, seconds: Int)] = [:]
 		for run in held where !run.open {
 			var one = grouped[run.role + "\t" + run.model, default: (0, 0, 0, 0, 0, 0)]
@@ -176,7 +189,7 @@ enum Roles {
 			one.escalated += run.escalated ? 1 : 0
 			one.tokensIn += run.number("tokens_in")
 			one.tokensOut += run.number("tokens_out")
-			one.seconds += Int(max((iso.date(from: run.end) ?? Date()).timeIntervalSince(iso.date(from: run.start) ?? Date()), 0))
+			one.seconds += Int(max((moment(run.end) ?? Date()).timeIntervalSince(moment(run.start) ?? Date()), 0))
 			grouped[run.role + "\t" + run.model] = one
 		}
 		return grouped.sorted { $0.key < $1.key }.map { entry in

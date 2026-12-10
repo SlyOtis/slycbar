@@ -863,6 +863,13 @@ enum Graph {
 		return model
 	}
 
+	static func fresh(_ store: Store, _ project: Int, _ root: String, _ title: String, _ task: Int?) -> Int? {
+		let sha = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard let made = store.rows("INSERT INTO plans (project_id, title, task_id, commit_sha, at) VALUES (?, ?, ?, ?, ?) RETURNING id", [project, title, task, sha, Tasks.stamp()]).first?.int(0) else { return nil }
+		if let task { Index.graph()?.write(add: [GraphEdge(project, "task", task, "plan", "plan", made, commit: sha)]) }
+		return made
+	}
+
 	static func plan(_ store: Store, _ project: Int, _ root: String, _ args: [String], _ named: [String: String], _ given: Set<String>) -> Int32 {
 		func found(_ text: String) -> (id: Int, title: String)? {
 			guard let id = Int(text), let row = store.rows("SELECT id, title FROM plans WHERE id = ? AND project_id = ?", [id, project]).first else {
@@ -884,10 +891,8 @@ enum Graph {
 				guard let id = Int(text), ruled(id) else { return Base.fail("graph: no task \(text)") }
 				task = id
 			}
-			let sha = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "HEAD"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
-			guard store.exec("INSERT INTO plans (project_id, title, task_id, commit_sha, at) VALUES (?, ?, ?, ?, ?)", [project, title, task, sha, Tasks.stamp()]) else { return Base.fail("graph: cannot write the plan") }
-			if let task { Index.graph()?.write(add: [GraphEdge(project, "task", task, "plan", "plan", store.last, commit: sha)]) }
-			Base.say(String(store.last))
+			guard let made = fresh(store, project, root, title, task) else { return Base.fail("graph: cannot write the plan") }
+			Base.say(String(made))
 			return 0
 		case "node":
 			guard args.count >= 3 else { return Base.fail(usage, 2) }

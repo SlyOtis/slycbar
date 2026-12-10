@@ -340,12 +340,12 @@ public enum Consent {
 					store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', ?) ON CONFLICT (root) DO UPDATE SET state = 'on', at = excluded.at", [root, stamp])
 					if args[0] == "on", !picked.isEmpty, was.isEmpty {
 						for system in systems where !picked.contains(system) {
-							store.exec("INSERT OR REPLACE INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, 'off', ?)", [root, system, stamp])
+							store.exec("INSERT INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, 'off', ?) ON CONFLICT (project_id, system) DO UPDATE SET state = excluded.state, at = excluded.at", [root, system, stamp])
 						}
 					}
 				}
 				for system in picked {
-					store.exec("INSERT OR REPLACE INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?)", [root, system, args[0], stamp])
+					store.exec("INSERT INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?) ON CONFLICT (project_id, system) DO UPDATE SET state = excluded.state, at = excluded.at", [root, system, args[0], stamp])
 				}
 			}
 			known[root] = nil

@@ -2,15 +2,10 @@ import AppKit
 import SwiftUI
 import tray
 
-struct InsightSection: View {
-	@ObservedObject var model: Model
-	@ObservedObject var insight: Insight
-	@ObservedObject var tick: Tick
-	@ObservedObject var depot: Depot
-
-	func head(_ title: String) -> some View {
-		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10).padding(.bottom, 2)
-	}
+struct InsightClusters: View, Equatable {
+	let clusters: [Insight.Cluster]
+	let days: [String]
+	let grid: Bool
 
 	func row(_ line: Insight.Line) -> some View {
 		HStack(spacing: 6) {
@@ -45,23 +40,21 @@ struct InsightSection: View {
 	}
 
 	func plot(_ trend: Insight.Trend) -> some View {
-		let from = insight.days.first ?? ""
-		let to = insight.days.last ?? ""
-		let most = trend.values.max() ?? 0
-		let all = trend.values.reduce(0, +)
-		let said = trend.title + ", " + from + " to " + to + ": \(all) in all, at most \(most) a day"
+		let from = days.first ?? ""
+		let to = days.last ?? ""
 		return VStack(spacing: 1) {
-			Spark(title: trend.title, values: trend.values, wide: true)
+			Text(trend.title + " · \(trend.all)").font(.system(size: 9.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+			InsightLine(points: trend.points).frame(height: 44)
 			HStack {
 				Text(from)
 				Spacer(minLength: 2)
-				Text("max \(most)")
+				Text("max \(trend.most)")
 				Spacer(minLength: 2)
 				Text(to)
 			}
 			.font(.system(size: 9)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 		}
-		.tip(said)
+		.tip(trend.title + ", " + from + " to " + to + ": \(trend.all) in all, at most \(trend.most) a day")
 	}
 
 	func cluster(_ cluster: Insight.Cluster) -> some View {
@@ -88,9 +81,46 @@ struct InsightSection: View {
 		}
 	}
 
+	var body: some View {
+		if grid {
+			LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 16, alignment: .top)], alignment: .leading, spacing: 8) {
+				ForEach(clusters) { cluster($0) }
+			}
+		} else {
+			LazyVStack(alignment: .leading, spacing: 0) {
+				ForEach(clusters) { cluster($0) }
+			}
+		}
+	}
+}
+
+struct InsightMachine: View {
+	@ObservedObject var tick: Tick
+
+	var body: some View {
+		InsightClusters(clusters: [Insight.Cluster(title: "Machine", lines: tick.meters.filter { $0.id == "cpu" || $0.id == "mem" }.map { Insight.Line(label: $0.id, value: $0.value + " %") })], days: [], grid: false)
+	}
+}
+
+struct InsightRunning: View {
+	@ObservedObject var model: Model
+	@ObservedObject var insight: Insight
+	@ObservedObject var tick: Tick
+	@ObservedObject var depot: Depot
+
+	func fold(_ key: String) {
+		if insight.expanded.contains(key) {
+			insight.expanded.remove(key)
+		} else {
+			insight.expanded.insert(key)
+		}
+	}
+
 	func hand(_ hand: Insight.Hand, _ largest: Int) -> some View {
-		VStack(alignment: .leading, spacing: 1) {
+		let open = insight.expanded.contains("h:" + hand.id)
+		return VStack(alignment: .leading, spacing: 1) {
 			HStack(spacing: 6) {
+				Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(hand.files.isEmpty ? Color.clear : Ink.dim).frame(width: 9)
 				Circle().fill(hand.busy ? Ink.busy : Color.white.opacity(0.4)).frame(width: 6, height: 6)
 				Text(hand.role).font(.system(size: 12, weight: .medium)).lineLimit(1).layoutPriority(1)
 				if !hand.model.isEmpty {
@@ -116,6 +146,8 @@ struct InsightSection: View {
 					}
 				}
 			}
+			.contentShape(Rectangle())
+			.onTapGesture { if !hand.files.isEmpty { fold("h:" + hand.id) } }
 			GeometryReader { box in
 				ZStack(alignment: .leading) {
 					Rectangle().fill(Ink.line)
@@ -124,41 +156,60 @@ struct InsightSection: View {
 			}
 			.frame(height: 3).padding(.leading, 12)
 			.tip("Tokens so far, " + Insight.count(hand.spent.tokens) + " of " + Insight.count(largest) + ", the most any agent running now has spent")
-			ForEach(hand.files, id: \.self) { path in
-				HStack(spacing: 5) {
-					Text((path as NSString).lastPathComponent).foregroundStyle(path == model.file ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
-					Spacer(minLength: 2)
-					Badge(text: hand.acts[path] ?? "open", color: Ink.busy, scale: 1)
+			if open {
+				ForEach(hand.files, id: \.self) { path in
+					HStack(spacing: 5) {
+						Text((path as NSString).lastPathComponent).foregroundStyle(path == model.file ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
+						Spacer(minLength: 2)
+						Badge(text: hand.acts[path] ?? "open", color: Ink.busy, scale: 1)
+					}
+					.font(.system(size: 11))
+					.padding(.leading, 12).padding(.vertical, 1)
+					.contentShape(Rectangle())
+					.cursor(.pointingHand).onTapGesture {
+						model.screen = ""
+						model.jump(path, nil)
+					}
+					.tip(hand.role + " " + (hand.acts[path] ?? "") + " " + model.short(path) + "\nClick to open the file in the editor")
 				}
-				.font(.system(size: 11))
-				.padding(.leading, 12).padding(.vertical, 1)
-				.tip(hand.role + " " + (hand.acts[path] ?? "") + " " + model.short(path))
 			}
 		}
 		.padding(.vertical, 2)
 	}
 
 	func session(_ agent: Agent, _ largest: Int) -> some View {
-		VStack(alignment: .leading, spacing: 1) {
+		let open = insight.expanded.contains("s:" + agent.sid)
+		let under = hands(agent)
+		return VStack(alignment: .leading, spacing: 1) {
 			HStack(spacing: 6) {
+				Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
 				Circle().fill(agent.color).frame(width: 7, height: 7)
 				Text(agent.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).layoutPriority(1)
 				Text(agent.status).foregroundStyle(Ink.dim).tip(agent.why)
 				Text(model.short(agent.dir)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				Spacer(minLength: 0)
+				if !under.isEmpty {
+					Text("\(under.count) agents").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip("Agents this session started: workers and subagents")
+					Text(Insight.count(under.reduce(0) { $0 + $1.spent.tokens })).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip("Tokens the agents of this session spent so far")
+				}
 			}
 			.font(.system(size: 12))
 			.padding(.horizontal, 4).padding(.top, 6)
-			if let check = agent.check {
-				Text(check.text).font(.system(size: 11)).foregroundStyle(check.state == "waiting" ? Ink.warn : check.state == "done" ? Ink.good : Ink.dim)
-					.lineLimit(2).padding(.leading, 17).frame(maxWidth: .infinity, alignment: .leading)
-					.tip(agent.name + " answered Slyed's idle check")
+			.contentShape(Rectangle())
+			.cursor(.pointingHand).onTapGesture { fold("s:" + agent.sid) }
+			.tip((open ? "Collapse " : "Expand ") + agent.name + ": its agents and the files they touch")
+			if open {
+				if let check = agent.check {
+					Text(check.text).font(.system(size: 11)).foregroundStyle(check.state == "waiting" ? Ink.warn : check.state == "done" ? Ink.good : Ink.dim)
+						.lineLimit(2).padding(.leading, 17).frame(maxWidth: .infinity, alignment: .leading)
+						.tip(agent.name + " answered Slyed's idle check")
+				}
+				ForEach(insight.held[agent.sid] ?? [], id: \.self) { task in
+					Text(task).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail).padding(.leading, 17).frame(maxWidth: .infinity, alignment: .leading)
+						.tip("A task this session holds")
+				}
+				ForEach(under) { hand($0, largest).padding(.leading, 17) }
 			}
-			ForEach(insight.held[agent.sid] ?? [], id: \.self) { task in
-				Text(task).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail).padding(.leading, 17).frame(maxWidth: .infinity, alignment: .leading)
-					.tip("A task this session holds")
-			}
-			ForEach(hands(agent)) { hand($0, largest).padding(.leading, 17) }
 		}
 	}
 
@@ -166,8 +217,78 @@ struct InsightSection: View {
 		(insight.hands[agent.sid] ?? []).filter { insight.stage.isEmpty || Insight.phase($0.role) == insight.stage }
 	}
 
+	var body: some View {
+		let largest = (insight.hands.values.flatMap { $0 } + insight.loose).map(\.spent.tokens).max() ?? 0
+		LazyVStack(alignment: .leading, spacing: 0) {
+			if tick.agents.isEmpty {
+				Text("No Claude Code session is running.").font(.system(size: 12)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 2)
+			}
+			ForEach(tick.agents.filter { insight.stage.isEmpty || !hands($0).isEmpty }) { session($0, largest) }
+			let loose = insight.loose.filter { insight.stage.isEmpty || Insight.phase($0.role) == insight.stage }
+			if !loose.isEmpty {
+				Text("Workers without a live session").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.top, 8).padding(.bottom, 2)
+				ForEach(loose) { hand($0, largest) }
+			}
+		}
+	}
+}
+
+struct InsightSection: View {
+	let model: Model
+	@ObservedObject var insight: Insight
+	let tick: Tick
+	let depot: Depot
+
+	func head(_ name: String, _ title: String, _ summary: String) -> some View {
+		let open = insight.shown.contains(name)
+		return HStack(spacing: 6) {
+			Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
+			Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
+			if !open {
+				Text(summary).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.tail)
+			}
+			Spacer(minLength: 0)
+		}
+		.padding(.horizontal, 4).padding(.top, 10).padding(.bottom, 2).frame(maxWidth: .infinity, alignment: .leading)
+		.contentShape(Rectangle())
+		.cursor(.pointingHand).onTapGesture { model.store(Insight.slot(insight.project), insight.toggle(name)) }
+		.tip((open ? "Collapse " : "Expand ") + title + (summary.isEmpty ? "" : ": " + summary) + ", kept for this project")
+	}
+
+	func part<Content: View>(_ name: String, _ title: String, _ summary: String, @ViewBuilder _ content: () -> Content) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			head(name, title, summary)
+			if insight.shown.contains(name) {
+				content()
+			}
+		}
+	}
+
 	func shows(_ stages: [String]) -> Bool {
 		insight.stage.isEmpty || stages.contains(insight.stage)
+	}
+
+	func follow(_ target: Insight.Target, _ title: String) {
+		switch target {
+		case .none: break
+		case .file(let path):
+			model.screen = ""
+			model.jump(path, nil)
+		case .task(let root, let id):
+			DispatchQueue.global().async {
+				let text = taskText(root, id)
+				DispatchQueue.main.async { model.converse(nil, "#" + id + " " + title, "", text) }
+			}
+		case .commit(let root, let sha):
+			DispatchQueue.global().async {
+				let text = String(decoding: git(root, ["show", "--stat", "--format=%h %s%n%an, %ad", sha]).out, as: UTF8.self)
+				DispatchQueue.main.async { model.converse(nil, "commit " + String(sha.prefix(8)) + " · " + title, "", text) }
+			}
+		case .box(let id):
+			if let box = insight.boxes.first(where: { $0.id == id }) {
+				insight.open(box)
+			}
+		}
 	}
 
 	func composer(_ width: CGFloat) -> some View {
@@ -190,47 +311,75 @@ struct InsightSection: View {
 		.frame(width: min(560, max(380, (width + (model.bare ? 0 : model.width + 16) + 20) * 0.36)) - 20)
 	}
 
+	func summary(_ part: String) -> String {
+		switch part {
+		case "used":
+			let lead = { (title: String) in insight.used.first { $0.title == title }?.items.first }
+			let said = [lead("Tools").map { $0.label + " \($0.value) calls" }, lead("Models").map { $0.label + " " + Insight.count($0.value) + " tokens" }, lead("Files").map { $0.label }].compactMap { $0 }
+			return said.isEmpty ? "nothing counted yet" : said.joined(separator: " · ")
+		case "process":
+			let active = insight.phases.filter { $0.count > 0 || $0.lit || (insight.courses[$0.id]?.runs ?? 0) > 0 }
+			return insight.phases.isEmpty ? "reading" : "\(active.count) of \(insight.phases.count) stages with activity · \(insight.courses.values.reduce(0) { $0 + $1.runs }) runs in \(insight.range) days"
+		case "boxes":
+			let kinds = InsightBoxes.kinds.map { kind in "\(insight.boxes.filter { $0.kind == kind.0 }.count) " + kind.1.lowercased() }
+			return insight.project.isEmpty ? "pick a project" : kinds.joined(separator: " · ") + (insight.stale.isEmpty ? "" : " · \(insight.stale.count) stale")
+		case "running":
+			return "\(insight.alive.sessions) sessions · \(insight.alive.working) workers running"
+		case "history":
+			let runs = insight.courses.filter { $0.key != "landed" && $0.key != "review" && $0.key != "plan" && $0.key != "spec" }.values.reduce(0) { $0 + $1.runs }
+			let tokens = insight.courses.values.reduce(0) { $0 + $1.tokens }
+			return "\(runs) runs · \(Insight.count(tokens)) tokens in \(insight.range) days"
+		case "review":
+			return (insight.pass.map { "\($0.findings.count) findings in the last improve run" } ?? "no improve run recorded") + " · \(insight.doubt.proposals) changes proposed"
+		default:
+			return "graph store " + (insight.alive.up ? "up" : "down") + ", owner " + (insight.alive.owner ? "up" : "down")
+		}
+	}
+
 	var body: some View {
-		let machine = Insight.Cluster(title: "Machine", lines: tick.meters.filter { $0.id == "cpu" || $0.id == "mem" }.map { Insight.Line(label: $0.id, value: $0.value + " %") })
-		let named = insight.project.isEmpty ? "" : ", " + (insight.project as NSString).lastPathComponent
 		let charts = Insight.stages.first { $0.id == insight.stage }?.charts
-		let largest = (insight.hands.values.flatMap { $0 } + insight.loose).map(\.spent.tokens).max() ?? 0
+		let limit = Int(model.set["workers"] as? Double ?? 3)
 		GeometryReader { box in
 			ZStack(alignment: .bottomTrailing) {
 				ScrollView {
-					VStack(alignment: .leading, spacing: 0) {
-						head("The process explained" + named)
-						InsightFlow(insight: insight)
+					LazyVStack(alignment: .leading, spacing: 0) {
+						InsightSummary(figures: insight.figures, alive: insight.alive, doubt: insight.doubt, limit: limit, range: insight.range) {
+							model.items = "draft"
+							model.openQuestions()
+						}
+						.equatable()
+						part("used", "Most used and latest", summary("used")) {
+							InsightUsed(used: insight.used, latest: insight.latest, range: insight.range, follow: follow).equatable()
+						}
+						part("process", "The process", summary("process")) {
+							InsightFlow(phases: insight.phases, courses: insight.courses, days: insight.days, range: insight.range, stage: insight.stage, looped: insight.figures.looped, project: insight.project) { insight.stage = $0 }.equatable()
+								.padding(.horizontal, 4).padding(.vertical, 4)
+						}
 						if shows(["plan", "spec"]) {
-							head("The top boxes" + named)
-							InsightBoxes(model: model, insight: insight)
+							part("boxes", "Top boxes", summary("boxes")) {
+								InsightBoxes(model: model, insight: insight)
+							}
 						}
 						if shows(["lead", "worker", "tester", "reviewer"]) {
-							head("Running now")
-							if tick.agents.isEmpty {
-								Text("No Claude Code session is running.").font(.system(size: 12)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 2)
-							}
-							ForEach(tick.agents.filter { insight.stage.isEmpty || !hands($0).isEmpty }) { session($0, largest) }
-							let loose = insight.loose.filter { insight.stage.isEmpty || Insight.phase($0.role) == insight.stage }
-							if !loose.isEmpty {
-								Text("Workers without a live session").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.top, 8).padding(.bottom, 2)
-								ForEach(loose) { hand($0, largest) }
+							part("running", "Running now", summary("running")) {
+								InsightRunning(model: model, insight: insight, tick: tick, depot: depot)
 							}
 						}
 						if shows(["lead", "worker", "tester", "reviewer", "landed"]) {
-							head("Run history and performance" + named)
-							LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 16, alignment: .top)], alignment: .leading, spacing: 8) {
-									ForEach(insight.history.filter { insight.stage.isEmpty || charts?.contains($0.title) == true }) { cluster($0) }
-								}
+							part("history", "History", summary("history")) {
+								InsightClusters(clusters: insight.history.filter { insight.stage.isEmpty || charts?.contains($0.title) == true }, days: insight.days, grid: true).equatable()
+							}
 						}
 						if shows(["review"]) {
-							head("Process review" + named)
-							InsightReview(model: model, insight: insight)
+							part("review", "Process review", summary("review")) {
+								InsightReview(model: model, insight: insight)
+							}
 						}
 						if shows([]) {
-							head("Measurements")
-							ForEach(insight.measures) { cluster($0) }
-							cluster(machine)
+							part("measures", "Measurements", summary("measures")) {
+								InsightClusters(clusters: insight.measures, days: insight.days, grid: false).equatable()
+								InsightMachine(tick: tick)
+							}
 						}
 					}
 					.frame(maxWidth: .infinity, alignment: .leading)
@@ -242,5 +391,7 @@ struct InsightSection: View {
 			}
 		}
 		.modifier(Screen(model: model))
+		.onReceive(model.$splits) { insight.restore($0) }
+		.onChange(of: insight.project) { _, _ in insight.restore(model.splits) }
 	}
 }

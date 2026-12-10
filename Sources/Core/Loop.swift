@@ -128,8 +128,12 @@ enum Loop {
 		}
 		defer { Base.unlock("loop " + Tasks.main) }
 		guard Roles.open(graph, Tasks.project, Tasks.main) else { return Base.fail("loop: the agent definitions were not stored: " + graph.error, 4) }
+		capped(graph)
 		harvest(graph, store)
 		advance(graph, store, exe)
+		for line in waits(graph, store, Roles.runs(graph, Tasks.project)) {
+			Base.say("waits: " + line)
+		}
 		return 0
 	}
 
@@ -154,11 +158,30 @@ enum Loop {
 		return one
 	}
 
+	static func capped(_ graph: GraphStore) {
+		let grace = Tools.number("timeout.grace")
+		for run in Roles.runs(graph, Tasks.project) where run.open && Base.alive(run.pid) {
+			let cap = Roles.cap(run.role)
+			guard cap > 0, let began = Roles.moment(run.start) else { continue }
+			if run.text("stopped").isEmpty {
+				guard Date().timeIntervalSince(began) > cap * 60 else { continue }
+				kill(pid_t(run.pid), SIGTERM)
+				_ = Roles.put(graph, run, ["stopped": Roles.now()])
+				Base.say("run \(run.id.prefix(8)): \(run.role) \(run.model) is past its cap of \(Roles.shown(cap)) minutes, stopped, killed when it is still there \(Roles.shown(grace)) s later")
+			} else if let stopped = Roles.moment(run.text("stopped")), Date().timeIntervalSince(stopped) >= grace {
+				kill(pid_t(run.pid), SIGKILL)
+				Base.say("run \(run.id.prefix(8)): \(run.role) \(run.model) did not stop within \(Roles.shown(grace)) s, killed")
+			}
+		}
+	}
+
 	static func harvest(_ graph: GraphStore, _ store: Store) {
-		for run in Roles.runs(graph, Tasks.project) where run.open && !Base.alive(run.pid) {
+		let every = Roles.runs(graph, Tasks.project)
+		for run in every where run.open && !Base.alive(run.pid) {
 			let said = heard(run.log)
-			let result: (String, String, Json) = !said.seen ? ("died", "the log holds no result", Json()) : said.failed ? ("error", String(said.text.prefix(200)), Json()) : settle(run, said, graph, store)
-			_ = Roles.finish(graph, run, ["end": Roles.now(), "outcome": result.0, "reason": result.1, "tokens_in": said.tokensIn, "tokens_out": said.tokensOut, "tool_calls": said.tools, "turns": said.turns].merging(result.2) { $1 })
+			let slow = every.contains { $0.id != run.id && $0.role == run.role && $0.task == run.task && $0.plan == run.plan && $0.rung == run.rung && $0.outcome == "timeout" } ? "model" : "environment"
+			let result: (String, String, Json) = !run.text("stopped").isEmpty ? ("timeout", "stopped past its cap of \(Roles.shown(Roles.cap(run.role))) minutes", ["causes": [slow]]) : !said.seen ? ("died", "the log holds no result", Json()) : said.failed ? ("error", String(said.text.prefix(200)), Json()) : settle(run, said, graph, store)
+			_ = Roles.put(graph, run, ["end": Roles.now(), "outcome": result.0, "reason": result.1, "tokens_in": said.tokensIn, "tokens_out": said.tokensOut, "tool_calls": said.tools, "turns": said.turns].merging(result.2) { $1 })
 			Base.say("run \(run.id.prefix(8)): \(run.role) \(run.model) \(result.0), \(result.1)")
 		}
 	}
@@ -279,24 +302,26 @@ enum Loop {
 		let mine = held.filter { $0.role == role && $0.task == task && $0.plan == plan }
 		guard let last = mine.last else { return (0, false) }
 		let top = max(rungs - 1, 0)
-		guard role == "worker" else { return (last.rung + (mine.suffix(2).count == 2 && mine.suffix(2).allSatisfy { $0.outcome == "unparsed" && $0.rung == last.rung } && last.rung < top ? 1 : 0), false) }
+		let slow = last.outcome == "timeout" && last.causes.contains("model")
+		guard role == "worker" else { return (last.rung + ((slow || mine.suffix(2).count == 2 && mine.suffix(2).allSatisfy { $0.outcome == "unparsed" && $0.rung == last.rung }) && last.rung < top ? 1 : 0), false) }
 		let reviews = held.filter { review in review.role == "reviewer" && review.task == task && mine.contains { $0.id == review.after && $0.rung == last.rung } }
 		var codes: [String: Int] = [:]
 		for review in reviews {
 			for item in review.criteria where item["pass"] as? Bool == false && item["cause"] as? String == "code" { codes[item["id"] as? String ?? "", default: 0] += 1 }
 		}
-		let up = (reviews.last.map { $0.after == last.id && $0.causes.contains("model") } ?? false || codes.values.contains { $0 >= 2 }) && last.rung < top
+		let up = (slow || reviews.last.map { $0.after == last.id && $0.causes.contains("model") } ?? false || codes.values.contains { $0 >= 2 }) && last.rung < top
 		return (last.rung + (up ? 1 : 0), up)
 	}
 
 	static func stage(_ file: String, _ held: [Run]) -> (name: String, run: Run?) {
 		switch Tasks.get(file, "status") {
-		case "done": return ("done", nil)
+		case "done": return (!Tasks.local && !Tasks.get(file, "tree").isEmpty && held.contains { $0.task == Tasks.get(file, "id") } ? "land" : "done", nil)
 		case "blocked": return ("blocked", nil)
 		default: break
 		}
 		guard let tail = held.filter({ $0.task == Tasks.get(file, "id") }).last else { return ("criteria", nil) }
 		if tail.open { return ("running", tail) }
+		if tail.outcome == "timeout" { return ("revise", tail) }
 		switch (tail.role, tail.outcome) {
 		case ("tester", "ok"): return ("work", tail)
 		case ("tester", _): return ("criteria", tail)
@@ -351,6 +376,16 @@ enum Loop {
 		return Run(id: id, project: project, attrs: attrs)
 	}
 
+	static func daily(_ held: [Run]) -> (limit: Int, used: Int) {
+		let day = Calendar.current.startOfDay(for: Date())
+		return (Int(Tools.number("loop.runs")), held.filter { Roles.moment($0.start).map { $0 >= day } ?? false }.count)
+	}
+
+	static func sent(_ held: [Run], _ id: String) -> [Run] {
+		let since = Tasks.kept("limit " + id)
+		return held.filter { $0.role == "lead" && $0.task == id && $0.text("mode") == "revise" && $0.start > since }
+	}
+
 	static func briefed(_ exe: String, _ id: String) -> String {
 		Base.run(exe, ["tasks", "brief", id], dir: Tasks.main).out
 	}
@@ -364,6 +399,8 @@ enum Loop {
 		let everything = Roles.runs(graph)
 		var free = Tasks.workers - everything.filter { $0.open && Base.alive($0.pid) }.count
 		var held = everything.filter { $0.project == Tasks.project }
+		let day = daily(held)
+		if day.limit > 0 { free = min(free, day.limit - day.used) }
 		let all = plans(store)
 		var candidates: [(id: String, depends: [String], scope: [String], plan: Int)] = []
 		for plan in all {
@@ -380,7 +417,7 @@ enum Loop {
 				guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: "", mode: "divide", brief: dividing + "\n\n" + boxes(graph, plan.id) + (spent.isEmpty ? "" : "\n\nTASKS SO FAR:\n" + spent), dir: Tasks.main, held: held, after: nil) else { continue }
 				held.append(run)
 				free -= 1
-			case "tasks":
+			case "tasks", "closed":
 				for file in plan.files {
 					let id = Tasks.get(file, "id")
 					let found = stage(file, held)
@@ -388,13 +425,33 @@ enum Loop {
 					case "running":
 						guard let tail = found.run, tail.role == "worker", stale(graph, id) else { continue }
 						kill(pid_t(tail.pid), SIGTERM)
-						_ = Roles.finish(graph, tail, ["end": Roles.now(), "outcome": "stale", "reason": "a box this task hangs on changed"])
+						_ = Roles.put(graph, tail, ["end": Roles.now(), "outcome": "stale", "reason": "a box this task hangs on changed"])
 						Tasks.put(file, "session", "")
 						Tasks.put(file, "status", "draft")
 						Base.say("task \(id): stopped, a box it hangs on changed; it is briefed again and started again")
 					case "serve":
-						Base.say("task \(id): reviewed and passed, served")
-						if Tasks.serve([id]) != 0 { Base.say("task \(id): serve refused, tried again at the next step") }
+						let ran = Base.run(exe, ["tasks", "serve", id], dir: Tasks.main)
+						let said = ran.out.trimmingCharacters(in: .whitespacesAndNewlines)
+						Base.say("task \(id): reviewed and passed, " + (ran.code == 0 ? "served" : "serve refused") + (said.isEmpty ? "" : "\n" + said))
+						guard ran.code != 0 else {
+							Tasks.keep("refused " + id, nil)
+							continue
+						}
+						let first = said.split(separator: "\n").first.map(String.init) ?? ""
+						let reason = "\(ran.code) " + first.split(separator: " ").filter { !$0.contains { $0.isNumber } }.joined(separator: " ")
+						let before = Tasks.kept("refused " + id).components(separatedBy: "\t")
+						let count = (before.count == 3 && before[1] == reason ? Int(before[0]) ?? 0 : 0) + 1
+						guard count >= 2, let tail = found.run else {
+							Tasks.keep("refused " + id, "\(count)\t\(reason)\t\(first)")
+							Base.say("task \(id): serve refused, tried again at the next step")
+							continue
+						}
+						let cause = ["outside the scope", "does not merge"].contains { said.contains($0) } ? "change needed elsewhere" : ["lock for thirty minutes", "does not check out"].contains { said.contains($0) } ? "environment" : "code"
+						let verdict: Json = ["id": "serve", "pass": false, "cause": cause, "note": String(said.prefix(1500))]
+						_ = Roles.put(graph, tail, ["outcome": "fail", "reason": "serve refused twice, " + String(first.prefix(150)), "criteria": tail.criteria + [verdict], "causes": Array(Set(tail.causes + [cause])).sorted()])
+						Tasks.sectioned(Tasks.row(file), "Review", "reviewer \(tail.model): serve (\(cause)) " + String(said.prefix(1500)), by: "reviewer")
+						Tasks.keep("refused " + id, nil)
+						Base.say("task \(id): serve refused twice for the same reason, back to the lead with the cause \(cause)")
 					case "review":
 						let work = Tasks.checkout(Tasks.get(file, "tree"))
 						guard free > 0, !work.isEmpty else { continue }
@@ -408,14 +465,27 @@ enum Loop {
 						held.append(run)
 						free -= 1
 					case "revise":
-						let reviewed = held.last { $0.role == "reviewer" && $0.task == id }
+						let sent = Loop.sent(held, id)
+						if sent.count >= Int(Tools.number("loop.sendbacks")) {
+							var kinds: [String: [String: Int]] = [:]
+							let since = Tasks.kept("limit " + id)
+							for run in held where run.task == id && run.start > since {
+								for item in run.verdicts where item["pass"] as? Bool == false { kinds[item["id"] as? String ?? "", default: [:]][item["cause"] as? String ?? "", default: 0] += 1 }
+							}
+							let failing = kinds.sorted { $0.key < $1.key }.map { "\($0.key) failed \($0.value.values.reduce(0, +)) times (" + $0.value.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") + ")" }.joined(separator: "; ")
+							let label = Tasks.question(file, "Task \(id), \(Tasks.get(file, "title")), went back to the lead \(sent.count) times and still fails: \(failing). What is wrong with it: the task, its criteria or the tools the worker has?", "the loop stops sending a task back after \(sent.count) times and only the user can say what is wrong", "text", [], options: ["The task is wrong and I will rewrite it", "The criteria are wrong and the tester writes them again", "Stop the task, it is not needed"], summary: "task \(id) went back to the lead \(sent.count) times")
+							Tasks.keep("limit " + id, Roles.now())
+							Base.say("task \(id): went back to the lead \(sent.count) times, blocked, \(label) is asked of the user")
+							continue
+						}
+						let failed = held.last { $0.task == id && $0.role != "lead" }
 						var result = ""
-						if let reviewed {
-							for item in reviewed.criteria {
+						if let failed {
+							for item in failed.verdicts {
 								let mark: String = item["pass"] as? Bool == true ? "pass" : "fail"
 								result += "\(item["id"] ?? "") \(mark) \(item["cause"] ?? "") \(item["note"] ?? "")\n"
 							}
-							result += "causes: " + reviewed.causes.joined(separator: ", ") + "\nreviewer model: " + reviewed.model
+							result += "causes: " + failed.causes.joined(separator: ", ") + "\n\(failed.role) model: " + failed.model
 						}
 						guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: id, mode: "revise", brief: revising + "\n\nTASK:\n" + briefed(exe, id) + "\n\nREVIEWER RESULT:\n" + result, dir: Tasks.main, held: held, after: found.run?.id) else { continue }
 						held.append(run)
@@ -427,6 +497,12 @@ enum Loop {
 						free -= 1
 					case "work":
 						candidates.append((id, Tasks.items(file, "depends").map { $0.filter(\.isNumber) }, Tasks.items(file, "scope"), plan.id))
+					case "land":
+						let work = Tasks.get(file, "tree")
+						Tasks.git(["fetch", "-q", "origin", "main"])
+						let origin = Tasks.git(["rev-parse", "origin/main"]).out
+						guard Tasks.git(["merge-base", "--is-ancestor", work, "origin/main"]).code == 0, Tasks.kept("landing " + id) != origin else { continue }
+						if Tasks.land([id]) != 0 { Tasks.keep("landing " + id, origin) }
 					default: continue
 					}
 				}
@@ -446,23 +522,66 @@ enum Loop {
 		}
 	}
 
+	static func waits(_ graph: GraphStore, _ store: Store, _ held: [Run]) -> [String] {
+		var lines: [String] = []
+		let day = daily(held)
+		if day.limit > 0, day.used >= day.limit {
+			let iso = ISO8601DateFormatter()
+			iso.timeZone = .current
+			lines.append("the daily ceiling of \(day.limit) runs is reached with \(day.used) started today, runs start again from " + iso.string(from: Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date())) ?? Date()))
+		}
+		var wanting = 0
+		for plan in plans(store) {
+			if store.rows("SELECT 1 FROM reviews WHERE plan_id = ? LIMIT 1", [plan.id]).first != nil, !Review.approved(store, plan.id) {
+				lines.append("plan \(plan.id) waits for its review to be approved in Slyed")
+				continue
+			}
+			for file in plan.files {
+				let id = Tasks.get(file, "id")
+				let name = stage(file, held).name
+				wanting += ["criteria", "work", "review", "revise"].contains(name) ? 1 : 0
+				let refused = Tasks.kept("refused " + id).components(separatedBy: "\t")
+				switch name {
+				case "blocked": lines.append("task \(id) is blocked, \(Tasks.get(file, "blocked_from")) waits for an answer from the user")
+				case "serve" where refused.count == 3: lines.append("task \(id): serve refused \(refused[0]) time, \(refused[2]), tried again at the next step")
+				case "land": lines.append(Tasks.git(["merge-base", "--is-ancestor", Tasks.get(file, "tree"), "origin/main"]).code == 0 ? "task \(id): land refused at origin/main \(Tasks.kept("landing " + id).prefix(9)), waits for main to move" : "task \(id) is served and waits for \(Tasks.get(file, "tree")) to be on origin/main, then it is landed")
+				default: break
+				}
+			}
+		}
+		if wanting > 0, Tasks.workers - Roles.runs(graph).filter({ $0.open && Base.alive($0.pid) }).count <= 0 { lines.append("all \(Tasks.workers) worker slots are busy") }
+		return lines
+	}
+
 	static func status() -> Int32 {
 		guard let store = Tasks.store(), let graph = Boxes.opened(store) else { return Base.fail("loop: the stores of \(Index.database) do not open", 4) }
 		let held = Roles.runs(graph, Tasks.project)
 		Base.say("loop\t\(Tasks.name)\t\(Tasks.kept("loop") == "on" ? "on" : "off")\tworkers \(Tasks.workers)\tladder " + Roles.names.map { $0 + " " + Roles.rungs($0).joined(separator: ">") }.joined(separator: ", "))
+		let day = daily(held)
+		Base.say("caps\tminutes " + Roles.names.map { $0 + " " + (Roles.cap($0) > 0 ? Roles.shown(Roles.cap($0)) : "none") }.joined(separator: ", ") + "\tgrace \(Roles.shown(Tools.number("timeout.grace"))) s\tsend backs \(Int(Tools.number("loop.sendbacks")))\tdaily runs " + (day.limit > 0 ? "\(day.used) of \(day.limit)" : "off, \(day.used) today"))
 		for plan in plans(store) {
 			let place = standing(graph, plan.id, plan.files)
 			var counts: [String: Int] = [:]
-			for file in plan.files { counts[stage(file, held).name, default: 0] += 1 }
+			for file in plan.files {
+				let name = stage(file, held).name
+				counts[name == "land" ? "done" : name, default: 0] += 1
+			}
 			let order = ["criteria", "work", "running", "review", "revise", "serve", "blocked", "done"]
 			let landed = graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'plan' AND source = $2::text AND rel = 'landed in' AND target_kind = 'commit' ORDER BY seq", [Tasks.project, plan.id]).map { String($0.text(0).prefix(9)) }
 			Base.say("plan \(plan.id)\t\(plan.title)\t\(place)\t" + (plan.files.isEmpty ? "no tasks" : order.filter { counts[$0] != nil }.map { "\($0) \(counts[$0] ?? 0)" }.joined(separator: ", ")) + (landed.isEmpty ? "" : "\tlanded " + landed.joined(separator: " ")))
+			for file in plan.files {
+				let id = Tasks.get(file, "id")
+				let all = held.filter { $0.role == "lead" && $0.task == id && $0.text("mode") == "revise" }.count
+				Base.say("  task \(id)\t\(stage(file, held).name)\tsent back \(sent(held, id).count) of \(Int(Tools.number("loop.sendbacks")))" + (all > sent(held, id).count ? ", \(all) in all" : ""))
+			}
 		}
-		let iso = ISO8601DateFormatter()
-		iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+		Base.say("waits")
+		for line in waits(graph, store, held) {
+			Base.say("  " + line)
+		}
 		Base.say("running")
 		for run in held where run.open {
-			Base.say("  \(run.role)\t\(run.model)\t\(run.task.isEmpty ? "plan " + run.plan : "task " + run.task)\tsince \(run.start.prefix(19))\t\(Int(Date().timeIntervalSince(iso.date(from: run.start) ?? Date()))) s\t\(Base.alive(run.pid) ? "alive" : "gone")")
+			Base.say("  \(run.role)\t\(run.model)\t\(run.task.isEmpty ? "plan " + run.plan : "task " + run.task)\tsince \(run.start.prefix(19))\t\(Int(Date().timeIntervalSince(Roles.moment(run.start) ?? Date()))) s of \(Roles.cap(run.role) > 0 ? Roles.shown(Roles.cap(run.role)) + " min" : "no cap")\t\(Base.alive(run.pid) ? "alive" : "gone")\(run.text("stopped").isEmpty ? "" : "\tstopped " + run.text("stopped").prefix(19))")
 		}
 		Base.say("last runs")
 		for run in held.suffix(10).reversed() {

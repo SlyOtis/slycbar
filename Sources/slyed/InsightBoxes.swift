@@ -11,14 +11,9 @@ struct InsightBoxes: View {
 		"revision \(box.revision) · " + box.who + " · " + String(box.at.prefix(16)).replacingOccurrences(of: "T", with: " ")
 	}
 
-	func summary(_ box: Insight.Box) -> String {
-		let line = box.text.components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-		return String(line.drop { $0 == "#" || $0 == " " })
-	}
-
 	func entry(_ box: Insight.Box) -> some View {
 		let open = insight.expanded.contains(box.id)
-		let lines = box.text.components(separatedBy: "\n")
+		let lines = open ? box.text.components(separatedBy: "\n") : []
 		let spans = insight.spans[box.id] ?? []
 		return VStack(alignment: .leading, spacing: 3) {
 			HStack(spacing: 8) {
@@ -32,7 +27,7 @@ struct InsightBoxes: View {
 				}
 				.containerRelativeFrame(.horizontal) { width, _ in width * 0.14 }
 				Text(meta(box)).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).containerRelativeFrame(.horizontal) { width, _ in width * 0.2 }.tip(box.name + ", " + meta(box))
-				Text(summary(box)).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading).tip(summary(box))
+				Text(box.title).font(.system(size: 11)).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading).tip(box.title)
 				InsightMini(values: spans).frame(height: 16).containerRelativeFrame(.horizontal) { width, _ in width * 0.14 }
 					.tip("Revisions of " + box.name + " a day, the last \(insight.range) days: \(spans.reduce(0, +)) in all")
 				Act(name: "square.and.pencil", tip: "Open " + box.name + " in an editor here, with its revisions and the diff between two of them") { insight.open(box) }

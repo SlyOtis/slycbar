@@ -93,8 +93,7 @@ enum Ledger {
 				return 3
 			}
 			store.transaction {
-				store.exec("INSERT INTO task_properties (project_id, task_id, name, says, commit_sha, agent, at) VALUES (?, ?, ?, ?, ?, ?, ?)", [Tasks.project, task, rest[2], says, rev, Tasks.agent, Tasks.stamp()])
-				let id = store.last
+				let id = store.rows("INSERT INTO task_properties (project_id, task_id, name, says, commit_sha, agent, at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", [Tasks.project, task, rest[2], says, rev, Tasks.agent, Tasks.stamp()]).first?.int(0) ?? 0
 				store.many("INSERT INTO task_property_blobs (property_id, path, blob) VALUES (?, ?, ?)", paths.map { [id, $0, blob(rev, $0)] })
 			}
 			Tasks.revise(task, "property", nil, "\(rest[2]) covers \(paths.joined(separator: " "))")

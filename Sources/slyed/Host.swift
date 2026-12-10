@@ -1730,79 +1730,26 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let insight = model.insight
 		guard !insight.reading else { return }
 		insight.reading = true
-		let agents = model.tick.agents
-		let project = insight.project
-		let wanted = model.set["vectors.model"] as? String ?? ""
-		let known = insight.tallies
-		let found = insight.located
-		let boxed = insight.boxes
-		let range = insight.range
 		let here = top.isEmpty ? model.root : top
-		let runs = (cache as NSString).deletingLastPathComponent + "/runs"
-		let home = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
+		let ask = Insight.Ask(agents: model.tick.agents, project: insight.project, wanted: model.set["vectors.model"] as? String ?? "", known: insight.tallies, found: insight.located, boxed: insight.boxes, held: insight.held, signs: insight.signs, shown: insight.shown,
+			runs: (cache as NSString).deletingLastPathComponent + "/runs", home: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude", range: insight.range)
 		DispatchQueue.global().async {
-			let read = Insight.read(agents, project, wanted, known, found, boxed, NSHomeDirectory() + "/.local/bin/slybar", runs, home, range)
-			DispatchQueue.main.async {
-				insight.reading = false
-				insight.tallies = read.tallies
-				insight.located = read.located
-				if !insight.chosen {
-					insight.chosen = true
-					if project.isEmpty, let own = read.projects.first(where: { here == $0 || here.hasPrefix($0 + "/") }) {
-						insight.project = own
-						return
+			Insight.read(ask) { read, last in
+				DispatchQueue.main.async {
+					if insight.project == ask.project, insight.range == ask.range {
+						insight.apply(read)
 					}
-				}
-				if insight.boxes != read.boxes {
-					insight.boxes = read.boxes
-				}
-				if insight.trouble != read.trouble {
-					insight.trouble = read.trouble
-				}
-				if insight.stale != read.stale {
-					insight.stale = read.stale
-				}
-				if insight.phases != read.phases {
-					insight.phases = read.phases
-				}
-				if insight.pass != read.pass {
-					insight.pass = read.pass
-				}
-				if insight.appraisals != read.appraisals {
-					insight.appraisals = read.appraisals
-				}
-				if insight.doubt != read.doubt {
-					insight.doubt = read.doubt
-				}
-				if insight.hands != read.hands {
-					insight.hands = read.hands
-				}
-				if insight.loose != read.loose {
-					insight.loose = read.loose
-				}
-				if insight.held != read.held {
-					insight.held = read.held
-				}
-				if insight.projects != read.projects {
-					insight.projects = read.projects
-				}
-				if insight.measures != read.measures {
-					insight.measures = read.measures
-				}
-				if insight.history != read.history {
-					insight.history = read.history
-				}
-				if insight.days != read.days {
-					insight.days = read.days
-				}
-				if insight.courses != read.courses {
-					insight.courses = read.courses
-				}
-				if insight.spans != read.spans {
-					insight.spans = read.spans
-				}
-				if insight.project != project || insight.range != range, self.model.screen == "insight" {
-					self.loadInsight()
+					if read.parts.contains("live"), !insight.chosen {
+						insight.chosen = true
+						if ask.project.isEmpty, let own = read.projects.first(where: { here == $0 || here.hasPrefix($0 + "/") }) {
+							insight.project = own
+						}
+					}
+					guard last else { return }
+					insight.reading = false
+					if insight.project != ask.project || insight.range != ask.range || insight.shown != ask.shown, self.model.screen == "insight" {
+						self.loadInsight()
+					}
 				}
 			}
 		}
