@@ -101,6 +101,7 @@ import Testing
 }
 
 private func repo(_ files: [String: String], facts: Json = [:]) -> String {
+	Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
 	let dir = NSTemporaryDirectory() + "slycbar-guard-\(getpid())-\(UInt32.random(in: 0..<100000))"
 	let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
 	try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

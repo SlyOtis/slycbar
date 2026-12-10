@@ -231,7 +231,7 @@ enum ProcessReview {
 	static func revised(_ text: String, was: String, add: String) -> String? {
 		let given = was.trimmingCharacters(in: .whitespacesAndNewlines)
 		if given.isEmpty { return text + (text.hasSuffix("\n") ? "" : "\n") + add + "\n" }
-		guard let range = text.range(of: given) else { return nil }
+		guard let range = text.range(of: given), given.matches(of: #/slybar [a-z]+(?: [a-z]+)?/#).allSatisfy({ add.contains($0.output) }) else { return nil }
 		return text.replacingCharacters(in: range, with: add)
 	}
 

@@ -159,6 +159,13 @@ private func memory(_ x: Served) -> [(String, String)] {
 		#expect(x.slybar(["review", "process", "task", "9"]).code != 0 && x.slybar(["review", "process", "nonsense"]).code == 2)
 	}
 
+	@Test func aProposedChangeThatLosesASlybarCommandOfTheTextItReplacesIsDropped() {
+		let text = "Build it. Hand back with slybar tasks report <id> put worker done.\n"
+		#expect(ProcessReview.revised(text, was: "Hand back with slybar tasks report <id> put worker done.", add: "Report partial, not done.") == nil)
+		#expect(ProcessReview.revised(text, was: "Hand back with slybar tasks report <id> put worker done.", add: "Hand back with slybar tasks report <id> put worker done or partial.") == "Build it. Hand back with slybar tasks report <id> put worker done or partial.\n")
+		#expect(ProcessReview.revised(text, was: "", add: "Read first.") == text + "Read first.\n")
+	}
+
 	@Test func closingATaskStartsItsProcessReviewInTheBackgroundOnlyWhenTheProjectAsksForIt() throws {
 		let home = clusterHome()
 		let x = Served(pg: home)
