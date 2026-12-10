@@ -48,7 +48,7 @@ private func held(_ store: Store) -> [String: Int] {
 
 	var first: [String] = []
 	#expect(target.absorb(source, dry: false) { first.append($0) })
-	#expect(first.count == Store.copied.count && first.allSatisfy { $0.hasSuffix("copied") }, "\(first.filter { !$0.hasSuffix("copied") })")
+	#expect(first.count == Store.copied.count && first.allSatisfy { $0.hasSuffix("copied") || $0.hasSuffix("kept") }, "\(first.filter { !$0.hasSuffix("copied") && !$0.hasSuffix("kept") })")
 	#expect(held(target) == counts)
 
 	var second: [String] = []

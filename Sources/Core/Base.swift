@@ -58,7 +58,11 @@ enum Base {
 	}
 
 	static func say(_ text: String) {
-		FileHandle.standardOutput.write(Data((text + "\n").utf8))
+		do {
+			try FileHandle.standardOutput.write(contentsOf: Data((text + "\n").utf8))
+		} catch let error as NSError where (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == Int(EPIPE) {
+			exit(0)
+		} catch {}
 		keep(text)
 	}
 
@@ -143,6 +147,7 @@ enum Base {
 	}
 
 	static func prepare() {
+		signal(SIGPIPE, SIG_IGN)
 		try? FileManager.default.createDirectory(atPath: tray, withIntermediateDirectories: true)
 	}
 

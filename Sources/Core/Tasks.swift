@@ -2044,6 +2044,7 @@ enum Tasks {
 			return 2
 		}
 		let shown = facts["images"] as? [String] ?? []
+		let runs = Index.graph().map { Roles.runs($0, project) } ?? []
 		var lacking = false
 		var closes: [String] = []
 		var count = 0
@@ -2069,11 +2070,12 @@ enum Tasks {
 				lacking = true
 			}
 			let result = (store()?.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Result'", [project, row(file)]) ?? []).map { $0.text(0) }
-			if result.isEmpty {
+			let looped = runs.last { $0.task == id && $0.role == "reviewer" }?.outcome == "pass" && !(Index.graph()?.rows("SELECT 1 FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND rel = 'landed in' AND target_kind = 'commit' LIMIT 1", [project, row(file)]) ?? []).isEmpty
+			if result.isEmpty, !looped {
 				Base.say("task \(id): no Result section in the store")
 				lacking = true
 			}
-			if !local, !result.contains(where: { $0.components(separatedBy: "\n").contains { $0.hasPrefix("served: ") } }) {
+			if !local, !looped, !result.contains(where: { $0.components(separatedBy: "\n").contains { $0.hasPrefix("served: ") } }) {
 				Base.say("task \(id): no served: line from the tester in its Result section")
 				lacking = true
 			}
@@ -2262,7 +2264,7 @@ enum Tasks {
 		Base.say("  \(serving) is \(stack().isEmpty ? "not running" : "running") in \(name)")
 		Base.say("main")
 		git(["fetch", "-q", "origin", "main"])
-		Base.say("  " + git(["log", "--oneline", "-1", "origin/main"]).out)
+		Base.say("  " + git(["log", "--oneline", "-1", dev]).out)
 		return 0
 	}
 
@@ -2287,11 +2289,16 @@ enum Tasks {
 	}
 
 	static func section(_ args: [String]) -> Int32 {
-		guard args.count >= 2 else { return Base.fail("usage: slybar tasks section <id> <heading> with the section read from stdin", 2) }
+		guard args.count >= 2 else { return Base.fail("usage: slybar tasks section <id> <heading> with the section read from stdin, or printed when stdin is a terminal", 2) }
 		guard let file = find(args[0]) else { return missing(args[0]) }
+		let heading = args.dropFirst().joined(separator: " ")
+		if isatty(0) == 1 {
+			guard let held = store()?.rows("SELECT body FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = ? ORDER BY id DESC LIMIT 1", [project, row(file), heading]).first else { return Base.fail("section: task \(args[0]) holds no section \(heading)", 1) }
+			Base.say(held.text(0))
+			return 0
+		}
 		let body = piped().trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !body.isEmpty else { return Base.fail("section: the section is read from stdin and it is empty", 2) }
-		let heading = args.dropFirst().joined(separator: " ")
 		sectioned(row(file), heading, body, by: agent)
 		Base.say("task \(args[0]): \(heading) written by \(agent)")
 		return 0
@@ -3299,7 +3306,9 @@ enum Tasks {
 		let to = finished(file)
 		if let from, let to, to >= from { made.seconds = Int(to.timeIntervalSince(from)) }
 		let session = get(file, "session")
-		if UUID(uuidString: session) != nil {
+		let ran = (Index.graph().map { Roles.runs($0, project) } ?? []).filter { $0.task == id && !$0.open }
+		made.used += ran.map { ($0.role, $0.model, Spent(input: $0.number("tokens_in"), output: $0.number("tokens_out"), turns: $0.number("turns"))) }
+		if UUID(uuidString: session) != nil, !ran.contains(where: { $0.id == session }) {
 			for project in projects where FileManager.default.fileExists(atPath: project + "/" + session + ".jsonl") {
 				made.used += usage(project + "/" + session + ".jsonl", from, to).map { ("session", $0.key, $0.value) }
 			}
@@ -3432,7 +3441,7 @@ enum Tasks {
 		let ties = keys.filter { GraphStore.relational[$0] != nil }
 		if let graph = Index.graph() {
 			if !ties.isEmpty {
-				for edge in graph.rows("SELECT source, rel, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY seq", [project, Base.text(ties)]) {
+				for edge in graph.rows("SELECT source, CASE rel WHEN 'landed in' THEN 'commits' ELSE rel END, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY seq", [project, Base.text(ties.map { $0 == "commits" ? "landed in" : $0 })]) {
 					if let task = Int(edge.text(0)) { held[task, default: [:]][edge.text(1), default: []].append(edge.text(2)) }
 				}
 			}

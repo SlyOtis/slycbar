@@ -1531,3 +1531,125 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	#expect(brief.contains("changed\tfile first.txt since commit \(sha.prefix(9))"))
 	#expect(graph.rows("SELECT count(*) FROM edges WHERE rel = 'stale since'").first?.int(0) == 0)
 }
+
+private func recorded(_ x: Served, _ runs: [(id: String, role: String, start: String, tokens: (Int, Int), turns: Int, outcome: String)]) throws {
+	let project = try #require(stored(x)?.rows("SELECT id FROM projects").first?.int(0))
+	let graph = try #require(GraphStore(x.pg, remote: false))
+	for run in runs {
+		let attrs: Json = ["role": run.role, "task": "1", "plan": "", "mode": "work", "model": "haiku", "rung": 0, "escalated": false, "definition": 1, "start": run.start, "end": run.start, "outcome": run.outcome, "reason": "", "tokens_in": run.tokens.0, "tokens_out": run.tokens.1, "tool_calls": 0, "turns": run.turns, "pid": 0, "log": "", "dir": x.app, "after": ""]
+		#expect(Roles.begin(graph, project, run.id, attrs, of: ("task", "1")))
+	}
+}
+
+private func transcribed(_ x: Served, _ session: String, _ lines: [String]) throws {
+	let folder = x.root + "/claude/projects/" + x.checkout.map { $0 == "/" || $0 == "." ? "-" : String($0) }.joined()
+	try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+	Base.write(folder + "/" + session + ".jsonl", lines.joined(separator: "\n") + "\n")
+}
+
+@Test func aReaderThatClosesThePipeEndsTheCommandQuietlyWithExitZero() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
+	let ran = Base.run("/bin/bash", ["-c", "\"$1\" tasks board 2>\"$2\" | head -1; echo \"${PIPESTATUS[0]}\"", "bash", products + "/slybar", x.root + "/err"], dir: x.app, quiet: false, env: x.env)
+	#expect(ran.out == "focus: \n0\n", "\(ran.out)")
+	#expect(!Base.read(x.root + "/err").contains("Broken pipe"))
+	#expect(!Base.read(x.root + "/err").contains("NSFileHandleOperationException"))
+}
+
+@Test func theMainSectionOfTheBoardIsTheCurrentHeadOfMain() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	x.commit(x.app, "b.txt")
+	x.commit(x.app, "c.txt")
+	let head = x.git(x.app, ["log", "--oneline", "-1", "main"])
+	let board = try #require(x.must(["tasks", "board"]))
+	#expect(head.hasSuffix("c.txt"))
+	#expect(board.hasSuffix("main\n  \(head)\n"), "\(board)")
+}
+
+@Test func rowsListTheLandedCommitsOfADoneTask() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	try #require(x.must(["tasks", "take", "Write a note", "note-file", "feature", "backend"]) != nil)
+	let project = try #require(stored(x)?.rows("SELECT id FROM projects").first?.int(0))
+	let graph = try #require(GraphStore(x.pg, remote: false))
+	#expect(graph.write(add: [GraphEdge(project, "task", 1, "landed in", "commit", "abc1234"), GraphEdge(project, "task", 1, "landed in", "commit", "def5678")], who: "test"))
+	let found = try #require(Base.parse("{\"rows\": " + x.slybar(["tasks", "rows", "--keys", "commits", "--json"]).out + "}")?["rows"] as? [Json])
+	#expect(found.map { $0["commits"] as? String } == ["[abc1234, def5678]", "[]"])
+}
+
+@Test func costCountsTheRunRecordsOfTheLoopOnceNextToTheSessionLogs() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let worker = UUID().uuidString.lowercased()
+	let reviewer = UUID().uuidString.lowercased()
+	try recorded(x, [(worker, "worker", "2026-12-09T10:00:00.000Z", (1000, 200), 3, "ok"), (reviewer, "reviewer", "2026-12-09T10:05:00.000Z", (500, 50), 2, "pass")])
+	try transcribed(x, worker, [Base.text(["type": "assistant", "message": ["id": "m1", "model": "claude-haiku", "usage": ["input_tokens": 7, "output_tokens": 3]] as Json] as Json)])
+	try #require(x.must(["tasks", "put", "1", "session", worker]) != nil)
+	let cost = try #require(x.must(["tasks", "cost", "1"]))
+	let row = try #require(cost.split(separator: "\n").first { $0.hasPrefix("1\t") }).split(separator: "\t").map(String.init)
+	#expect(row[3] == "1500" && row[4] == "250" && row[7] == "5", "\(cost)")
+	#expect(cost.contains("total: 1 tasks, in 1500, out 250, cache_write 0, cache_read 0, 5 turns"), "\(cost)")
+}
+
+@Test func contextListsTheSessionOfEveryRunOfTheTaskInOrder() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	let first = UUID().uuidString.lowercased()
+	let second = UUID().uuidString.lowercased()
+	try recorded(x, [(second, "worker", "2026-12-09T10:10:00.000Z", (10, 1), 1, "ok"), (first, "worker", "2026-12-09T10:00:00.000Z", (10, 1), 1, "ok")])
+	for (session, path) in [(first, "/x/a.go"), (second, "/x/b.go")] {
+		try transcribed(x, session, [Base.text(["type": "assistant", "timestamp": "2026-12-03T09:00:00.000Z", "message": ["id": "m", "content": [["type": "tool_use", "id": "t", "name": "Read", "input": ["file_path": path] as Json] as Json]] as Json] as Json)])
+	}
+	try #require(x.must(["tasks", "put", "1", "session", second]) != nil)
+	let printed = try #require(x.must(["tasks", "context", "1", "--json"]))
+	let said = try #require(Base.parse(printed))
+	#expect(said["sessions"] as? [String] == [first, second])
+	let held = said["lookups"] as? [Json] ?? []
+	#expect(held.map { $0["target"] as? String } == ["/x/a.go", "/x/b.go"])
+	#expect(held.map { $0["session"] as? String } == [first, second])
+	let listed = try #require(x.must(["tasks", "context", "1"]))
+	#expect(listed.contains("2 lookups from sessions \(first), \(second)"), "\(listed)")
+}
+
+@Test func readyTakesATaskTheLoopMarkedDoneWithoutAResultSectionOrAServedLine() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	x.git(x.app, ["branch", "feat/1-first-file"])
+	try #require(x.must(["tasks", "put", "1", "status", "done"]) != nil)
+	try #require(x.must(["tasks", "put", "1", "github", "https://github.com/o/r/issues/5"]) != nil)
+	let bare = x.slybar(["tasks", "ready"])
+	#expect(bare.code == 3 && bare.out.contains("task 1: no Result section") && bare.out.contains("task 1: no served: line"), "\(bare)")
+	try recorded(x, [(UUID().uuidString.lowercased(), "reviewer", "2026-12-09T10:05:00.000Z", (500, 50), 2, "pass")])
+	let project = try #require(stored(x)?.rows("SELECT id FROM projects").first?.int(0))
+	let graph = try #require(GraphStore(x.pg, remote: false))
+	#expect(graph.write(add: [GraphEdge(project, "task", 1, "landed in", "commit", "abc1234")], who: "test"))
+	let looped = x.slybar(["tasks", "ready"])
+	#expect(looped.code == 0 && looped.out.contains("Closes #5") && !looped.out.contains("Result") && !looped.out.contains("served:"), "\(looped)")
+}
+
+@Test func sectionPrintsTheLatestTextOfAHeadingWhenStdinIsATerminal() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	try #require(x.must(["tasks", "section", "1", "Result"], input: "the first text\n") != nil)
+	try #require(x.must(["tasks", "section", "1", "Result"], input: "the second text\n") != nil)
+	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
+	let shown = Base.run("/usr/bin/script", ["-q", "/dev/null", products + "/slybar", "tasks", "section", "1", "Result"], input: "", dir: x.app, quiet: false, env: x.env)
+	#expect(shown.out.contains("the second text") && !shown.out.contains("the first text"), "\(shown)")
+	let none = Base.run("/usr/bin/script", ["-q", "/dev/null", products + "/slybar", "tasks", "section", "1", "Trace"], input: "", dir: x.app, quiet: false, env: x.env)
+	#expect(none.out.contains("holds no section Trace"), "\(none)")
+}

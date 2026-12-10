@@ -387,9 +387,11 @@ enum Trail {
 	}
 
 	@discardableResult
-	static func contexts(_ store: Store, _ project: Int, _ task: Int, graph: GraphStore? = Index.graph()) -> (rows: Int, tools: [String: Int])? {
+	static func contexts(_ store: Store, _ project: Int, _ task: Int, graph: GraphStore? = Index.graph()) -> (rows: Int, tools: [String: Int], sessions: [String])? {
+		let ran = (graph.map { Roles.runs($0, project) } ?? []).filter { $0.task == String(task) }.map(\.id)
 		let session = Tasks.edges(project, task, "session", graph: graph).first ?? ""
-		guard let held = store.rows("SELECT status FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first, let path = transcript(session), let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return nil }
+		let read = (ran + (session.isEmpty || ran.contains(session) ? [] : [session])).compactMap { id in transcript(id).flatMap { path in (try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)).map { (id, path, $0) } } }
+		guard let held = store.rows("SELECT status FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first, !read.isEmpty else { return nil }
 		let iso = ISO8601DateFormatter()
 		let fine = ISO8601DateFormatter()
 		fine.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -398,26 +400,29 @@ enum Trail {
 		let marker = Array("\"tool_use\"".utf8)
 		var rows: [[Any?]] = []
 		var tools: [String: Int] = [:]
-		data.withUnsafeBytes { raw in
-			guard let base = raw.baseAddress else { return }
-			var start = 0
-			while start < raw.count {
-				let rest = raw.count - start
-				let length = memchr(base + start, 10, rest).map { base.distance(to: UnsafeRawPointer($0)) - start } ?? rest
-				let line = start
-				start += length + 1
-				guard length > 0, memmem(base + line, length, marker, marker.count) != nil else { continue }
-				guard let entry = (try? JSONSerialization.jsonObject(with: Data(bytes: base + line, count: length))) as? Json, entry["type"] as? String == "assistant", let content = (entry["message"] as? Json)?["content"] as? [Json] else { continue }
-				let at = entry["timestamp"] as? String ?? ""
-				if let when = fine.date(from: at) ?? iso.date(from: at) {
-					if let from, when < from { continue }
-					if let to, when > to { continue }
-				}
-				for part in content where part["type"] as? String == "tool_use" {
-					let name = part["name"] as? String ?? ""
-					tools[name, default: 0] += 1
-					guard let target = lookup(name, part["input"] as? Json ?? [:]), !target.isEmpty else { continue }
-					rows.append([project, task, session, name, target, path, line, length, at.isEmpty ? Tasks.stamp() : at])
+		for (session, path, data) in read {
+			let bound = !ran.contains(session)
+			data.withUnsafeBytes { raw in
+				guard let base = raw.baseAddress else { return }
+				var start = 0
+				while start < raw.count {
+					let rest = raw.count - start
+					let length = memchr(base + start, 10, rest).map { base.distance(to: UnsafeRawPointer($0)) - start } ?? rest
+					let line = start
+					start += length + 1
+					guard length > 0, memmem(base + line, length, marker, marker.count) != nil else { continue }
+					guard let entry = (try? JSONSerialization.jsonObject(with: Data(bytes: base + line, count: length))) as? Json, entry["type"] as? String == "assistant", let content = (entry["message"] as? Json)?["content"] as? [Json] else { continue }
+					let at = entry["timestamp"] as? String ?? ""
+					if bound, let when = fine.date(from: at) ?? iso.date(from: at) {
+						if let from, when < from { continue }
+						if let to, when > to { continue }
+					}
+					for part in content where part["type"] as? String == "tool_use" {
+						let name = part["name"] as? String ?? ""
+						tools[name, default: 0] += 1
+						guard let target = lookup(name, part["input"] as? Json ?? [:]), !target.isEmpty else { continue }
+						rows.append([project, task, session, name, target, path, line, length, at.isEmpty ? Tasks.stamp() : at])
+					}
 				}
 			}
 		}
@@ -425,7 +430,7 @@ enum Trail {
 			store.exec("DELETE FROM task_contexts WHERE project_id = ? AND task_id = ?", [project, task])
 			store.many("INSERT INTO task_contexts (project_id, task_id, session, tool, target, transcript, start, length, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 		}
-		return (rows.count, tools)
+		return (rows.count, tools, read.map(\.0))
 	}
 
 	@discardableResult
@@ -462,12 +467,12 @@ enum Trail {
 			return 3
 		}
 		if named["json"] != nil {
-			Base.say(Base.text(["task": task, "session": all[0].text(6), "lookups": all.enumerated().map { ["n": $0.offset + 1, "tool": $0.element.text(0), "target": $0.element.text(1), "transcript": $0.element.text(2), "start": $0.element.int(3), "length": $0.element.int(4), "at": $0.element.text(5)] as Json }] as Json))
+			Base.say(Base.text(["task": task, "sessions": read?.sessions ?? [], "lookups": all.enumerated().map { ["n": $0.offset + 1, "session": $0.element.text(6), "tool": $0.element.text(0), "target": $0.element.text(1), "transcript": $0.element.text(2), "start": $0.element.int(3), "length": $0.element.int(4), "at": $0.element.text(5)] as Json }] as Json))
 			return 0
 		}
 		var grouped: [String: [(n: Int, row: Row)]] = [:]
 		for (at, row) in all.enumerated() { grouped[row.text(0), default: []].append((at + 1, row)) }
-		Base.say("task \(rest[0]): \(all.count) lookups from session \(all[0].text(6))")
+		Base.say("task \(rest[0]): \(all.count) lookups from sessions \((read?.sessions ?? []).joined(separator: ", "))")
 		for tool in grouped.keys.sorted(by: { (grouped[$0]?.count ?? 0) != (grouped[$1]?.count ?? 0) ? (grouped[$0]?.count ?? 0) > (grouped[$1]?.count ?? 0) : $0 < $1 }) {
 			Base.say("\(tool)\t\(grouped[tool]?.count ?? 0)")
 			grouped[tool]?.forEach { Base.say("  \($0.n)\t\($0.row.text(1))") }

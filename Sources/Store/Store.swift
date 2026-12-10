@@ -2575,6 +2575,7 @@ public final class Store {
 	private var schema = ""
 	private var message = ""
 	private var failed = false
+	private var follows: String?
 	private let lock = NSRecursiveLock()
 
 	public init?(_ path: String, wait: Int32 = 10000, migrations: [String] = Store.migrations, postgres: Bool = true, into: String? = nil) {
@@ -2591,6 +2592,13 @@ public final class Store {
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (owns ? SQLITE_OPEN_CREATE : 0), nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, wait)
 		functions()
+		if postgres, Store.live(path), let home = GraphStore.home(path) {
+			follows = Cluster(home).mark
+			sqlite3_commit_hook(db, { context in
+				guard let context, let mark = Unmanaged<Store>.fromOpaque(context).takeUnretainedValue().follows else { return 0 }
+				return access(mark, F_OK) == 0 ? 1 : 0
+			}, Unmanaged.passUnretained(self).toOpaque())
+		}
 		if !owns, version != migrations.count {
 			Store.mismatch(path, version, migrations.count)
 			held = true
@@ -2616,6 +2624,9 @@ public final class Store {
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, 2000)
 		functions()
+		if postgres, Store.live(path), let home = GraphStore.home(path) {
+			follows = Cluster(home).mark
+		}
 	}
 
 	deinit {
@@ -2716,6 +2727,7 @@ public final class Store {
 	public func run(_ sql: String) -> Bool {
 		lock.lock()
 		defer { lock.unlock() }
+		follow()
 		if graph != nil { return send([(sql, [])]).error == nil }
 		guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
 			noted()
@@ -2726,6 +2738,25 @@ public final class Store {
 
 	private func noted() {
 		if sqlite3_errcode(db) == SQLITE_READONLY { refused = true }
+		if sqlite3_extended_errcode(db) == SQLITE_CONSTRAINT | (2 << 8) {
+			refused = true
+			FileHandle.standardError.write(Data("store: \(path) is kept in PostgreSQL now, this write was refused\n".utf8))
+		}
+	}
+
+	private func follow() {
+		guard let mark = follows, graph == nil, db == nil || sqlite3_get_autocommit(db) != 0, FileManager.default.fileExists(atPath: mark) else { return }
+		sqlite3_close(db)
+		db = nil
+		guard let home = GraphStore.home(path), let made = GraphStore(home, start: !reading) else { return }
+		follows = nil
+		guard reading else {
+			_ = attach(made)
+			return
+		}
+		graph = made
+		schema = Store.schema(path)
+		held = true
 	}
 
 	private func bind(_ stmt: OpaquePointer?, _ args: [Any?]) {
@@ -2755,6 +2786,7 @@ public final class Store {
 	public func many(_ sql: String, _ all: [[Any?]]) -> Bool {
 		lock.lock()
 		defer { lock.unlock() }
+		follow()
 		if graph != nil {
 			guard !all.isEmpty else { return true }
 			guard send(all.map { (sql: sql, args: $0) }).error == nil else {
@@ -2788,6 +2820,7 @@ public final class Store {
 	public func exec(_ sql: String, _ args: [Any?] = []) -> Bool {
 		lock.lock()
 		defer { lock.unlock() }
+		follow()
 		if graph != nil {
 			guard send([(sql, args)]).error == nil else {
 				failed = true
@@ -2812,6 +2845,7 @@ public final class Store {
 	public func rows(_ sql: String, _ args: [Any?] = []) -> [Row] {
 		lock.lock()
 		defer { lock.unlock() }
+		follow()
 		if graph != nil { return send([(sql, args)]).rows }
 		guard let stmt = prepare(sql, args) else { return [] }
 		defer { sqlite3_finalize(stmt) }
@@ -2836,6 +2870,7 @@ public final class Store {
 	public func transaction(_ body: () -> Void) -> Bool {
 		lock.lock()
 		defer { lock.unlock() }
+		follow()
 		if let graph {
 			guard session == nil, let made = Connection(graph.cluster.info), made.script("BEGIN").error == nil, made.script("SET LOCAL search_path TO \(schema)").error == nil, !held || made.script("SET LOCAL transaction_read_only = on").error == nil else { return false }
 			session = made
@@ -2858,27 +2893,49 @@ public final class Store {
 		return true
 	}
 
+	private func shared(_ source: Store, _ table: String) -> [(name: String, kind: String)] {
+		let kinds = Dictionary(uniqueKeysWithValues: rows("SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND is_generated = 'NEVER'", [schema, table]).map { ($0.text(0), $0.text(1)) })
+		return source.rows("SELECT name FROM pragma_table_info(?) ORDER BY cid", [table]).map { ($0.text(0), kinds[$0.text(0)] ?? "") }
+	}
+
+	private func fingerprint(_ table: String, _ columns: [(name: String, kind: String)]) -> [String?] {
+		let file = graph == nil
+		let picks = columns.compactMap { column -> String? in
+			switch column.kind {
+			case "integer", "bigint": return file ? "max(\(column.name))" : "max(\(column.name))::text"
+			case "timestamp with time zone": return file ? "max(cast(round(unixepoch(\(column.name), 'subsec') * 1000) as integer))" : "round(extract(epoch from max(\(column.name))) * 1000)::bigint::text"
+			default: return nil
+			}
+		}
+		return rows("SELECT " + ([file ? "count(*)" : "count(*)::text"] + picks).joined(separator: ", ") + " FROM \(table)").first?.map { $0.map { "\($0)" } } ?? []
+	}
+
+	public func differing(_ source: Store) -> [String] {
+		Store.copied.filter { table in
+			let columns = shared(source, table)
+			return fingerprint(table, columns) != source.fingerprint(table, columns)
+		}
+	}
+
 	public func absorb(_ source: Store, dry: Bool, _ say: (String) -> Void) -> Bool {
 		guard let graph, source.graph == nil, let made = Connection(graph.cluster.info) else { return false }
 		var good = true
 		for table in Store.copied {
-			let names = source.rows("SELECT name FROM pragma_table_info(?) ORDER BY cid", [table]).map { $0.text(0) }
-			let known = Set(rows("SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND is_generated = 'NEVER'", [schema, table]).map { $0.text(0) })
+			let columns = shared(source, table)
+			let names = columns.map { $0.name }
 			let total = source.rows("SELECT count(*) FROM \(table)").first?.int(0) ?? 0
-			guard !names.isEmpty, names.allSatisfy(known.contains) else {
+			guard !names.isEmpty, !columns.contains(where: { $0.kind.isEmpty }) else {
 				say("\(table)  sqlite \(total)  failed: the columns of the file are not the columns of the tables")
 				good = false
+				continue
+			}
+			if fingerprint(table, columns) == source.fingerprint(table, columns) {
+				say("\(table)  sqlite \(total)  postgres \(total)  kept")
 				continue
 			}
 			let marks = names.indices.map { "$\($0 + 1)" }.joined(separator: ", ")
 			let insert = "INSERT INTO \(table) (\(names.joined(separator: ", "))) VALUES (\(marks))"
 			var problem = made.script("BEGIN").error ?? made.script("SET LOCAL search_path TO \(schema)").error ?? made.script("SET LOCAL session_replication_role = replica").error
-			let before = problem == nil ? Int(made.run("SELECT rows FROM copies WHERE name = $1", [table]).cells.first?.first.flatMap { $0 } ?? "") : nil
-			if problem == nil, before == total {
-				_ = made.script("ROLLBACK")
-				say("\(table)  sqlite \(total)  postgres \(total)  kept")
-				continue
-			}
 			if problem == nil { problem = made.script("DELETE FROM \(table)").error }
 			var at = 0
 			while problem == nil, at < total {

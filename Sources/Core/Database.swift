@@ -65,19 +65,26 @@ enum Database {
 		}
 		guard let source = Store(reading: path, postgres: false), source.version == Store.migrations.count else { return Base.fail("store: \(path) is not at step \(Store.migrations.count), slybar store migrate moves it first, SQLite stays the store") }
 		guard Cluster(home).start(), let target = Store(path, into: home) else { return Base.fail("store: the cluster at \(home) did not start or the store did not open, SQLite stays the store, see \(Cluster(home).log)") }
-		let copied = target.absorb(source, dry: false) { Base.say($0) }
-		let differing = Store.copied.filter { source.rows("SELECT count(*) FROM \($0)").first?.int(0) != target.rows("SELECT count(*) FROM \($0)").first?.int(0) }
+		_ = target.absorb(source, dry: false) { Base.say($0) }
+		Base.say("store: writes to \(path) are held from here until the store is marked PostgreSQL")
+		let held = Date()
+		guard let locked = Store(path, postgres: false), locked.run("BEGIN IMMEDIATE") else { return Base.fail("store: the writes to \(path) could not be held, SQLite stays the store") }
+		let copied = target.absorb(locked, dry: false) { if !$0.hasSuffix("kept") { Base.say($0) } }
+		let differing = target.differing(locked)
 		guard copied, differing.isEmpty else {
 			for table in differing {
-				Base.say("store: \(table) holds \(source.rows("SELECT count(*) FROM \(table)").first?.int(0) ?? -1) rows in SQLite and \(target.rows("SELECT count(*) FROM \(table)").first?.int(0) ?? -1) in PostgreSQL")
+				Base.say("store: \(table) differs between SQLite and PostgreSQL")
 			}
+			locked.run("ROLLBACK")
 			return Base.fail("store: the copy differs from \(path), SQLite stays the store")
 		}
 		Base.write(Cluster(home).mark, "postgres\n")
 		for suffix in ["", "-wal", "-shm"] where fm.fileExists(atPath: path + suffix) {
-			try? fm.moveItem(atPath: path + suffix, toPath: path + suffix + ".before-postgres")
+			try? fm.moveItem(atPath: path + suffix, toPath: path + ".before-postgres" + suffix)
 		}
-		Base.say("store: \(Store.copied.count) tables copied to PostgreSQL at \(home), \(path) is kept as \(path).before-postgres")
+		locked.run("ROLLBACK")
+		let released = Date()
+		Base.say("store: \(Store.copied.count) tables copied to PostgreSQL at \(home), writes were held for \(String(format: "%.1f", released.timeIntervalSince(held))) s, \(path) is kept as \(path).before-postgres")
 		return 0
 	}
 
