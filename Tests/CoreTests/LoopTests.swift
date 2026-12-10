@@ -89,7 +89,7 @@ private func stubbed(_ x: Served) throws {
 			[ -e "$ROOT/stray-$id" ] && { echo x > "stray-$id.txt"; git add "stray-$id.txt"; }
 			git add "task-$id.txt" && git commit -q -m "task $id"
 			git update-ref "refs/slyed/$sid" HEAD
-			echo "what changed" | '\(products)/slybar' tasks report "$id" put worker done "$(git rev-parse HEAD)" "built task $id" > /dev/null
+			echo "what changed" | '\(products)/slybar' tasks report "$id" put worker "$([ -e "$ROOT/partial-$id" ] && echo partial || echo done)" "$(git rev-parse HEAD)" "built task $id" > /dev/null
 			cat "$ROOT/reply-lead-revise" ;;
 		reviewer)
 			n=$(cat "$ROOT/seen-$id" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$ROOT/seen-$id"
@@ -573,6 +573,30 @@ private func stubbed(_ x: Served) throws {
 		let said = driven(x) { field("status") == "blocked" }
 		#expect(said.contains("origin/main does not merge into main"), "\(said)")
 		#expect(field("status") == "blocked")
+	}
+
+	@Test func aWorkerThatHandsBackPartialGoesToTheLeadNotTheReviewerAndTwiceIsAskedOfTheUser() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{\"gate\": \"true\"}"))
+		try stubbed(x)
+		replied(x, "lead-divide-1", ["tasks": [task("one", 1)], "parts": [] as [Json]])
+		Base.write(x.root + "/partial-1", "")
+		#expect(x.slybar(["box", "new", "plan", "One file"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt.\n").code == 0)
+		func field(_ key: String) -> String { x.slybar(["tasks", "get", "1", key]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
+		let said = driven(x) { field("status") == "blocked" }
+		#expect(field("status") == "blocked" && said.contains("task 1: stopped twice on handed back partial, blocked, Q1 is asked of the user"), "\(said)")
+		let runs = GraphStore(home, remote: false).map { Roles.runs($0) } ?? []
+		#expect(runs.filter { $0.role == "reviewer" }.isEmpty)
+		#expect(runs.filter { $0.role == "worker" }.map(\.outcome) == ["partial", "partial"])
+		#expect(Base.read(x.root + "/prompt-lead-1").contains("the worker handed back partial"))
 	}
 
 	@Test func aWorkerThatHandsBackWithNothingCommittedIsNotReviewedAndTheSameStopTwiceIsAskedOfTheUser() throws {

@@ -214,10 +214,12 @@ enum Loop {
 		let task = Int(run.task) ?? 0
 		switch run.role {
 		case "worker":
-			let note = store.rows("SELECT body FROM task_notes WHERE project_id = ? AND task_id = ? AND at >= ? ORDER BY n DESC LIMIT 1", [project, task, run.start]).first?.text(0)
+			let held = store.rows("SELECT body, state FROM task_notes WHERE project_id = ? AND task_id = ? AND at >= ? ORDER BY n DESC LIMIT 1", [project, task, run.start]).first
+			let note = held?.text(0)
 			let base = Tasks.find(run.task).map { Tasks.get($0, "base") } ?? ""
 			let ahead = Int(Tasks.git(["rev-list", "--count", (base.isEmpty ? Tasks.dev : base) + "..HEAD"], run.text("dir")).out) ?? 0
 			guard ahead > 0 else { return ("empty", "handed back with nothing committed: " + String((note ?? said.text).prefix(600)), [:]) }
+			guard held?.text(1) != "partial" else { return ("partial", "handed back partial: " + String((note ?? said.text).prefix(600)), [:]) }
 			return ("ok", note == nil ? "handed back without a note" : "handed back with a note", [:])
 		case "planner":
 			guard let spec = parsed.map({ Tasks.said($0, "spec") }), !spec.isEmpty, Boxes.put(graph, project, "spec", run.plan, spec, who: "planner", commit: Boxes.head(Tasks.main)) != nil else { return ("unparsed", "the reply holds no spec", [:]) }
@@ -426,7 +428,7 @@ enum Loop {
 		case ("lead", "ok"): return (tail.text("criteria") == "revise" ? "criteria" : "work", tail)
 		case ("lead", _): return ("revise", tail)
 		case ("worker", "ok"): return ("review", tail)
-		case ("worker", "empty"): return ("revise", tail)
+		case ("worker", "empty"), ("worker", "partial"): return ("revise", tail)
 		case ("worker", _): return ("work", tail)
 		case ("reviewer", "pass"): return ("serve", tail)
 		case ("reviewer", "fail"): return (tail.causes == ["criteria"] ? "retest" : "revise", tail)
@@ -600,14 +602,15 @@ enum Loop {
 					case "revise":
 						let sent = Loop.sent(held, id)
 						let since = Tasks.kept("limit " + id)
-						let last = held.filter { $0.task == id && $0.start > since && ($0.role == "reviewer" || $0.role == "worker" && $0.outcome == "empty") }.suffix(2)
+						let last = held.filter { $0.task == id && $0.start > since && ($0.role == "reviewer" || $0.role == "worker" && ["empty", "partial"].contains($0.outcome)) }.suffix(2)
 						let stuck = last.compactMap { run -> String? in
 							if run.outcome == "empty" { return "nothing committed" }
+							if run.outcome == "partial" { return "handed back partial" }
 							let ids = run.verdicts.filter { $0["pass"] as? Bool == false && $0["cause"] as? String == "environment" }.compactMap { $0["id"] as? String }.sorted()
 							return ids.isEmpty ? nil : "environment " + ids.joined(separator: ",")
 						}
 						if last.count == 2, stuck.count == 2, stuck[0] == stuck[1], let tail = last.last {
-							let said = tail.outcome == "empty" ? tail.reason : tail.verdicts.filter { $0["cause"] as? String == "environment" }.map { "\($0["id"] ?? ""): \($0["note"] ?? "")" }.joined(separator: "; ")
+							let said = ["empty", "partial"].contains(tail.outcome) ? tail.reason : tail.verdicts.filter { $0["cause"] as? String == "environment" }.map { "\($0["id"] ?? ""): \($0["note"] ?? "")" }.joined(separator: "; ")
 							let label = Tasks.question(file, "Task \(id), \(Tasks.get(file, "title")), stopped twice in a row on the same thing the worker cannot change (\(stuck[0])): \(String(said.prefix(900))). What does the task need from you?", "the same stop came back unchanged after the lead revised the task, so another round would spend the same tokens again", "text", [], options: ["I fixed it, carry on", "The task is wrong and I will rewrite it", "Stop the task, it is not needed"], summary: "task \(id) stopped twice on \(stuck[0])")
 							Tasks.keep("limit " + id, Roles.now())
 							Base.say("task \(id): stopped twice on \(stuck[0]), blocked, \(label) is asked of the user")
@@ -631,7 +634,7 @@ enum Loop {
 								let mark: String = item["pass"] as? Bool == true ? "pass" : "fail"
 								result += "\(item["id"] ?? "") \(mark) \(item["cause"] ?? "") \(item["note"] ?? "")\n"
 							}
-							if failed.outcome == "empty" { result += "the worker " + failed.reason + "\n" }
+							if ["empty", "partial"].contains(failed.outcome) { result += "the worker " + failed.reason + "\n" }
 							result += "causes: " + failed.causes.joined(separator: ", ") + "\n\(failed.role) model: " + failed.model
 						}
 						guard free > 0, let run = begin(graph, "lead", plan: plan.id, task: id, mode: "revise", brief: revising + "\n\nTASK:\n" + briefed(exe, id) + "\n\nREVIEWER RESULT:\n" + result, dir: Tasks.main, held: held, after: found.run?.id) else { continue }
