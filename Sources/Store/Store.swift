@@ -2823,7 +2823,7 @@ public final class Store {
 				case SQLITE_INTEGER: row.append(sqlite3_column_int64(stmt, at))
 				case SQLITE_FLOAT: row.append(sqlite3_column_double(stmt, at))
 				case SQLITE_TEXT: row.append(String(cString: sqlite3_column_text(stmt, at)))
-				case SQLITE_BLOB: row.append(Data(bytes: sqlite3_column_blob(stmt, at), count: Int(sqlite3_column_bytes(stmt, at))))
+				case SQLITE_BLOB: row.append(sqlite3_column_blob(stmt, at).map { Data(bytes: $0, count: Int(sqlite3_column_bytes(stmt, at))) } ?? Data())
 				default: row.append(nil)
 				}
 			}
