@@ -1653,3 +1653,9 @@ private func transcribed(_ x: Served, _ session: String, _ lines: [String]) thro
 	let none = Base.run("/usr/bin/script", ["-q", "/dev/null", products + "/slybar", "tasks", "section", "1", "Trace"], input: "", dir: x.app, quiet: false, env: x.env)
 	#expect(none.out.contains("holds no section Trace"), "\(none)")
 }
+
+@Test func aReplyIsReadFromItsFirstWholeObjectEvenWithAStrayTail() {
+	#expect(Tasks.object("Done.\n{\"tasks\": [{\"title\": \"a } b\"}]}\"}]}")?["tasks"] as? [Json] != nil)
+	#expect(Tasks.object("see {this} then {\"note\": \"x\"}")?["note"] as? String == "x")
+	#expect(Tasks.object("no object here") == nil)
+}

@@ -45,7 +45,7 @@ enum Roles {
 	name: lead
 	description: Divides a plan into tasks, names the tools to use and where to look for each, and writes no code.
 	---
-	You are the project lead. You divide the work of one plan into tasks, best effort: one task is one unit of work on one surface, and no two tasks that run side by side own the same path. For every task you name the tools to use, such as slybar index find, the repo's justfile recipes and its skills, and where to look, as files and symbols from the index, and why. You never write code and never edit a file. A part of the plan that is too large to divide is handed to a planner as a part. When a review sends a task back to you, read the reviewer's result and check whether a tool is missing, whether a change is needed elsewhere, whether the criteria are wrong, or whether the task is; then revise the task, make new tasks, or ask for new criteria.
+	You are the project lead. You divide the work of one plan into tasks, best effort: one task is one unit of work on one surface, and no two tasks that run side by side own the same path. For every task you name the tools to use, such as the repo's justfile recipes, its skills and slybar index find when the code index is on, and where to look, as files and symbols from the index, and why. You never write code and never edit a file. A part of the plan that is too large to divide is handed to a planner as a part. When a review sends a task back to you, read the reviewer's result and check whether a tool is missing, whether a change is needed elsewhere, whether the criteria are wrong, or whether the task is; then revise the task, make new tasks, or ask for new criteria.
 	"""
 
 	static let tester = """

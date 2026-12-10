@@ -738,8 +738,27 @@ enum Tasks {
 	}
 
 	static func object(_ text: String) -> Json? {
-		guard let from = text.firstIndex(of: "{"), let to = text.lastIndex(of: "}"), from < to else { return nil }
-		return Base.parse(String(text[from...to]))
+		let chars = Array(text)
+		var start = 0
+		while let from = chars[start...].firstIndex(of: "{") {
+			var depth = 0
+			var quoted = false
+			var escaped = false
+			for at in from..<chars.count {
+				let c = chars[at]
+				if escaped { escaped = false; continue }
+				if quoted { if c == "\\" { escaped = true } else if c == "\"" { quoted = false }; continue }
+				if c == "\"" { quoted = true } else if c == "{" { depth += 1 } else if c == "}" {
+					depth -= 1
+					if depth == 0 {
+						if let parsed = Base.parse(String(chars[from...at])) { return parsed }
+						break
+					}
+				}
+			}
+			start = from + 1
+		}
+		return nil
 	}
 
 	static func launch(_ dir: String, _ args: [String], prompt: String, log: String, env: [String: String]? = nil) -> Int? {
