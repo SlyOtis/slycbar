@@ -491,7 +491,7 @@ enum Loop {
 		}
 		guard let definition = Roles.written(graph, project, role, folder) else { return nil }
 		Base.write(folder + "/prompt", brief)
-		guard let pid = Tasks.launch(dir, ["-p", "--agents", definition.path, "--agent", role, "--setting-sources", "project", "--session-id", id, "--model", chosen.model, "--output-format", "stream-json", "--verbose"] + (definition.rules.isEmpty ? [] : ["--append-system-prompt-file", definition.rules]) + (role == "worker" ? working : reading), prompt: folder + "/prompt", log: folder + "/log", env: chosen.env) else {
+		guard let pid = Tasks.launch(dir, ["-p", "--agents", definition.path, "--agent", role, "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", FileManager.default.fileExists(atPath: dir + "/.mcp.json") ? dir + "/.mcp.json" : "{\"mcpServers\":{}}", "--session-id", id, "--model", chosen.model, "--output-format", "stream-json", "--verbose"] + (definition.rules.isEmpty ? [] : ["--append-system-prompt-file", definition.rules]) + (role == "worker" ? working : reading), prompt: folder + "/prompt", log: folder + "/log", env: chosen.env) else {
 			Base.say("\(role): not started for \(task.isEmpty ? "plan \(plan)" : "task \(task)")")
 			return nil
 		}

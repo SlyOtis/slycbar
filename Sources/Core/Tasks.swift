@@ -3013,9 +3013,9 @@ enum Tasks {
 		return true
 	}
 
-	static func record(_ file: String, _ ran: String, _ exit: Int32, _ cause: String, _ head: String, _ output: String, _ status: String) {
+	static func record(_ file: String, _ ran: String, _ exit: Int32, _ cause: String, _ head: String, _ output: String, _ status: String, uncommitted: String = "") {
 		store()?.exec("INSERT INTO task_gates (project_id, task_id, ran, exit, cause, head, output, status, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [project, row(file), ran, Int(exit), cause, head, output, status, stamp()])
-		revise(row(file), "gate", nil, "\(status) exit \(exit) \(cause) at \(head.prefix(9)), \(ran)")
+		revise(row(file), "gate", nil, "\(status) exit \(exit) \(cause) at \(head.prefix(9))\(uncommitted), \(ran)")
 	}
 
 	static func baseline(_ file: String, _ base: String) {
@@ -3217,9 +3217,10 @@ enum Tasks {
 				status = "unproved"
 			}
 		}
-		record(file, gating, ran.code, told, head, ran.out, status)
+		let uncommitted = dirty(tree).isEmpty ? "" : " with uncommitted changes"
+		record(file, gating, ran.code, told, head, ran.out, status, uncommitted: uncommitted)
 		if !ran.out.isEmpty { Base.say(ran.out) }
-		Base.say("gate: \(status), exit \(ran.code), cause \(told), at \(head.prefix(9)) in \(tree)" + (told == "env" && cause == "code" ? ", it failed at base as well" : ""))
+		Base.say("gate: \(status), exit \(ran.code), cause \(told), at \(head.prefix(9))\(uncommitted) in \(tree)" + (told == "env" && cause == "code" ? ", it failed at base as well" : ""))
 		if !proved.isEmpty { Base.say(proved) }
 		if status == "failed", told == "code" { return retried(file) }
 		guard ["passed", "accepted"].contains(status) else { return status == "unproved" ? 3 : 1 }

@@ -499,6 +499,7 @@ struct Shell: View {
 			.frame(height: model.full ? 0 : 38).opacity(model.full ? 0 : 1).clipped()
 			HStack(spacing: 0) {
 				if !model.bare, !model.full {
+					Color.clear.frame(width: model.width + 6).overlay(alignment: .top) {
 					VStack(spacing: 0) {
 						let open = (model.roots.contains(model.root) ? model.roots : model.roots + [model.root]).split(separator: model.root, omittingEmptySubsequences: false)
 						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
@@ -596,6 +597,7 @@ struct Shell: View {
 					.frame(width: model.width)
 					.padding(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 0))
 					.onHover { model.over = $0 }
+					}
 					.transition(.move(edge: .leading).combined(with: .opacity))
 					Grip(across: true) { at, _ in
 						model.width = min(900, max(140, at.x - 9))
