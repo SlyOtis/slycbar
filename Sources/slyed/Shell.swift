@@ -730,12 +730,6 @@ struct Shell: View {
 				}
 				.zIndex(2)
 			}
-			if model.requesting {
-				ZStack {
-					Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.requesting = false }
-					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
-				}
-			}
 			if model.filtering {
 				ZStack {
 					Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.filtering = false }

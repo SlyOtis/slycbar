@@ -400,11 +400,6 @@ final class Model: ObservableObject {
 	@Published var tucked = false
 	@Published var outline = false
 	var converse: (Agent?, String, String, String) -> Void = { _, _, _, _ in }
-	@Published var requesting = false
-	@Published var request = ""
-	@Published var wanted = "feature"
-	@Published var layer = "frontend"
-	var take: (String, String, String, String) -> Void = { _, _, _, _ in }
 	var aim: (String, String) -> Void = { _, _ in }
 	@Published var waiting: [Waiting] = []
 	@Published var folded = false

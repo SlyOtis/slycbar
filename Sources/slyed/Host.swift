@@ -1103,28 +1103,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
-	func take(_ repo: String, _ kind: String, _ domain: String, _ words: String) {
-		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !repo.isEmpty, !text.isEmpty else { return }
-		let title = String((text.split(separator: "\n").first ?? "").prefix(90))
-		let slug = title.lowercased().unicodeScalars.map { $0.isASCII && CharacterSet.alphanumerics.contains($0) ? String($0) : " " }.joined().split(separator: " ").prefix(6).joined(separator: "-")
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
-		DispatchQueue.global().async {
-			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks take \"$3\" \"$4\" \"$5\" \"$6\" \"$7\"", "take", repo, cli, title, slug.isEmpty ? "request" : slug, kind, domain, text])
-			let lines = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").map(String.init)
-			DispatchQueue.main.async {
-				self.model.status = lines.first ?? "slybar tasks did not run"
-				guard ran.code == 0, lines.count > 1 else { return }
-				self.model.requesting = false
-				self.model.request = ""
-				self.stream()
-				if let agent = self.model.tick.agents.first(where: { $0.dir == repo && !$0.socket.isEmpty }) {
-					self.model.answer(agent, "New task from Slyed, " + kind + ", " + domain + ": " + lines[1] + "\nRead it, run slybar tasks next, and stop every task it names on a stop: line before anything else.")
-				}
-			}
-		}
-	}
-
 	func aim(_ repo: String, _ domain: String) {
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
@@ -5358,7 +5336,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				}
 				return event
 			}
-			if self.model.boardOpen, self.model.graph, !self.model.hidden.contains("chat"), self.model.palette.isEmpty, self.model.talk == nil, !self.model.requesting, event.keyCode == 36 || event.keyCode == 76, [.command, .control].contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) {
+			if self.model.boardOpen, self.model.graph, !self.model.hidden.contains("chat"), self.model.palette.isEmpty, self.model.talk == nil, event.keyCode == 36 || event.keyCode == 76, [.command, .control].contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) {
 				withAnimation(.easeOut(duration: 0.2)) { self.model.whole.toggle() }
 				return nil
 			}
@@ -5397,7 +5375,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return nil
 				}
 			}
-			if self.model.questionsOpen, self.model.palette.isEmpty, self.model.talk == nil, !self.model.requesting, !self.model.filtering, event.keyCode == 53 || event.charactersIgnoringModifiers == "w" && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+			if self.model.questionsOpen, self.model.palette.isEmpty, self.model.talk == nil, !self.model.filtering, event.keyCode == 53 || event.charactersIgnoringModifiers == "w" && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
 				self.model.questionsOpen = false
 				return nil
 			}
@@ -5445,15 +5423,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return nil
 				}
 			}
-			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, self.model.talk == nil, !self.model.requesting, !self.model.filtering {
+			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, self.model.talk == nil, !self.model.filtering {
 				self.model.screen = ""
 				return nil
 			}
-			guard event.keyCode == 53, self.model.kitOpen || self.model.talk != nil || self.model.requesting || self.model.filtering || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
-			if self.model.requesting {
-				self.model.requesting = false
-				return nil
-			}
+			guard event.keyCode == 53, self.model.kitOpen || self.model.talk != nil || self.model.filtering || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.filtering {
 				self.model.filtering = false
 				return nil
@@ -5604,7 +5578,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.lookout.board = { [unowned self] in self.boardFind($0) }
 		model.lookout.analyse = { [unowned self] in self.analyseFind($0) }
 		model.lookout.take = { [unowned self] in self.takeFind($0, $1) }
-		model.take = { [unowned self] in self.take($0, $1, $2, $3) }
 		model.aim = { [unowned self] in self.aim($0, $1) }
 		model.reopen = { [unowned self] in self.load(plan: $0) }
 		model.rereview = { [unowned self] in self.rereview($0) }
