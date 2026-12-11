@@ -116,51 +116,87 @@ enum Roles {
 		for role in names where Boxes.text(graph, project, "agent", role) == nil {
 			guard Boxes.put(graph, project, "agent", role, role == "worker" && !held.isEmpty ? held : defaults(role), who: "slycbar", commit: commit) != nil else { return false }
 		}
-		guard graph.rows("SELECT 1 FROM imports WHERE name = $1::text", ["agents " + String(project)]).isEmpty else { return true }
+		if graph.rows("SELECT 1 FROM imports WHERE name = $1::text", ["agents " + String(project)]).isEmpty {
+			var count = 0
+			for file in ((try? FileManager.default.contentsOfDirectory(atPath: root + "/.claude/agents")) ?? []).filter({ $0.hasSuffix(".md") }).sorted() {
+				let role = String(file.dropLast(3))
+				guard !names.contains(role), role != "task", Boxes.text(graph, project, "agent", role) == nil else { continue }
+				guard Boxes.put(graph, project, "agent", role, Base.read(root + "/.claude/agents/" + file), who: "import", commit: commit) != nil else { return false }
+				count += 1
+			}
+			guard graph.exec("INSERT INTO imports (name, rows) VALUES ($1::text, $2::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", ["agents " + String(project), count]) else { return false }
+		}
+		guard graph.rows("SELECT 1 FROM imports WHERE name = $1::text", ["rules " + String(project)]).isEmpty else { return true }
 		var count = 0
-		for file in ((try? FileManager.default.contentsOfDirectory(atPath: root + "/.claude/agents")) ?? []).filter({ $0.hasSuffix(".md") }).sorted() {
-			let role = String(file.dropLast(3))
-			guard !names.contains(role), role != "task", Boxes.text(graph, project, "agent", role) == nil else { continue }
-			guard Boxes.put(graph, project, "agent", role, Base.read(root + "/.claude/agents/" + file), who: "import", commit: commit) != nil else { return false }
+		let files = ["CLAUDE.md"] + (((try? FileManager.default.subpathsOfDirectory(atPath: root + "/.claude/rules")) ?? []).filter { $0.hasSuffix(".md") }.sorted().map { ".claude/rules/" + $0 })
+		for file in files {
+			let text = Base.read(root + "/" + file)
+			guard !text.isEmpty, Boxes.text(graph, project, "rule", file) == nil else { continue }
+			guard Boxes.put(graph, project, "rule", file, text, who: "import", commit: commit) != nil else { return false }
 			count += 1
 		}
-		return graph.exec("INSERT INTO imports (name, rows) VALUES ($1::text, $2::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", ["agents " + String(project), count])
+		return graph.exec("INSERT INTO imports (name, rows) VALUES ($1::text, $2::int) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", ["rules " + String(project), count])
 	}
 
-	static func change(_ graph: GraphStore, _ project: Int, _ role: String, _ text: String, who: String, commit: String, propose: Bool = false) -> (rev: Int, proposed: Bool, id: String)? {
-		if let held = Boxes.latest(graph, project, "agent", role), propose || automatic.contains(who) && !automatic.contains(held.who) {
-			let n = (graph.rows("SELECT count(*) FROM nodes WHERE project = $1::int AND kind = 'agent' AND id LIKE $2::text", [project, role + "~%"]).first?.int(0) ?? 0) + 1
+	static func change(_ graph: GraphStore, _ project: Int, _ role: String, _ text: String, who: String, commit: String, propose: Bool = false, kind: String = "agent") -> (rev: Int, proposed: Bool, id: String)? {
+		if let held = Boxes.latest(graph, project, kind, role), propose || automatic.contains(who) && !automatic.contains(held.who) {
+			let n = (graph.rows("SELECT count(*) FROM nodes WHERE project = $1::int AND kind = $2::text AND id LIKE $3::text", [project, kind, role + "~%"]).first?.int(0) ?? 0) + 1
 			let id = role + "~" + String(n)
-			guard Boxes.put(graph, project, "agent", id, text, who: who, commit: commit) != nil, graph.write(add: [GraphEdge(project, "agent", role, "proposed", "agent", id, path: String(held.rev))], who: who) else { return nil }
+			guard Boxes.put(graph, project, kind, id, text, who: who, commit: commit) != nil, graph.write(add: [GraphEdge(project, kind, role, "proposed", kind, id, path: String(held.rev))], who: who) else { return nil }
 			return (held.rev, true, id)
 		}
-		return Boxes.put(graph, project, "agent", role, text, who: who, commit: commit).map { ($0.rev, false, role) }
+		return Boxes.put(graph, project, kind, role, text, who: who, commit: commit).map { ($0.rev, false, role) }
 	}
 
-	static func proposals(_ graph: GraphStore, _ project: Int, _ role: String) -> [String] {
-		graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'agent' AND source = $2::text AND rel = 'proposed' ORDER BY seq", [project, role]).map { $0.text(0) }
+	static func proposals(_ graph: GraphStore, _ project: Int, _ role: String, kind: String = "agent") -> [String] {
+		graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = $2::text AND source = $3::text AND rel = 'proposed' ORDER BY seq", [project, kind, role]).map { $0.text(0) }
 	}
 
-	static func accept(_ graph: GraphStore, _ project: Int, _ role: String, who: String, commit: String) -> Int? {
-		guard let id = proposals(graph, project, role).last, let text = Boxes.text(graph, project, "agent", id), let made = Boxes.put(graph, project, "agent", role, text, who: who, commit: commit),
-			graph.write(drop: [Drop(project, sourceKind: "agent", sources: [role], rels: ["proposed"], targetKind: "agent", targets: [id])], who: who) else { return nil }
+	static func accept(_ graph: GraphStore, _ project: Int, _ role: String, who: String, commit: String, kind: String = "agent") -> Int? {
+		guard let id = proposals(graph, project, role, kind: kind).last, let text = Boxes.text(graph, project, kind, id), let made = Boxes.put(graph, project, kind, role, text, who: who, commit: commit),
+			graph.write(drop: [Drop(project, sourceKind: kind, sources: [role], rels: ["proposed"], targetKind: kind, targets: [id])], who: who) else { return nil }
 		return made.rev
 	}
 
-	static func agents(_ role: String, _ text: String) -> String {
-		let held = Tasks.front(text)
-		var one: Json = ["description": held.fields.first { $0.key == "description" }?.value ?? role, "prompt": held.body.trimmingCharacters(in: .whitespacesAndNewlines)]
-		if let tools = held.fields.first(where: { $0.key == "tools" })?.value, !tools.isEmpty {
-			one["tools"] = tools.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-		}
-		return Base.text([role: one] as Json)
+	static func on(_ graph: GraphStore, _ project: Int, _ kind: String, _ id: String) -> Bool {
+		graph.rows("SELECT 1 FROM edges WHERE project = $1::int AND source_kind = 'project' AND source = $2::text AND rel = 'left out' AND target_kind = $3::text AND target = $4::text", [project, String(project), kind, id]).isEmpty
 	}
 
-	static func written(_ graph: GraphStore, _ project: Int, _ role: String, _ dir: String) -> (path: String, rev: Int)? {
-		guard let text = Boxes.text(graph, project, "agent", role), let held = Boxes.latest(graph, project, "agent", role) else { return nil }
+	static func switched(_ graph: GraphStore, _ project: Int, _ kind: String, _ id: String, _ on: Bool, who: String) -> Bool {
+		guard Boxes.latest(graph, project, kind, id) != nil else { return false }
+		return on ? graph.write(drop: [Drop(project, sourceKind: "project", sources: [project], rels: ["left out"], targetKind: kind, targets: [id])], who: who) : graph.write(add: [GraphEdge(project, "project", project, "left out", kind, id)], who: who)
+	}
+
+	static func listed(_ graph: GraphStore, _ project: Int, _ kind: String) -> [(id: String, rev: Int, at: String, who: String, proposed: Int, on: Bool)] {
+		graph.rows("SELECT id FROM nodes WHERE project = $1::int AND kind = $2::text AND id NOT LIKE '%~%' ORDER BY id", [project, kind]).compactMap { row in
+			Boxes.latest(graph, project, kind, row.text(0)).map { (row.text(0), $0.rev, $0.at, $0.who, proposals(graph, project, row.text(0), kind: kind).count, on(graph, project, kind, row.text(0))) }
+		}
+	}
+
+	static func agents(_ held: [(role: String, text: String)]) -> String {
+		var all: Json = [:]
+		for (role, text) in held {
+			let front = Tasks.front(text)
+			var one: Json = ["description": front.fields.first { $0.key == "description" }?.value ?? role, "prompt": front.body.trimmingCharacters(in: .whitespacesAndNewlines)]
+			if let tools = front.fields.first(where: { $0.key == "tools" })?.value, !tools.isEmpty {
+				one["tools"] = tools.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+			}
+			all[role] = one
+		}
+		return Base.text(all)
+	}
+
+	static func written(_ graph: GraphStore, _ project: Int, _ role: String, _ dir: String) -> (path: String, rev: Int, rules: String)? {
+		guard on(graph, project, "agent", role), let text = Boxes.text(graph, project, "agent", role), let held = Boxes.latest(graph, project, "agent", role) else { return nil }
+		var definitions: [(role: String, text: String)] = [(role, text)]
+		for other in listed(graph, project, "agent") where other.on && !names.contains(other.id) {
+			if let more = Boxes.text(graph, project, "agent", other.id) { definitions.append((other.id, more)) }
+		}
 		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-		Base.write(dir + "/agents.json", agents(role, text))
-		return (dir + "/agents.json", held.rev)
+		Base.write(dir + "/agents.json", agents(definitions))
+		let rules = listed(graph, project, "rule").filter(\.on).compactMap { rule in Boxes.text(graph, project, "rule", rule.id).map { "# " + rule.id + "\n\n" + $0 } }
+		if !rules.isEmpty { Base.write(dir + "/rules.md", rules.joined(separator: "\n\n")) }
+		return (dir + "/agents.json", held.rev, rules.isEmpty ? "" : dir + "/rules.md")
 	}
 
 	static func runs(_ graph: GraphStore, _ project: Int? = nil) -> [Run] {

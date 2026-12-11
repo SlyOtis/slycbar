@@ -6,22 +6,8 @@ struct Queue: View {
 	@ObservedObject var live: Live
 
 	var body: some View {
-		let repo = model.repo
-		let focus = live.focus[repo] ?? ""
+		let focus = live.focus[model.repo] ?? ""
 		let named = Board.domains.contains { $0.0 == focus }
-		if !repo.isEmpty {
-			Menu {
-				ForEach(Board.domains.dropLast(), id: \.0) { domain in
-					Toggle(domain.0, isOn: Binding(get: { focus == domain.0 }, set: { _ in model.aim(repo, focus == domain.0 ? "none" : domain.0) }))
-				}
-				Divider()
-				Button("No Focus") { model.aim(repo, "none") }.disabled(!named)
-			} label: {
-				Label(named ? focus : "focus", systemImage: "scope").labelStyle(.titleAndIcon).font(.system(size: 11, weight: .semibold)).foregroundStyle(named ? Ink.accent : Ink.dim)
-			}
-			.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand)
-			.tip("Focus: the domain first in the queue of " + (repo as NSString).lastPathComponent + ", then frontend, data, access, backend; bugs before features; documentation last")
-			Icon(name: "plus.bubble", on: model.requesting, tip: "New request: a task with its kind and domain in " + (repo as NSString).lastPathComponent) { model.requesting = true }
-		}
+		Icon(name: "line.3.horizontal.decrease.circle", on: named || !model.filter.isEmpty || !model.kinds.isEmpty || !model.projects.isEmpty, tip: "Filter the board: the tasks by type and project, and the focus domain first in the queue") { model.filtering = true }
 	}
 }

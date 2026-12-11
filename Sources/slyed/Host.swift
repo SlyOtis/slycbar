@@ -157,7 +157,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 							chime = due
 							DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: due)
 						}
-						model.screen = "questions"
+						model.questionsOpen = true
 					}
 					hush = false
 					body = read
@@ -171,9 +171,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					model.round = read["round"] as? Int ?? 1
 					model.folder = read["dir"] as? String ?? ""
 					model.inquiry = model.folder
-					model.boardOpen = false
-					model.kitOpen = false
-					model.memoryOpen = false
 					turn(again && held >= 0 && held < model.questions.count ? held : model.questions.firstIndex { $0.status == "pending" } ?? 0)
 					return
 				}
@@ -597,7 +594,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					self.loadQuestions()
 					return
 				}
-				self.model.screen = ""
+				self.model.questionsOpen = false
 				self.finish()
 				return
 			}
@@ -1236,10 +1233,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
-	func slybar(_ args: [String], in dir: String? = nil, _ done: @escaping (Int32, String) -> Void) {
+	func slybar(_ args: [String], in dir: String? = nil, input: Data? = nil, _ done: @escaping (Int32, String) -> Void) {
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			let ran = call(cli, args, dir: dir)
+			let ran = call(cli, args, dir: dir, input: input)
 			let text = String(decoding: ran.out, as: UTF8.self)
 			DispatchQueue.main.async { done(ran.code, text) }
 		}
@@ -1250,7 +1247,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	@objc func questionsPanel(_ sender: Any?) {
-		openScreen("questions")
+		Tips.shared.hide()
+		model.questionsOpen.toggle()
+		if model.questionsOpen {
+			if model.dialog {
+				model.screen = ""
+			}
+			loadScreen("questions")
+			surface()
+		}
 	}
 
 	func loadChangelog() {
@@ -1503,6 +1508,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		slybar(["project", on ? "on" : "off"] + (system.isEmpty ? [] : [system]), in: dir) { code, _ in
 			self.model.status = code == 0 ? (system.isEmpty ? "slycbar " : system + " ") + (on ? "on" : "off") + " for " + (dir as NSString).lastPathComponent : "slybar project refused the change"
 			self.loadStanding()
+			self.loadLoops()
 		}
 	}
 
@@ -1528,6 +1534,41 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		slybar(["project", "rule", "drop", String(id)], in: model.standing.root) { code, out in
 			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar project refused to drop the rule"
 			self.loadStanding()
+		}
+	}
+
+	func loadLoops() {
+		let dir = model.standing.root.isEmpty ? (top.isEmpty ? model.root : top) : model.standing.root
+		guard !dir.isEmpty else { return }
+		slybar(["loop", "status", "--here", "--json"], in: dir) { code, out in
+			guard code == 0, let found = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any] else {
+				if self.model.loops != Loops(root: dir) { self.model.loops = Loops(root: dir) }
+				return
+			}
+			func entries(_ key: String) -> [Loops.Entry] {
+				(found[key] as? [[String: Any]] ?? []).map { Loops.Entry(id: $0["id"] as? String ?? "", revision: $0["revision"] as? Int ?? 0, who: $0["who"] as? String ?? "", proposed: $0["proposed"] as? Int ?? 0, on: $0["on"] as? Bool ?? true) }
+			}
+			let loops = Loops(root: found["root"] as? String ?? dir, state: found["loop"] as? String ?? "", tasks: found["tasks"] as? Bool ?? false, agents: entries("agents"), rules: entries("rules"))
+			if self.model.loops != loops {
+				self.model.loops = loops
+			}
+		}
+	}
+
+	func changeLoop(_ args: [String], input: Data? = nil, refused: String) {
+		slybar(["loop"] + args, in: model.loops.root, input: input) { code, out in
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : refused
+			self.loadLoops()
+		}
+	}
+
+	func readLoop(_ kind: String, _ id: String, _ done: @escaping (String) -> Void) {
+		slybar(["loop", kind, "show", id], in: model.loops.root) { code, out in
+			guard code == 0 else {
+				self.model.status = "slybar loop has no " + kind + " " + id
+				return
+			}
+			done(out)
 		}
 	}
 
@@ -1867,6 +1908,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			model.boardOpen = false
 			model.kitOpen = false
 			model.memoryOpen = false
+		} else {
+			model.questionsOpen = false
 		}
 		model.inspected = ""
 		model.screen = name
@@ -1880,6 +1923,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		case "changelog": loadChangelog()
 		case "project":
 			loadStanding()
+			loadLoops()
 			loadWorktrees()
 		case "git":
 			loadWorktrees()
@@ -2583,7 +2627,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				self.deciding = false
 				self.decided = Date()
 				self.recount()
-				if self.model.screen == "questions" || self.model.memoryOpen {
+				if self.model.questionsOpen || self.model.memoryOpen {
 					self.loadMemory()
 				}
 			}
@@ -5086,7 +5130,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let file = !model.file.isEmpty
 		let text = file && model.media.isEmpty
 		let finding = !model.paged && !model.memoryOpen && file
-		let open: [Selector: Bool] = [#selector(boardPanel(_:)): model.boardOpen, #selector(kitPanel(_:)): model.kitOpen, #selector(memoryPanel(_:)): model.memoryOpen, #selector(questionsPanel(_:)): model.screen == "questions",
+		let open: [Selector: Bool] = [#selector(boardPanel(_:)): model.boardOpen, #selector(kitPanel(_:)): model.kitOpen, #selector(memoryPanel(_:)): model.memoryOpen, #selector(questionsPanel(_:)): model.questionsOpen,
 			#selector(worktreePanel(_:)): model.screen == "git", #selector(gitPanel(_:)): model.screen == "git", #selector(projectPanel(_:)): model.screen == "project", #selector(scoutPanel(_:)): model.screen == "scout", #selector(insightPanel(_:)): model.screen == "insight",
 			#selector(changelogPanel(_:)): model.screen == "changelog", #selector(designPanel(_:)): model.screen == "design", #selector(tuning(_:)): model.screen == "settings",
 			#selector(graphPanel(_:)): !model.atlas.isEmpty, #selector(inspectPanel(_:)): !model.inspected.isEmpty]
@@ -5353,6 +5397,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return nil
 				}
 			}
+			if self.model.questionsOpen, self.model.palette.isEmpty, self.model.talk == nil, !self.model.requesting, !self.model.filtering, event.keyCode == 53 || event.charactersIgnoringModifiers == "w" && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+				self.model.questionsOpen = false
+				return nil
+			}
 			if event.keyCode == 53, self.model.memoryOpen {
 				self.model.memoryOpen = false
 				return nil
@@ -5397,13 +5445,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return nil
 				}
 			}
-			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, self.model.screen == "questions" || !self.model.boardOpen && !self.model.kitOpen && !self.model.memoryOpen, self.model.talk == nil, !self.model.requesting {
+			if event.keyCode == 53, !self.model.screen.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, self.model.talk == nil, !self.model.requesting, !self.model.filtering {
 				self.model.screen = ""
 				return nil
 			}
-			guard event.keyCode == 53, self.model.kitOpen || self.model.talk != nil || self.model.requesting || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
+			guard event.keyCode == 53, self.model.kitOpen || self.model.talk != nil || self.model.requesting || self.model.filtering || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.requesting {
 				self.model.requesting = false
+				return nil
+			}
+			if self.model.filtering {
+				self.model.filtering = false
 				return nil
 			}
 			if self.model.talk != nil {
@@ -5457,7 +5509,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				self.seek(self.model.hunks.firstIndex { $0.change == change } ?? -1)
 			} else {
 				self.turn(change)
-				self.model.screen = "questions"
+				self.model.questionsOpen = true
 			}
 		}
 		model.judge = { [unowned self] in self.judge($0, $1) }
@@ -5537,6 +5589,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }
 		model.allow = { [unowned self] in self.allowSystem($0, $1) }
 		model.unrule = { [unowned self] in self.unrule($0) }
+		model.turnLoop = { [unowned self] in self.changeLoop([$0 ? "on" : "off"], refused: "slybar loop refused the switch") }
+		model.holdLoop = { [unowned self] in self.changeLoop([$0, $2 ? "on" : "off", $1], refused: "slybar loop refused the switch") }
+		model.readLoop = { [unowned self] in self.readLoop($0, $1, $2) }
+		model.putLoop = { [unowned self] in self.changeLoop([$0, "put", $1], input: Data($2.utf8), refused: "slybar loop did not take the text") }
+		model.acceptLoop = { [unowned self] in self.changeLoop([$0, "accept", $1], refused: "slybar loop has no proposed revision to accept") }
 		model.untree = { [unowned self] in self.dropWorktrees($0) }
 		model.stepScout = { [unowned self] in self.stepScout($0, $1) }
 		model.judgeScout = { [unowned self] in self.judgeScout($0) }
@@ -5682,7 +5739,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			self.withdraw { $0.client == client }
 		}
 		folders = model.$roots.combineLatest(model.$root).receive(on: DispatchQueue.main).sink { [unowned self] _ in self.ide.write() }
-		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$screen).receive(on: DispatchQueue.main).sink { [unowned self] board, memory, kit, screen in
+		closing = model.$boardOpen.combineLatest(model.$memoryOpen, model.$kitOpen, model.$screen).combineLatest(model.$questionsOpen).receive(on: DispatchQueue.main).sink { [unowned self] shown, asked in
+			let (board, memory, _, screen) = shown
 			let (changelog, design, scout) = (screen == "changelog", screen == "design", screen == "scout")
 			if !scout, !self.model.lookout.items.isEmpty {
 				self.model.lookout.items = []
@@ -5712,7 +5770,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				self.model.live.commits = []
 				self.model.live.cards = []
 			}
-			if !memory, screen != "questions" {
+			if !memory, !asked {
 				self.model.recall.memos = []
 				self.model.recall.stores = []
 				self.model.recall.sessions = []

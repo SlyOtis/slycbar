@@ -67,6 +67,7 @@ struct ProjectSection: View {
 						}
 						.padding(.horizontal, 4).padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading)
 					}
+					LoopSection(model: model)
 					Text("LEFT OUT · \(standing.rules.count)").font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim).padding(.top, 6)
 					if standing.rules.isEmpty {
 						Text("Nothing is left out. Every item's right click menu leaves it out of the parts it reaches.").font(.system(size: 11)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 3)

@@ -16,8 +16,9 @@ private func stubbed(_ x: Served) throws {
 	add() { eval "v=\$$1"; if [ -n "$v" ]; then eval "$1=\"\$v,\$2\""; else eval "$1=\"\$2\""; fi; }
 	set -- $(pick "missing file: Read"); [ -n "$1" ] && add wrong "{\"run\":\"$2\",\"line\":$1,\"what\":\"read a path that does not exist before it looked for it\"}"
 	[ -n "$1" ] && add wrong "{\"run\":\"s1\",\"line\":9999,\"what\":\"cites nothing\"}"
-	set -- $(pick "the user corrected it"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"fact\",\"name\":\"where first.txt belongs\",\"words\":\"\",\"q\":\"Where does first.txt live in this repo\",\"a\":\"In Sources, not in the repo root.\"}"
-	set -- $(pick "refused: "); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"tool\",\"name\":\"slybar index find\",\"words\":\"index symbols code search\",\"q\":\"\",\"a\":\"\"}"
+	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"fact\",\"name\":\"where first.txt belongs\",\"words\":\"\",\"q\":\"Where does first.txt live in this repo\",\"a\":\"In Sources, not in the repo root.\"}"
+	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"tool\",\"name\":\"slybar index find\",\"words\":\"index symbols code search\",\"q\":\"\",\"a\":\"\"}"
+	set -- $(pick "build error: just build"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"tool\",\"name\":\"a tool nobody lacked\",\"words\":\"\",\"q\":\"\",\"a\":\"\"}"
 	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add weak "{\"run\":\"$2\",\"line\":$1,\"target\":\"definition\",\"role\":\"worker\",\"was\":\"\#(worker)\",\"add\":\"\#(worker), and find a symbol with slybar index find, never by guessing its path\"}"
 	[ -n "$1" ] && add weak "{\"run\":\"$2\",\"line\":$1,\"target\":\"definition\",\"role\":\"worker\",\"was\":\"a passage that is not there\",\"add\":\"x\"}"
 	body="{\"wrong\": [$wrong], \"missing\": [$missing], \"weak\": [$weak]}"
@@ -122,8 +123,12 @@ private func memory(_ x: Served) -> [(String, String)] {
 		#expect(memory(x).map(\.0) == ["Where does first.txt live in this repo?"] && memory(x).map(\.1) == ["waiting"])
 		let found = seeded.rows("SELECT kind, key, extra, proposal_kind, proposal_name FROM improve_findings ORDER BY id")
 		let tool = try #require(found.first { $0.text(1) == "missing tool slybar index find" })
-		#expect(tool.text(0) == "missing" && tool.text(2).contains("inspiration for \"index symbols code search\"") && tool.text(2).contains("a/indexer") && tool.text(2).contains("https://github.com/a/indexer"))
+		let cited = try #require(Base.parse(tool.text(2)))
+		#expect(tool.text(0) == "missing" && (cited["inspired"] as? String)?.contains("inspiration for \"index symbols code search\"") == true && tool.text(2).contains("a/indexer") && tool.text(2).contains("https://github.com/a/indexer"))
+		#expect((cited["failed_run"] as? Json)?["run"] as? String == "r2" && (cited["failed_run"] as? Json)?["id"] as? String == "run-r" && ((cited["failed_run"] as? Json)?["text"] as? String)?.contains("criterion C1 failed") == true)
+		#expect(!found.contains { $0.text(1) == "missing tool a tool nobody lacked" })
 		let weak = try #require(found.first { $0.text(0) == "weak" })
+		#expect((Base.parse(weak.text(2))?["failed_run"] as? Json)?["id"] as? String == "run-r")
 		#expect(weak.text(3) == "definition" && weak.text(4) == "worker~1")
 		#expect(found.filter { $0.text(0) == "weak" }.count == 1)
 		#expect(seeded.rows("SELECT count(*) FROM improve_runs WHERE since = 0").first?.int(0) == 1)

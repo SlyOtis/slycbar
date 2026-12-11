@@ -19,7 +19,7 @@ enum ProcessReview {
 	static let judging = """
 	You review the process of one closed task or plan of a software project as a reviewer who was not there. You are given the TRAIL, numbered lines each starting with the run it belongs to in brackets, then the DEFINITIONS of the agents of the project and the BRIEF of the work. Find where the AI went wrong, which tool, file or fact was missing, and which passage of which agent definition or brief was too weak or absent. You use no tool and never talk to the user. Your last message is one JSON object and nothing around it:
 	{"wrong": [{"run": "<run label>", "line": <trail line number>, "what": "<what went wrong and why, one sentence>"}], "missing": [{"run": "<run label>", "line": <trail line number>, "kind": "tool" | "file" | "fact", "name": "<the tool, file or fact that was missing>", "words": "<three to six words to search existing skills or tools for this job, or empty>", "q": "<only for a fact: the question the next session would ask>", "a": "<only for a fact: the answer the trail shows>"}], "weak": [{"run": "<run label>", "line": <trail line number>, "target": "definition" | "brief", "role": "<the agent role, for a definition>", "was": "<the exact passage of the definition or brief that was too weak, or empty when it says nothing of it>", "add": "<the passage that replaces it, or the line added when was is empty>"}]}
-	Every entry names a run label and the number of a TRAIL line of that run that shows it; an entry that cites anything else is dropped. Each run line gives the run start and end; an entry about the order of runs that those times contradict is not given. A fact is stated in the trail, never guessed. A list stays empty when the trail shows nothing for it.
+	Every entry names a run label and the number of a TRAIL line of that run that shows it; an entry that cites anything else is dropped. A missing or a weak entry rests on a run that failed, whose run line ends in anything but ok or pass, and cites a line of that run; one that cites a line of a run that did not fail, or of a session, is dropped. Each run line gives the run start and end; an entry about the order of runs that those times contradict is not given. A fact is stated in the trail, never guessed. A list stays empty when the trail shows nothing for it.
 	"""
 
 	struct Trail {
@@ -51,6 +51,7 @@ enum ProcessReview {
 		var trail = Trail()
 		var parsed: [Improve.Parsed] = []
 		var roles = Set<String>()
+		var failed: [String: String] = [:]
 		var runs = 0
 		var sessions = 0
 		var calls = 0
@@ -160,6 +161,7 @@ enum ProcessReview {
 			let attrs = found.attrs
 			let role = attrs["role"] as? String ?? ""
 			gathered.roles.insert(role)
+			if !(attrs["end"] as? String ?? "").isEmpty, !["ok", "pass"].contains(attrs["outcome"] as? String ?? "") { gathered.failed[run] = found.id }
 			gathered.trail.add(run, "\(role) \(attrs["model"] as? String ?? "") rung \(attrs["rung"] as? Int ?? 0)\(attrs["escalated"] as? Bool == true ? " a rung up" : ""), \(attrs["start"] as? String ?? "") to \((attrs["end"] as? String ?? "").isEmpty ? "now" : attrs["end"] as? String ?? ""), \((attrs["end"] as? String ?? "").isEmpty ? "still open" : attrs["outcome"] as? String ?? "") \(attrs["reason"] as? String ?? ""), definition revision \(attrs["definition"] as? Int ?? 0), \(attrs["tokens_in"] as? Int ?? 0) in \(attrs["tokens_out"] as? Int ?? 0) out, \(attrs["tool_calls"] as? Int ?? 0) tool calls, \(attrs["turns"] as? Int ?? 0) turns, for \(kind) \(id)" + (attrs["mode"] as? String == "draft" ? ", drafted by slybar tasks plan with its own prompt, so it is not judged by the planner definition and no planner revision follows from it" : ""))
 			for item in attrs["criteria"] as? [Json] ?? [] where item["pass"] as? Bool == false {
 				gathered.trail.add(run, "criterion \(item["id"] as? String ?? "") failed, cause \(item["cause"] as? String ?? ""): \(item["note"] as? String ?? "")")
@@ -295,18 +297,18 @@ enum ProcessReview {
 		var made: [(finding: Int, id: String, role: String, text: String)] = []
 		var seen = Set<String>()
 		var counts: [String: Int] = [:]
-		func cite(_ line: Int) -> String {
-			"line \(line) [\(gathered.trail.lines[line - 1].run)]: \(String(gathered.trail.lines[line - 1].text.prefix(160)))"
+		func cite(_ line: Int, _ run: String, _ more: Json = [:]) -> String {
+			Base.text((["failed_run": ["run": gathered.trail.lines[line - 1].run, "id": run, "line": line, "text": String(gathered.trail.lines[line - 1].text.prefix(160))] as Json] as Json).merging(more) { $1 })
 		}
 		for (item, line) in entries("missing") {
 			let name = Tasks.said(item, "name")
 			let what = Tasks.said(item, "kind")
-			guard ["tool", "file", "fact"].contains(what), !name.isEmpty, seen.insert("missing \(what) \(name)").inserted else {
+			guard let failed = gathered.failed[gathered.trail.lines[line - 1].run], ["tool", "file", "fact"].contains(what), !name.isEmpty, seen.insert("missing \(what) \(name)").inserted else {
 				dropped += 1
 				continue
 			}
 			let hits = inspired(Tasks.said(item, "words"))
-			findings.append(Improve.Finding(kind: "missing", key: "missing \(what) \(name)", title: "missing \(what): \(name)", count: 1, sessions: gathered.runs + gathered.sessions, examples: ["trail \(line)"], extra: cite(line) + (hits.isEmpty ? "" : ". " + hits)))
+			findings.append(Improve.Finding(kind: "missing", key: "missing \(what) \(name)", title: "missing \(what): \(name)", count: 1, sessions: gathered.runs + gathered.sessions, examples: ["trail \(line)"], extra: cite(line, failed, hits.isEmpty ? [:] : ["inspired": hits])))
 			var q = Tasks.said(item, "q")
 			let a = Tasks.said(item, "a")
 			if what == "fact", !q.isEmpty, !a.isEmpty, Consent.allows(root, "memory") {
@@ -319,11 +321,11 @@ enum ProcessReview {
 			let role = Tasks.said(item, "role")
 			let was = Tasks.said(item, "was")
 			let add = Tasks.said(item, "add")
-			guard ["definition", "brief"].contains(target), !add.isEmpty, seen.insert("weak \(target) \(role) \(was) \(add)").inserted else {
+			guard let failed = gathered.failed[gathered.trail.lines[line - 1].run], ["definition", "brief"].contains(target), !add.isEmpty, seen.insert("weak \(target) \(role) \(was) \(add)").inserted else {
 				dropped += 1
 				continue
 			}
-			var finding = Improve.Finding(kind: "weak", key: "weak \(target == "definition" ? role : "brief") " + String((was.isEmpty ? add : was).prefix(60)), title: "the \(target == "definition" ? role + " definition" : "brief"): " + (was.isEmpty ? "says nothing of it, add: " + add : String(was.prefix(100)) + " -> " + add), count: 1, sessions: gathered.runs + gathered.sessions, examples: ["trail \(line)"], extra: cite(line))
+			var finding = Improve.Finding(kind: "weak", key: "weak \(target == "definition" ? role : "brief") " + String((was.isEmpty ? add : was).prefix(60)), title: "the \(target == "definition" ? role + " definition" : "brief"): " + (was.isEmpty ? "says nothing of it, add: " + add : String(was.prefix(100)) + " -> " + add), count: 1, sessions: gathered.runs + gathered.sessions, examples: ["trail \(line)"], extra: cite(line, failed))
 			if target == "definition" {
 				guard let held = known[role], let text = revised(held.text, was: was, add: add) else {
 					dropped += 1

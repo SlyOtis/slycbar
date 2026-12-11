@@ -53,12 +53,14 @@ private func stubbed(_ x: Served) throws {
 	let script = """
 	#!/bin/sh
 	ROOT='\(x.root)'
-	role=""; model=""; agents=""; sid=""
+	role=""; model=""; agents=""; sid=""; sources=""; rules=""
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			--agent) role="$2"; shift ;;
 			--model) model="$2"; shift ;;
 			--agents) agents="$2"; shift ;;
+			--setting-sources) sources="$2"; shift ;;
+			--append-system-prompt-file) rules="$2"; shift ;;
 			--session-id) sid="$2"; shift ;;
 		esac
 		shift
@@ -66,6 +68,7 @@ private func stubbed(_ x: Served) throws {
 	cat > "$ROOT/in-$$"
 	id=$(sed -n 's/^task \\([0-9][0-9]*\\)[[:space:]].*/\\1/p' "$ROOT/in-$$" | head -1)
 	echo "$role|$model|$id|$agents" >> "$ROOT/calls.log"
+	echo "$role|$sources|$rules" >> "$ROOT/flags.log"
 	cp "$ROOT/in-$$" "$ROOT/prompt-$role-$id"
 	case "$role" in
 		lead)
@@ -113,6 +116,9 @@ private func stubbed(_ x: Served) throws {
 		Base.write(root + "/.claude/agents/task.md", "---\nname: task\ndescription: the repo's own worker\n---\nBuild it the way the repo does.\n")
 		Base.write(root + "/.claude/agents/swift.md", "---\nname: swift\ndescription: Swift specialist\n---\nOwns Sources.\n")
 		Base.write(root + "/.claude/agents/tester.md", "---\nname: tester\ndescription: writes tests\n---\nWrites the test.\n")
+		try FileManager.default.createDirectory(atPath: root + "/.claude/rules", withIntermediateDirectories: true)
+		Base.write(root + "/CLAUDE.md", "Build with just build.\n")
+		Base.write(root + "/.claude/rules/code.md", "No comments.\n")
 		let graph = try #require(GraphStore(home, remote: false))
 		#expect(Roles.open(graph, 1, root))
 		for role in Roles.names {
@@ -126,6 +132,21 @@ private func stubbed(_ x: Served) throws {
 		#expect(Roles.open(graph, 1, root) && graph.counts().revisions == counts.revisions)
 		Base.write(root + "/.claude/agents/late.md", "late\n")
 		#expect(Roles.open(graph, 1, root) && Boxes.text(graph, 1, "agent", "late") == nil)
+		let rules = Roles.listed(graph, 1, "rule")
+		#expect(Set(rules.map(\.id)) == ["CLAUDE.md", ".claude/rules/code.md"] && rules.allSatisfy { $0.on && $0.who == "import" })
+		#expect(Boxes.text(graph, 1, "rule", ".claude/rules/code.md") == "No comments.\n")
+		Base.write(root + "/.claude/rules/late.md", "late\n")
+		#expect(Roles.open(graph, 1, root) && Boxes.text(graph, 1, "rule", ".claude/rules/late.md") == nil)
+		let first = try #require(Roles.written(graph, 1, "worker", root + "/run-1"))
+		#expect(Set(Base.parse(Base.read(first.path))?.keys.map { $0 } ?? []) == ["worker", "swift"] && first.rules == root + "/run-1/rules.md")
+		#expect(Base.read(first.rules).contains("# CLAUDE.md\n\nBuild with just build.") && Base.read(first.rules).contains("# .claude/rules/code.md\n\nNo comments."))
+		#expect(Roles.switched(graph, 1, "agent", "swift", false, who: "user") && Roles.switched(graph, 1, "rule", "CLAUDE.md", false, who: "user") && !Roles.switched(graph, 1, "rule", "nothing", false, who: "user"))
+		#expect(!Roles.on(graph, 1, "agent", "swift") && Roles.on(graph, 1, "agent", "worker") && !Roles.on(graph, 1, "rule", "CLAUDE.md"))
+		let second = try #require(Roles.written(graph, 1, "worker", root + "/run-2"))
+		#expect(Set(Base.parse(Base.read(second.path))?.keys.map { $0 } ?? []) == ["worker"] && !Base.read(second.rules).contains("CLAUDE.md") && Base.read(second.rules).contains("No comments."))
+		#expect(Roles.switched(graph, 1, "rule", ".claude/rules/code.md", false, who: "user") && Roles.written(graph, 1, "worker", root + "/run-3")?.rules == "")
+		#expect(Roles.switched(graph, 1, "agent", "worker", false, who: "user") && Roles.written(graph, 1, "worker", root + "/run-4") == nil)
+		#expect(Roles.switched(graph, 1, "agent", "worker", true, who: "user") && Roles.on(graph, 1, "agent", "worker"))
 
 		let seeded = try #require(Boxes.latest(graph, 1, "agent", "lead"))
 		let machine = try #require(Roles.change(graph, 1, "lead", "the loop made this\n", who: "loop", commit: "c1"))
@@ -211,6 +232,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["loop", "tick"], in: x.root).code == 0 && every().isEmpty)
 		let on = x.slybar(["loop", "on"])
 		#expect(on.code == 0 && on.out.contains("loop: on for app"), "\(on)")
+		#expect(x.slybar(["loop", "rule", "put", "house", "--who", "user"], input: "Say hi in every note.\n").code == 0)
 		#expect(x.slybar(["loop", "agent", "list"]).out.components(separatedBy: "\n").filter { !$0.isEmpty }.map { String($0.prefix(while: { $0 != "\t" })) } == ["lead", "planner", "reviewer", "tester", "worker"])
 		#expect(x.slybar(["loop", "tick"], in: x.root).code == 0 && every().isEmpty)
 		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt, one task each.\n").code == 0)
@@ -251,6 +273,12 @@ private func stubbed(_ x: Served) throws {
 		#expect(calls.filter { $0.hasPrefix("worker|") }.sorted() == ["worker|haiku|1", "worker|haiku|2", "worker|sonnet|1"])
 		let written = Base.read(x.root + "/cache/runs/\(chain[1].id)/agents.json")
 		#expect((Base.parse(written)?["worker"] as? Json)?["prompt"] as? String == Boxes.text(graph, chain[1].project, "agent", "worker").map { Tasks.front($0).body.trimmingCharacters(in: .whitespacesAndNewlines) })
+		let flags = Base.read(x.root + "/flags.log").components(separatedBy: "\n").filter { !$0.isEmpty }
+		#expect(flags.count == runs.count && flags.allSatisfy { $0.contains("|project|") && $0.hasSuffix("/rules.md") })
+		#expect(Base.read(x.root + "/cache/runs/\(chain[1].id)/rules.md").contains("# house\n\nSay hi in every note."))
+		let shown = try #require(Base.parse(x.slybar(["loop", "status", "--here", "--json"]).out))
+		#expect(shown["loop"] as? String == "on" && shown["tasks"] as? Bool == true && (shown["agents"] as? [Json])?.count == 5 && (shown["rules"] as? [Json])?.map { $0["id"] as? String } == ["house"] && (shown["rules"] as? [Json])?.first?["on"] as? Bool == true)
+		#expect(x.slybar(["loop", "rule", "off", "house"]).code == 0 && x.slybar(["loop", "rule", "list"]).out.hasSuffix("\toff\n") && x.slybar(["loop", "rule", "off", "nothing"]).code == 1)
 		let worker = Base.read(x.root + "/prompt-worker-1")
 		#expect(worker.contains("criteria, what the reviewer tests the task against") && worker.contains("C1 run: test -f task-1.txt") && worker.contains("look, the tools to use and where to look") && worker.contains("revision, what the project lead changed after the last review") && worker.contains("the first try was too weak"))
 		#expect(worker.contains("review rejections") && worker.contains("C2 (model) the file holds nothing"))
@@ -369,6 +397,35 @@ private func stubbed(_ x: Served) throws {
 		#expect(ran.out.contains("waits: lead on ollama:qwen3.5:9b, ollama at http://127.0.0.1:1 does not answer"), "\(ran)")
 		#expect(GraphStore(home, remote: false).map { Roles.runs($0).isEmpty } == true)
 		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("lead ollama:qwen3.5:9b>haiku"))
+	}
+
+	@Test func anAgentSwitchedOffInTheStoreStartsNoRunAndARuleSwitchedOffIsLeftOutOfTheRunsThatStart() throws {
+		let home = clusterHome()
+		let x = Served(pg: home)
+		defer {
+			Base.run("/usr/bin/pkill", ["-f", x.root + "/fake-claude.sh"])
+			clusterDiscard(home)
+			try? FileManager.default.removeItem(atPath: x.root)
+		}
+		try #require(x.prepare("{}"))
+		try stubbed(x)
+		#expect(x.slybar(["box", "new", "plan", "Two files"]).code == 0)
+		#expect(x.slybar(["loop", "on"]).code == 0)
+		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt.\n").code == 0)
+		#expect(x.slybar(["loop", "rule", "put", "house", "--who", "user"], input: "Say hi in every note.\n").code == 0)
+		#expect(x.slybar(["loop", "rule", "off", "house"]).code == 0 && x.slybar(["loop", "agent", "off", "lead"]).code == 0)
+		let list = x.slybar(["loop", "agent", "list"]).out
+		#expect(list.contains("lead\t") && list.components(separatedBy: "\n").first { $0.hasPrefix("lead\t") }?.hasSuffix("\toff") == true && list.components(separatedBy: "\n").first { $0.hasPrefix("worker\t") }?.hasSuffix("\ton") == true)
+		let waiting = x.slybar(["loop", "step"])
+		#expect(waiting.out.contains("waits: lead is switched off in the store"), "\(waiting)")
+		#expect(GraphStore(home, remote: false).map { Roles.runs($0).isEmpty } == true)
+		#expect(x.slybar(["loop", "agent", "on", "lead"]).code == 0)
+		let started = x.slybar(["loop", "step"])
+		#expect(started.out.contains("lead: haiku started for plan 1"), "\(started)")
+		for _ in 0..<300 where Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 {
+			Thread.sleep(forTimeInterval: 0.1)
+		}
+		#expect(Base.read(x.root + "/flags.log").components(separatedBy: "\n").filter { !$0.isEmpty } == ["lead|project|"])
 	}
 
 	@Test func aRunPastItsCapIsStoppedThenKilledAfterTheGraceAndGoesBackToTheLeadAsAnEnvironmentFailureThenAModelFailure() throws {

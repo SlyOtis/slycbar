@@ -387,6 +387,7 @@ struct Board: View {
 				.frame(maxHeight: .infinity)
 			}
 		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 		.foregroundStyle(Ink.fg)
 		.environment(\.openURL, OpenURLAction { model.follow($0) })
 		.background(GeometryReader { area in Color.clear.onAppear { tall = area.size.height; across = area.size.width }.onChange(of: area.size) { _, next in tall = next.height; across = next.width } })

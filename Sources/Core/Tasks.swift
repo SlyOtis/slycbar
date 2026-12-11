@@ -3020,14 +3020,30 @@ enum Tasks {
 	static func baseline(_ file: String, _ base: String) {
 		guard !gating.isEmpty, !base.isEmpty else { return }
 		let id = get(file, "id")
-		var result: (code: Int32, out: String) = (0, "")
-		let made = locked("baseline \(gating) of task \(id) at \(base.prefix(9))") { detached(id, "baseline", base) { result = execute($0) } }
-		guard made == true else {
-			Base.say("baseline: not run, no detached worktree at \(base.prefix(9)) or the gate lock was held thirty minutes")
-			return
+		let ran = "baseline " + gating
+		func kept() -> Row? {
+			store()?.rows("SELECT task_id, exit, cause, output, status FROM task_gates WHERE project_id = ? AND ran = ? AND head = ? ORDER BY id LIMIT 1", [project, ran, base]).first
 		}
-		record(file, "baseline " + gating, result.code, result.code == 0 ? "code" : "env", base, result.out, result.code == 0 ? "passed" : "failed")
-		Base.say("baseline: \(gating) \(result.code == 0 ? "passes" : "fails, exit \(result.code); a later failure is env, not code,") at \(base.prefix(9))")
+		var held = kept()
+		if held == nil {
+			var result: (code: Int32, out: String) = (0, "")
+			let made = locked("baseline \(gating) of task \(id) at \(base.prefix(9))") { () -> Bool in
+				held = kept()
+				return held != nil || detached(id, "baseline", base) { result = execute($0) }
+			}
+			guard made == true else {
+				Base.say("baseline: not run, no detached worktree at \(base.prefix(9)) or the gate lock was held thirty minutes")
+				return
+			}
+			if held == nil {
+				record(file, ran, result.code, result.code == 0 ? "code" : "env", base, result.out, result.code == 0 ? "passed" : "failed")
+				Base.say("baseline: \(gating) \(result.code == 0 ? "passes" : "fails, exit \(result.code); a later failure is env, not code,") at \(base.prefix(9))")
+				return
+			}
+		}
+		guard let held else { return }
+		record(file, ran, Int32(held.int(1)), held.text(2), base, held.text(3), held.text(4))
+		Base.say("baseline: \(gating) \(held.text(4) == "passed" ? "passes" : "fails, exit \(held.int(1)); a later failure is env, not code,") at \(base.prefix(9)), run once for task \(held.int(0)) and reused")
 	}
 
 	static func tested(_ path: String) -> Bool {

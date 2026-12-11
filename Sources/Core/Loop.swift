@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Loop {
-	static let usage = "usage: slybar loop on|off|status [--here]|runs [--here] [--plan n] [--task n] [--json]|step|tick|agent list|show <role> [--at <revision>]|put <role> [--who <who>]|accept <role>"
+	static let usage = "usage: slybar loop on|off|status [--here [--json]]|runs [--here] [--plan n] [--task n] [--json]|step|tick|agent|rule list|show <id> [--at <revision>]|put <id> [--who <who>]|accept <id>|on <id>|off <id>"
 
 	static let fetching = 60.0
 	static var pushing: Bool { Tasks.facts["push"] as? Bool == true }
@@ -69,16 +69,16 @@ enum Loop {
 		let rest = Array(args.dropFirst())
 		switch args.first ?? "" {
 		case "tick": return tick()
-		case "status": return rest == ["--here"] ? status() : everywhere()
+		case "status": return rest.contains("--here") ? status(json: rest.contains("--json")) : everywhere()
 		case "runs": return runs(rest)
-		case "on", "off", "step", "agent":
+		case "on", "off", "step", "agent", "rule":
 			guard !Tasks.main.isEmpty else { return Base.fail("loop: not inside a git repository", 2) }
 			guard Consent.allows(Tasks.main, "tasks") else { return Base.fail("loop: tasks are off for \(Tasks.main); slybar project on tasks turns them on", 3) }
 			switch args[0] {
 			case "on": return switched(true)
 			case "off": return switched(false)
 			case "step": return step()
-			default: return agent(rest)
+			default: return agent(args[0], rest)
 			}
 		default: return Base.fail(usage, 2)
 		}
@@ -93,34 +93,38 @@ enum Loop {
 		return 0
 	}
 
-	static func agent(_ args: [String]) -> Int32 {
+	static func agent(_ kind: String, _ args: [String]) -> Int32 {
 		let (named, words) = Memory.options(args)
 		guard let store = Tasks.store(true), let graph = Boxes.opened(store), Roles.open(graph, Tasks.project, Tasks.main) else { return Base.fail("loop: the stores of \(Index.database) do not open", 4) }
 		let project = Tasks.project
 		switch words.first ?? "" {
 		case "list":
-			for row in graph.rows("SELECT id FROM nodes WHERE project = $1::int AND kind = 'agent' AND id NOT LIKE '%~%' ORDER BY id", [project]) {
-				guard let held = Boxes.latest(graph, project, "agent", row.text(0)) else { continue }
-				Base.say("\(row.text(0))\t\(held.rev)\t\(held.at)\t\(held.who)\t\(Roles.proposals(graph, project, row.text(0)).count) proposed")
+			for held in Roles.listed(graph, project, kind) {
+				Base.say("\(held.id)\t\(held.rev)\t\(held.at)\t\(held.who)\t\(held.proposed) proposed\t\(held.on ? "on" : "off")")
 			}
 			return 0
 		case "show":
 			let at = named["at"].flatMap { Int($0) }
-			guard words.count == 2, named["at"] == nil || at != nil, let text = Boxes.text(graph, project, "agent", words[1], at: at) else { return Base.fail("loop: no agent \(words.count > 1 ? words[1] : "")", 1) }
+			guard words.count == 2, named["at"] == nil || at != nil, let text = Boxes.text(graph, project, kind, words[1], at: at) else { return Base.fail("loop: no \(kind) \(words.count > 1 ? words[1] : "")", 1) }
 			FileHandle.standardOutput.write(Data(text.utf8))
 			return 0
 		case "put":
 			guard words.count == 2, isatty(0) == 0 else { return Base.fail(usage, 2) }
 			let body = Tasks.piped()
-			guard !body.isEmpty else { return Base.fail("loop: the definition is read from stdin and it is empty", 2) }
+			guard !body.isEmpty else { return Base.fail("loop: the text is read from stdin and it is empty", 2) }
 			let by = Boxes.who(named)
-			guard let made = Roles.change(graph, project, words[1], body, who: by, commit: Boxes.head(Tasks.main)) else { return Base.fail("loop: the graph store did not take \(words[1]): " + graph.error, 1) }
-			Base.say(made.proposed ? "\(words[1]): proposed, waits behind revision \(made.rev), slybar loop agent accept \(words[1])" : "\(words[1]): revision \(made.rev) by \(by)")
+			guard let made = Roles.change(graph, project, words[1], body, who: by, commit: Boxes.head(Tasks.main), kind: kind) else { return Base.fail("loop: the graph store did not take \(words[1]): " + graph.error, 1) }
+			Base.say(made.proposed ? "\(words[1]): proposed, waits behind revision \(made.rev), slybar loop \(kind) accept \(words[1])" : "\(words[1]): revision \(made.rev) by \(by)")
 			return 0
 		case "accept":
 			guard words.count == 2 else { return Base.fail(usage, 2) }
-			guard let rev = Roles.accept(graph, project, words[1], who: Boxes.who(named), commit: Boxes.head(Tasks.main)) else { return Base.fail("loop: \(words[1]) has no proposed revision", 1) }
+			guard let rev = Roles.accept(graph, project, words[1], who: Boxes.who(named), commit: Boxes.head(Tasks.main), kind: kind) else { return Base.fail("loop: \(words[1]) has no proposed revision", 1) }
 			Base.say("\(words[1]): revision \(rev)")
+			return 0
+		case "on", "off":
+			guard words.count == 2 else { return Base.fail(usage, 2) }
+			guard Roles.switched(graph, project, kind, words[1], words[0] == "on", who: Boxes.who(named)) else { return Base.fail("loop: no \(kind) \(words[1]) in the store, or the graph store did not take the switch: " + graph.error, 1) }
+			Base.say("\(words[1]): \(words[0]) for the runs of the loop")
 			return 0
 		default: return Base.fail(usage, 2)
 		}
@@ -481,9 +485,13 @@ enum Loop {
 		}
 		let id = UUID().uuidString.lowercased()
 		let folder = Tasks.runs + "/" + id
+		guard Roles.on(graph, project, "agent", role) else {
+			Base.say("waits: \(role) is switched off in the store, slybar loop agent on \(role)")
+			return nil
+		}
 		guard let definition = Roles.written(graph, project, role, folder) else { return nil }
 		Base.write(folder + "/prompt", brief)
-		guard let pid = Tasks.launch(dir, ["-p", "--agents", definition.path, "--agent", role, "--session-id", id, "--model", chosen.model, "--output-format", "stream-json", "--verbose"] + (role == "worker" ? working : reading), prompt: folder + "/prompt", log: folder + "/log", env: chosen.env) else {
+		guard let pid = Tasks.launch(dir, ["-p", "--agents", definition.path, "--agent", role, "--setting-sources", "project", "--session-id", id, "--model", chosen.model, "--output-format", "stream-json", "--verbose"] + (definition.rules.isEmpty ? [] : ["--append-system-prompt-file", definition.rules]) + (role == "worker" ? working : reading), prompt: folder + "/prompt", log: folder + "/log", env: chosen.env) else {
 			Base.say("\(role): not started for \(task.isEmpty ? "plan \(plan)" : "task \(task)")")
 			return nil
 		}
@@ -758,8 +766,17 @@ enum Loop {
 		return lines
 	}
 
-	static func status() -> Int32 {
+	static func status(json: Bool) -> Int32 {
 		guard let store = Tasks.store(), let graph = Boxes.opened(store) else { return Base.fail("loop: the stores of \(Index.database) do not open", 4) }
+		if json {
+			guard !Consent.allows(Tasks.main, "tasks") || Roles.open(graph, Tasks.project, Tasks.main) else { return Base.fail("loop: the agent definitions and rules were not stored: " + graph.error, 4) }
+			var shown: Json = ["root": Tasks.main, "loop": Tasks.kept("loop") == "on" ? "on" : "off", "tasks": Consent.allows(Tasks.main, "tasks")]
+			for (key, kind) in [("agents", "agent"), ("rules", "rule")] {
+				shown[key] = Roles.listed(graph, Tasks.project, kind).map { ["id": $0.id, "revision": $0.rev, "at": $0.at, "who": $0.who, "proposed": $0.proposed, "on": $0.on] as Json }
+			}
+			Base.say(Base.text(shown))
+			return 0
+		}
 		let held = Roles.runs(graph, Tasks.project)
 		Base.say("loop\t\(Tasks.main)\t\(Tasks.kept("loop") == "on" ? "on" : "off")\tworkers \(Tasks.workers)\tladder " + Roles.names.map { $0 + " " + Roles.rungs($0).joined(separator: ">") }.joined(separator: ", "))
 		let day = daily(held)

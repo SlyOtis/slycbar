@@ -470,6 +470,7 @@ struct Shell: View {
 							Icon(name: "arrow.left.arrow.right", on: model.sides, tip: "Side by side with " + model.depot.base, action: model.flipSides)
 						}
 					}
+					Rectangle().fill(Ink.line).frame(width: 1, height: 14).padding(.horizontal, 3)
 					HStack(spacing: 4) {
 						Owl(on: model.screen == "insight", tip: "Process: the flow explained for the project, its plan, spec, architecture and design, what runs now, the run history and performance, the process review and the measurements, ⌘I") { model.openInsight() }
 						Crew(tick: model.tick) { crew in
@@ -490,7 +491,7 @@ struct Shell: View {
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
 						Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
-						Icon(name: "questionmark.bubble", on: model.screen == "questions", tip: "Questions: every open question, answered in the panel on the right, ⌘2") { model.openQuestions() }
+						Icon(name: "questionmark.bubble", on: model.questionsOpen, tip: "Questions: every open question, answered in the panel on the right, ⌘2") { model.openQuestions() }
 							.overlay(alignment: .topTrailing) { Tally(count: model.questions.filter { $0.status == "pending" && $0.item != "decision" }.count) }
 					}
 			}
@@ -733,10 +734,16 @@ struct Shell: View {
 					Request(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
 				}
 			}
+			if model.filtering {
+				ZStack {
+					Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.filtering = false }
+					Filtering(model: model, live: model.live).movable().padding(24).transition(.scale(scale: 0.95).combined(with: .opacity))
+				}
+			}
 			GeometryReader { window in
 				ZStack(alignment: .topTrailing) {
-					if model.screen == "questions" {
-						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.screen = "" }.transition(.opacity)
+					if model.questionsOpen {
+						Color.black.opacity(0.25).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.questionsOpen = false }.transition(.opacity)
 						QuestionsPanel(model: model, pulse: model.pulse, window: window.size)
 							.padding(.top, 50).padding(.trailing, 10)
 							.transition(.move(edge: .trailing).combined(with: .opacity))
@@ -750,8 +757,9 @@ struct Shell: View {
 				}
 				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
 				.animation(.spring(response: 0.34, dampingFraction: 0.84), value: model.screen)
+				.animation(.spring(response: 0.34, dampingFraction: 0.84), value: model.questionsOpen)
 			}
-			.allowsHitTesting(model.screen == "questions" || model.screen == "project")
+			.allowsHitTesting(model.questionsOpen || model.screen == "project")
 			if !model.peeked.isEmpty {
 				ZStack {
 					Color.black.opacity(0.45).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.peeked = "" }

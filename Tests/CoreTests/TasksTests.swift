@@ -686,6 +686,29 @@ private func stored(_ x: Served) -> Store? {
 	#expect(!x.slybar(["tasks", "board"]).out.contains("\tfeat/1-first-file"))
 }
 
+@Test func aSecondTaskCutFromTheSameBaseReusesTheBaselineGateResultInsteadOfRunningTheGateAgain() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	let counter = x.root + "/gate-count"
+	let gate = "echo ran >> " + counter
+	try #require(x.prepare(Base.text(["gate": gate] as Json)))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	try #require(x.must(["tasks", "take", "Rename the second column", "second-column", "bug", "backend"]) != nil)
+	for id in ["1", "2"] {
+		try #require(x.must(["tasks", "scope", id, "file-" + id + ".txt"]) != nil)
+		try #require(x.must(["tasks", "section", id, "Trace"], input: "the file is added\n") != nil)
+	}
+	let first = try #require(x.must(["tasks", "tree", "2"]))
+	#expect(first.contains("baseline: ") && !first.contains("reused"))
+	#expect(Base.read(counter).components(separatedBy: "\n").filter { !$0.isEmpty }.count == 1)
+	let second = try #require(x.must(["tasks", "tree", "1"]))
+	#expect(second.contains("run once for task 2 and reused"), "\(second)")
+	#expect(Base.read(counter).components(separatedBy: "\n").filter { !$0.isEmpty }.count == 1)
+	let store = try #require(Store(x.root + "/store/slycbar.db"))
+	let rows = store.rows("SELECT task_id, head, status, output FROM task_gates WHERE ran = ? ORDER BY task_id", ["baseline " + gate])
+	#expect(rows.map { $0.int(0) } == [1, 2] && Set(rows.map { $0.text(1) }).count == 1 && rows.allSatisfy { $0.text(2) == "passed" } && rows[0].text(3) == rows[1].text(3))
+}
+
 @Test func aRepoThatNeverPushesIsReadyAndOnTheBoardWithoutAnIssueAServedLineOrAPullRequest() throws {
 	func run(_ facts: String) throws -> (ready: (code: Int32, out: String), board: String) {
 		let x = Served()

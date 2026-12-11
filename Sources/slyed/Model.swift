@@ -124,6 +124,9 @@ final class Model: ObservableObject {
 	@Published var boardOpen = false
 	@Published var seen = false
 	@Published var filter: Set<String> = []
+	@Published var kinds: Set<String> = []
+	@Published var projects: Set<String> = []
+	@Published var filtering = false
 	@Published var needle = ""
 	@Published var scope = ""
 	@Published var graph = false
@@ -433,6 +436,12 @@ final class Model: ObservableObject {
 	var gate: (String, String, String, Bool) -> Void = { _, _, _, _ in }
 	var allow: (String, Bool) -> Void = { _, _ in }
 	var unrule: (Int) -> Void = { _ in }
+	@Published var loops = Loops()
+	var turnLoop: (Bool) -> Void = { _ in }
+	var holdLoop: (String, String, Bool) -> Void = { _, _, _ in }
+	var readLoop: (String, String, @escaping (String) -> Void) -> Void = { _, _, _ in }
+	var putLoop: (String, String, String) -> Void = { _, _, _ in }
+	var acceptLoop: (String, String) -> Void = { _, _ in }
 	var openProject: () -> Void = {}
 	let grove = Grove()
 	@Published var layers = true
@@ -484,6 +493,8 @@ final class Model: ObservableObject {
 
 	func passes(_ card: Card) -> Bool {
 		guard filter.isEmpty || filter.contains(card.domain) else { return false }
+		guard kinds.isEmpty || kinds.contains(card.kind) else { return false }
+		guard projects.isEmpty || projects.contains(card.repo) else { return false }
 		let words = needle.lowercased().split(separator: " ")
 		guard !words.isEmpty else { return true }
 		let hay = ["#" + card.number, card.title, card.kind, card.domain, card.status, card.tree, card.session, (card.repo as NSString).lastPathComponent].joined(separator: " ").lowercased()
@@ -593,6 +604,7 @@ final class Model: ObservableObject {
 		return tick.agents.first { $0.sid == asked.task }?.name ?? "session " + asked.task.prefix(8)
 	}
 	@Published var question = -1
+	@Published var questionsOpen = false
 	var openQuestions: () -> Void = {}
 	var loadQuestions: () -> Void = {}
 	var respond: (Int, String) -> Void = { _, _ in }
@@ -639,8 +651,8 @@ final class Model: ObservableObject {
 	var decided: Int { hunks.filter { $0.on && $0.status != "pending" }.count + questions.filter { $0.status != "pending" }.count }
 	var aimed: Int { hunks.filter { $0.on }.count + questions.count }
 	var reviewing: Bool { !plan.isEmpty && hunk >= 0 && hunk < hunks.count }
-	var questioning: Bool { screen == "questions" && items != "draft" && !plan.isEmpty && question >= 0 && question < questions.count }
-	static let dialogs = ["project", "questions"]
+	var questioning: Bool { questionsOpen && items != "draft" && !plan.isEmpty && question >= 0 && question < questions.count }
+	static let dialogs = ["project"]
 	var dialog: Bool { Model.dialogs.contains(screen) }
 	var paged: Bool { !screen.isEmpty && !dialog }
 
