@@ -460,9 +460,9 @@ struct Shell: View {
 					}
 					if model.boardOpen {
 						let chat = !model.hidden.contains("chat")
-						Icon(name: "magnifyingglass", on: !model.needle.isEmpty || !model.filter.isEmpty, tip: "Search the board: the tasks by number, title, kind, status, branch and session, filtered by domain") { model.seek() }
+						Icon(name: "magnifyingglass", tip: "Search the board: the tasks by number, title, kind, status, branch and session, filtered by domain") { model.seek() }
 						Queue(model: model, live: model.live)
-						Icon(name: chat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right", on: chat, tip: chat ? "Hide the agents below the lanes" : "Show the agents below the lanes") { model.chat() }
+						Icon(name: chat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right", tip: chat ? "Hide the agents below the lanes" : "Show the agents below the lanes") { model.chat() }
 					}
 					if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
 						Toggles {
