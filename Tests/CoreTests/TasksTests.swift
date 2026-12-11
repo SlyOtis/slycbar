@@ -706,7 +706,7 @@ private func stored(_ x: Served) -> Store? {
 	#expect(Base.read(counter).components(separatedBy: "\n").filter { !$0.isEmpty }.count == 1)
 	let store = try #require(Store(x.root + "/store/slycbar.db"))
 	let rows = store.rows("SELECT task_id, head, status, output FROM task_gates WHERE ran = ? ORDER BY task_id", ["baseline " + gate])
-	#expect(rows.map { $0.int(0) } == [1, 2] && Set(rows.map { $0.text(1) }).count == 1 && rows.allSatisfy { $0.text(2) == "passed" } && rows[0].text(3) == rows[1].text(3))
+	#expect(rows.map { $0.int(0) } == [1, 2] && Set(rows.map { $0.text(1) }).count == 1 && rows.allSatisfy { $0.text(2) == "passed" } && rows[0].text(3) == "run once for task 2 and reused\n" + rows[1].text(3))
 }
 
 @Test func aRepoThatNeverPushesIsReadyAndOnTheBoardWithoutAnIssueAServedLineOrAPullRequest() throws {

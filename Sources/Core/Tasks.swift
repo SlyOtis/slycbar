@@ -696,7 +696,8 @@ enum Tasks {
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let rung = Roles.rung("planner", 0)
 		let began = Roles.now()
-		let ran = Base.run(program, ["-p", "--model", rung.model, "--permission-mode", "plan", "--permission-prompts", "none", "--output-format", "json"], input: planning + "\n\nORDER:\n" + order, dir: main, env: rung.env)
+		let rules = Index.graph().map { held in Roles.listed(held, project, "rule").filter(\.on).compactMap { rule in Boxes.text(held, project, "rule", rule.id).map { "# " + rule.id + "\n\n" + $0 } } } ?? []
+		let ran = Base.run(program, ["-p", "--model", rung.model, "--permission-mode", "plan", "--permission-prompts", "none", "--setting-sources", "project", "--output-format", "json"] + (rules.isEmpty ? [] : ["--append-system-prompt", rules.joined(separator: "\n\n")]), input: planning + "\n\nORDER:\n" + order, dir: main, env: rung.env)
 		guard ran.code == 0, let wrap = Base.parse(ran.out), let text = wrap["result"] as? String, let drawn = object(text) else { return Base.fail("plan: claude gave no json object") }
 		let given = drawn["tasks"] as? [Json] ?? []
 		guard !said(drawn, "title").isEmpty, !said(drawn, "spec").isEmpty, !given.isEmpty else { return Base.fail("plan: the json holds no title, spec or tasks") }
@@ -3042,7 +3043,7 @@ enum Tasks {
 			}
 		}
 		guard let held else { return }
-		record(file, ran, Int32(held.int(1)), held.text(2), base, held.text(3), held.text(4))
+		record(file, ran, Int32(held.int(1)), held.text(2), base, "run once for task \(held.int(0)) and reused\n" + held.text(3), held.text(4))
 		Base.say("baseline: \(gating) \(held.text(4) == "passed" ? "passes" : "fails, exit \(held.int(1)); a later failure is env, not code,") at \(base.prefix(9)), run once for task \(held.int(0)) and reused")
 	}
 
