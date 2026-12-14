@@ -5746,6 +5746,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return nil
 				}
 			}
+			if !self.model.reviewing, self.model.pull != nil, self.model.sheeted, self.model.palette.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
+				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
+				if held == [.shift, .command] || held == [.shift, .control] || held == [.shift, .option] {
+					self.judgePull(held == [.shift, .option] ? "request-changes" : "approve")
+					return nil
+				}
+			}
 			if !self.model.reviewing, self.model.pull == nil, self.model.sheeted || self.model.noting, self.model.palette.isEmpty, !self.model.boardOpen, self.struck("ask", event) || self.struck("accept", event), !self.model.pulse.draft.isEmpty {
 				self.ask(self.model.pulse.draft)
 				self.model.pulse.draft = ""

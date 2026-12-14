@@ -96,9 +96,9 @@ struct Feedback: View {
 						Icon(name: "sparkles", tip: "Claude reads the selected lines, or the whole pull request, with the question in the field and writes a review into the field; nothing goes to GitHub") { model.askPull() }
 						Icon(name: "text.bubble", tip: "Send the text as a comment on the selected lines, or on the pull request when nothing is selected") { model.judgePull("comment") }
 							.padding(.trailing, 6)
-						Verdict(accept: false, on: false, tip: "Request changes with the text, sent to GitHub as a review") { model.judgePull("request-changes") }
+						Verdict(accept: false, on: false, tip: "Request changes with the text, sent to GitHub as a review, ⇧⌥↩") { model.judgePull("request-changes") }
 							.padding(.trailing, 6)
-						Verdict(accept: true, on: false, tip: "Approve the pull request with the text, or without when the field is empty") { model.judgePull("approve") }
+						Verdict(accept: true, on: false, tip: "Approve the pull request with the text, or without when the field is empty, ⇧⌘↩ or ⇧⌃↩") { model.judgePull("approve") }
 					} else {
 						if !model.sheeted {
 							Icon(name: "pencil.line", tip: "Send as an instruction to change the selected lines") {
