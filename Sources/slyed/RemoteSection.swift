@@ -6,155 +6,198 @@ struct RemoteSection: View {
 	@ObservedObject var model: Model
 	@ObservedObject var remote: Remote
 
-	func stamp(_ text: String) -> String {
-		String(text.prefix(16)).replacingOccurrences(of: "T", with: " ")
-	}
-
 	func tint(_ one: Pull) -> Color {
 		one.state == "merged" ? Ink.busy : one.state == "closed" ? Ink.bad : one.draft ? Ink.dim : Ink.good
 	}
 
 	func chip(_ text: String, _ color: Color) -> some View {
-		Text(text).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(color).padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(color.opacity(0.16))).lineLimit(1).fixedSize()
+		PullChip(text: text, color: color)
 	}
 
-	func label(_ icon: String, _ text: String, _ on: Bool) -> some View {
-		Label(text, systemImage: icon).labelStyle(.titleAndIcon).font(.system(size: 11, weight: on ? .medium : .regular)).foregroundStyle(on ? Ink.accent : Ink.dim).lineLimit(1)
+	func stamp(_ label: String, _ at: String) -> some View {
+		Text(label + " " + Remote.age(at)).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip(label + " " + Remote.full(at))
+	}
+
+	func diffs(_ one: Pull) -> some View {
+		VStack(alignment: .leading, spacing: 4) {
+			if remote.reading.contains(one.id), remote.filed[one.id] == nil {
+				HStack(spacing: 6) {
+					ProgressView().controlSize(.small)
+					Text("reading the files").font(.system(size: 11)).foregroundStyle(Ink.dim)
+				}
+			}
+			if let files = remote.filed[one.id] {
+				if files.isEmpty {
+					Text("GitHub lists no changed file.").font(.system(size: 11)).foregroundStyle(Ink.dim)
+				}
+				ForEach(files) { file in
+					PullDiff(model: model, file: file, notes: (remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path }, folded: remote.folded.contains(file.id),
+						fold: { remote.folded.formSymmetricDifference([file.id]) }, open: { remote.compare(file, one) }, visit: remote.visit)
+				}
+			}
+		}
 	}
 
 	func row(_ one: Pull) -> some View {
 		let current = one.id == remote.opened
-		return HStack(alignment: .top, spacing: 8) {
-			Circle().fill(one.unseen > 0 ? Ink.accent : Color.clear).frame(width: 7, height: 7).padding(.top, 5)
-			VStack(alignment: .leading, spacing: 2) {
-				Text(one.title).font(.system(size: 12, weight: one.unseen > 0 ? .semibold : .regular)).lineLimit(2)
-				Text([one.label, one.author, stamp(one.updated)].joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
-			}
-			Spacer(minLength: 4)
-			VStack(alignment: .trailing, spacing: 3) {
-				HStack(spacing: 4) {
-					chip(one.draft && one.state == "open" ? "draft" : one.state, tint(one))
-					if one.comments > 0 {
-						Label("\(one.comments)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+		let open = remote.expanded.contains(one.id)
+		return VStack(alignment: .leading, spacing: 4) {
+			HStack(alignment: .top, spacing: 8) {
+				Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10).padding(.top, 5)
+				Circle().fill(one.unseen > 0 ? Ink.accent : Color.clear).frame(width: 7, height: 7).padding(.top, 5)
+				VStack(alignment: .leading, spacing: 2) {
+					Text(one.title).font(.system(size: 12, weight: one.unseen > 0 ? .semibold : .regular)).lineLimit(2)
+						.cursor(.pointingHand).onTapGesture { remote.open(one) }
+						.tip("Open the pull request here with its description, reviews, comments and diff")
+					HStack(spacing: 6) {
+						Text([one.label, one.author].joined(separator: " · ")).lineLimit(1).truncationMode(.middle)
+						stamp("opened", one.created)
+						stamp("updated", one.updated)
+					}
+					.font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+				}
+				Spacer(minLength: 4)
+				VStack(alignment: .trailing, spacing: 3) {
+					HStack(spacing: 4) {
+						chip(one.draft && one.state == "open" ? "draft" : one.state, tint(one))
+						if one.comments > 0 {
+							Label("\(one.comments)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+						}
+					}
+					HStack(spacing: 4) {
+						if one.unseen > 0 {
+							chip("\(one.unseen) new", Ink.accent)
+						}
+						Counts(added: one.additions, removed: one.deletions)
 					}
 				}
-				if one.unseen > 0 {
-					chip("\(one.unseen) new", Ink.accent)
-				}
+			}
+			if open {
+				diffs(one).padding(.leading, 18)
 			}
 		}
 		.padding(.horizontal, 8).padding(.vertical, 5)
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Ink.tile))
 		.contentShape(Rectangle())
-		.cursor(.pointingHand).onTapGesture {
-			if current {
-				remote.opened = 0
-			} else {
-				remote.open(one)
-			}
-		}
-		.tip(one.url + (current ? ", click to close it" : ", click to read it here"))
+		.cursor(.pointingHand).onTapGesture { remote.expand(one) }
+		.tip(one.url + (open ? ", click to fold the diff" : ", click to read the diff"))
 	}
 
 	func list(_ shown: [Pull], _ width: CGFloat) -> some View {
-		VStack(alignment: .leading, spacing: 6) {
-			HStack(spacing: 9) {
-				Text(remote.filtered ? "\(shown.count) of \(remote.items.count)" : "\(remote.items.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
-					.tip("The pull requests shown of all the pull requests read")
-				Menu {
-					ForEach(Remote.reasons, id: \.0) { one in
-						Button(one.1) { remote.reason = one.0 }
-					}
-				} label: {
-					label("person.crop.circle", remote.reason.isEmpty ? "reason" : Remote.reasons.first { $0.0 == remote.reason }?.1 ?? "reason", !remote.reason.isEmpty)
+		ScrollView {
+			LazyVStack(alignment: .leading, spacing: 4) {
+				if shown.isEmpty {
+					Text(remote.items.isEmpty ? "No pull request read yet. slybar pulls fetch reads the pull requests of the gh login, Slyed runs it on the interval GitHub asks for." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
 				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("Reason: why the pull request concerns you, authored, review requested, assigned or mentioned")
-				Menu {
-					ForEach([("", "every state"), ("open", "open"), ("merged", "merged"), ("closed", "closed")], id: \.0) { one in
-						Button(one.1) { remote.state = one.0 }
-					}
-				} label: {
-					label("circle.dashed", remote.state.isEmpty ? "state" : remote.state, !remote.state.isEmpty)
-				}
-				.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().cursor(.pointingHand).tip("State: open, merged or closed")
-				Icon(name: "sparkle", on: remote.news, tip: "Only the pull requests with remote changes you have not looked at") { remote.news.toggle() }
-				if remote.filtered {
-					Icon(name: "xmark.circle", tip: "Clear every filter") { remote.clear() }
-				}
-				Icon(name: "arrow.clockwise", tip: "Read the pull requests from the store again") { remote.load() }
-				if !remote.busy.isEmpty {
-					ProgressView().controlSize(.small)
-				}
-				Spacer(minLength: 0)
+				ForEach(shown) { row($0) }
 			}
-			ScrollView {
-				LazyVStack(alignment: .leading, spacing: 4) {
-					if shown.isEmpty {
-						Text(remote.items.isEmpty ? "No pull request read yet. slybar pulls fetch reads the pull requests of the gh login, Slyed runs it on the interval GitHub asks for." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
-					}
-					ForEach(shown) { row($0) }
-				}
-				.padding(.trailing, 6)
-				.background(Thin())
-			}
-			.scrollIndicators(.visible)
+			.padding(.trailing, 6)
+			.background(Thin())
 		}
+		.scrollIndicators(.visible)
 		.frame(width: width)
 	}
 
-	func note(_ item: PullNote) -> some View {
-		VStack(alignment: .leading, spacing: 3) {
+	func reviewers() -> [(String, String)] {
+		var latest: [String: String] = [:]
+		for note in remote.notes where note.kind == "review" && !note.state.isEmpty && note.state != "PENDING" && (note.state != "COMMENTED" || latest[note.author] == nil) {
+			latest[note.author] = note.state
+		}
+		return latest.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+	}
+
+	func people(_ icon: String, _ names: [String], _ tip: String) -> some View {
+		HStack(spacing: 4) {
+			Image(systemName: icon).font(.system(size: 10)).foregroundStyle(Ink.dim)
+			Text(names.joined(separator: ", ")).font(.system(size: 10.5)).foregroundStyle(Ink.fg).lineLimit(2)
+		}
+		.tip(tip)
+	}
+
+	func checks(_ one: Pull) -> some View {
+		let all = remote.info.checks
+		let failed = all.filter { ["failure", "timed_out", "cancelled", "action_required"].contains($0.count > 1 ? $0[1] : "") }
+		let waiting = all.filter { ["queued", "in_progress", "pending", "waiting", "requested"].contains($0.count > 1 ? $0[1] : "") }
+		return VStack(alignment: .leading, spacing: 3) {
 			HStack(spacing: 6) {
-				Text(item.author).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-				Text(Remote.kinds[item.kind] ?? item.kind).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
-				if !item.state.isEmpty {
-					chip(item.state.lowercased().replacingOccurrences(of: "_", with: " "), item.state == "APPROVED" ? Ink.good : item.state == "CHANGES_REQUESTED" ? Ink.bad : Ink.dim)
-				}
-				Spacer(minLength: 4)
-				if item.unseen {
-					chip("new", Ink.accent)
-				}
-				Text(stamp(item.created)).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
-				if !item.url.isEmpty {
-					Act(name: "safari", tip: "Open this comment on GitHub in Slyb, return") { remote.visit(item.url) }
-				}
+				Image(systemName: failed.isEmpty ? waiting.isEmpty ? "checkmark.circle" : "clock" : "xmark.circle").font(.system(size: 10)).foregroundStyle(failed.isEmpty ? waiting.isEmpty ? Ink.good : Ink.warn : Ink.bad)
+				Text("\(all.count) checks, \(failed.count) failed, \(waiting.count) running").font(.system(size: 10.5)).foregroundStyle(Ink.dim)
 			}
-			if !item.path.isEmpty {
-				Text(item.path + (item.line > 0 ? ":\(item.line)" : "")).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head).textSelection(.enabled).cursor(.iBeam)
-			}
-			if !item.body.isEmpty {
-				Markdown(model: model, text: item.body)
+			LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
+				ForEach(Array(all.enumerated()), id: \.offset) { _, check in
+					let state = check.count > 1 ? check[1] : ""
+					PullChip(text: check[0], color: state == "success" ? Ink.good : failed.contains(check) ? Ink.bad : waiting.contains(check) ? Ink.warn : Ink.dim)
+						.cursor(.pointingHand).onTapGesture { if check.count > 2, !check[2].isEmpty { remote.visit(check[2]) } }
+						.tip(check[0] + ": " + (state.isEmpty ? "no result" : state.replacingOccurrences(of: "_", with: " ")))
+				}
 			}
 		}
-		.padding(8)
-		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(RoundedRectangle(cornerRadius: Ink.row).fill(item.unseen ? Ink.accent.opacity(0.12) : Ink.tile))
 	}
 
 	func detail(_ one: Pull) -> some View {
-		ScrollView {
+		let reviews = reviewers()
+		return ScrollView {
 			VStack(alignment: .leading, spacing: 8) {
 				Text(one.title).font(.system(size: 13, weight: .semibold)).textSelection(.enabled).cursor(.iBeam)
 				HStack(spacing: 6) {
 					chip(one.draft && one.state == "open" ? "draft" : one.state, tint(one))
+					if one.state == "open", !remote.info.mergeState.isEmpty {
+						chip(remote.info.mergeState.replacingOccurrences(of: "_", with: " "), remote.info.mergeState == "clean" ? Ink.good : remote.info.mergeState == "dirty" || remote.info.mergeState == "blocked" ? Ink.bad : Ink.warn)
+							.tip("Mergeable state: clean can merge, blocked waits on a review or a check, behind and unstable need the branch or the checks, dirty has conflicts")
+					}
 					Text([one.label, one.author].joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 					Counts(added: one.additions, removed: one.deletions)
 					Text("\(one.files) files").font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
 					Spacer(minLength: 0)
 					Act(name: "safari", tip: "Open the pull request on GitHub in Slyb, return") { remote.visit(one.url) }
 				}
+				HStack(spacing: 8) {
+					stamp("opened", one.created)
+					stamp("updated", one.updated)
+					if !remote.info.mergedAt.isEmpty {
+						stamp("merged" + (remote.info.mergedBy.isEmpty ? "" : " by " + remote.info.mergedBy), remote.info.mergedAt)
+					} else if !remote.info.closedAt.isEmpty {
+						stamp("closed", remote.info.closedAt)
+					}
+					Spacer(minLength: 0)
+				}
 				Text(one.head + " into " + one.base).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				if !remote.info.labels.isEmpty {
+					LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
+						ForEach(remote.info.labels, id: \.self) { chip($0, Ink.info) }
+					}
+				}
+				if !remote.info.assignees.isEmpty {
+					people("person", remote.info.assignees, "Assigned to")
+				}
+				if !remote.info.requested.isEmpty {
+					people("person.badge.clock", remote.info.requested, "Review requested from")
+				}
+				if !reviews.isEmpty {
+					LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
+						ForEach(reviews, id: \.0) { who, state in
+							chip(who + " " + state.lowercased().replacingOccurrences(of: "_", with: " "), state == "APPROVED" ? Ink.good : state == "CHANGES_REQUESTED" ? Ink.bad : Ink.dim)
+								.tip("The latest review of " + who)
+						}
+					}
+				}
+				if !remote.info.checks.isEmpty {
+					checks(one)
+				}
 				Rectangle().fill(Ink.line).frame(height: 1)
 				if remote.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
 					Text("No description.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 				} else {
 					Markdown(model: model, text: remote.body)
 				}
+				Text("Files").font(.system(size: 11, weight: .semibold))
+				diffs(one)
+				Text("Conversation").font(.system(size: 11, weight: .semibold))
 				if remote.notes.isEmpty {
 					Text("No review, comment or review comment.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 				}
-				ForEach(remote.notes) { note($0) }
+				ForEach(remote.notes) { PullComment(model: model, note: $0, visit: remote.visit) }
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
 			.padding(.trailing, 6)

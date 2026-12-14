@@ -711,11 +711,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func look(_ view: String) {
-		guard model.reviewing, model.view != view else { return }
+		guard model.reviewing || !model.pullFile.isEmpty, model.view != view else { return }
 		model.view = view
 		persist { $0["view"] = view }
 		sheet.view = view
-		sheet.focus(model.hunk)
+		sheet.focus(max(model.hunk, 0))
 	}
 
 	func ask(_ text: String) {
@@ -1745,7 +1745,28 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		out.map { one in
 			Pull(id: one["id"] as? Int ?? 0, repo: one["repo"] as? String ?? "", number: one["number"] as? Int ?? 0, title: one["title"] as? String ?? "", state: one["state"] as? String ?? "", draft: one["draft"] as? Bool ?? false, author: one["author"] as? String ?? "",
 				url: one["url"] as? String ?? "", head: one["head"] as? String ?? "", base: one["base"] as? String ?? "", additions: one["additions"] as? Int ?? 0, deletions: one["deletions"] as? Int ?? 0, files: one["files"] as? Int ?? 0,
-				reasons: one["reasons"] as? [String] ?? [], updated: one["updated_at"] as? String ?? "", comments: one["comments"] as? Int ?? 0, unseen: one["unseen"] as? Int ?? 0)
+				reasons: one["reasons"] as? [String] ?? [], created: one["created_at"] as? String ?? "", updated: one["updated_at"] as? String ?? "", comments: one["comments"] as? Int ?? 0, unseen: one["unseen"] as? Int ?? 0)
+		}
+	}
+
+	func pullNotes(_ read: [String: Any]?) -> [PullNote] {
+		(read?["items"] as? [[String: Any]] ?? []).enumerated().map { at, item in
+			PullNote(id: at, kind: item["kind"] as? String ?? "", author: item["author"] as? String ?? "", body: item["body"] as? String ?? "", state: item["state"] as? String ?? "", path: item["path"] as? String ?? "", line: item["line"] as? Int ?? 0,
+				url: item["url"] as? String ?? "", created: item["created_at"] as? String ?? "", unseen: item["unseen"] as? Bool ?? false, side: item["side"] as? String ?? "", replyTo: item["reply_to"] as? String ?? "", remote: item["remote"] as? String ?? "")
+		}
+	}
+
+	func pullFiles(_ out: [[String: Any]]) -> [PullFile] {
+		out.map { file in
+			var at = 0
+			let hunks: [PullHunk] = (file["hunks"] as? [[String: Any]] ?? []).enumerated().map { n, hunk in
+				let rows: [PullRow] = (hunk["rows"] as? [[String: Any]] ?? []).map { row in
+					at += 1
+					return PullRow(id: at, t: row["t"] as? String ?? " ", a: row["a"] as? Int ?? 0, b: row["b"] as? Int ?? 0, s: row["s"] as? String ?? "")
+				}
+				return PullHunk(id: n, head: hunk["head"] as? String ?? "", rows: rows)
+			}
+			return PullFile(id: file["id"] as? Int ?? 0, path: file["path"] as? String ?? "", previous: file["previous"] as? String ?? "", status: file["status"] as? String ?? "", additions: file["additions"] as? Int ?? 0, deletions: file["deletions"] as? Int ?? 0, hunks: hunks)
 		}
 	}
 
@@ -1765,6 +1786,39 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
+	func loadDiff(_ one: Pull) {
+		let remote = model.remote
+		guard !remote.reading.contains(one.id) else { return }
+		remote.reading.insert(one.id)
+		slybar(["pulls", "diff", String(one.id)]) { code, _ in
+			DispatchQueue.global().async {
+				let files = self.pullFiles(code == 0 ? library().map { Pulls.filed($0, one.id) } ?? [] : [])
+				let read = library().flatMap { Pulls.read($0, one.id) }
+				DispatchQueue.main.async {
+					remote.reading.remove(one.id)
+					if code == 0 {
+						remote.filed[one.id] = files
+					} else {
+						self.model.status = "slybar pulls could not read the files of " + one.label
+					}
+					remote.noted[one.id] = self.pullNotes(read)
+				}
+			}
+		}
+	}
+
+	func expandPull(_ one: Pull) {
+		let remote = model.remote
+		if remote.expanded.contains(one.id) {
+			remote.expanded.remove(one.id)
+			return
+		}
+		remote.expanded.insert(one.id)
+		if remote.filed[one.id] == nil {
+			loadDiff(one)
+		}
+	}
+
 	func openPull(_ one: Pull) {
 		if model.screen != "pulls" {
 			openScreen("pulls")
@@ -1772,19 +1826,49 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let remote = model.remote
 		remote.opened = one.id
 		remote.body = ""
-		remote.notes = []
+		remote.info = PullInfo()
 		DispatchQueue.global().async {
 			let read = library().flatMap { Pulls.read($0, one.id) }
 			DispatchQueue.main.async {
 				guard remote.opened == one.id else { return }
 				remote.body = read?["body"] as? String ?? ""
-				remote.notes = (read?["items"] as? [[String: Any]] ?? []).enumerated().map { at, item in
-					PullNote(id: at, kind: item["kind"] as? String ?? "", author: item["author"] as? String ?? "", body: item["body"] as? String ?? "", state: item["state"] as? String ?? "", path: item["path"] as? String ?? "", line: item["line"] as? Int ?? 0,
-						url: item["url"] as? String ?? "", created: item["created_at"] as? String ?? "", unseen: item["unseen"] as? Bool ?? false)
+				remote.noted[one.id] = self.pullNotes(read)
+				remote.info = PullInfo(mergeState: read?["merge_state"] as? String ?? "", labels: read?["labels"] as? [String] ?? [], assignees: read?["assignees"] as? [String] ?? [], requested: read?["requested"] as? [String] ?? [],
+					checks: read?["checks"] as? [[String]] ?? [], mergedAt: read?["merged_at"] as? String ?? "", closedAt: read?["closed_at"] as? String ?? "", mergedBy: read?["merged_by"] as? String ?? "")
+				if remote.filed[one.id] == nil {
+					self.loadDiff(one)
 				}
 				guard one.unseen > 0 else { return }
 				self.slybar(["pulls", "seen", String(one.id)]) { _, _ in self.loadRemote() }
 			}
+		}
+	}
+
+	func comparePull(_ file: PullFile, _ one: Pull) {
+		model.status = "reading " + file.path + " from GitHub"
+		slybar(["pulls", "file", String(file.id)]) { code, out in
+			guard code == 0, let sides = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any] else {
+				self.model.status = "slybar pulls could not read " + file.path
+				return
+			}
+			let notes = (self.model.remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path && $0.line > 0 }.map { (side: $0.side == "LEFT" ? "base" : "proposed", line: $0.line, text: $0.author + ": " + $0.body) }
+			self.stash()
+			self.model.screen = ""
+			self.model.step = -1
+			self.model.hunk = -1
+			self.model.comparing = one.label + " " + file.path
+			self.model.pullFile = file.path
+			self.model.region = ""
+			self.model.view = "sides"
+			self.displayed = false
+			self.model.file = ""
+			self.model.media = ""
+			self.model.tracked = false
+			self.model.diff = false
+			self.model.sides = true
+			self.win.title = one.label + " " + (file.path as NSString).lastPathComponent
+			self.lay(sides["left"] as? String ?? "", sides["right"] as? String ?? "", file.path, "sides", notes: notes)
+			self.fogged = true
 		}
 	}
 
@@ -2832,7 +2916,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		sheet.fog = false
 	}
 
-	func lay(_ left: String, _ right: String, _ path: String, _ view: String) {
+	func lay(_ left: String, _ right: String, _ path: String, _ view: String, notes: [(side: String, line: Int, text: String)] = []) {
 		loading += 1
 		let mine = loading
 		let name = (path as NSString).lastPathComponent
@@ -2844,6 +2928,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				guard mine == self.loading else { return }
 				self.cuts = found
 				self.fill(found, [path], [Sheet.Section(title: name, detail: self.model.short(path), added: found.reduce(0) { $0 + $1.added }, removed: found.reduce(0) { $0 + $1.removed }, ids: Array(found.indices))], view)
+				var placed: [Int: [(row: Int, text: String)]] = [:]
+				for hunk in found {
+					for note in notes {
+						let key = note.side == "base" ? "a" : "b"
+						guard let row = hunk.rows.lastIndex(where: { ($0[key] as? Int ?? 0) == note.line && (note.side == "base" ? $0["t"] as? String != "+" : $0["t"] as? String != "-") }) else { continue }
+						placed[hunk.id, default: []].append((row, note.text))
+					}
+				}
+				self.sheet.notes = placed
 				self.sheet.fog = self.fogged
 				self.fogged = false
 				self.sheet.focus(0)
@@ -3103,6 +3196,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func leave() {
+		let returning = !model.pullFile.isEmpty
+		model.pullFile = ""
+		defer {
+			if returning {
+				DispatchQueue.main.async { self.openScreen("pulls") }
+			}
+		}
 		model.sheeted = false
 		let path = model.file
 		let pairing = model.step >= 0 || !model.comparing.isEmpty
@@ -5638,6 +5738,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.remote.load = { [unowned self] in self.loadRemote() }
 		model.remote.open = { [unowned self] in self.openPull($0) }
 		model.remote.visit = { [unowned self] in self.visitPull($0) }
+		model.remote.expand = { [unowned self] in self.expandPull($0) }
+		model.remote.compare = { [unowned self] in self.comparePull($0, $1) }
 		model.openInsight = { [unowned self] in self.insightPanel(nil) }
 		model.insight.load = { [unowned self] in self.loadInsight() }
 		model.insight.open = { [unowned self] in self.openBox($0) }

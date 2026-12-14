@@ -27,10 +27,10 @@ struct Shell: View {
 
 	var files: some View {
 		VStack(alignment: .leading, spacing: 4) {
-			HStack(spacing: 6) {
+			HStack(alignment: .top, spacing: 6) {
 				Mark(model: model, path: model.root, on: true)
 				VStack(alignment: .leading, spacing: 0) {
-					Text(model.label(model.root)).font(.system(size: 12 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail).tip(model.root)
+					Text(model.label(model.root)).font(.system(size: 10.5 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail).tip(model.root)
 						.contextMenu { Ops(model: model, path: model.root, dir: true, top: true) }
 					if model.standing.state != "on", !model.standing.root.isEmpty {
 						Text(model.standing.state.isEmpty ? "waits on the slycbar choice" : "slycbar off").font(.system(size: 9.5 * model.scale, weight: .semibold)).foregroundStyle(Ink.warn)
@@ -83,7 +83,7 @@ struct Shell: View {
 					HStack(alignment: .firstTextBaseline, spacing: 5) {
 						Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8 * model.scale, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
 						VStack(alignment: .leading, spacing: 1) {
-							Text(set.title).font(.system(size: 12 * model.scale, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
+							Text(set.title).font(.system(size: 10.5 * model.scale, weight: current ? .semibold : .regular)).foregroundStyle(current ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.tail)
 							HStack(spacing: 6) {
 								Text([set.repo, set.agent].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1).truncationMode(.middle)
 							if current {
@@ -102,10 +102,10 @@ struct Shell: View {
 									}
 								}
 							}
-							.font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+							.font(.system(size: 9 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
 						}
 						Spacer(minLength: 2)
-						Text("\(set.pending)").font(.system(size: 10 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(set.pending > 0 ? Board.asked : Ink.dim)
+						Text("\(set.pending)").font(.system(size: 9 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(set.pending > 0 ? Board.asked : Ink.dim)
 							.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(set.pending > 0 ? 0.16 : 0)))
 					}
 					.padding(.horizontal, 4).padding(.vertical, 3)
@@ -138,11 +138,11 @@ struct Shell: View {
 					HStack(alignment: .firstTextBaseline, spacing: 5) {
 						Image(systemName: "arrow.triangle.pull").font(.system(size: 9 * model.scale, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 10)
 						VStack(alignment: .leading, spacing: 1) {
-							Text(one.title).font(.system(size: 12 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail)
-							Text(one.label + " · " + one.author).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+							Text(one.title).font(.system(size: 10.5 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+							Text(one.label + " · " + one.author).font(.system(size: 9 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 						}
 						Spacer(minLength: 2)
-						Text("\(one.unseen)").font(.system(size: 10 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(Board.asked)
+						Text("\(one.unseen)").font(.system(size: 9 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(Board.asked)
 							.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(0.16)))
 					}
 					.padding(.horizontal, 4).padding(.vertical, 3)
@@ -182,7 +182,7 @@ struct Shell: View {
 				HStack(spacing: 5) {
 					Image(systemName: step.mark).font(.system(size: 10 * model.scale)).foregroundStyle(step.tint)
 					Text("\(at + 1)").monospacedDigit().foregroundStyle(Ink.dim)
-					Mentioned(model: model, text: step.title, base: model.base, size: 12 * model.scale, color: at == model.step ? Ink.fg : Ink.dim, lines: 1, lazy: true)
+					Mentioned(model: model, text: step.title, base: model.base, size: 10.5 * model.scale, color: at == model.step ? Ink.fg : Ink.dim, lines: 1, lazy: true)
 					Spacer(minLength: 2)
 					if !step.notes.isEmpty {
 						Label("\(step.notes.count)", systemImage: step.notes.contains { $0.question } ? "questionmark.bubble" : "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.accent)
@@ -213,7 +213,7 @@ struct Shell: View {
 								.phaseAnimator([false, true]) { dot, lit in
 									dot.scaleEffect(agent.status == "busy" && lit ? 1.35 : 1).shadow(color: agent.color.opacity(agent.status == "busy" && lit ? 0.9 : 0), radius: 4)
 								} animation: { _ in .easeInOut(duration: 0.9) }
-							Mentioned(model: model, text: agent.name, base: model.base, size: 12 * model.scale, semibold: true, lines: 1, lazy: true)
+							Mentioned(model: model, text: agent.name, base: model.base, size: 10.5 * model.scale, semibold: true, lines: 1, lazy: true)
 							Text(agent.status).foregroundStyle(Ink.dim)
 							Spacer(minLength: 0)
 							if agent.answer?.state == "done" {
@@ -483,6 +483,15 @@ struct Shell: View {
 						Queue(model: model, live: model.live)
 						Icon(name: chat ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right", tip: chat ? "Hide the agents below the lanes" : "Show the agents below the lanes") { model.chat() }
 					}
+					if model.screen == "pulls" {
+						RemoteBar(model: model, remote: model.remote)
+					}
+					if !model.pullFile.isEmpty, !model.paged {
+						Toggles {
+							Icon(name: "rectangle", on: model.view == "single", tip: "Single view, the base and the head in one column") { model.look("single") }
+							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the base left and the head right") { model.look("sides") }
+						}
+					}
 					if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
 						Toggles {
 							Icon(name: "plus.forwardslash.minus", on: model.diff, tip: "Inline diff against " + model.depot.base + ", ⇧⌘D", action: model.flip)
@@ -521,7 +530,7 @@ struct Shell: View {
 			HStack(spacing: 0) {
 				if !model.bare, !model.full {
 					Color.clear.frame(width: model.width + 6).overlay(alignment: .top) {
-					VStack(spacing: 0) {
+					Rows {
 						let open = (model.roots.contains(model.root) ? model.roots : model.roots + [model.root]).split(separator: model.root, omittingEmptySubsequences: false)
 						ForEach(Array(open.enumerated()), id: \.offset) { index, group in
 							if index > 0, !model.tucked {
@@ -535,6 +544,7 @@ struct Shell: View {
 									projects(group)
 									ScrollView { projects(group).background(Thin()) }.scrollIndicators(.visible)
 								}
+								.layoutPriority(2)
 							}
 						}
 						if !model.plan.isEmpty || !model.waiting.isEmpty || !model.pulled.isEmpty {
@@ -564,11 +574,12 @@ struct Shell: View {
 									.background(Thin())
 							}
 							.scrollIndicators(.visible)
-							.frame(height: min(model.span > 0 ? model.span : 300, max(model.lofty, 24)))
+							.frame(minHeight: min(max(model.lofty, 24), 60), maxHeight: model.span > 0 ? min(model.span, max(model.lofty, 24)) : max(model.lofty, 24))
 							.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.accent.opacity(0.1)))
 							.clipShape(RoundedRectangle(cornerRadius: Ink.card))
 							.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
 							.padding(.bottom, 4)
+							.layoutPriority(1)
 						}
 						if !model.hidden.contains("agents") {
 							Crew(tick: model.tick) { crew in

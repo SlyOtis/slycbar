@@ -11,12 +11,23 @@ final class Remote: ObservableObject {
 	@Published var state = "" { didSet { settle() } }
 	@Published var opened = 0
 	@Published var body = ""
-	@Published var notes: [PullNote] = []
+	@Published var noted: [Int: [PullNote]] = [:]
+	@Published var info = PullInfo()
+	@Published var expanded: Set<Int> = []
+	@Published var filed: [Int: [PullFile]] = [:]
+	@Published var folded: Set<Int> = []
+	@Published var reading: Set<Int> = []
 	@Published var busy = ""
 	var shown: [Pull] = []
 	var load: () -> Void = {}
 	var open: (Pull) -> Void = { _ in }
 	var visit: (String) -> Void = { _ in }
+	var expand: (Pull) -> Void = { _ in }
+	var compare: (PullFile, Pull) -> Void = { _, _ in }
+
+	var notes: [PullNote] {
+		noted[opened] ?? []
+	}
 
 	var current: Pull? {
 		items.first { $0.id == opened }
@@ -24,6 +35,18 @@ final class Remote: ObservableObject {
 
 	var filtered: Bool {
 		!reason.isEmpty || news || !state.isEmpty
+	}
+
+	static func parse(_ stamp: String) -> Date? {
+		ISO8601DateFormatter().date(from: stamp)
+	}
+
+	static func age(_ stamp: String) -> String {
+		parse(stamp).map { Board.age($0) } ?? ""
+	}
+
+	static func full(_ stamp: String) -> String {
+		parse(stamp).map { $0.formatted(date: .abbreviated, time: .shortened) } ?? stamp
 	}
 
 	func clear() {

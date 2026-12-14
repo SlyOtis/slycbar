@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 public enum Pulls {
-	static let usage = "usage: slybar pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub; json in a pipe"
+	static let usage = "usage: slybar pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]|refresh <id|owner/repo#number>|diff <id|owner/repo#number> [--json]|file <file id> [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub; json in a pipe"
 	static let feed = "pulls"
 	static let lock = "pulls.lock"
 	static let patience = 60.0
@@ -83,13 +83,15 @@ public enum Pulls {
 			let created: String
 			let updated: String
 			let quiet: Bool
+			var side = ""
+			var reply = ""
 		}
 		var entries: [Entry] = []
 		for item in talk {
 			entries.append(Entry(remote: "comment:\(item["id"] as? Int ?? 0)", kind: "comment", author: (item["user"] as? Json)?["login"] as? String ?? "", body: item["body"] as? String ?? "", state: "", path: "", line: 0, url: item["html_url"] as? String ?? "", created: item["created_at"] as? String ?? "", updated: item["updated_at"] as? String ?? "", quiet: false))
 		}
 		for item in inline {
-			entries.append(Entry(remote: "review_comment:\(item["id"] as? Int ?? 0)", kind: "review_comment", author: (item["user"] as? Json)?["login"] as? String ?? "", body: item["body"] as? String ?? "", state: "", path: item["path"] as? String ?? "", line: item["line"] as? Int ?? item["original_line"] as? Int ?? 0, url: item["html_url"] as? String ?? "", created: item["created_at"] as? String ?? "", updated: item["updated_at"] as? String ?? "", quiet: false))
+			entries.append(Entry(remote: "review_comment:\(item["id"] as? Int ?? 0)", kind: "review_comment", author: (item["user"] as? Json)?["login"] as? String ?? "", body: item["body"] as? String ?? "", state: "", path: item["path"] as? String ?? "", line: item["line"] as? Int ?? item["original_line"] as? Int ?? 0, url: item["html_url"] as? String ?? "", created: item["created_at"] as? String ?? "", updated: item["updated_at"] as? String ?? "", quiet: false, side: item["side"] as? String ?? "RIGHT", reply: (item["in_reply_to_id"] as? Int).map { "review_comment:\($0)" } ?? ""))
 		}
 		for item in reviews {
 			let state = item["state"] as? String ?? ""
@@ -98,6 +100,17 @@ public enum Pulls {
 		}
 		let author = (pr["user"] as? Json)?["login"] as? String ?? ""
 		let title = pr["title"] as? String ?? ""
+		let sha = (pr["head"] as? Json)?["sha"] as? String ?? ""
+		var checks = ""
+		if !sha.isEmpty {
+			let ran = call([path + "/commits/" + sha + "/check-runs", "-f", "per_page=100"])
+			if ran.status == 200, let runs = Base.parse(ran.body)?["check_runs"] as? [Json] {
+				checks = Base.text(runs.map { [$0["name"] as? String ?? "", $0["conclusion"] as? String ?? $0["status"] as? String ?? "", $0["html_url"] as? String ?? ""] })
+			}
+		}
+		let labels = (pr["labels"] as? [Json] ?? []).compactMap { $0["name"] as? String }.joined(separator: ",")
+		let assignees = (pr["assignees"] as? [Json] ?? []).compactMap { $0["login"] as? String }.joined(separator: ",")
+		let requested = ((pr["requested_reviewers"] as? [Json] ?? []).compactMap { $0["login"] as? String } + (pr["requested_teams"] as? [Json] ?? []).compactMap { ($0["slug"] as? String).map { "team/" + $0 } }).joined(separator: ",")
 		let now = Tasks.stamp()
 		var fresh = false
 		var comments = 0
@@ -122,14 +135,16 @@ public enum Pulls {
 					arrived.append(["kind": "pull", "repo": one.repo, "number": one.number, "title": title, "author": author, "text": String((pr["body"] as? String ?? "").prefix(140))])
 				}
 			}
+			store.exec("UPDATE pulls SET head_sha = ?, merge_state = ?, labels = ?, assignees = ?, requested = ?, merged_at = ?, closed_at = ?, merged_by = ?, checks = ? WHERE id = ?",
+				[sha, pr["mergeable_state"] as? String ?? "", labels, assignees, requested, pr["merged_at"] as? String ?? "", pr["closed_at"] as? String ?? "", (pr["merged_by"] as? Json)?["login"] as? String ?? "", checks, id])
 			for entry in entries {
 				if store.rows("SELECT 1 FROM pull_items WHERE pull_id = ? AND remote = ?", [id, entry.remote]).first != nil {
-					store.exec("UPDATE pull_items SET body = ?, state = ?, updated_at = ? WHERE pull_id = ? AND remote = ?", [entry.body, entry.state, entry.updated, id, entry.remote])
+					store.exec("UPDATE pull_items SET body = ?, state = ?, updated_at = ?, side = ?, reply_to = ? WHERE pull_id = ? AND remote = ?", [entry.body, entry.state, entry.updated, entry.side, entry.reply, id, entry.remote])
 					continue
 				}
 				let counts = !fresh && !entry.quiet && entry.author != user
-				store.exec("INSERT INTO pull_items (pull_id, remote, kind, author, body, state, path, line, url, created_at, updated_at, unseen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-					[id, entry.remote, entry.kind, entry.author, entry.body, entry.state, entry.path, entry.line, entry.url, entry.created, entry.updated, counts ? 1 : 0])
+				store.exec("INSERT INTO pull_items (pull_id, remote, kind, author, body, state, path, line, url, created_at, updated_at, unseen, side, reply_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+					[id, entry.remote, entry.kind, entry.author, entry.body, entry.state, entry.path, entry.line, entry.url, entry.created, entry.updated, counts ? 1 : 0, entry.side, entry.reply])
 				if counts {
 					comments += 1
 					arrived.append(["kind": entry.kind, "repo": one.repo, "number": one.number, "title": title, "author": entry.author, "text": String((entry.body.isEmpty ? entry.state.lowercased() : entry.body).prefix(140))])
@@ -266,11 +281,169 @@ public enum Pulls {
 		guard let row = store.rows("SELECT \(fields), p.body FROM pulls p WHERE p.id = ?", [id]).first else { return nil }
 		var one = summary(row)
 		one["body"] = row.text(20)
-		one["items"] = store.rows("SELECT kind, author, body, state, path, line, url, created_at, unseen FROM pull_items WHERE pull_id = ? ORDER BY created_at, id", [id]).map { item in
-			["kind": item.text(0), "author": item.text(1), "body": item.text(2), "state": item.text(3), "path": item.text(4), "line": item.int(5), "url": item.text(6), "created_at": item.text(7), "unseen": item.int(8) == 1] as Json
+		if let more = store.rows("SELECT merge_state, labels, assignees, requested, merged_at, closed_at, merged_by, checks, head_sha FROM pulls WHERE id = ?", [id]).first {
+			one["merge_state"] = more.text(0)
+			one["labels"] = more.text(1).split(separator: ",").map(String.init)
+			one["assignees"] = more.text(2).split(separator: ",").map(String.init)
+			one["requested"] = more.text(3).split(separator: ",").map(String.init)
+			one["merged_at"] = more.text(4)
+			one["closed_at"] = more.text(5)
+			one["merged_by"] = more.text(6)
+			one["checks"] = (try? JSONSerialization.jsonObject(with: Data(more.text(7).utf8))) as? [[String]] ?? []
+			one["sha"] = more.text(8)
+		}
+		one["items"] = store.rows("SELECT kind, author, body, state, path, line, url, created_at, unseen, remote, side, reply_to FROM pull_items WHERE pull_id = ? ORDER BY created_at, id", [id]).map { item in
+			["kind": item.text(0), "author": item.text(1), "body": item.text(2), "state": item.text(3), "path": item.text(4), "line": item.int(5), "url": item.text(6), "created_at": item.text(7), "unseen": item.int(8) == 1, "remote": item.text(9), "side": item.text(10), "reply_to": item.text(11)] as Json
 		}
 		return one
 	}
+
+	static func hunks(_ patch: String) -> [Json] {
+		var out: [Json] = []
+		var rows: [Json] = []
+		var head = ""
+		var old = 0
+		var new = 0
+		var start = 0
+		var count = 0
+		func close() {
+			if !head.isEmpty { out.append(["head": head, "start": start, "count": count, "rows": rows]) }
+			rows = []
+		}
+		let lines = patch.components(separatedBy: "\n")
+		for (at, line) in lines.enumerated() {
+			if line.hasPrefix("@@") {
+				close()
+				guard let found = line.firstMatch(of: #/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))? @@/#) else {
+					head = ""
+					continue
+				}
+				head = line
+				old = Int(found.1) ?? 0
+				new = Int(found.2) ?? 0
+				start = new
+				count = found.3.flatMap { Int($0) } ?? 1
+			} else if head.isEmpty || line.hasPrefix("\\") {
+				continue
+			} else if line.hasPrefix("+") {
+				rows.append(["t": "+", "a": 0, "b": new, "s": String(line.dropFirst())])
+				new += 1
+			} else if line.hasPrefix("-") {
+				rows.append(["t": "-", "a": old, "b": 0, "s": String(line.dropFirst())])
+				old += 1
+			} else if !(line.isEmpty && at == lines.count - 1) {
+				rows.append(["t": " ", "a": old, "b": new, "s": String(line.dropFirst())])
+				old += 1
+				new += 1
+			}
+		}
+		close()
+		return out
+	}
+
+	@discardableResult
+	static func files(_ store: Store, _ id: Int) -> Bool {
+		guard let row = store.rows("SELECT repo, number, head_sha FROM pulls WHERE id = ?", [id]).first else { return false }
+		var sha = row.text(2)
+		let path = "repos/" + row.text(0) + "/pulls/\(row.int(1))"
+		if sha.isEmpty {
+			let detail = call([path])
+			guard detail.status == 200, let found = (Base.parse(detail.body)?["head"] as? Json)?["sha"] as? String, !found.isEmpty else { return false }
+			sha = found
+			store.exec("UPDATE pulls SET head_sha = ? WHERE id = ?", [sha, id])
+		}
+		let held = store.rows("SELECT count(*), min(sha), max(sha) FROM pull_files WHERE pull_id = ?", [id]).first
+		if (held?.int(0) ?? 0) > 0, held?.text(1) == sha, held?.text(2) == sha { return true }
+		guard let listed = every(path + "/files") else { return false }
+		return store.transaction {
+			store.exec("DELETE FROM pull_files WHERE pull_id = ?", [id])
+			for file in listed {
+				store.exec("INSERT INTO pull_files (pull_id, sha, path, previous, status, additions, deletions, patch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+					[id, sha, file["filename"] as? String ?? "", file["previous_filename"] as? String ?? "", file["status"] as? String ?? "", file["additions"] as? Int ?? 0, file["deletions"] as? Int ?? 0, file["patch"] as? String ?? ""])
+			}
+		}
+	}
+
+	public static func filed(_ store: Store, _ id: Int) -> [[String: Any]] {
+		store.rows("SELECT id, path, previous, status, additions, deletions, patch FROM pull_files WHERE pull_id = ? ORDER BY path", [id]).map { row in
+			["id": row.int(0), "path": row.text(1), "previous": row.text(2), "status": row.text(3), "additions": row.int(4), "deletions": row.int(5), "hunks": hunks(row.text(6))] as Json
+		}
+	}
+
+	static func sides(_ store: Store, _ fileId: Int) -> Json? {
+		guard let row = store.rows("SELECT f.path, f.previous, f.status, f.patch, p.repo, f.sha FROM pull_files f JOIN pulls p ON p.id = f.pull_id WHERE f.id = ?", [fileId]).first else { return nil }
+		let cuts = hunks(row.text(3))
+		let all = cuts.flatMap { $0["rows"] as? [Json] ?? [] }
+		func lines(_ mark: String) -> String {
+			all.filter { $0["t"] as? String == mark }.compactMap { $0["s"] as? String }.joined(separator: "\n")
+		}
+		let status = row.text(2)
+		var left = ""
+		var right = ""
+		if status == "added" {
+			right = lines("+")
+		} else if status == "removed" {
+			left = lines("-")
+		} else {
+			let kept = Base.cache + "/pulls/" + row.text(5)
+			let file = kept + "/" + row.text(0).replacingOccurrences(of: "/", with: "%2F")
+			var text = Base.read(file)
+			if text.isEmpty {
+				let encoded = row.text(0).split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }.joined(separator: "/")
+				let ran = Base.run("gh", ["api", "-H", "Accept: application/vnd.github.raw", "repos/" + row.text(4) + "/contents/" + encoded + "?ref=" + row.text(5)])
+				guard ran.code == 0 else { return nil }
+				text = ran.out
+				try? FileManager.default.createDirectory(atPath: kept, withIntermediateDirectories: true)
+				Base.write(file, text)
+			}
+			right = text
+			var head = text.components(separatedBy: "\n")
+			let ends = head.last == ""
+			if ends { head.removeLast() }
+			var rebuilt: [String] = []
+			var cursor = 1
+			for cut in cuts {
+				let start = cut["start"] as? Int ?? 0
+				let upto = (cut["count"] as? Int ?? 1) == 0 ? start + 1 : start
+				while cursor < upto, cursor <= head.count {
+					rebuilt.append(head[cursor - 1])
+					cursor += 1
+				}
+				for one in cut["rows"] as? [Json] ?? [] {
+					switch one["t"] as? String ?? "" {
+					case "+": cursor += 1
+					case "-": rebuilt.append(one["s"] as? String ?? "")
+					default:
+						rebuilt.append(one["s"] as? String ?? "")
+						cursor += 1
+					}
+				}
+			}
+			while cursor <= head.count {
+				rebuilt.append(head[cursor - 1])
+				cursor += 1
+			}
+			left = rebuilt.joined(separator: "\n") + (ends ? "\n" : "")
+		}
+		return ["path": row.text(0), "left": left, "right": right]
+	}
+
+	static func login() -> String? {
+		if let held = state()["user"] as? String, !held.isEmpty { return held }
+		let who = call(["user"])
+		return who.status == 200 ? Base.parse(who.body)?["login"] as? String : nil
+	}
+
+	static func refetch(_ store: Store, _ id: Int) -> Bool {
+		guard let row = store.rows("SELECT repo, number FROM pulls WHERE id = ?", [id]).first, let user = login() else { return false }
+		let got = pull(store, Candidate(repo: row.text(0), number: row.int(1), stamp: "", reasons: []), user)
+		var held = state()
+		held["unseen"] = unseen(store)
+		State.put(feed, Base.text(held))
+		return got.status == 200
+	}
+
+
 
 	static func adopt(_ store: Store, _ word: String) -> Int? {
 		if word.contains("#") {
@@ -301,6 +474,20 @@ public enum Pulls {
 		case "show":
 			guard let word = words.first, let id = adopt(store, word), let one = read(store, id) else { return Base.fail(usage, 2) }
 			Base.say(piped ? Base.text(one) : markdown(one))
+			return 0
+		case "refresh":
+			guard let word = words.first, let id = adopt(store, word) else { return Base.fail(usage, 2) }
+			return refetch(store, id) ? 0 : Base.fail("pulls: the pull request could not be read from github")
+		case "diff":
+			guard let word = words.first, let id = adopt(store, word) else { return Base.fail(usage, 2) }
+			guard files(store, id) else { return Base.fail("pulls: the files of the pull request could not be read from github") }
+			for one in filed(store, id) {
+				Base.say(piped ? Base.text(one) : "\(one["id"] as? Int ?? 0)  \(one["status"] as? String ?? "")  +\(one["additions"] as? Int ?? 0) -\(one["deletions"] as? Int ?? 0)  \(one["path"] as? String ?? "")")
+			}
+			return 0
+		case "file":
+			guard let word = words.first, let id = Int(word), let one = sides(store, id) else { return Base.fail("pulls: the file could not be read from github") }
+			Base.say(Base.text(one))
 			return 0
 		case "seen":
 			let ids = words.compactMap { adopt(store, $0) }

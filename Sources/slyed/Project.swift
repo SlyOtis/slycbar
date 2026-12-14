@@ -11,11 +11,11 @@ struct Project: View {
 		HStack(spacing: 7) {
 			Mark(model: model, path: path, on: on)
 			VStack(alignment: .leading, spacing: 0) {
-				Text(model.label(path)).font(.system(size: 12 * model.scale, weight: .semibold)).lineLimit(1)
+				Text(model.label(path)).font(.system(size: 10.5 * model.scale, weight: .semibold)).lineLimit(1)
 				if on {
 					Trail(model: model)
 				} else {
-					Text(model.short((path as NSString).deletingLastPathComponent)).font(.system(size: 9.5 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+					Text(model.short((path as NSString).deletingLastPathComponent)).font(.system(size: 9 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 				}
 			}
 			Spacer(minLength: 2)
