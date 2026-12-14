@@ -1741,6 +1741,90 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
+	func pulls(_ out: [[String: Any]]) -> [Pull] {
+		out.map { one in
+			Pull(id: one["id"] as? Int ?? 0, repo: one["repo"] as? String ?? "", number: one["number"] as? Int ?? 0, title: one["title"] as? String ?? "", state: one["state"] as? String ?? "", draft: one["draft"] as? Bool ?? false, author: one["author"] as? String ?? "",
+				url: one["url"] as? String ?? "", head: one["head"] as? String ?? "", base: one["base"] as? String ?? "", additions: one["additions"] as? Int ?? 0, deletions: one["deletions"] as? Int ?? 0, files: one["files"] as? Int ?? 0,
+				reasons: one["reasons"] as? [String] ?? [], updated: one["updated_at"] as? String ?? "", comments: one["comments"] as? Int ?? 0, unseen: one["unseen"] as? Int ?? 0)
+		}
+	}
+
+	func loadRemote() {
+		let remote = model.remote
+		remote.busy = "reading the pull requests"
+		DispatchQueue.global().async {
+			let items = self.pulls(library().map { Pulls.listed($0) } ?? [])
+			DispatchQueue.main.async {
+				remote.busy = ""
+				remote.items = items
+				let fresh = items.filter { $0.unseen > 0 }
+				if self.model.pulled != fresh {
+					self.model.pulled = fresh
+				}
+			}
+		}
+	}
+
+	func openPull(_ one: Pull) {
+		if model.screen != "pulls" {
+			openScreen("pulls")
+		}
+		let remote = model.remote
+		remote.opened = one.id
+		remote.body = ""
+		remote.notes = []
+		DispatchQueue.global().async {
+			let read = library().flatMap { Pulls.read($0, one.id) }
+			DispatchQueue.main.async {
+				guard remote.opened == one.id else { return }
+				remote.body = read?["body"] as? String ?? ""
+				remote.notes = (read?["items"] as? [[String: Any]] ?? []).enumerated().map { at, item in
+					PullNote(id: at, kind: item["kind"] as? String ?? "", author: item["author"] as? String ?? "", body: item["body"] as? String ?? "", state: item["state"] as? String ?? "", path: item["path"] as? String ?? "", line: item["line"] as? Int ?? 0,
+						url: item["url"] as? String ?? "", created: item["created_at"] as? String ?? "", unseen: item["unseen"] as? Bool ?? false)
+				}
+				guard one.unseen > 0 else { return }
+				self.slybar(["pulls", "seen", String(one.id)]) { _, _ in self.loadRemote() }
+			}
+		}
+	}
+
+	func visitPull(_ url: String) {
+		DispatchQueue.global().async {
+			let ran = call(NSHomeDirectory() + "/go/bin/slyb", ["tab", "create", url])
+			DispatchQueue.main.async {
+				if ran.code != 0, let target = URL(string: url) {
+					NSWorkspace.shared.open(target)
+				}
+				self.model.status = ran.code == 0 ? "opened in Slyb" : "Slyb did not take it, opened in the default browser"
+			}
+		}
+	}
+
+	func arrived() {
+		DispatchQueue.global().async {
+			let news: [[String: Any]] = library().map { Pulls.arrived($0) } ?? []
+			DispatchQueue.main.async {
+				guard !news.isEmpty else {
+					self.loadRemote()
+					return
+				}
+				let opened = news.filter { $0["kind"] as? String == "pull" }.count
+				var lines: [String] = []
+				for one in news.prefix(4) {
+					let verb: String = Remote.verbs[one["kind"] as? String ?? ""] ?? "wrote on"
+					let place: String = (one["repo"] as? String ?? "") + "#\(one["number"] as? Int ?? 0)"
+					lines.append((one["author"] as? String ?? "") + " " + verb + " " + place + ": " + (one["title"] as? String ?? ""))
+				}
+				let more: String = news.count > 4 ? "\nand \(news.count - 4) more" : ""
+				self.alert("Pull requests: \(opened) new, \(news.count - opened) comments", lines.joined(separator: "\n") + more)
+				self.changed("pulls", "", news.count)
+				if self.model.screen != "pulls" {
+					self.loadRemote()
+				}
+			}
+		}
+	}
+
 	@objc func insightPanel(_ sender: Any?) {
 		openScreen("insight")
 	}
@@ -1907,6 +1991,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			loadWorktrees()
 			reloadGit()
 		case "scout": loadScout()
+		case "pulls": loadRemote()
 		case "insight": loadInsight()
 		case "design": loadDesign()
 		case "questions":
@@ -1916,13 +2001,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
-	func changed(_ view: String, _ root: String) {
+	func changed(_ view: String, _ root: String, _ count: Int = 1) {
 		let here = top.isEmpty ? model.root : top
 		guard root.isEmpty || here.isEmpty || root == here || here.hasPrefix(root + "/") else { return }
 		if model.screen == view {
 			loadScreen(view)
 		} else {
-			model.unseen[view, default: 0] += 1
+			model.unseen[view, default: 0] += count
 		}
 	}
 
@@ -4762,6 +4847,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			refresh()
 		}
 		tune()
+		loadRemote()
 		store("", "")
 	}
 
@@ -5548,6 +5634,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.studio.remove = { [unowned self] in self.removeDesign() }
 		model.studio.capture = { [unowned self] in self.captureDesign($0) }
 		model.openScout = { [unowned self] in self.scoutPanel(nil) }
+		model.openRemote = { [unowned self] in self.openScreen("pulls") }
+		model.remote.load = { [unowned self] in self.loadRemote() }
+		model.remote.open = { [unowned self] in self.openPull($0) }
+		model.remote.visit = { [unowned self] in self.visitPull($0) }
 		model.openInsight = { [unowned self] in self.insightPanel(nil) }
 		model.insight.load = { [unowned self] in self.loadInsight() }
 		model.insight.open = { [unowned self] in self.openBox($0) }
@@ -5754,7 +5844,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		easing = model.$screen.combineLatest(model.$mode, model.$file, model.$canvas).receive(on: DispatchQueue.main).sink { [unowned self] screen, mode, file, canvas in self.syncCanvas(Model.dialogs.contains(screen) ? "" : screen, mode, file, canvas) }
 		heeding = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("slycbar.changed"), object: nil, queue: .main) { [unowned self] note in
 			let parts = (note.object as? String ?? "").components(separatedBy: "\t")
-			if parts.count == 2 { self.changed(parts[0], parts[1]) }
+			if parts.count == 2, parts[0] == "pulls" {
+				self.arrived()
+			} else if parts.count == 2 {
+				self.changed(parts[0], parts[1])
+			}
 		}
 		signal(SIGTERM, SIG_IGN)
 		quit.setEventHandler { [unowned self] in

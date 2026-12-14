@@ -288,8 +288,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test(.enabled(if: sqliteStore)) func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
 	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(7 + 1))))
-	#expect(before.version == Store.migrations.count - 7 - 1)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(7 + 2))))
+	#expect(before.version == Store.migrations.count - 7 - 2)
 	#expect(!storeColumns(before, "questions").contains("skipped_at"))
 	let after = try #require(Store(path))
 	#expect(after.version == Store.migrations.count)
@@ -301,8 +301,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test(.enabled(if: sqliteStore)) func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
 	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(6 + 1))))
-	#expect(before.version == Store.migrations.count - 6 - 1)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(6 + 2))))
+	#expect(before.version == Store.migrations.count - 6 - 2)
 	#expect(!storeTables(before).contains("feeds"))
 	let after = try #require(Store(path))
 	#expect(storeColumns(after, "feeds") == ["name", "body", "at"])
@@ -314,8 +314,8 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 @Test(.enabled(if: sqliteStore)) func theScoutStepKeepsOnlyTheItemsSomeoneTouchedAndMovesTheRestIntoTheFeed() throws {
 	let path = NSTemporaryDirectory() + "slycbar-scout-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3 + 1))))
-	#expect(before.version == Store.migrations.count - 3 - 1)
+	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(3 + 2))))
+	#expect(before.version == Store.migrations.count - 3 - 2)
 	func item(_ key: String, _ score: Int, mark: String = "", note: String = "", image: String = "") -> Int {
 		return before.rows("INSERT INTO scout_items (key, source, kind, title, url, link, image, score, description, language, topics, readme, hash, mark, note, first_seen, last_seen) VALUES (?, 's', 'repo', ?, 'u', '', ?, ?, 'd', 'Go', 'x,y', 'r', '', ?, ?, 'f', 'l') RETURNING id", [key, key, image, score, mark, note]).first?.int(0) ?? 0
 	}

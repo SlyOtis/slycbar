@@ -4,7 +4,7 @@ import WebKit
 import tray
 
 struct Shell: View {
-	static let titles = ["design": "Designer", "scout": "Inspiration", "git": "Git", "changelog": "Changelog", "insight": "Process", "settings": "Settings"]
+	static let titles = ["design": "Designer", "scout": "Inspiration", "pulls": "Pull requests", "git": "Git", "changelog": "Changelog", "insight": "Process", "settings": "Settings"]
 	@ObservedObject var model: Model
 	let web: WKWebView
 	let sheet: NSScrollView
@@ -132,6 +132,25 @@ struct Shell: View {
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Color.clear))
 				.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(open ? Ink.line : Color.clear, lineWidth: 1))
 			}
+			}
+			Section {
+				ForEach(model.pulled) { one in
+					HStack(alignment: .firstTextBaseline, spacing: 5) {
+						Image(systemName: "arrow.triangle.pull").font(.system(size: 9 * model.scale, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 10)
+						VStack(alignment: .leading, spacing: 1) {
+							Text(one.title).font(.system(size: 12 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+							Text(one.label + " · " + one.author).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+						}
+						Spacer(minLength: 2)
+						Text("\(one.unseen)").font(.system(size: 10 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(Board.asked)
+							.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(0.16)))
+					}
+					.padding(.horizontal, 4).padding(.vertical, 3)
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(model.screen == "pulls" && model.remote.opened == one.id ? Ink.hover : Color.clear))
+					.contentShape(Rectangle())
+					.cursor(.pointingHand).onTapGesture { model.remote.open(one) }
+					.tip(one.title + ", \(one.unseen) remote changes; click reads it in Slyed")
+				}
 			}
 		}
 		.padding(.horizontal, 6).padding(.bottom, 6)
@@ -489,6 +508,8 @@ struct Shell: View {
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["design"] ?? 0) }
 						Icon(name: "binoculars", on: model.screen == "scout", tip: "Inspiration: the top posts of the AI subreddits and the rising GitHub repos, searchable, with their growth, ⌘5") { model.openScout() }
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["scout"] ?? 0) }
+						Icon(name: "arrow.triangle.pull", on: model.screen == "pulls", tip: "Pull requests: the ones that concern you through gh, with their reviews, comments and review comments, and what is new since you looked" + (model.pulled.isEmpty ? "" : "; \(model.pulled.count) with remote changes")) { model.openRemote() }
+							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["pulls"] ?? 0) }
 						Icon(name: "switch.2", on: model.screen == "project", tint: model.standing.state.isEmpty && !model.standing.root.isEmpty ? Ink.warn : Ink.accent, tip: model.standing.state.isEmpty ? "slycbar waits on the choice for this project: pick the parts to turn on, ⌘4" : "slycbar for this project: every part with its switch and what is left out, ⌘4") { model.openProject() }
 							.overlay(alignment: .topTrailing) { Tally(count: model.unseen["project"] ?? 0) }
 						Icon(name: "questionmark.bubble", on: model.questionsOpen, tip: "Questions: every open question, answered in the panel on the right, ⌘2") { model.openQuestions() }
@@ -516,7 +537,7 @@ struct Shell: View {
 								}
 							}
 						}
-						if !model.plan.isEmpty || !model.waiting.isEmpty {
+						if !model.plan.isEmpty || !model.waiting.isEmpty || !model.pulled.isEmpty {
 							Color.clear.frame(height: 12)
 								.contentShape(Rectangle())
 								.cursor(.resizeUpDown)
@@ -531,7 +552,7 @@ struct Shell: View {
 								.tip("Drag to resize the reviews")
 							HStack(spacing: 4) {
 								Text("REVIEWS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
-								Text("\(max(model.waiting.count, 1))").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
+								Text("\(max(model.waiting.count + model.pulled.count, 1))").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
 								Spacer(minLength: 0)
 							}
 							.padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
@@ -623,6 +644,7 @@ struct Shell: View {
 								case "design": DesignSection(model: model, studio: model.studio)
 								case "changelog": ChangelogSection(model: model, chronicle: model.chronicle)
 								case "scout": ScoutSection(model: model, lookout: model.lookout)
+								case "pulls": RemoteSection(model: model, remote: model.remote)
 								case "git": GitSection(model: model, depot: model.depot, grove: model.grove)
 								case "insight": InsightSection(model: model, insight: model.insight, tick: model.tick, depot: model.depot)
 								case "settings": Tuning(model: model)

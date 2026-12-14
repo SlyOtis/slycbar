@@ -95,6 +95,7 @@ final class Model: ObservableObject {
 	@Published var tip: Tip?
 	@Published var now = Date()
 	@Published var height = 0.0
+	@Published var remote = 0
 	var send: (Ask) -> Void = { _ in }
 
 	func toggle(_ group: String) {
@@ -886,7 +887,13 @@ struct Top: View {
 					}
 				}
 				Spacer(minLength: 0)
-				Round(tint: Ink.ok, tip: "Open the editor", action: { model.send(.edit) }) { Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: 10)) }
+				Round(tint: Ink.ok, tip: model.remote > 0 ? "Open the editor, \(model.remote) remote changes on pull requests and comments" : "Open the editor", action: { model.send(.edit) }) { Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: 10)) }
+					.overlay(alignment: .topTrailing) {
+						if model.remote > 0 {
+							Text("\(model.remote)").font(.system(size: 8, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
+								.padding(.horizontal, 3).background(Capsule().fill(Ink.accent)).offset(x: 3, y: -2).allowsHitTesting(false)
+						}
+					}
 				Round(tint: Ink.ok, tip: "Storage doctor: what takes up space and what can go", action: { model.send(.doctor) }) { Image(systemName: "internaldrive").font(.system(size: 11)) }
 				if let video = ProcessInfo.processInfo.environment["SLYCBAR_CELERY"], FileManager.default.fileExists(atPath: video), ["celery.html", "celery.m4a"].allSatisfy({ FileManager.default.fileExists(atPath: (Bundle.main.resourcePath ?? "") + "/" + $0) }) {
 					Round(tint: Ink.ok, tip: "Celery Man", action: { model.send(.celery) }) { Image(systemName: "leaf").font(.system(size: 11)) }
@@ -1138,6 +1145,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var doctorWin: NSPanel?
 	var polling: Process?
 	var looping: Process?
+	var pulling: Process?
 	var heeding: NSObjectProtocol?
 	var ending: NSObjectProtocol?
 	var ticks = 0
@@ -1551,12 +1559,24 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		dismiss()
 	}
 
+	func pull() {
+		let held = feeds?.rows("SELECT body FROM feeds WHERE name = 'pulls'").first?.text(0) ?? ""
+		let reading = (try? JSONSerialization.jsonObject(with: Data(held.utf8))) as? [String: Any] ?? [:]
+		let unseen = reading["unseen"] as? Int ?? 0
+		if model.remote != unseen {
+			model.remote = unseen
+		}
+		guard pulling?.isRunning != true, Date().timeIntervalSince1970 >= reading["next"] as? Double ?? 0 else { return }
+		pulling = shell(["pulls", "fetch"])
+	}
+
 	func tick() {
 		ticks += 1
 		graph?.tick()
 		if ticks % 3 == 0, looping?.isRunning != true {
 			looping = shell(["loop", "tick"])
 		}
+		pull()
 		if win.isVisible || ticks % 3 == 0 {
 			load()
 		}

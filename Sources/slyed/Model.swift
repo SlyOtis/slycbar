@@ -441,6 +441,9 @@ final class Model: ObservableObject {
 	let grove = Grove()
 	@Published var layers = true
 	let lookout = Lookout()
+	let remote = Remote()
+	@Published var pulled: [Pull] = []
+	var openRemote: () -> Void = {}
 	var beneath = ""
 	@Published var screen = "" {
 		didSet {
