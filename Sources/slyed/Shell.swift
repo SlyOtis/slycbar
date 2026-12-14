@@ -134,22 +134,54 @@ struct Shell: View {
 			}
 			}
 			Section {
-				ForEach(model.pulled) { one in
-					HStack(alignment: .firstTextBaseline, spacing: 5) {
-						Image(systemName: "arrow.triangle.pull").font(.system(size: 9 * model.scale, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 10)
-						VStack(alignment: .leading, spacing: 1) {
-							Text(one.title).font(.system(size: 10.5 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail)
-							Text(one.label + " · " + one.author).font(.system(size: 9 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				let listed = model.pull.map { one in model.pulled.contains { $0.id == one.id } ? model.pulled : [one] + model.pulled } ?? model.pulled
+				ForEach(listed) { one in
+					let current = model.pull?.id == one.id && model.sheeted
+					VStack(alignment: .leading, spacing: 0) {
+						HStack(alignment: .firstTextBaseline, spacing: 5) {
+							Image(systemName: "arrow.triangle.pull").font(.system(size: 9 * model.scale, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 10)
+							VStack(alignment: .leading, spacing: 1) {
+								Text(one.title).font(.system(size: 10.5 * model.scale, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+								Text(one.label + " · " + one.author).font(.system(size: 9 * model.scale)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+							}
+							Spacer(minLength: 2)
+							Text("\(one.unseen)").font(.system(size: 9 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(one.unseen > 0 ? Board.asked : Ink.dim)
+								.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(one.unseen > 0 ? 0.16 : 0)))
 						}
-						Spacer(minLength: 2)
-						Text("\(one.unseen)").font(.system(size: 9 * model.scale, weight: .semibold)).monospacedDigit().foregroundStyle(Board.asked)
-							.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(0.16)))
+						.padding(.horizontal, 4).padding(.vertical, 3)
+						.contentShape(Rectangle())
+						.cursor(.pointingHand).onTapGesture { model.remote.open(one) }
+						.tip(one.title + ", \(one.unseen) remote changes; click reads it in Slyed")
+						if current {
+							VStack(alignment: .leading, spacing: 0) {
+								ForEach(Array((model.remote.filed[one.id] ?? []).filter { !$0.hunks.isEmpty }.enumerated()), id: \.element.id) { at, file in
+									let notes = (model.remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path }.count
+									HStack(spacing: 5) {
+										Image(systemName: file.status == "added" ? "plus.circle" : file.status == "removed" ? "minus.circle" : file.status == "renamed" ? "arrow.right.circle" : "circle.dashed").font(.system(size: 10 * model.scale)).foregroundStyle(PullDiff.tint(file.status))
+										Text("\(at + 1)").monospacedDigit().foregroundStyle(Ink.dim)
+										Text((file.path as NSString).lastPathComponent).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+										Spacer(minLength: 2)
+										if notes > 0 {
+											Label("\(notes)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10 * model.scale)).foregroundStyle(Ink.accent)
+										}
+										Counts(added: file.additions, removed: file.deletions)
+									}
+									.font(.system(size: 10.5 * model.scale))
+									.padding(.horizontal, 4).padding(.vertical, 2)
+									.contentShape(Rectangle())
+									.cursor(.pointingHand).onTapGesture { model.remote.review(one, file.path) }
+									.tip(file.path + "; click goes to its changes")
+									.contextMenu {
+										Button("Compare the Whole File") { model.remote.compare(file, one) }
+										Button("Copy Path") { copy(file.path) }
+									}
+								}
+							}
+							.padding(6)
+						}
 					}
-					.padding(.horizontal, 4).padding(.vertical, 3)
-					.background(RoundedRectangle(cornerRadius: Ink.row).fill(model.screen == "pulls" && model.remote.opened == one.id ? Ink.hover : Color.clear))
-					.contentShape(Rectangle())
-					.cursor(.pointingHand).onTapGesture { model.remote.open(one) }
-					.tip(one.title + ", \(one.unseen) remote changes; click reads it in Slyed")
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(current || (model.screen == "pulls" && model.remote.opened == one.id) ? Ink.hover : Color.clear))
+					.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.line : Color.clear, lineWidth: 1))
 				}
 			}
 		}
@@ -486,7 +518,7 @@ struct Shell: View {
 					if model.screen == "pulls" {
 						RemoteBar(model: model, remote: model.remote)
 					}
-					if !model.pullFile.isEmpty, !model.paged {
+					if model.pull != nil, !model.paged {
 						Toggles {
 							Icon(name: "rectangle", on: model.view == "single", tip: "Single view, the base and the head in one column") { model.look("single") }
 							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the base left and the head right") { model.look("sides") }
@@ -548,7 +580,7 @@ struct Shell: View {
 								.layoutPriority(2)
 							}
 						}
-						if !model.plan.isEmpty || !model.waiting.isEmpty || !model.pulled.isEmpty {
+						if !model.plan.isEmpty || !model.waiting.isEmpty || !model.pulled.isEmpty || model.pull != nil {
 							Color.clear.frame(height: 12)
 								.contentShape(Rectangle())
 								.cursor(.resizeUpDown)

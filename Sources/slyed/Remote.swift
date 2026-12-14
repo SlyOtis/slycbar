@@ -19,6 +19,7 @@ final class Remote: ObservableObject {
 	@Published var reading: Set<Int> = []
 	@Published var busy = ""
 	@Published var spot = ""
+	@Published var draft = ""
 	var plan: [String] = []
 	var verb = ""
 	var blank = false
@@ -28,6 +29,8 @@ final class Remote: ObservableObject {
 	var visit: (String) -> Void = { _ in }
 	var expand: (Pull) -> Void = { _ in }
 	var compare: (PullFile, Pull) -> Void = { _, _ in }
+	var review: (Pull, String) -> Void = { _, _ in }
+	var ask: (Pull) -> Void = { _ in }
 	var send: (Pull, [String], String) -> Void = { _, _, _ in }
 	var act: (Pull, String) -> Void = { _, _ in }
 

@@ -13,7 +13,7 @@ struct PullDiff: View {
 	let visit: (String) -> Void
 	static let cap = 400
 
-	func tint(_ status: String) -> Color {
+	static func tint(_ status: String) -> Color {
 		status == "added" ? Ink.good : status == "removed" ? Ink.bad : status == "renamed" ? Ink.info : Ink.dim
 	}
 
@@ -59,7 +59,7 @@ struct PullDiff: View {
 				Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
 					.contentShape(Rectangle()).cursor(.pointingHand).onTapGesture { fold() }
 					.tip(folded ? "Show the hunks of this file" : "Fold the hunks of this file")
-				PullChip(text: file.status, color: tint(file.status))
+				PullChip(text: file.status, color: PullDiff.tint(file.status))
 				Text(file.path).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.head)
 					.cursor(.pointingHand).onTapGesture { open() }
 					.tip("Open this file's diff on its own, base against head" + (file.previous.isEmpty ? "" : ", renamed from " + file.previous))

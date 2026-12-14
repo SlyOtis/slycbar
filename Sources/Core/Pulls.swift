@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 public enum Pulls {
-	static let usage = "usage: slybar pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]|refresh <id|owner/repo#number>|comment <id>|reply <id> <comment>|line <id> <path> <line> LEFT|RIGHT|review <id> approve|request-changes|comment|merge <id> --method m|methods <id>|close <id>|reopen <id>|ready <id>|diff <id|owner/repo#number> [--json]|file <file id> [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub, comment, reply, line, review, merge, close, reopen and ready write one thing as that login and read the text from stdin; json in a pipe"
+	static let usage = "usage: slybar pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]|refresh <id|owner/repo#number>|comment <id>|reply <id> <comment>|line <id> <path> <line> LEFT|RIGHT|review <id> approve|request-changes|comment|merge <id> --method m|methods <id>|close <id>|reopen <id>|ready <id>|ask <id> [<path> <line> LEFT|RIGHT [<end>]]|diff <id|owner/repo#number> [--json]|file <file id> [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub, comment, reply, line, review, merge, close, reopen and ready write one thing as that login and read the text from stdin, ask has Claude write a review of the pull request or the given lines from the question on stdin and writes nothing to GitHub; json in a pipe"
 	static let feed = "pulls"
 	static let lock = "pulls.lock"
 	static let patience = 60.0
@@ -480,6 +480,28 @@ public enum Pulls {
 		return store.rows("SELECT id FROM pulls WHERE id = ?", [id]).first?.int(0)
 	}
 
+	static let reviewing = """
+	You review a GitHub pull request for the person who will post your words on it as their own. You get the pull request, its conversation so far and its patches, and sometimes the lines they selected and what they want to know. Write only the text they would post: plain GitHub markdown, technical English, short, concrete, naming the file and the line for every point, the bugs and risks first, no greeting, no praise, no summary of what the change does, no heading. When nothing is wrong, say so in one line.
+	"""
+
+	static func ask(_ store: Store, _ id: Int, _ words: [String], _ wanted: String) -> Int32 {
+		guard let one = read(store, id) else { return Base.fail(usage, 2) }
+		files(store, id)
+		var text = markdown(one) + "\n# Patches\n"
+		for file in filed(store, id) {
+			let rows = (file["hunks"] as? [Json] ?? []).flatMap { hunk in [hunk["head"] as? String ?? ""] + (hunk["rows"] as? [Json] ?? []).map { ($0["t"] as? String ?? " ") + ($0["s"] as? String ?? "") } }
+			text += "\n## " + (file["path"] as? String ?? "") + " (" + (file["status"] as? String ?? "") + ")\n" + rows.joined(separator: "\n") + "\n"
+		}
+		text = String(text.prefix(120_000))
+		if words.count > 3 {
+			text += "\n# Selected\n" + words[1] + " line " + words[2] + " on the " + (words[3] == "LEFT" ? "base" : "head") + " side, lines " + words[2] + (words.count > 4 ? "-" + words[4] : "") + "\n"
+		}
+		text += "\n# Asked\n" + (wanted.isEmpty ? words.count > 3 ? "Review the selected lines." : "Review the pull request." : wanted)
+		guard let answer = Memory.ask(text, reviewing)?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty else { return Base.fail("pulls: Claude gave no answer") }
+		Base.say(answer)
+		return 0
+	}
+
 	static func markdown(_ one: Json) -> String {
 		var out = "# " + (one["title"] as? String ?? "") + "\n\n" + [one["repo"] as? String ?? "", "#\(one["number"] as? Int ?? 0)", one["state"] as? String ?? "", one["author"] as? String ?? "", (one["head"] as? String ?? "") + " into " + (one["base"] as? String ?? ""), one["url"] as? String ?? ""].joined(separator: " · ") + "\n\n" + (one["body"] as? String ?? "") + "\n"
 		for item in one["items"] as? [Json] ?? [] {
@@ -529,6 +551,9 @@ public enum Pulls {
 				guard words.count > 3, let line = Int(words[2]), ["LEFT", "RIGHT"].contains(words[3]), !body.isEmpty, let sha = store.rows("SELECT head_sha FROM pulls WHERE id = ?", [id]).first?.text(0), !sha.isEmpty else { return Base.fail(usage, 2) }
 				return post(store, id, "comments", ["-f", "body=" + body, "-f", "commit_id=" + sha, "-f", "path=" + words[1], "-F", "line=\(line)", "-f", "side=" + words[3]])
 			}
+		case "ask":
+			guard let word = words.first, let id = adopt(store, word) else { return Base.fail(usage, 2) }
+			return ask(store, id, words, isatty(0) == 0 ? said() : "")
 		case "refresh":
 			guard let word = words.first, let id = adopt(store, word) else { return Base.fail(usage, 2) }
 			return refetch(store, id) ? 0 : Base.fail("pulls: the pull request could not be read from github")

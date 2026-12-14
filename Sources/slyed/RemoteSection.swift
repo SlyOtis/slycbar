@@ -138,27 +138,64 @@ struct RemoteSection: View {
 	func actions(_ one: Pull) -> some View {
 		let id = String(one.id)
 		let open = one.state == "open"
-		return LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
-			Pill(title: "comment", on: false) { remote.start("top", ["pulls", "comment", id], "comment") }
-				.tip("Write a comment on the pull request, sent to GitHub as the gh login")
+		return HStack(spacing: 2) {
+			Icon(name: "checklist", tip: "Review it like a change: every file's hunks inline or side by side, comments under their lines, approve or request changes from the dialog") { remote.review(one, "") }
+			Icon(name: "sparkles", tip: "Claude reads the pull request, its conversation and its patches and writes a review into a comment you edit before it is sent; nothing goes to GitHub until you press comment") { remote.ask(one) }
+			Rectangle().fill(Ink.line).frame(width: 1, height: 14).padding(.horizontal, 3)
+			Icon(name: "text.bubble", tip: "Comment on the pull request, sent to GitHub as the gh login") { remote.start("top", ["pulls", "comment", id], "comment") }
 			if open {
-				Pill(title: "approve", on: false) { remote.start("top", ["pulls", "review", id, "approve"], "approve", blank: true) }
-					.tip("Approve the pull request with an optional text, sent to GitHub as a review")
-				Pill(title: "request changes", on: false) { remote.start("top", ["pulls", "review", id, "request-changes"], "request changes") }
-					.tip("Request changes with the text, sent to GitHub as a review")
-				Pill(title: "review comment", on: false) { remote.start("top", ["pulls", "review", id, "comment"], "review") }
-					.tip("Comment as a review with the text, neither approving nor requesting changes")
+				Icon(name: "bubble.left.and.text.bubble.right", tip: "Comment as a review, neither approving nor requesting changes") { remote.start("top", ["pulls", "review", id, "comment"], "review") }
 				if one.draft {
-					Pill(title: "ready", on: false) { remote.act(one, "ready") }
-						.tip("Mark the draft ready for review on GitHub")
+					Icon(name: "checkmark.seal", tip: "Mark the draft ready for review on GitHub") { remote.act(one, "ready") }
 				}
-				Pill(title: "merge", on: false) { remote.act(one, "merge") }
-					.tip("Merge it on GitHub with a method the repository allows, after a confirm")
-				Pill(title: "close", on: false) { remote.act(one, "close") }
-					.tip("Close it on GitHub without merging, after a confirm")
+				Icon(name: "arrow.triangle.merge", tip: "Merge it on GitHub with a method the repository allows, after a confirm") { remote.act(one, "merge") }
+				Icon(name: "xmark.circle", tip: "Close it on GitHub without merging, after a confirm") { remote.act(one, "close") }
+				Spacer(minLength: 6)
+				Verdict(accept: false, on: false, tip: "Request changes with the text, sent to GitHub as a review") { remote.start("top", ["pulls", "review", id, "request-changes"], "request changes") }
+					.padding(.trailing, 6)
+				Verdict(accept: true, on: false, tip: "Approve the pull request with an optional text, sent to GitHub as a review") { remote.start("top", ["pulls", "review", id, "approve"], "approve", blank: true) }
 			} else if one.state == "closed" {
-				Pill(title: "reopen", on: false) { remote.act(one, "reopen") }
-					.tip("Reopen it on GitHub")
+				Icon(name: "arrow.uturn.backward.circle", tip: "Reopen it on GitHub") { remote.act(one, "reopen") }
+			}
+		}
+	}
+
+	func files(_ one: Pull) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			if remote.reading.contains(one.id), remote.filed[one.id] == nil {
+				HStack(spacing: 6) {
+					ProgressView().controlSize(.small)
+					Text("reading the files").font(.system(size: 11)).foregroundStyle(Ink.dim)
+				}
+			}
+			if let files = remote.filed[one.id] {
+				if files.isEmpty {
+					Text("GitHub lists no changed file.").font(.system(size: 11)).foregroundStyle(Ink.dim)
+				}
+				ForEach(Array(files.enumerated()), id: \.element.id) { at, file in
+					let notes = (remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path }
+					HStack(spacing: 5) {
+						Image(systemName: file.status == "added" ? "plus.circle" : file.status == "removed" ? "minus.circle" : file.status == "renamed" ? "arrow.right.circle" : "circle.dashed").font(.system(size: 10)).foregroundStyle(PullDiff.tint(file.status))
+						Text("\(at + 1)").monospacedDigit().foregroundStyle(Ink.dim)
+						Text((file.path as NSString).lastPathComponent).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.middle)
+						Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+						Spacer(minLength: 2)
+						if !notes.isEmpty {
+							Label("\(notes.count)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).foregroundStyle(Ink.accent)
+						}
+						Counts(added: file.additions, removed: file.deletions)
+					}
+					.font(.system(size: 11))
+					.padding(.horizontal, 4).padding(.vertical, 2)
+					.contentShape(Rectangle())
+					.cursor(.pointingHand).onTapGesture { remote.review(one, file.path) }
+					.tip(file.path + (file.previous.isEmpty ? "" : ", renamed from " + file.previous) + "; click reviews the pull request from this file")
+					.contextMenu {
+						Button("Review From This File") { remote.review(one, file.path) }
+						Button("Compare the Whole File") { remote.compare(file, one) }
+						Button("Copy Path") { copy(file.path) }
+					}
+				}
 			}
 		}
 	}
@@ -224,7 +261,7 @@ struct RemoteSection: View {
 					PullMarkdown(text: remote.body, visit: remote.visit)
 				}
 				Text("Files").font(.system(size: 11, weight: .semibold))
-				diffs(one)
+				files(one)
 				Text("Conversation").font(.system(size: 11, weight: .semibold))
 				if remote.notes.isEmpty {
 					Text("No review, comment or review comment.").font(.system(size: 11)).foregroundStyle(Ink.dim)

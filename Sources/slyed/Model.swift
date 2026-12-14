@@ -443,8 +443,10 @@ final class Model: ObservableObject {
 	let lookout = Lookout()
 	let remote = Remote()
 	@Published var pulled: [Pull] = []
-	@Published var pullFile = ""
+	@Published var pull: Pull?
 	var commentPull: () -> Void = {}
+	var judgePull: (String) -> Void = { _ in }
+	var askPull: () -> Void = {}
 	var pullLine: (String) -> Void = { _ in }
 	var openRemote: () -> Void = {}
 	var beneath = ""

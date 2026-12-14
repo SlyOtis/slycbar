@@ -111,7 +111,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	var chime: DispatchWorkItem?
 	var searched = 0
 	var firstPair: (String, String)?
-	var comparedPull: Pull?
 	var aimed: [Int] = []
 	var drawn = false
 	var cutRound = 0
@@ -713,7 +712,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func look(_ view: String) {
-		guard model.reviewing || !model.pullFile.isEmpty, model.view != view else { return }
+		guard model.reviewing || model.pull != nil, model.view != view else { return }
 		model.view = view
 		persist { $0["view"] = view }
 		sheet.view = view
@@ -1788,7 +1787,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
-	func loadDiff(_ one: Pull) {
+	func loadDiff(_ one: Pull, then: @escaping () -> Void = {}) {
 		let remote = model.remote
 		guard !remote.reading.contains(one.id) else { return }
 		remote.reading.insert(one.id)
@@ -1804,6 +1803,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 						self.model.status = "slybar pulls could not read the files of " + one.label
 					}
 					remote.noted[one.id] = self.pullNotes(read)
+					if code == 0 {
+						then()
+					}
 				}
 			}
 		}
@@ -1893,19 +1895,131 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func commentPull() {
-		guard let one = comparedPull, let pick = sheet.selections().first, pick.hunk < sheet.hunks.count else {
+		guard let one = model.pull, let pick = sheet.selections().first, pick.hunk < sheet.hunks.count, sheet.hunks[pick.hunk].change < sheet.paths.count else {
 			model.status = "select the lines to comment on in the diff first"
 			return
 		}
-		let right = sheet.hunks[pick.hunk].rows.contains { ($0["b"] as? Int ?? 0) == pick.end && $0["t"] as? String != "-" }
-		aimed = [one.id, pick.end, right ? 1 : 0]
+		let hunk = sheet.hunks[pick.hunk]
+		let right = hunk.rows.contains { ($0["b"] as? Int ?? 0) == pick.end && $0["t"] as? String != "-" }
+		aimed = [one.id, pick.end, right ? 1 : 0, hunk.change]
 		model.palette = "github"
 		model.query = ""
 	}
 
 	func sendPullLine(_ text: String) {
-		guard let one = comparedPull, aimed.count == 3, let file = model.pullFile.isEmpty ? nil : model.pullFile else { return }
-		sendPull(one, ["pulls", "line", String(one.id), file, String(aimed[1]), aimed[2] == 1 ? "RIGHT" : "LEFT"], text)
+		guard let one = model.pull, aimed.count == 4, aimed[3] < sheet.paths.count else { return }
+		sendPull(one, ["pulls", "line", String(one.id), sheet.paths[aimed[3]], String(aimed[1]), aimed[2] == 1 ? "RIGHT" : "LEFT"], text)
+	}
+
+	func selected() -> [String] {
+		guard let pick = sheet.selections().first, pick.hunk < sheet.hunks.count, sheet.hunks[pick.hunk].change < sheet.paths.count else { return [] }
+		let hunk = sheet.hunks[pick.hunk]
+		let right = hunk.rows.contains { ($0["b"] as? Int ?? 0) == pick.end && $0["t"] as? String != "-" }
+		return [sheet.paths[hunk.change], String(pick.end), right ? "RIGHT" : "LEFT", String(pick.line)]
+	}
+
+	func judgePull(_ verb: String) {
+		guard let one = model.pull else { return }
+		let text = model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		let id = String(one.id)
+		var args: [String]
+		switch verb {
+		case "comment":
+			let spot = selected()
+			args = spot.isEmpty ? ["pulls", "comment", id] : ["pulls", "line", id] + spot.prefix(3)
+		default:
+			args = ["pulls", "review", id, verb]
+		}
+		guard !text.isEmpty || verb == "approve" else {
+			model.status = "write the text in the field first"
+			return
+		}
+		model.status = "sending to GitHub"
+		slybar(args, input: Data(text.utf8)) { code, _ in
+			self.model.status = code == 0 ? (verb == "comment" ? "comment" : verb.replacingOccurrences(of: "-", with: " ")) + " sent to " + one.label : "slybar pulls: GitHub refused it, nothing was sent"
+			guard code == 0 else { return }
+			self.model.pulse.draft = ""
+			self.refreshPull(one)
+		}
+	}
+
+	func askPull(_ one: Pull) {
+		let inside = model.pull?.id == one.id && model.sheeted
+		let spot = inside ? selected() : []
+		let asked = inside ? model.pulse.draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+		model.status = "Claude reads " + one.label + (spot.isEmpty ? "" : " at " + (spot[0] as NSString).lastPathComponent + ":" + spot[1])
+		slybar(["pulls", "ask", String(one.id)] + (spot.isEmpty ? [] : [spot[0], spot[3], spot[2], spot[1]]), input: Data(asked.utf8)) { code, out in
+			let answer = out.trimmingCharacters(in: .whitespacesAndNewlines)
+			guard code == 0, !answer.isEmpty else {
+				self.model.status = "Claude gave no review of " + one.label
+				return
+			}
+			self.model.status = "Claude's review is in the field, edit it and send it or drop it; nothing went to GitHub"
+			if inside {
+				self.model.pulse.draft = answer
+			} else {
+				self.model.remote.draft = answer
+				self.model.remote.start("top", ["pulls", "comment", String(one.id)], "comment")
+			}
+		}
+	}
+
+	func reviewPull(_ one: Pull, _ path: String) {
+		guard let files = model.remote.filed[one.id] else {
+			model.status = "reading the files of " + one.label
+			loadDiff(one) { self.reviewPull(one, path) }
+			return
+		}
+		var hunks: [Hunk] = []
+		var paths: [String] = []
+		var sections: [Sheet.Section] = []
+		var placed: [Int: [(row: Int, text: String)]] = [:]
+		let notes = (model.remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.line > 0 }
+		for file in files where !file.hunks.isEmpty {
+			let start = hunks.count
+			for (n, part) in file.hunks.enumerated() {
+				let rows: [[String: Any]] = part.rows.map { ["t": $0.t, "a": $0.a, "b": $0.b, "s": $0.s] }
+				let plus = part.rows.filter { $0.t == "+" }.map(\.b)
+				let minus = part.rows.filter { $0.t == "-" }.map(\.a)
+				let lines = plus.isEmpty ? minus : plus
+				var hunk = Hunk(id: hunks.count, change: paths.count, part: n + 1, side: plus.isEmpty ? "base" : "proposed", line: lines.first ?? 1, end: lines.last ?? 1, rows: rows)
+				hunk.added = plus.count
+				hunk.removed = minus.count
+				hunk.pairs = pairs(rows)
+				for note in notes where note.path == file.path {
+					let left = note.side == "LEFT"
+					guard let row = part.rows.lastIndex(where: { left ? $0.t != "+" && $0.a == note.line : $0.t != "-" && $0.b == note.line }) else { continue }
+					placed[hunk.id, default: []].append((row, note.author + ": " + note.body))
+				}
+				hunks.append(hunk)
+			}
+			paths.append(file.path)
+			sections.append(Sheet.Section(title: (file.path as NSString).lastPathComponent, detail: file.path, added: file.additions, removed: file.deletions, ids: Array(start..<hunks.count)))
+		}
+		guard !hunks.isEmpty else {
+			model.status = one.label + " has no textual diff to review"
+			return
+		}
+		stash()
+		model.screen = ""
+		model.step = -1
+		model.hunk = -1
+		model.comparing = one.label
+		model.pull = one
+		displayed = false
+		model.file = ""
+		model.media = ""
+		model.tracked = false
+		model.diff = false
+		model.sides = model.view == "sides"
+		win.title = one.label + " " + one.title
+		loading += 1
+		fill(hunks, paths, sections, model.view)
+		sheet.notes = placed
+		let first = sections.first { $0.detail == path }?.ids.first ?? 0
+		sheet.focus(first)
+		model.sheeted = true
+		model.region = "region \(first + 1) of \(hunks.count)"
 	}
 
 	func openPull(_ one: Pull) {
@@ -1943,8 +2057,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			self.model.step = -1
 			self.model.hunk = -1
 			self.model.comparing = one.label + " " + file.path
-			self.model.pullFile = file.path
-			self.comparedPull = one
+			self.model.pull = one
 			self.model.region = ""
 			self.model.view = "sides"
 			self.displayed = false
@@ -3283,8 +3396,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func leave() {
-		let returning = !model.pullFile.isEmpty
-		model.pullFile = ""
+		let returning = model.pull != nil
+		model.pull = nil
 		defer {
 			if returning {
 				DispatchQueue.main.async { self.openScreen("pulls") }
@@ -5633,7 +5746,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return nil
 				}
 			}
-			if !self.model.reviewing, self.model.sheeted || self.model.noting, self.model.palette.isEmpty, !self.model.boardOpen, self.struck("ask", event) || self.struck("accept", event), !self.model.pulse.draft.isEmpty {
+			if !self.model.reviewing, self.model.pull == nil, self.model.sheeted || self.model.noting, self.model.palette.isEmpty, !self.model.boardOpen, self.struck("ask", event) || self.struck("accept", event), !self.model.pulse.draft.isEmpty {
 				self.ask(self.model.pulse.draft)
 				self.model.pulse.draft = ""
 				return nil
@@ -5830,6 +5943,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.remote.send = { [unowned self] in self.sendPull($0, $1, $2) }
 		model.remote.act = { [unowned self] in self.actPull($0, $1) }
 		model.commentPull = { [unowned self] in self.commentPull() }
+		model.judgePull = { [unowned self] in self.judgePull($0) }
+		model.askPull = { [unowned self] in if let one = self.model.pull { self.askPull(one) } }
+		model.remote.review = { [unowned self] in self.reviewPull($0, $1) }
+		model.remote.ask = { [unowned self] in self.askPull($0) }
 		model.pullLine = { [unowned self] in self.sendPullLine($0) }
 		model.openInsight = { [unowned self] in self.insightPanel(nil) }
 		model.insight.load = { [unowned self] in self.loadInsight() }

@@ -11,6 +11,12 @@ struct PullComposer: View {
 		remote.blank || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 	}
 
+	func take() {
+		guard !remote.draft.isEmpty else { return }
+		text = remote.draft
+		remote.draft = ""
+	}
+
 	var body: some View {
 		VStack(alignment: .leading, spacing: 4) {
 			TextEditor(text: $text).font(.system(size: 12)).scrollContentBackground(.hidden).cursor(.iBeam).background(Thin(editor: true)).frame(minHeight: 56, maxHeight: 160)
@@ -28,5 +34,7 @@ struct PullComposer: View {
 		.padding(6)
 		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well))
 		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.accent.opacity(0.45), lineWidth: 1))
+		.onAppear(perform: take)
+		.onChange(of: remote.draft) { take() }
 	}
 }
