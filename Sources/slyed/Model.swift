@@ -444,6 +444,8 @@ final class Model: ObservableObject {
 	let remote = Remote()
 	@Published var pulled: [Pull] = []
 	@Published var pullFile = ""
+	var commentPull: () -> Void = {}
+	var pullLine: (String) -> Void = { _ in }
 	var openRemote: () -> Void = {}
 	var beneath = ""
 	@Published var screen = "" {
@@ -714,7 +716,7 @@ final class Model: ObservableObject {
 	func search() {
 		let q = query.lowercased()
 		at = 0
-		if palette == "line" || palette == "comment" || palette == "answer" || palette == "order" {
+		if palette == "line" || palette == "comment" || palette == "answer" || palette == "order" || palette == "github" {
 			results = []
 			return
 		}
@@ -868,6 +870,14 @@ final class Model: ObservableObject {
 			close()
 			if let agent, !text.trimmingCharacters(in: .whitespaces).isEmpty {
 				answer(agent, text)
+			}
+			return
+		}
+		if palette == "github" {
+			let text = query
+			close()
+			if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+				pullLine(text)
 			}
 			return
 		}

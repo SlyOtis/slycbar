@@ -18,12 +18,18 @@ final class Remote: ObservableObject {
 	@Published var folded: Set<Int> = []
 	@Published var reading: Set<Int> = []
 	@Published var busy = ""
+	@Published var spot = ""
+	var plan: [String] = []
+	var verb = ""
+	var blank = false
 	var shown: [Pull] = []
 	var load: () -> Void = {}
 	var open: (Pull) -> Void = { _ in }
 	var visit: (String) -> Void = { _ in }
 	var expand: (Pull) -> Void = { _ in }
 	var compare: (PullFile, Pull) -> Void = { _, _ in }
+	var send: (Pull, [String], String) -> Void = { _, _, _ in }
+	var act: (Pull, String) -> Void = { _, _ in }
 
 	var notes: [PullNote] {
 		noted[opened] ?? []
@@ -47,6 +53,18 @@ final class Remote: ObservableObject {
 
 	static func full(_ stamp: String) -> String {
 		parse(stamp).map { $0.formatted(date: .abbreviated, time: .shortened) } ?? stamp
+	}
+
+	func start(_ at: String, _ args: [String], _ word: String, blank empty: Bool = false) {
+		plan = args
+		verb = word
+		blank = empty
+		spot = at
+	}
+
+	func cancel() {
+		spot = ""
+		plan = []
 	}
 
 	func clear() {

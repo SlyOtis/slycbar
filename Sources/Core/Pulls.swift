@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 public enum Pulls {
-	static let usage = "usage: slybar pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]|refresh <id|owner/repo#number>|diff <id|owner/repo#number> [--json]|file <file id> [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub; json in a pipe"
+	static let usage = "usage: slybar pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]|refresh <id|owner/repo#number>|comment <id>|reply <id> <comment>|line <id> <path> <line> LEFT|RIGHT|review <id> approve|request-changes|comment|merge <id> --method m|methods <id>|close <id>|reopen <id>|ready <id>|diff <id|owner/repo#number> [--json]|file <file id> [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub, comment, reply, line, review, merge, close, reopen and ready write one thing as that login and read the text from stdin; json in a pipe"
 	static let feed = "pulls"
 	static let lock = "pulls.lock"
 	static let patience = 60.0
@@ -445,6 +445,31 @@ public enum Pulls {
 
 
 
+	static func said() -> String {
+		String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+	}
+
+	static func act(_ store: Store, _ id: Int, _ words: [String], input: String? = nil) -> Int32 {
+		guard let row = store.rows("SELECT repo, number FROM pulls WHERE id = ?", [id]).first else { return Base.fail(usage, 2) }
+		let ran = Base.run("gh", ["pr", words[0], "\(row.int(1))", "--repo", row.text(0)] + words.dropFirst(), input: input, quiet: false)
+		guard ran.code == 0 else { return Base.fail("pulls: gh pr \(words[0]) was refused", 1) }
+		return refetch(store, id) ? 0 : Base.fail("pulls: done, and the pull request could not be read again", 1)
+	}
+
+	static func post(_ store: Store, _ id: Int, _ path: String, _ fields: [String]) -> Int32 {
+		guard let row = store.rows("SELECT repo, number FROM pulls WHERE id = ?", [id]).first else { return Base.fail(usage, 2) }
+		let ran = Base.run("gh", ["api", "-i", "-X", "POST", "repos/" + row.text(0) + "/pulls/\(row.int(1))/" + path] + fields, quiet: false)
+		guard ran.out.hasPrefix("HTTP/"), ran.out.split(separator: " ").dropFirst().first.map({ $0.hasPrefix("2") }) == true else { return Base.fail("pulls: github refused " + path, 1) }
+		return refetch(store, id) ? 0 : Base.fail("pulls: done, and the pull request could not be read again", 1)
+	}
+
+	static func methods(_ store: Store, _ id: Int) -> [String] {
+		guard let row = store.rows("SELECT repo FROM pulls WHERE id = ?", [id]).first else { return [] }
+		let got = call(["repos/" + row.text(0)])
+		guard got.status == 200, let repo = Base.parse(got.body) else { return [] }
+		return [("squash", "allow_squash_merge"), ("merge", "allow_merge_commit"), ("rebase", "allow_rebase_merge")].filter { repo[$0.1] as? Bool == true }.map(\.0)
+	}
+
 	static func adopt(_ store: Store, _ word: String) -> Int? {
 		if word.contains("#") {
 			let parts = word.components(separatedBy: "#")
@@ -475,6 +500,35 @@ public enum Pulls {
 			guard let word = words.first, let id = adopt(store, word), let one = read(store, id) else { return Base.fail(usage, 2) }
 			Base.say(piped ? Base.text(one) : markdown(one))
 			return 0
+		case "comment", "reply", "line", "review", "merge", "close", "reopen", "ready", "methods":
+			guard let word = words.first, let id = adopt(store, word) else { return Base.fail(usage, 2) }
+			switch args[0] {
+			case "methods":
+				Base.say(methods(store, id).joined(separator: " "))
+				return 0
+			case "close", "reopen", "ready":
+				return act(store, id, [args[0]])
+			case "merge":
+				guard let method = named["method"], methods(store, id).contains(method) else { return Base.fail("pulls: the repository does not allow that merge method, slybar pulls methods \(word) lists them", 2) }
+				return act(store, id, ["merge", "--" + method])
+			default:
+				break
+			}
+			let body = said()
+			switch args[0] {
+			case "comment":
+				guard !body.isEmpty else { return Base.fail(usage, 2) }
+				return act(store, id, ["comment", "--body-file", "-"], input: body)
+			case "review":
+				guard words.count > 1, let flag = ["approve": "--approve", "request-changes": "--request-changes", "comment": "--comment"][words[1]], !body.isEmpty || words[1] == "approve" else { return Base.fail(usage, 2) }
+				return act(store, id, ["review", flag] + (body.isEmpty ? [] : ["--body-file", "-"]), input: body)
+			case "reply":
+				guard words.count > 1, let comment = words[1].split(separator: ":").last.flatMap({ Int($0) }), !body.isEmpty else { return Base.fail(usage, 2) }
+				return post(store, id, "comments/\(comment)/replies", ["-f", "body=" + body])
+			default:
+				guard words.count > 3, let line = Int(words[2]), ["LEFT", "RIGHT"].contains(words[3]), !body.isEmpty, let sha = store.rows("SELECT head_sha FROM pulls WHERE id = ?", [id]).first?.text(0), !sha.isEmpty else { return Base.fail(usage, 2) }
+				return post(store, id, "comments", ["-f", "body=" + body, "-f", "commit_id=" + sha, "-f", "path=" + words[1], "-F", "line=\(line)", "-f", "side=" + words[3]])
+			}
 		case "refresh":
 			guard let word = words.first, let id = adopt(store, word) else { return Base.fail(usage, 2) }
 			return refetch(store, id) ? 0 : Base.fail("pulls: the pull request could not be read from github")

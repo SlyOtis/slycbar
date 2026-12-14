@@ -15,6 +15,7 @@ struct PullComment: View {
 	let note: PullNote
 	let visit: (String) -> Void
 	var lead = true
+	var reply: (() -> Void)?
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 2) {
@@ -32,6 +33,9 @@ struct PullComment: View {
 					PullChip(text: "new", color: Ink.accent)
 				}
 				Text(Remote.age(note.created)).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip(Remote.full(note.created))
+				if let reply {
+					Act(name: "arrowshape.turn.up.left", tip: "Reply in this thread, sent to GitHub as the gh login") { reply() }
+				}
 				if !note.url.isEmpty {
 					Act(name: "safari", tip: "Open this on GitHub in Slyb, return") { visit(note.url) }
 				}
@@ -40,7 +44,7 @@ struct PullComment: View {
 				Text(note.path + (note.line > 0 ? ":\(note.line)" : "")).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head).textSelection(.enabled).cursor(.iBeam)
 			}
 			if !note.body.isEmpty {
-				Markdown(model: model, text: note.body)
+				PullMarkdown(text: note.body, visit: visit)
 			}
 		}
 		.padding(6)

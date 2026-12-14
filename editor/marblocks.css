@@ -69,6 +69,16 @@ body {
   padding: 1.5rem 0;
 }
 
+.np-read #app {
+  padding: 0;
+}
+
+.np-read .np-doc {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
 .np-doc {
   --np-pad: clamp(0.75rem, 4vw, 2rem);
   box-sizing: border-box;

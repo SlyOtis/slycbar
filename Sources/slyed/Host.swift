@@ -111,6 +111,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	var chime: DispatchWorkItem?
 	var searched = 0
 	var firstPair: (String, String)?
+	var comparedPull: Pull?
+	var aimed: [Int] = []
 	var drawn = false
 	var cutRound = 0
 	var repos: [String: String] = [:]
@@ -1819,6 +1821,93 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
+	func applyPull(_ one: Pull, _ read: [String: Any]?) {
+		let remote = model.remote
+		remote.noted[one.id] = pullNotes(read)
+		guard remote.opened == one.id else { return }
+		remote.body = read?["body"] as? String ?? ""
+		remote.info = PullInfo(mergeState: read?["merge_state"] as? String ?? "", labels: read?["labels"] as? [String] ?? [], assignees: read?["assignees"] as? [String] ?? [], requested: read?["requested"] as? [String] ?? [],
+			checks: read?["checks"] as? [[String]] ?? [], mergedAt: read?["merged_at"] as? String ?? "", closedAt: read?["closed_at"] as? String ?? "", mergedBy: read?["merged_by"] as? String ?? "")
+	}
+
+	func refreshPull(_ one: Pull) {
+		DispatchQueue.global().async {
+			let read = library().flatMap { Pulls.read($0, one.id) }
+			DispatchQueue.main.async {
+				self.applyPull(one, read)
+				self.loadRemote()
+			}
+		}
+	}
+
+	func sendPull(_ one: Pull, _ args: [String], _ text: String) {
+		model.status = "sending to GitHub"
+		slybar(args, input: Data(text.utf8)) { code, _ in
+			self.model.status = code == 0 ? "sent to " + one.label : "slybar pulls: GitHub refused it, nothing was sent"
+			if code == 0 {
+				self.model.remote.cancel()
+				self.refreshPull(one)
+			}
+		}
+	}
+
+	func actPull(_ one: Pull, _ verb: String) {
+		func run(_ args: [String]) {
+			model.status = "sending to GitHub"
+			slybar(args) { code, _ in
+				self.model.status = code == 0 ? verb + " done on " + one.label : "slybar pulls: GitHub refused the " + verb + ", nothing changed"
+				if code == 0 {
+					self.refreshPull(one)
+				}
+			}
+		}
+		let id = String(one.id)
+		switch verb {
+		case "merge":
+			slybar(["pulls", "methods", id]) { _, out in
+				let allowed = out.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+				guard !allowed.isEmpty else {
+					self.model.status = "the repository of " + one.label + " allows no merge method"
+					return
+				}
+				let alert = NSAlert()
+				alert.messageText = "Merge " + one.label + " into " + one.base + "?"
+				alert.informativeText = one.title + "\nThis merges it on GitHub as the gh login, with the method you press."
+				allowed.forEach { alert.addButton(withTitle: $0.prefix(1).uppercased() + $0.dropFirst()) }
+				alert.addButton(withTitle: "Cancel")
+				let pressed = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+				guard pressed >= 0, pressed < allowed.count else { return }
+				run(["pulls", "merge", id, "--method", allowed[pressed]])
+			}
+		case "close":
+			let alert = NSAlert()
+			alert.messageText = "Close " + one.label + "?"
+			alert.informativeText = one.title + "\nThis closes it on GitHub as the gh login; reopen puts it back."
+			alert.addButton(withTitle: "Close")
+			alert.addButton(withTitle: "Cancel")
+			guard alert.runModal() == .alertFirstButtonReturn else { return }
+			run(["pulls", "close", id])
+		default:
+			run(["pulls", verb, id])
+		}
+	}
+
+	func commentPull() {
+		guard let one = comparedPull, let pick = sheet.selections().first, pick.hunk < sheet.hunks.count else {
+			model.status = "select the lines to comment on in the diff first"
+			return
+		}
+		let right = sheet.hunks[pick.hunk].rows.contains { ($0["b"] as? Int ?? 0) == pick.end && $0["t"] as? String != "-" }
+		aimed = [one.id, pick.end, right ? 1 : 0]
+		model.palette = "github"
+		model.query = ""
+	}
+
+	func sendPullLine(_ text: String) {
+		guard let one = comparedPull, aimed.count == 3, let file = model.pullFile.isEmpty ? nil : model.pullFile else { return }
+		sendPull(one, ["pulls", "line", String(one.id), file, String(aimed[1]), aimed[2] == 1 ? "RIGHT" : "LEFT"], text)
+	}
+
 	func openPull(_ one: Pull) {
 		if model.screen != "pulls" {
 			openScreen("pulls")
@@ -1831,10 +1920,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let read = library().flatMap { Pulls.read($0, one.id) }
 			DispatchQueue.main.async {
 				guard remote.opened == one.id else { return }
-				remote.body = read?["body"] as? String ?? ""
-				remote.noted[one.id] = self.pullNotes(read)
-				remote.info = PullInfo(mergeState: read?["merge_state"] as? String ?? "", labels: read?["labels"] as? [String] ?? [], assignees: read?["assignees"] as? [String] ?? [], requested: read?["requested"] as? [String] ?? [],
-					checks: read?["checks"] as? [[String]] ?? [], mergedAt: read?["merged_at"] as? String ?? "", closedAt: read?["closed_at"] as? String ?? "", mergedBy: read?["merged_by"] as? String ?? "")
+				self.applyPull(one, read)
 				if remote.filed[one.id] == nil {
 					self.loadDiff(one)
 				}
@@ -1858,6 +1944,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			self.model.hunk = -1
 			self.model.comparing = one.label + " " + file.path
 			self.model.pullFile = file.path
+			self.comparedPull = one
 			self.model.region = ""
 			self.model.view = "sides"
 			self.displayed = false
@@ -5740,6 +5827,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.remote.visit = { [unowned self] in self.visitPull($0) }
 		model.remote.expand = { [unowned self] in self.expandPull($0) }
 		model.remote.compare = { [unowned self] in self.comparePull($0, $1) }
+		model.remote.send = { [unowned self] in self.sendPull($0, $1, $2) }
+		model.remote.act = { [unowned self] in self.actPull($0, $1) }
+		model.commentPull = { [unowned self] in self.commentPull() }
+		model.pullLine = { [unowned self] in self.sendPullLine($0) }
 		model.openInsight = { [unowned self] in self.insightPanel(nil) }
 		model.insight.load = { [unowned self] in self.loadInsight() }
 		model.insight.open = { [unowned self] in self.openBox($0) }

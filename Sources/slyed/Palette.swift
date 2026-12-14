@@ -42,7 +42,7 @@ struct Palette: View {
 				Rectangle().fill(Ink.line).frame(height: 1)
 			}
 			HStack(spacing: 8) {
-				Image(systemName: model.palette == "answer" ? "arrowshape.turn.up.left" : model.palette == "comment" ? "text.bubble" : model.palette == "order" ? "list.bullet.clipboard" : model.palette == "line" ? "number" : "magnifyingglass").font(.system(size: 13)).foregroundStyle(Ink.dim)
+				Image(systemName: model.palette == "answer" ? "arrowshape.turn.up.left" : model.palette == "comment" ? "text.bubble" : model.palette == "order" ? "list.bullet.clipboard" : model.palette == "line" ? "number" : model.palette == "github" ? "text.bubble" : "magnifyingglass").font(.system(size: 13)).foregroundStyle(Ink.dim)
 				if model.palette == "search", !model.scope.isEmpty {
 					HStack(spacing: 3) {
 						Text("@" + (["scout": "inspiration", "design": "designer"][model.scope] ?? model.scope)).font(.system(size: 11, weight: .semibold))
@@ -56,7 +56,7 @@ struct Palette: View {
 					}
 					.tip("Searching this page only; click searches everywhere")
 				}
-			TextField(model.palette == "line" ? "Go to line" : model.palette == "answer" ? "Answer the agent" : model.palette == "order" ? "The order to plan, Claude Code reads the repo and drafts the tasks" : model.palette == "comment" ? (model.step >= 0 ? "Comment on this change, it goes with accept or reject" : "Comment to the agent on this spot") : model.palette == "recent" ? "Recent files" : model.scope == "board" ? "Search the tasks: number, title, kind, status, branch, session" : model.scope == "scout" ? "Search the repos and posts: name, description, tag, words or /regexp/" : model.scope == "memory" ? "Search the records, words or /regexp/" : model.scope == "git" ? "Search the branches, repos and tasks" : model.scope == "settings" ? "Search the settings: name, section or what it does" : model.palette == "search" ? "Search actions, files and text" : "Go to file, or type / or ~ to browse", text: $model.query)
+			TextField(model.palette == "line" ? "Go to line" : model.palette == "github" ? "Comment on the selected line, it is sent to GitHub on this pull request" : model.palette == "answer" ? "Answer the agent" : model.palette == "order" ? "The order to plan, Claude Code reads the repo and drafts the tasks" : model.palette == "comment" ? (model.step >= 0 ? "Comment on this change, it goes with accept or reject" : "Comment to the agent on this spot") : model.palette == "recent" ? "Recent files" : model.scope == "board" ? "Search the tasks: number, title, kind, status, branch, session" : model.scope == "scout" ? "Search the repos and posts: name, description, tag, words or /regexp/" : model.scope == "memory" ? "Search the records, words or /regexp/" : model.scope == "git" ? "Search the branches, repos and tasks" : model.scope == "settings" ? "Search the settings: name, section or what it does" : model.palette == "search" ? "Search actions, files and text" : "Go to file, or type / or ~ to browse", text: $model.query)
 				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 14)).padding(.vertical, 10)
 				.focused($focus)
 				.onSubmit { model.pick() }

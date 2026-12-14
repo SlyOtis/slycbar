@@ -1,4 +1,4 @@
-import { marBlockEditorDefaultCommands, marDocumentFromMarkdown, marDocumentToMarkdown, mountBlockEditor, normalize, registerBlockView } from '@nimling/marblocks/element'
+import { marBlockEditorDefaultCommands, marDocumentFromMarkdown, marDocumentToMarkdown, mountBlockEditor, mountBlockReader, normalize, registerBlockView } from '@nimling/marblocks/element'
 import '@nimling/marblocks/dist/element/style.css'
 import './marblocks.css'
 
@@ -366,15 +366,28 @@ docEl.addEventListener('keydown', (event) => {
 }, true)
 document.getElementById('app').append(docEl)
 
-const editor = mountBlockEditor(editorEl, {
-  contentType: 'markdown',
-  slashCommands: marBlockEditorDefaultCommands.filter((command) => SLASH.has(command.title)),
-  onChange: schedule,
-  onOpenOverlay: openOverlay,
-  onCloseOverlay: closeOverlay,
-})
+const reading = window.marblocksRead === true
+document.documentElement.classList.toggle('np-read', reading)
 
-window.marblocks = (value) => {
+const editor = reading
+  ? mountBlockReader(editorEl, { contentType: 'markdown' })
+  : mountBlockEditor(editorEl, {
+      contentType: 'markdown',
+      slashCommands: marBlockEditorDefaultCommands.filter((command) => SLASH.has(command.title)),
+      onChange: schedule,
+      onOpenOverlay: openOverlay,
+      onCloseOverlay: closeOverlay,
+    })
+
+const measure = () => window.webkit?.messageHandlers?.height?.postMessage(Math.ceil(editorEl.getBoundingClientRect().height))
+
+if (reading) {
+  new ResizeObserver(measure).observe(editorEl)
+  window.marblocks = (value) => {
+    editor.engine.setContent(normalize(marDocumentFromMarkdown(value.replace(/\r\n?/g, '\n'))))
+    measure()
+  }
+} else window.marblocks = (value) => {
   const echo = pending.lastIndexOf(value)
   if (value === shown || echo >= 0) {
     pending = pending.slice(echo + 1)

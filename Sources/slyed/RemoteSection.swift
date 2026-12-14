@@ -31,7 +31,7 @@ struct RemoteSection: View {
 					Text("GitHub lists no changed file.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 				}
 				ForEach(files) { file in
-					PullDiff(model: model, file: file, notes: (remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path }, folded: remote.folded.contains(file.id),
+					PullDiff(model: model, remote: remote, pull: one, file: file, notes: (remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path }, folded: remote.folded.contains(file.id),
 						fold: { remote.folded.formSymmetricDifference([file.id]) }, open: { remote.compare(file, one) }, visit: remote.visit)
 				}
 			}
@@ -135,6 +135,34 @@ struct RemoteSection: View {
 		}
 	}
 
+	func actions(_ one: Pull) -> some View {
+		let id = String(one.id)
+		let open = one.state == "open"
+		return LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
+			Pill(title: "comment", on: false) { remote.start("top", ["pulls", "comment", id], "comment") }
+				.tip("Write a comment on the pull request, sent to GitHub as the gh login")
+			if open {
+				Pill(title: "approve", on: false) { remote.start("top", ["pulls", "review", id, "approve"], "approve", blank: true) }
+					.tip("Approve the pull request with an optional text, sent to GitHub as a review")
+				Pill(title: "request changes", on: false) { remote.start("top", ["pulls", "review", id, "request-changes"], "request changes") }
+					.tip("Request changes with the text, sent to GitHub as a review")
+				Pill(title: "review comment", on: false) { remote.start("top", ["pulls", "review", id, "comment"], "review") }
+					.tip("Comment as a review with the text, neither approving nor requesting changes")
+				if one.draft {
+					Pill(title: "ready", on: false) { remote.act(one, "ready") }
+						.tip("Mark the draft ready for review on GitHub")
+				}
+				Pill(title: "merge", on: false) { remote.act(one, "merge") }
+					.tip("Merge it on GitHub with a method the repository allows, after a confirm")
+				Pill(title: "close", on: false) { remote.act(one, "close") }
+					.tip("Close it on GitHub without merging, after a confirm")
+			} else if one.state == "closed" {
+				Pill(title: "reopen", on: false) { remote.act(one, "reopen") }
+					.tip("Reopen it on GitHub")
+			}
+		}
+	}
+
 	func detail(_ one: Pull) -> some View {
 		let reviews = reviewers()
 		return ScrollView {
@@ -185,11 +213,15 @@ struct RemoteSection: View {
 				if !remote.info.checks.isEmpty {
 					checks(one)
 				}
+				actions(one)
+				if remote.spot == "top" {
+					PullComposer(remote: remote, one: one)
+				}
 				Rectangle().fill(Ink.line).frame(height: 1)
 				if remote.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
 					Text("No description.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 				} else {
-					Markdown(model: model, text: remote.body)
+					PullMarkdown(text: remote.body, visit: remote.visit)
 				}
 				Text("Files").font(.system(size: 11, weight: .semibold))
 				diffs(one)
@@ -197,7 +229,12 @@ struct RemoteSection: View {
 				if remote.notes.isEmpty {
 					Text("No review, comment or review comment.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 				}
-				ForEach(remote.notes) { PullComment(model: model, note: $0, visit: remote.visit) }
+				ForEach(remote.notes) { note in
+					PullComment(model: model, note: note, visit: remote.visit, reply: note.kind == "review_comment" ? { remote.start("reply:" + note.remote, ["pulls", "reply", String(one.id), note.replyTo.isEmpty ? note.remote : note.replyTo], "reply") } : nil)
+					if remote.spot == "reply:" + note.remote {
+						PullComposer(remote: remote, one: one)
+					}
+				}
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
 			.padding(.trailing, 6)

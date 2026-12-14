@@ -3,6 +3,8 @@ import SwiftUI
 
 struct PullDiff: View {
 	let model: Model
+	let remote: Remote
+	let pull: Pull
 	let file: PullFile
 	let notes: [PullNote]
 	let folded: Bool
@@ -21,7 +23,24 @@ struct PullDiff: View {
 		}
 	}
 
+	func spot(_ row: PullRow) -> String {
+		"line:\(file.id):\(row.id)"
+	}
+
 	func line(_ row: PullRow) -> some View {
+		Hover { over in
+			self.cells(row)
+				.overlay(alignment: .leading) {
+					if over, row.t != "-" ? row.b > 0 : row.a > 0 {
+						Act(name: "plus.bubble", tip: "Comment on this line: sent to GitHub as a review comment on this pull request") {
+							remote.start(spot(row), ["pulls", "line", String(pull.id), file.path, String(row.t == "-" ? row.a : row.b), row.t == "-" ? "LEFT" : "RIGHT"], "comment")
+						}
+					}
+				}
+		}
+	}
+
+	func cells(_ row: PullRow) -> some View {
 		HStack(alignment: .firstTextBaseline, spacing: 6) {
 			Text(row.a > 0 ? "\(row.a)" : "").frame(width: 34, alignment: .trailing)
 			Text(row.b > 0 ? "\(row.b)" : "").frame(width: 34, alignment: .trailing)
@@ -62,7 +81,13 @@ struct PullDiff: View {
 					ForEach(hunk.rows.prefix(PullDiff.cap)) { row in
 						line(row)
 						ForEach(anchored(row)) { note in
-							PullComment(model: model, note: note, visit: visit, lead: false).padding(.leading, 82).padding(.trailing, 6).padding(.vertical, 2)
+							PullComment(model: model, note: note, visit: visit, lead: false, reply: { remote.start("reply:" + note.remote, ["pulls", "reply", String(pull.id), note.replyTo.isEmpty ? note.remote : note.replyTo], "reply") }).padding(.leading, 82).padding(.trailing, 6).padding(.vertical, 2)
+							if remote.spot == "reply:" + note.remote {
+								PullComposer(remote: remote, one: pull).padding(.leading, 82).padding(.trailing, 6).padding(.vertical, 2)
+							}
+						}
+						if remote.spot == spot(row) {
+							PullComposer(remote: remote, one: pull).padding(.leading, 82).padding(.trailing, 6).padding(.vertical, 2)
 						}
 					}
 					if hunk.rows.count > PullDiff.cap {

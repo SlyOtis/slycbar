@@ -491,6 +491,7 @@ struct Shell: View {
 							Icon(name: "rectangle", on: model.view == "single", tip: "Single view, the base and the head in one column") { model.look("single") }
 							Icon(name: "rectangle.split.2x1", on: model.view == "sides", tip: "Side by side, the base left and the head right") { model.look("sides") }
 						}
+						Icon(name: "plus.bubble", tip: "Comment on the selected lines: sent to GitHub as a review comment on this pull request") { model.commentPull() }
 					}
 					if model.tracked, !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.diff || model.sides || model.counts[model.file] != nil || model.dirty.contains(model.file) {
 						Toggles {
