@@ -7,9 +7,28 @@ enum Accounts {
 		return found.code == 0 ? found.out.trimmingCharacters(in: .newlines) : nil
 	}
 
-	static func keep(_ service: String, _ account: String, _ value: String) {
+	@discardableResult
+	static func keep(_ service: String, _ account: String, _ value: String) -> Bool {
 		let hex = Data(value.utf8).map { String(format: "%02x", $0) }.joined()
-		Base.run("/usr/bin/security", ["-i"], input: "add-generic-password -U -a \"\(account)\" -s \"\(service)\" -X \(hex)\n")
+		for _ in 0..<3 {
+			Base.run("/usr/bin/security", ["-i"], input: "add-generic-password -U -a \"\(account)\" -s \"\(service)\" -X \(hex)\n")
+			if secret(service, account) == value {
+				return true
+			}
+		}
+		return false
+	}
+
+	static func held(_ email: String) -> Bool {
+		guard let away = Index.open()?.rows("SELECT CAST(EXTRACT(EPOCH FROM at) AS bigint) FROM account_switches WHERE id > (SELECT max(id) FROM account_switches WHERE email = ?) ORDER BY id LIMIT 1", [email]).first?.int(0) else { return false }
+		let format = DateFormatter()
+		format.locale = Locale(identifier: "en_US_POSIX")
+		format.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+		return Base.run("/bin/ps", ["-axo", "lstart=,comm="]).out.split(separator: "\n").contains { line in
+			let words = line.split(separator: " ")
+			guard words.count > 5, words.last == "claude", let start = format.date(from: words.prefix(5).joined(separator: " ")) else { return false }
+			return Int(start.timeIntervalSince1970) < away
+		}
 	}
 
 	static func owner() -> String {
@@ -140,14 +159,18 @@ enum Accounts {
 		if (row["retry"] as? Double ?? 0) > now {
 			return exp > now * 1000 ? access : nil
 		}
-		let body = Base.text(["grant_type": "refresh_token", "refresh_token": oauth["refreshToken"] ?? "", "client_id": Base.client])
+		if held(email) {
+			usage(email) { $0["error"] = "held by a running Claude Code session" }
+			return exp > now * 1000 ? access : nil
+		}
+		let body = Base.text(["grant_type": "refresh_token", "refresh_token": oauth["refreshToken"] ?? "", "client_id": Base.client, "scope": (oauth["scopes"] as? [String] ?? []).joined(separator: " ")])
 		let reply = Base.get(Base.token, headers: ["Content-Type": "application/json"], body: Data(body.utf8))
 		guard reply.code == 200, let fresh = Base.parse(reply.text), let next = fresh["access_token"] as? String else {
 			usage(email) {
 				let wait = min(($0["wait"] as? Double ?? 150) * 2, 3600)
 				$0["wait"] = Int(wait)
 				$0["retry"] = Int(now + wait)
-				$0["error"] = (reply.code == 400 || reply.code == 401 ? "login" : "token") + (((Base.parse(reply.text)?["error"] as? Json)?["type"] as? String ?? Base.parse(reply.text)?["error"] as? String).map { " · " + $0 } ?? "")
+				$0["error"] = (reply.code == 400 || reply.code == 401 ? "login" : "token") + " · http \(reply.code) · " + String(reply.text.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(300))
 			}
 			return exp > now * 1000 ? access : nil
 		}
@@ -155,8 +178,17 @@ enum Accounts {
 		oauth["refreshToken"] = fresh["refresh_token"] ?? oauth["refreshToken"] ?? NSNull()
 		let expires = (now.rounded(.down) + (fresh["expires_in"] as? Double ?? 0)) * 1000
 		oauth["expiresAt"] = Int(expires)
+		if let scope = fresh["scope"] as? String {
+			oauth["scopes"] = scope.split(separator: " ").map(String.init)
+		}
+		if let lasts = fresh["refresh_token_expires_in"] as? Double {
+			oauth["refreshTokenExpiresAt"] = Int((now.rounded(.down) + lasts) * 1000)
+		}
 		stored["claudeAiOauth"] = oauth
-		keep(Base.store, email, Base.text(stored))
+		guard keep(Base.store, email, Base.text(stored)) else {
+			usage(email) { $0["error"] = "keychain · the renewed login could not be written" }
+			return next
+		}
 		usage(email) {
 			$0["retry"] = nil
 			$0["wait"] = nil
