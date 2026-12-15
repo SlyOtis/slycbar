@@ -18,6 +18,27 @@ struct RemoteSection: View {
 		Text(label + " " + Remote.age(at)).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip(label + " " + Remote.full(at))
 	}
 
+	static let ago: RelativeDateTimeFormatter = {
+		let ago = RelativeDateTimeFormatter()
+		ago.unitsStyle = .full
+		return ago
+	}()
+
+	func when(_ icon: String, _ label: String, _ at: String) -> some View {
+		HStack(alignment: .top, spacing: 7) {
+			Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Ink.accent).padding(.top, 1)
+			VStack(alignment: .leading, spacing: 1) {
+				Text(label.uppercased()).font(.system(size: 9, weight: .semibold)).tracking(0.5).foregroundStyle(Ink.dim).lineLimit(1)
+				Text(Remote.full(at)).font(.system(size: 11.5, weight: .medium)).monospacedDigit().lineLimit(1)
+				Text(Remote.parse(at).map { Self.ago.localizedString(for: $0, relativeTo: Date()) } ?? "").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
+			}
+		}
+		.padding(.horizontal, 9).padding(.vertical, 6)
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
+		.textSelection(.enabled)
+	}
+
 	func diffs(_ one: Pull) -> some View {
 		VStack(alignment: .leading, spacing: 4) {
 			if remote.reading.contains(one.id), remote.filed[one.id] == nil {
@@ -78,7 +99,8 @@ struct RemoteSection: View {
 		}
 		.padding(.horizontal, 8).padding(.vertical, 5)
 		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Ink.tile))
+		.background(ZStack { RoundedRectangle(cornerRadius: Ink.row).fill(Ink.slab.opacity(0.82)); RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.accent.opacity(0.2) : Color.clear) })
+		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.accent.opacity(0.6) : Ink.line, lineWidth: 1))
 		.contentShape(Rectangle())
 		.cursor(.pointingHand).onTapGesture { remote.expand(one) }
 		.tip(one.url + (open ? ", click to fold the diff" : ", click to read the diff"))
@@ -217,17 +239,22 @@ struct RemoteSection: View {
 					Spacer(minLength: 0)
 					Act(name: "safari", tip: "Open the pull request on GitHub in Slyb, return") { remote.visit(one.url) }
 				}
-				HStack(spacing: 8) {
-					stamp("opened", one.created)
-					stamp("updated", one.updated)
+				LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
+					when("calendar.badge.plus", "opened by " + one.author, one.created)
+					when("clock.arrow.circlepath", "updated", one.updated)
 					if !remote.info.mergedAt.isEmpty {
-						stamp("merged" + (remote.info.mergedBy.isEmpty ? "" : " by " + remote.info.mergedBy), remote.info.mergedAt)
+						when("arrow.triangle.merge", "merged" + (remote.info.mergedBy.isEmpty ? "" : " by " + remote.info.mergedBy), remote.info.mergedAt)
 					} else if !remote.info.closedAt.isEmpty {
-						stamp("closed", remote.info.closedAt)
+						when("xmark.circle", "closed", remote.info.closedAt)
 					}
-					Spacer(minLength: 0)
 				}
-				Text(one.head + " into " + one.base).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+				HStack(spacing: 5) {
+					Image(systemName: "arrow.triangle.branch").font(.system(size: 10)).foregroundStyle(Ink.dim)
+					Text(one.head).font(.system(size: 10.5, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+					Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(Ink.dim)
+					Text(one.base).font(.system(size: 10.5, design: .monospaced)).lineLimit(1)
+				}
+				.foregroundStyle(Ink.fg).textSelection(.enabled)
 				if !remote.info.labels.isEmpty {
 					LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
 						ForEach(remote.info.labels, id: \.self) { chip($0, Ink.info) }
@@ -271,6 +298,9 @@ struct RemoteSection: View {
 					if remote.spot == "reply:" + note.remote {
 						PullComposer(remote: remote, one: one)
 					}
+				}
+				if remote.spot.isEmpty || remote.spot == "bottom" {
+					PullComposer(remote: remote, one: one, standing: true).padding(.top, 4)
 				}
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)

@@ -32,7 +32,7 @@ struct PullComment: View {
 				if note.unseen {
 					PullChip(text: "new", color: Ink.accent)
 				}
-				Text(Remote.age(note.created)).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip(Remote.full(note.created))
+				Text(Remote.full(note.created) + " · " + Remote.age(note.created)).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).fixedSize().tip(Remote.full(note.created))
 				if let reply {
 					Act(name: "arrowshape.turn.up.left", tip: "Reply in this thread, sent to GitHub as the gh login") { reply() }
 				}
