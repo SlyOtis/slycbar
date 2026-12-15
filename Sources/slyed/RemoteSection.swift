@@ -196,9 +196,9 @@ struct RemoteSection: View {
 				Icon(name: "arrow.triangle.merge", tip: "Merge it on GitHub with a method the repository allows, after a confirm") { remote.act(one, "merge") }
 				Icon(name: "xmark.circle", tip: "Close it on GitHub without merging, after a confirm") { remote.act(one, "close") }
 				Spacer(minLength: 6)
-				Verdict(accept: false, on: false, tip: "Request changes with the text, sent to GitHub as a review") { remote.start("top", ["pulls", "review", id, "request-changes"], "request changes") }
+				Verdict(accept: false, on: false, tip: "Request changes with the text, sent to GitHub as a review; ⇧⌥↩") { remote.start("top", ["pulls", "review", id, "request-changes"], "request changes") }
 					.padding(.trailing, 6)
-				Verdict(accept: true, on: false, tip: "Approve the pull request with an optional text, sent to GitHub as a review") { remote.start("top", ["pulls", "review", id, "approve"], "approve", blank: true) }
+				Verdict(accept: true, on: false, tip: "Approve the pull request on GitHub at once, no text needed; ⇧⌘↩ or ⇧⌃↩") { remote.send(one, ["pulls", "review", id, "approve"], "") }
 			} else if one.state == "closed" {
 				Icon(name: "arrow.uturn.backward.circle", tip: "Reopen it on GitHub") { remote.act(one, "reopen") }
 			}

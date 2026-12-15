@@ -5803,6 +5803,17 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return nil
 				}
 			}
+			if self.model.screen == "pulls", self.model.palette.isEmpty, let one = self.model.remote.current, event.keyCode == 36 || event.keyCode == 76 {
+				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
+				if held == [.shift, .command] || held == [.shift, .control] {
+					self.sendPull(one, ["pulls", "review", String(one.id), "approve"], "")
+					return nil
+				}
+				if held == [.shift, .option] {
+					self.model.remote.start("top", ["pulls", "review", String(one.id), "request-changes"], "request changes")
+					return nil
+				}
+			}
 			if !self.model.reviewing, self.model.pull != nil, self.model.sheeted, self.model.palette.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
 				let held = event.modifierFlags.intersection([.command, .control, .option, .shift])
 				if held == [.shift, .command] || held == [.shift, .control] || held == [.shift, .option] {
