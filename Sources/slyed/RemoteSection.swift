@@ -71,7 +71,7 @@ struct RemoteSection: View {
 						.cursor(.pointingHand).onTapGesture { remote.open(one) }
 						.tip("Open the pull request here with its description, reviews, comments and diff")
 					HStack(spacing: 6) {
-						Text([one.label, one.author].joined(separator: " · ")).lineLimit(1).truncationMode(.middle)
+						(Text(one.label).foregroundColor(Ink.busy).fontWeight(.medium) + Text(" · " + one.author)).lineLimit(1).truncationMode(.middle)
 						stamp("opened", one.created)
 						stamp("updated", one.updated)
 					}
