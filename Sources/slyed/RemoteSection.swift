@@ -74,9 +74,9 @@ struct RemoteSection: View {
 				if files.isEmpty {
 					Text("GitHub lists no changed file.").font(.system(size: 11)).foregroundStyle(Ink.dim)
 				}
-				ForEach(files) { file in
+				ForEach(Array(files.enumerated()), id: \.element.id) { at, file in
 					PullDiff(model: model, remote: remote, pull: one, file: file, notes: (remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path }, folded: remote.folded.contains(file.id),
-						fold: { remote.folded.formSymmetricDifference([file.id]) }, open: { remote.compare(file, one) }, visit: remote.visit)
+						fold: { remote.folded.formSymmetricDifference([file.id]) }, open: { remote.compare(file, one) }, visit: remote.visit, index: at + 1)
 				}
 			}
 		}
@@ -117,7 +117,7 @@ struct RemoteSection: View {
 				}
 			}
 			if open {
-				diffs(one).padding(.leading, 18)
+				diffs(one)
 			}
 		}
 		.padding(.horizontal, 8).padding(.vertical, 5)

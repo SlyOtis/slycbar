@@ -11,6 +11,7 @@ struct PullDiff: View {
 	let fold: () -> Void
 	let open: () -> Void
 	let visit: (String) -> Void
+	var index = 0
 	static let cap = 400
 
 	static func tint(_ status: String) -> Color {
@@ -55,23 +56,37 @@ struct PullDiff: View {
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 0) {
-			HStack(spacing: 6) {
-				Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
-					.contentShape(Rectangle()).cursor(.pointingHand).onTapGesture { fold() }
-					.tip(folded ? "Show the hunks of this file" : "Fold the hunks of this file")
-				PullChip(text: file.status, color: PullDiff.tint(file.status))
-				Text(file.path).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.head)
-					.cursor(.pointingHand).onTapGesture { open() }
-					.tip("Open this file's diff on its own, base against head" + (file.previous.isEmpty ? "" : ", renamed from " + file.previous))
-				Spacer(minLength: 4)
-				if !notes.isEmpty {
-					Label("\(notes.count)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.accent)
+			Hover { over in
+				HStack(spacing: 5) {
+					Image(systemName: file.status == "added" ? "plus.circle" : file.status == "removed" ? "minus.circle" : file.status == "renamed" ? "arrow.right.circle" : "circle.dashed").font(.system(size: 10)).foregroundStyle(PullDiff.tint(file.status))
+					if index > 0 {
+						Text("\(index)").monospacedDigit().foregroundStyle(Ink.dim)
+					}
+					Text((file.path as NSString).lastPathComponent).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.middle)
+					Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+					Spacer(minLength: 2)
+					if over {
+						Act(name: "checklist", tip: "Review the pull request from this file, inline or side by side") { remote.review(pull, file.path) }
+						Act(name: "arrow.up.forward.square", tip: "Open this file's diff on its own, base against head") { open() }
+					}
+					if !notes.isEmpty {
+						Label("\(notes.count)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).foregroundStyle(Ink.accent)
+					}
+					Counts(added: file.additions, removed: file.deletions)
+					Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 10)
 				}
-				Counts(added: file.additions, removed: file.deletions)
-				Act(name: "checklist", tip: "Review the pull request from this file, inline or side by side") { remote.review(pull, file.path) }
-				Act(name: "arrow.up.forward.square", tip: "Open this file's diff on its own, base against head") { open() }
+				.font(.system(size: 11))
+				.padding(.horizontal, 4).padding(.vertical, 2)
+				.background(over ? Ink.hover : Color.clear)
+				.contentShape(Rectangle())
+				.cursor(.pointingHand).onTapGesture { fold() }
+				.tip(file.path + (file.previous.isEmpty ? "" : ", renamed from " + file.previous) + (folded ? "; click shows its changes" : "; click folds its changes"))
+				.contextMenu {
+					Button("Review From This File") { remote.review(pull, file.path) }
+					Button("Compare the Whole File") { open() }
+					Button("Copy Path") { copy(file.path) }
+				}
 			}
-			.padding(.horizontal, 6).padding(.vertical, 3)
 			if !folded {
 				if file.hunks.isEmpty {
 					Text("No textual diff: the file is binary, too large or only moved.").font(.system(size: 10.5)).foregroundStyle(Ink.dim).padding(.horizontal, 22).padding(.bottom, 4)
@@ -97,8 +112,5 @@ struct PullDiff: View {
 				}
 			}
 		}
-		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
-		.clipShape(RoundedRectangle(cornerRadius: Ink.row))
-		.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(Ink.line, lineWidth: 1))
 	}
 }

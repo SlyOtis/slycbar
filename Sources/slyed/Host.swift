@@ -1798,6 +1798,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				DispatchQueue.main.async {
 					remote.reading.remove(one.id)
 					if code == 0 {
+						if remote.filed[one.id] == nil {
+							remote.folded.formUnion(files.map(\.id))
+						}
 						remote.filed[one.id] = files
 					} else {
 						self.model.status = "slybar pulls could not read the files of " + one.label
