@@ -336,6 +336,7 @@ enum Retrieve {
 		let total = graph.rows("SELECT count(*) " + todo, args).first?.int(0) ?? 0
 		done.held = (graph.rows("SELECT count(*) " + have, args).first?.int(0) ?? 0) - total
 		var progress = 0
+		var indexed = false
 		while true {
 			let batch = graph.rows("SELECT n.project, n.kind, n.id, left(t.body, 4000) " + todo + " ORDER BY n.project, n.kind, n.id LIMIT 32", args)
 			guard !batch.isEmpty else { break }
@@ -353,7 +354,8 @@ enum Retrieve {
 				break
 			}
 			let size = made[0].count
-			if size <= 2000 {
+			if size <= 2000, !indexed {
+				indexed = true
 				graph.exec("CREATE INDEX IF NOT EXISTS vectors_hnsw_\(size) ON vectors USING hnsw ((embedding::vector(\(size))) vector_cosine_ops) WHERE vector_dims(embedding) = \(size)")
 			}
 			progress += batch.count

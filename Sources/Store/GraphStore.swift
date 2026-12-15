@@ -180,6 +180,20 @@ public final class GraphStore {
 		ALTER TABLE file_revisions ADD COLUMN mode text NOT NULL DEFAULT '100644';
 		ALTER TABLE file_revisions ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY;
 		CREATE INDEX file_revisions_commit ON file_revisions (project, commit_sha);
+		""",
+		"""
+		CREATE INDEX IF NOT EXISTS nodes_kind ON nodes (kind, project);
+		CREATE INDEX IF NOT EXISTS edges_rel ON edges (source_kind, rel, project);
+		CREATE INDEX IF NOT EXISTS revisions_box ON revisions (project, (change ->> 'box'), rev);
+		CREATE INDEX IF NOT EXISTS file_revisions_seq ON file_revisions (project, seq);
+		DO $$
+		BEGIN
+			IF to_regclass('vectors') IS NOT NULL THEN
+				CREATE INDEX IF NOT EXISTS vectors_kind ON vectors (kind, model, id);
+				EXECUTE format('ALTER ROLE %I SET hnsw.iterative_scan = relaxed_order', current_user);
+			END IF;
+		END
+		$$;
 		"""
 	]
 
@@ -239,6 +253,7 @@ public final class GraphStore {
 	private var line: Int32 = -1
 	private var lines: Lines?
 	private let lock = NSLock()
+	private var found = false
 
 	public init?(_ home: String, start: Bool = true, remote: Bool = true) {
 		signal(SIGPIPE, SIG_IGN)
@@ -461,7 +476,10 @@ public final class GraphStore {
 	}
 
 	public var vectors: Bool {
-		rows("SELECT to_regclass('vectors') IS NOT NULL").first?.int(0) == 1
+		if !found {
+			found = rows("SELECT to_regclass('vectors') IS NOT NULL").first?.int(0) == 1
+		}
+		return found
 	}
 
 	public var version: String {

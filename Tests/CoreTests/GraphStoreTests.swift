@@ -147,7 +147,7 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		let tables = Set(graph.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'").map { $0.text(0) })
 		#expect(["nodes", "edges", "revisions", "blobs", "file_revisions", "names", "texts", "vectors", "version", "imports"].allSatisfy(tables.contains))
 		#expect(graph.vectors)
-		#expect(graph.rows("SELECT count(*) FROM pg_indexes WHERE tablename = 'edges'").first?.int(0) == 3)
+		#expect(graph.rows("SELECT count(*) FROM pg_indexes WHERE tablename = 'edges'").first?.int(0) == 4)
 		#expect(graph.rows("SELECT count(*) FROM pg_indexes WHERE tablename = 'texts' AND indexdef LIKE '%gin%'").first?.int(0) == 1)
 		#expect(graph.rows("SELECT count(*) FROM pg_indexes WHERE tablename = 'names' AND indexdef LIKE '%gin_trgm_ops%'").first?.int(0) == 1)
 

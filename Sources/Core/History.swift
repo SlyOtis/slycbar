@@ -166,7 +166,7 @@ enum History {
 				DELETE FROM texts t USING batch b JOIN newest n ON n.path = b.path AND n.commit_sha = b.commit_sha WHERE t.project = $1::int AND t.kind = 'file' AND t.id = b.path AND b.body IS NULL RETURNING t.id
 			)
 			INSERT INTO texts (project, kind, id, body) SELECT $1::int, 'file', b.path, b.body FROM batch b JOIN newest n ON n.path = b.path AND n.commit_sha = b.commit_sha WHERE b.body IS NOT NULL
-			ON CONFLICT (project, kind, id) DO UPDATE SET body = excluded.body
+			ON CONFLICT (project, kind, id) DO UPDATE SET body = excluded.body WHERE texts.body IS DISTINCT FROM excluded.body
 			""", [project, Base.text(texts)]))
 		}
 		var edges: [GraphEdge] = []
