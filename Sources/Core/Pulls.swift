@@ -434,7 +434,7 @@ public enum Pulls {
 		return who.status == 200 ? Base.parse(who.body)?["login"] as? String : nil
 	}
 
-	static func refetch(_ store: Store, _ id: Int) -> Bool {
+	public static func refetch(_ store: Store, _ id: Int) -> Bool {
 		guard let row = store.rows("SELECT repo, number FROM pulls WHERE id = ?", [id]).first, let user = login() else { return false }
 		let got = pull(store, Candidate(repo: row.text(0), number: row.int(1), stamp: "", reasons: []), user)
 		var held = state()

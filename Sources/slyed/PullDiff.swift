@@ -68,6 +68,7 @@ struct PullDiff: View {
 					Label("\(notes.count)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.accent)
 				}
 				Counts(added: file.additions, removed: file.deletions)
+				Act(name: "checklist", tip: "Review the pull request from this file, inline or side by side") { remote.review(pull, file.path) }
 				Act(name: "arrow.up.forward.square", tip: "Open this file's diff on its own, base against head") { open() }
 			}
 			.padding(.horizontal, 6).padding(.vertical, 3)

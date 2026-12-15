@@ -25,18 +25,41 @@ struct RemoteSection: View {
 	}()
 
 	func when(_ icon: String, _ label: String, _ at: String) -> some View {
-		HStack(alignment: .top, spacing: 7) {
-			Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Ink.accent).padding(.top, 1)
-			VStack(alignment: .leading, spacing: 1) {
-				Text(label.uppercased()).font(.system(size: 9, weight: .semibold)).tracking(0.5).foregroundStyle(Ink.dim).lineLimit(1)
-				Text(Remote.full(at)).font(.system(size: 11.5, weight: .medium)).monospacedDigit().lineLimit(1)
-				Text(Remote.parse(at).map { Self.ago.localizedString(for: $0, relativeTo: Date()) } ?? "").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
-			}
+		HStack(alignment: .firstTextBaseline, spacing: 5) {
+			Image(systemName: icon).font(.system(size: 10)).foregroundStyle(Ink.accent)
+			Text(label.uppercased()).font(.system(size: 8.5, weight: .semibold)).tracking(0.4).foregroundStyle(Ink.dim).lineLimit(1)
+			Text(Remote.full(at)).font(.system(size: 11, weight: .medium)).monospacedDigit().lineLimit(1)
+			Text(Remote.parse(at).map { Self.ago.localizedString(for: $0, relativeTo: Date()) } ?? "").font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
 		}
-		.padding(.horizontal, 9).padding(.vertical, 6)
-		.frame(maxWidth: .infinity, alignment: .leading)
+		.padding(.horizontal, 7).padding(.vertical, 3)
 		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
+		.fixedSize()
 		.textSelection(.enabled)
+	}
+
+	func crumb(_ label: String, _ value: String, _ tip: String, _ go: (() -> Void)?) -> some View {
+		Hover { over in
+			HStack(alignment: .firstTextBaseline, spacing: 3) {
+				Text(label.uppercased()).font(.system(size: 8, weight: .semibold)).tracking(0.4).foregroundStyle(Ink.dim)
+				Text(value).font(.system(size: 10.5, weight: .medium)).foregroundStyle(go != nil && over ? Ink.fg : Ink.busy).underline(go != nil && over).lineLimit(1).truncationMode(.middle)
+			}
+			.contentShape(Rectangle())
+			.cursor(go == nil ? .arrow : .pointingHand)
+			.onTapGesture { go?() }
+		}
+		.tip(tip)
+	}
+
+	func crumbs(_ one: Pull) -> some View {
+		let parts = one.repo.split(separator: "/", maxSplits: 1).map(String.init)
+		return HStack(alignment: .firstTextBaseline, spacing: 4) {
+			crumb("org", parts.first ?? "", "The owner of " + one.repo, nil)
+			Image(systemName: "chevron.right").font(.system(size: 7, weight: .semibold)).foregroundStyle(Ink.dim)
+			crumb("repo", parts.last ?? one.repo, "Open the local checkout of " + one.repo + " as a project in the sidebar, when one exists") { remote.home(one.repo) }
+			Image(systemName: "chevron.right").font(.system(size: 7, weight: .semibold)).foregroundStyle(Ink.dim)
+			crumb("pull", "#\(one.number)", "Open pull request #\(one.number) here from the cache and update it from GitHub") { remote.open(one) }
+			Text("· " + one.author).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+		}
 	}
 
 	func diffs(_ one: Pull) -> some View {
@@ -71,7 +94,7 @@ struct RemoteSection: View {
 						.cursor(.pointingHand).onTapGesture { remote.open(one) }
 						.tip("Open the pull request here with its description, reviews, comments and diff")
 					HStack(spacing: 6) {
-						(Text(one.label).foregroundColor(Ink.busy).fontWeight(.medium) + Text(" · " + one.author)).lineLimit(1).truncationMode(.middle)
+						crumbs(one)
 						stamp("opened", one.created)
 						stamp("updated", one.updated)
 					}
@@ -182,46 +205,6 @@ struct RemoteSection: View {
 		}
 	}
 
-	func files(_ one: Pull) -> some View {
-		VStack(alignment: .leading, spacing: 0) {
-			if remote.reading.contains(one.id), remote.filed[one.id] == nil {
-				HStack(spacing: 6) {
-					ProgressView().controlSize(.small)
-					Text("reading the files").font(.system(size: 11)).foregroundStyle(Ink.dim)
-				}
-			}
-			if let files = remote.filed[one.id] {
-				if files.isEmpty {
-					Text("GitHub lists no changed file.").font(.system(size: 11)).foregroundStyle(Ink.dim)
-				}
-				ForEach(Array(files.enumerated()), id: \.element.id) { at, file in
-					let notes = (remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path }
-					HStack(spacing: 5) {
-						Image(systemName: file.status == "added" ? "plus.circle" : file.status == "removed" ? "minus.circle" : file.status == "renamed" ? "arrow.right.circle" : "circle.dashed").font(.system(size: 10)).foregroundStyle(PullDiff.tint(file.status))
-						Text("\(at + 1)").monospacedDigit().foregroundStyle(Ink.dim)
-						Text((file.path as NSString).lastPathComponent).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.middle)
-						Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
-						Spacer(minLength: 2)
-						if !notes.isEmpty {
-							Label("\(notes.count)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).foregroundStyle(Ink.accent)
-						}
-						Counts(added: file.additions, removed: file.deletions)
-					}
-					.font(.system(size: 11))
-					.padding(.horizontal, 4).padding(.vertical, 2)
-					.contentShape(Rectangle())
-					.cursor(.pointingHand).onTapGesture { remote.review(one, file.path) }
-					.tip(file.path + (file.previous.isEmpty ? "" : ", renamed from " + file.previous) + "; click reviews the pull request from this file")
-					.contextMenu {
-						Button("Review From This File") { remote.review(one, file.path) }
-						Button("Compare the Whole File") { remote.compare(file, one) }
-						Button("Copy Path") { copy(file.path) }
-					}
-				}
-			}
-		}
-	}
-
 	func detail(_ one: Pull) -> some View {
 		let reviews = reviewers()
 		return ScrollView {
@@ -233,13 +216,13 @@ struct RemoteSection: View {
 						chip(remote.info.mergeState.replacingOccurrences(of: "_", with: " "), remote.info.mergeState == "clean" ? Ink.good : remote.info.mergeState == "dirty" || remote.info.mergeState == "blocked" ? Ink.bad : Ink.warn)
 							.tip("Mergeable state: clean can merge, blocked waits on a review or a check, behind and unstable need the branch or the checks, dirty has conflicts")
 					}
-					Text([one.label, one.author].joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+					crumbs(one)
 					Counts(added: one.additions, removed: one.deletions)
 					Text("\(one.files) files").font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1).fixedSize()
 					Spacer(minLength: 0)
 					Act(name: "safari", tip: "Open the pull request on GitHub in Slyb, return") { remote.visit(one.url) }
 				}
-				LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
+				LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 4) {
 					when("calendar.badge.plus", "opened by " + one.author, one.created)
 					when("clock.arrow.circlepath", "updated", one.updated)
 					if !remote.info.mergedAt.isEmpty {
@@ -287,8 +270,20 @@ struct RemoteSection: View {
 				} else {
 					PullMarkdown(text: remote.body, visit: remote.visit)
 				}
-				Text("Files").font(.system(size: 11, weight: .semibold))
-				files(one)
+				HStack(spacing: 6) {
+					Text("Changes").font(.system(size: 11, weight: .semibold))
+					if let files = remote.filed[one.id] {
+						Text("\(files.count) files").font(.system(size: 10.5)).foregroundStyle(Ink.dim)
+					}
+					Spacer(minLength: 0)
+					if let files = remote.filed[one.id], !files.isEmpty {
+						let open = files.contains { !remote.folded.contains($0.id) }
+						Act(name: open ? "rectangle.compress.vertical" : "rectangle.expand.vertical", tip: open ? "Fold every file" : "Open every file") {
+							if open { remote.folded.formUnion(files.map(\.id)) } else { remote.folded.subtract(files.map(\.id)) }
+						}
+					}
+				}
+				diffs(one)
 				Text("Conversation").font(.system(size: 11, weight: .semibold))
 				if remote.notes.isEmpty {
 					Text("No review, comment or review comment.").font(.system(size: 11)).foregroundStyle(Ink.dim)

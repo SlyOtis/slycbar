@@ -27,6 +27,7 @@ final class Remote: ObservableObject {
 	var load: () -> Void = {}
 	var open: (Pull) -> Void = { _ in }
 	var visit: (String) -> Void = { _ in }
+	var home: (String) -> Void = { _ in }
 	var expand: (Pull) -> Void = { _ in }
 	var compare: (PullFile, Pull) -> Void = { _, _ in }
 	var review: (Pull, String) -> Void = { _, _ in }

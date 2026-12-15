@@ -2038,8 +2038,65 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				if remote.filed[one.id] == nil {
 					self.loadDiff(one)
 				}
-				guard one.unseen > 0 else { return }
-				self.slybar(["pulls", "seen", String(one.id)]) { _, _ in self.loadRemote() }
+				self.model.status = "updating " + one.label + " from GitHub"
+				DispatchQueue.global().async {
+					let fresh = library().map { Pulls.refetch($0, one.id) } ?? false
+					let again = fresh ? library().flatMap { Pulls.read($0, one.id) } : nil
+					DispatchQueue.main.async {
+						self.model.status = fresh ? one.label + " is up to date" : "gh could not read " + one.label + ", showing the cached copy"
+						guard fresh, remote.opened == one.id else { return }
+						self.applyPull(one, again)
+						if one.unseen > 0 {
+							self.slybar(["pulls", "seen", String(one.id)]) { _, _ in self.loadRemote() }
+						} else {
+							self.loadRemote()
+						}
+					}
+				}
+			}
+		}
+	}
+
+	func openRepo(_ repo: String) {
+		let want = repo.lowercased()
+		let roots = model.roots
+		model.status = "looking for a checkout of " + repo
+		func matches(_ dir: String) -> Bool {
+			guard let text = try? String(contentsOfFile: dir + "/.git/config", encoding: .utf8) else { return false }
+			return text.lowercased().split(separator: "\n").contains { line in
+				let entry = line.trimmingCharacters(in: .whitespaces)
+				guard entry.hasPrefix("url = ") else { return false }
+				let url = entry.dropFirst(6).replacingOccurrences(of: ".git", with: "", options: [.anchored, .backwards])
+				return url.hasSuffix("github.com/" + want) || url.hasSuffix("github.com:" + want)
+			}
+		}
+		DispatchQueue.global().async {
+			var found = roots.first(where: matches)
+			var level = [NSHomeDirectory() + "/Projects"]
+			for _ in 0..<3 where found == nil {
+				var next: [String] = []
+				for dir in level where found == nil {
+					for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where !name.hasPrefix(".") && name != "node_modules" {
+						let path = dir + "/" + name
+						var folder: ObjCBool = false
+						guard FileManager.default.fileExists(atPath: path, isDirectory: &folder), folder.boolValue else { continue }
+						if matches(path) {
+							found = path
+							break
+						}
+						next.append(path)
+					}
+				}
+				level = next
+			}
+			DispatchQueue.main.async {
+				guard let found else {
+					self.model.status = "no local checkout of " + repo + " in the sidebar or under ~/Projects"
+					return
+				}
+				self.model.screen = ""
+				self.model.adopt(found)
+				self.model.status = repo + " opened from " + found
 			}
 		}
 	}
@@ -5945,6 +6002,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.remote.load = { [unowned self] in self.loadRemote() }
 		model.remote.open = { [unowned self] in self.openPull($0) }
 		model.remote.visit = { [unowned self] in self.visitPull($0) }
+		model.remote.home = { [unowned self] in self.openRepo($0) }
 		model.remote.expand = { [unowned self] in self.expandPull($0) }
 		model.remote.compare = { [unowned self] in self.comparePull($0, $1) }
 		model.remote.send = { [unowned self] in self.sendPull($0, $1, $2) }
