@@ -72,6 +72,11 @@ struct Shell: View {
 		}
 	}
 
+	var listed: [Pull] {
+		let kept = ([model.pull].compactMap { $0 } + model.remote.items.filter { $0.id == model.remote.opened }).filter { one in !model.pulled.contains { $0.id == one.id } }
+		return kept.prefix(1) + model.pulled
+	}
+
 	var review: some View {
 		let shown: [Waiting] = model.waiting.contains { $0.id == model.plan } || model.plan.isEmpty ? model.waiting : [Waiting(id: model.plan, title: model.heading, pending: model.aimed - model.decided, agent: "", repo: (model.folder as NSString).lastPathComponent)] + model.waiting
 		return LazyVStack(alignment: .leading, spacing: 4, pinnedViews: [.sectionHeaders]) {
@@ -134,9 +139,9 @@ struct Shell: View {
 			}
 			}
 			Section {
-				let listed = model.pull.map { one in model.pulled.contains { $0.id == one.id } ? model.pulled : [one] + model.pulled } ?? model.pulled
 				ForEach(listed) { one in
 					let current = model.pull?.id == one.id && model.sheeted
+					let opened = current || (model.screen == "pulls" && model.remote.opened == one.id)
 					VStack(alignment: .leading, spacing: 0) {
 						HStack(alignment: .firstTextBaseline, spacing: 5) {
 							Image(systemName: "arrow.triangle.pull").font(.system(size: 9 * model.scale, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 10)
@@ -180,8 +185,8 @@ struct Shell: View {
 							.padding(6)
 						}
 					}
-					.background(RoundedRectangle(cornerRadius: Ink.row).fill(current || (model.screen == "pulls" && model.remote.opened == one.id) ? Ink.hover : Color.clear))
-					.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(current ? Ink.line : Color.clear, lineWidth: 1))
+					.background(RoundedRectangle(cornerRadius: Ink.row).fill(opened ? Ink.accent.opacity(0.18) : Color.clear))
+					.overlay(RoundedRectangle(cornerRadius: Ink.row).strokeBorder(opened ? Ink.accent.opacity(0.6) : Color.clear, lineWidth: 1))
 				}
 			}
 		}
@@ -580,7 +585,7 @@ struct Shell: View {
 								.layoutPriority(2)
 							}
 						}
-						if !model.plan.isEmpty || !model.waiting.isEmpty || !model.pulled.isEmpty || model.pull != nil {
+						if !model.plan.isEmpty || !model.waiting.isEmpty || !listed.isEmpty {
 							Color.clear.frame(height: 12)
 								.contentShape(Rectangle())
 								.cursor(.resizeUpDown)
@@ -595,7 +600,7 @@ struct Shell: View {
 								.tip("Drag to resize the reviews")
 							HStack(spacing: 4) {
 								Text("REVIEWS").font(.system(size: 10 * model.scale)).tracking(0.6).foregroundStyle(Ink.dim)
-								Text("\(max(model.waiting.count + model.pulled.count, 1))").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
+								Text("\(max(model.waiting.count + listed.count, 1))").font(.system(size: 10 * model.scale)).monospacedDigit().foregroundStyle(Ink.dim)
 								Spacer(minLength: 0)
 							}
 							.padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 2)
