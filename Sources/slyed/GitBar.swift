@@ -17,8 +17,8 @@ struct GitBar: View {
 				}
 				if !depot.state.isEmpty {
 					Text(depot.state).font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.bad).padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Ink.bad.opacity(0.16))).lineLimit(1).fixedSize()
-					Pill(title: "continue", on: false) { depot.git([verb, "--continue"], "") }
-					Pill(title: "abort", on: false) { depot.git([verb, "--abort"], "abort the " + depot.state) }
+					Icon(name: "play.circle", tip: "Continue the " + depot.state) { depot.git([verb, "--continue"], "") }
+					Icon(name: "xmark.circle", tip: "Abort the " + depot.state + ", asks first") { depot.git([verb, "--abort"], "abort the " + depot.state) }
 				}
 				Icon(name: "arrow.triangle.2.circlepath", tip: "Fetch from every remote and prune") { depot.git(["fetch", "--all", "--prune"], "") }
 				Icon(name: "arrow.down", tip: "Pull, fast forward only") { depot.git(["pull", "--ff-only"], "") }
@@ -33,12 +33,8 @@ struct GitBar: View {
 				let open = grove.unfolded(grove.shown(model.worktrees))
 				Icon(name: open ? "rectangle.compress.vertical" : "rectangle.expand.vertical", tip: open ? "Fold every repo and worktree" : "Open every repo and its worktrees") { grove.fold(grove.shown(model.worktrees)) }
 			}
-			Button { model.untree(stale) } label: {
-				Label("Remove stale \(stale.count)", systemImage: "trash").font(.system(size: 11, weight: .medium)).foregroundStyle(stale.isEmpty ? Ink.dim : Ink.bad).lineLimit(1)
-					.padding(.horizontal, 8).padding(.vertical, 2).overlay(Capsule().strokeBorder(stale.isEmpty ? Ink.line : Ink.bad.opacity(0.6), lineWidth: 1))
-			}
-			.buttonStyle(.plain).focusable(false).disabled(stale.isEmpty).fixedSize()
-			.tip("Remove the \(stale.count) stale worktrees: merged, clean and their task done; git refuses a dirty or locked one")
+			Icon(name: "trash", on: !stale.isEmpty, tint: Ink.bad, tip: stale.isEmpty ? "No stale worktrees to remove" : "Remove the \(stale.count) stale worktrees: merged, clean and their task done; git refuses a dirty or locked one") { model.untree(stale) }
+				.disabled(stale.isEmpty)
 			Icon(name: "arrow.clockwise", tip: "Read the worktrees and the repository again") {
 				grove.load()
 				depot.load()
