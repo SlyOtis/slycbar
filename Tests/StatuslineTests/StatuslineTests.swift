@@ -117,12 +117,15 @@ final class Fixture {
 	func run(_ cwd: String, _ sid: String, _ tp: String, top: String = "", workspace: String = "", with: [String: String] = [:]) -> String {
 		let vars = env.merging(with) { $1 }
 		let bar = Bar(vars, Array(stdin(cwd, sid, tp, top, workspace).utf8))
-		bar.launch = { tp, base in
+		var asked: [(tp: String, base: String)] = []
+		bar.launch = { tp, base in asked.append((tp, base)) }
+		let out = Sys.trim(bar.table())
+		for one in asked {
 			Thread.detachNewThread {
-				Bar(vars, []).count(tp, base)
+				Bar(vars, []).count(one.tp, one.base)
 			}
 		}
-		return Sys.trim(bar.table())
+		return out
 	}
 }
 
