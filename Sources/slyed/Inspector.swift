@@ -36,8 +36,9 @@ final class Inspector: ObservableObject {
 	@Published var granted = true
 	@Published var status = ""
 	weak var model: Model?
-	var carry: (String, String, [String], @escaping (Int32, String) -> Void) -> Bool = { _, _, _, _ in false }
+	var carry: (String, String, [String], @escaping (Int32, [String]) -> Void) -> Bool = { _, _, _, _ in false }
 	var load: (String, @escaping ([[String: String]]?) -> Void) -> Void = { _, _ in }
+	var target: (String, [String], @escaping (Int32, String) -> Void) -> Void = { _, _, done in done(1, "the target was not recorded") }
 	let voice = Voice()
 	var heard: AnyCancellable?
 	var closing: NSObjectProtocol?
@@ -364,17 +365,46 @@ final class Inspector: ObservableObject {
 		let at = Date()
 		let app = found?.app ?? ""
 		let bundle = found?.bundle ?? ""
-		let started = carry(words, project, about) { [weak self] code, text in
+		let dir = project
+		let pictured = shot
+		var aim: [String] = []
+		if let found {
+			let selector = !found.role.isEmpty ? found.role + (found.title.isEmpty ? "" : " \"" + line(found.title) + "\"") : !found.window.isEmpty ? "window \"" + line(found.window) + "\"" : "application \"" + line(found.app) + "\""
+			let host = bundle.isEmpty ? app.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed) ?? "" : bundle
+			if !host.isEmpty {
+				aim = ["--url", "app://" + host, "--selector", selector]
+				if let box {
+					aim += ["--rect", [box.minX, box.minY, box.width, box.height].map { String(Int($0.rounded())) }.joined(separator: ",")]
+				}
+				if !pictured.isEmpty {
+					aim += ["--shot", pictured]
+				}
+			}
+		}
+		let started = carry(words, project, about) { [weak self] code, lines in
 			guard let self else { return }
-			self.sent.insert(Sent(at: at, note: words, app: app, bundle: bundle, rect: box, state: code == 0 ? "defined" : "failed", summary: text), at: 0)
+			self.sent.insert(Sent(at: at, note: words, app: app, bundle: bundle, rect: box, state: code == 0 ? "defined" : "failed", summary: self.model?.status ?? ""), at: 0)
 			self.note = ""
 			self.region = nil
 			self.shot = ""
 			self.status = ""
 			self.refresh()
+			if code == 0, !aim.isEmpty {
+				self.record(lines.compactMap { $0.firstMatch(of: #/^task (\d+)\t/#).map { String($0.1) } }, with: aim, in: dir)
+			}
 		}
 		if !started {
 			status = model?.status ?? "the note was not sent"
+		}
+	}
+
+	func record(_ ids: [String], with aim: [String], in dir: String) {
+		guard let id = ids.first else { return }
+		target(dir, ["tasks", "target", id] + aim) { [weak self] code, text in
+			if code != 0 {
+				self?.status = text
+			}
+			self?.record(Array(ids.dropFirst()), with: aim, in: dir)
 		}
 	}
 }
@@ -500,6 +530,14 @@ extension Host {
 		inspector.load = { [unowned self] dir, done in
 			self.slybar(["tasks", "rows", "--keys", "title,status,type,domain", "--json"], in: dir) { code, text in
 				done(code == 0 ? ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [[String: Any]])?.map { $0.compactMapValues { $0 as? String } } : nil)
+			}
+		}
+		inspector.target = { dir, args, done in
+			let cli = NSHomeDirectory() + "/.local/bin/slybar"
+			DispatchQueue.global().async {
+				let ran = call(cli, args, dir: dir)
+				let said = String(decoding: ran.err.isEmpty ? ran.out : ran.err, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? "slybar tasks target did not run"
+				DispatchQueue.main.async { done(ran.code, said) }
 			}
 		}
 		inspector.toggle()

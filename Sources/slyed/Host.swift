@@ -1119,7 +1119,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
-	@discardableResult func plan(_ words: String, in repo: String = "", about extra: [String] = [], done: ((Int32, String) -> Void)? = nil) -> Bool {
+	@discardableResult func plan(_ words: String, in repo: String = "", about extra: [String] = [], done: ((Int32, [String]) -> Void)? = nil) -> Bool {
 		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
 		let pointed = repo.isEmpty ? model.pointed : ""
 		let held = (model.roots + [model.root]).first { !$0.isEmpty && (pointed == $0 || pointed.hasPrefix($0 + "/")) }
@@ -1148,7 +1148,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				self.planning = ""
 				self.announce()
 				self.model.status = ran.code == 0 ? lines.first ?? "slybar tasks plan printed nothing" : lines.last ?? "slybar tasks plan did not run"
-				done?(ran.code, self.model.status)
+				done?(ran.code, lines)
 			}
 		}
 		return true
