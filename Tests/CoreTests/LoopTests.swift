@@ -31,7 +31,8 @@ private func driven(_ x: Served, _ steps: Int = 80, until done: () -> Bool) -> S
 	var said = ""
 	for _ in 0..<steps where !done() {
 		said += x.slybar(["loop", "step"]).out
-		for _ in 0..<300 where Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 {
+		for _ in 0..<300 {
+			guard Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 else { break }
 			Thread.sleep(forTimeInterval: 0.1)
 		}
 	}
@@ -238,7 +239,8 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt and task-2.txt, one task each.\n").code == 0)
 
 		func waited() {
-			for _ in 0..<300 where Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 {
+			for _ in 0..<300 {
+				guard Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 else { break }
 				Thread.sleep(forTimeInterval: 0.1)
 			}
 		}
@@ -422,7 +424,8 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["loop", "agent", "on", "lead"]).code == 0)
 		let started = x.slybar(["loop", "step"])
 		#expect(started.out.contains("lead: haiku started for plan 1"), "\(started)")
-		for _ in 0..<300 where Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 {
+		for _ in 0..<300 {
+			guard Base.run("/usr/bin/pgrep", ["-f", x.root + "/fake-claude.sh"]).code == 0 else { break }
 			Thread.sleep(forTimeInterval: 0.1)
 		}
 		#expect(Base.read(x.root + "/flags.log").components(separatedBy: "\n").filter { !$0.isEmpty } == ["lead|project|"])
