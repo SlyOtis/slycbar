@@ -159,6 +159,7 @@ final class Model: ObservableObject {
 	var store: (String, String) -> Void = { _, _ in }
 	var embed: () -> Void = {}
 	let live = Live()
+	let inspector = Inspector()
 	var stream: () -> Void = {}
 	let depot = Depot()
 	var openGit: () -> Void = {}

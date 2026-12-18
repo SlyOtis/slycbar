@@ -1119,9 +1119,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
-	@discardableResult func plan(_ words: String, in repo: String = "") -> Bool {
+	@discardableResult func plan(_ words: String, in repo: String = "", about extra: [String] = [], done: ((Int32, String) -> Void)? = nil) -> Bool {
 		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-		let pointed = model.pointed
+		let pointed = repo.isEmpty ? model.pointed : ""
 		let held = (model.roots + [model.root]).first { !$0.isEmpty && (pointed == $0 || pointed.hasPrefix($0 + "/")) }
 		let dir = !pointed.isEmpty ? held ?? model.root : !repo.isEmpty ? repo : top.isEmpty ? model.root : top
 		guard !text.isEmpty, !dir.isEmpty else { return false }
@@ -1137,6 +1137,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let project = pointed == dir
 			about = ["--about", (project ? "Project" : exists && folder.boolValue ? "Folder" : "File") + ": " + (project ? (dir as NSString).lastPathComponent : model.relative(pointed))]
 		}
+		about += extra.flatMap { ["--about", $0] }
 		planning = text
 		announce()
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
@@ -1147,6 +1148,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				self.planning = ""
 				self.announce()
 				self.model.status = ran.code == 0 ? lines.first ?? "slybar tasks plan printed nothing" : lines.last ?? "slybar tasks plan did not run"
+				done?(ran.code, self.model.status)
 			}
 		}
 		return true
@@ -5770,7 +5772,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),
 			("Close Review", #selector(closeReview(_:)), "", [])])
 		add("View", [("Hide Sidebar", #selector(sidebar(_:)), "s", [.command, .shift]), ("Enter Full Screen", #selector(fullScreen(_:)), "f", [.command, .control]), ("-", nil, "", []),
-			("Board", #selector(boardPanel(_:)), "1", .command), ("Questions", #selector(questionsPanel(_:)), "2", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command), ("Process", #selector(insightPanel(_:)), "i", .command),
+			("Board", #selector(boardPanel(_:)), "1", .command), ("Questions", #selector(questionsPanel(_:)), "2", .command), ("Worktrees", #selector(worktreePanel(_:)), "3", .command), ("Project Settings", #selector(projectPanel(_:)), "4", .command), ("Inspiration", #selector(scoutPanel(_:)), "5", .command), ("Changelog", #selector(changelogPanel(_:)), "6", .command), ("Designer", #selector(designPanel(_:)), "7", .command), ("Memory", #selector(memoryPanel(_:)), "8", .command), ("Git", #selector(gitPanel(_:)), "9", .command), ("Process", #selector(insightPanel(_:)), "i", .command), ("Desktop Inspector", #selector(inspectDesktop(_:)), "i", [.command, .option]),
 			("Project", #selector(kitPanel(_:)), "p", [.command, .shift]), ("Code Graph", #selector(graphPanel(_:)), "g", [.command, .control]), ("Show Architecture", #selector(inspectPanel(_:)), "a", [.command, .control]), ("-", nil, "", []),
 			("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("Side by Side Diff", #selector(flipSides(_:)), "d", [.command, .control, .shift]), ("Next Change", #selector(nextStep(_:)), "]", [.command, .control]), ("Previous Change", #selector(previousStep(_:)), "[", [.command, .control]), ("-", nil, "", []),
 			("Open Side by Side…", #selector(sideBySide(_:)), "b", [.command, .option]), ("Close Side by Side", #selector(closeSide(_:)), "b", [.command, .option, .control]), ("-", nil, "", []),
