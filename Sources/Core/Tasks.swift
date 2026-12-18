@@ -879,8 +879,9 @@ enum Tasks {
 	"""
 
 	static func plan(_ args: [String]) -> Int32 {
-		let order = args.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-		guard !order.isEmpty else { return Base.fail("usage: slybar tasks plan \"<the order in words>\"", 2) }
+		let parts = Order.split(args)
+		let order = Order.compose(parts.words, about: parts.about)
+		guard !parts.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Base.fail("usage: slybar tasks plan \"<the order in words>\" [--about \"<label>: <value>\"]", 2) }
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let rung = Roles.rung("planner", 0)
 		let began = Roles.now()

@@ -370,6 +370,7 @@ final class Model: ObservableObject {
 	@Published var scale = UserDefaults.standard.double(forKey: "scale") == 0 ? 1.1 : UserDefaults.standard.double(forKey: "scale")
 	@Published var zoomed = UserDefaults.standard.double(forKey: "zoom") == 0 ? 1.2 : UserDefaults.standard.double(forKey: "zoom")
 	@Published var palette = ""
+	@Published var pointed = ""
 	@Published var query = "" { didSet { search() } }
 	@Published var results: [String] = []
 	@Published var hits: [Hit] = []

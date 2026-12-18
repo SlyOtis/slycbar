@@ -1121,17 +1121,27 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 
 	@discardableResult func plan(_ words: String, in repo: String = "") -> Bool {
 		let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-		let dir = !repo.isEmpty ? repo : top.isEmpty ? model.root : top
+		let pointed = model.pointed
+		let held = (model.roots + [model.root]).first { !$0.isEmpty && (pointed == $0 || pointed.hasPrefix($0 + "/")) }
+		let dir = !pointed.isEmpty ? held ?? model.root : !repo.isEmpty ? repo : top.isEmpty ? model.root : top
 		guard !text.isEmpty, !dir.isEmpty else { return false }
 		guard planning.isEmpty else {
 			model.status = "a plan is being made, its review opens when it returns"
 			return false
 		}
+		model.pointed = ""
+		var about: [String] = []
+		if !pointed.isEmpty {
+			var folder: ObjCBool = false
+			let exists = FileManager.default.fileExists(atPath: pointed, isDirectory: &folder)
+			let project = pointed == dir
+			about = ["--about", (project ? "Project" : exists && folder.boolValue ? "Folder" : "File") + ": " + (project ? (dir as NSString).lastPathComponent : model.relative(pointed))]
+		}
 		planning = text
 		announce()
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
 		DispatchQueue.global().async {
-			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks plan \"$3\" 2>&1", "plan", dir, cli, text])
+			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks plan \"$3\" \"${@:4}\" 2>&1", "plan", dir, cli, text] + about)
 			let lines = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").map(String.init)
 			DispatchQueue.main.async {
 				self.planning = ""
@@ -4654,6 +4664,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	@objc func goOrder(_ sender: Any?) {
 		model.palette = "order"
 		model.query = ""
+		model.pointed = ""
 	}
 
 	@objc func goLine(_ sender: Any?) {
@@ -5753,7 +5764,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				answers.append(item)
 			}
 		}
-		add("Navigate", [("Search Everywhere…", #selector(goSearch(_:)), "k", .command), ("Search Everywhere…", #selector(goSearch(_:)), "k", .control), ("Go to File…", #selector(goFile(_:)), "o", [.command, .shift]), ("Recent Files", #selector(goRecent(_:)), "e", .command), ("Go to Line…", #selector(goLine(_:)), "l", .command), ("-", nil, "", []), ("Back", #selector(back(_:)), "[", .command), ("Forward", #selector(forward(_:)), "]", .command), ("Declaration", #selector(declaration(_:)), "b", .command), ("-", nil, "", []), ("Comment to Agent…", #selector(goComment(_:)), "m", [.command, .shift]), ("Mention to Claude Code", #selector(mention(_:)), "k", [.command, .option]), ("-", nil, "", []), ("Plan an Order…", #selector(goOrder(_:)), "k", [.command, .shift]), ("Find a Language Server", #selector(findServer(_:)), "", [])])
+		add("Navigate", [("Search Everywhere…", #selector(goSearch(_:)), "k", .command), ("Search Everywhere…", #selector(goSearch(_:)), "k", .control), ("Go to File…", #selector(goFile(_:)), "o", [.command, .shift]), ("Recent Files", #selector(goRecent(_:)), "e", .command), ("Go to Line…", #selector(goLine(_:)), "l", .command), ("-", nil, "", []), ("Back", #selector(back(_:)), "[", .command), ("Forward", #selector(forward(_:)), "]", .command), ("Declaration", #selector(declaration(_:)), "b", .command), ("-", nil, "", []), ("Comment to Agent…", #selector(goComment(_:)), "m", [.command, .shift]), ("Mention to Claude Code", #selector(mention(_:)), "k", [.command, .option]), ("-", nil, "", []), ("Plan an Order…", #selector(goOrder(_:)), "k", [.command, .shift]), ("Plan on Selection…", #selector(goPlan(_:)), "t", [.command, .shift]), ("Plan on Selection…", #selector(goPlan(_:)), "t", [.control, .shift]), ("Find a Language Server", #selector(findServer(_:)), "", [])])
 		add("Review", [("Open Review", #selector(openReview(_:)), "r", [.command, .shift]), ("-", nil, "", []),
 			("Next", #selector(nextStep(_:)), "]", [.command, .option]), ("Previous", #selector(previousStep(_:)), "[", [.command, .option]), ("-", nil, "", []),
 			("Accept Change", #selector(acceptStep(_:)), "y", [.command, .option]), ("Reject Change", #selector(rejectStep(_:)), "n", [.command, .option]), ("-", nil, "", []),

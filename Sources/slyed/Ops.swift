@@ -71,6 +71,7 @@ struct Ops: View {
 		Divider()
 		Button(model.inspected == path ? "Hide Architecture" : "Show Architecture") { model.inspect(path) }
 		Button(model.graphed == path ? "Hide Code Graph" : "Code Graph") { model.graph(path) }
+		Button(top ? "Plan on This Project…" : dir ? "Plan on This Folder…" : "Plan on This File…") { model.point(at: path) }
 		Divider()
 		Button("Copy Path") { copy(path) }
 		Button("Copy Relative Path") { copy(model.relative(path)) }
