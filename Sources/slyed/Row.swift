@@ -44,7 +44,11 @@ struct Row: View {
 		HStack(spacing: 5) {
 			Text(node.dir ? "▸" : "").font(.system(size: 9)).foregroundStyle(Color.white.opacity(0.5)).rotationEffect(.degrees(model.open.contains(node.path) ? 90 : 0)).frame(width: 10)
 			Image(systemName: node.dir ? "folder" : Row.sign(name)).font(.system(size: 10)).foregroundStyle(Color.white.opacity(0.5)).frame(width: 14)
-			Text(name).foregroundStyle(tint).italic(hidden).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+			HStack(spacing: 4) {
+				Text(name).foregroundStyle(tint).italic(hidden).lineLimit(1).truncationMode(.middle)
+				Pip(dot: model.dots[node.path], live: model.dots[node.path].map { $0.state != "indexed" } == true && model.building(node.path) != nil)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
 			if let count = model.counts[node.path] {
 				Counts(added: count.0, removed: count.1)
 			}
@@ -92,5 +96,44 @@ struct Row: View {
 		.contextMenu {
 			Ops(model: model, path: node.path, dir: node.dir)
 		}
+	}
+}
+
+struct Pip: View {
+	let dot: Model.Dot?
+	let live: Bool
+
+	var said: String {
+		guard let dot else { return "" }
+		if live {
+			return "Indexing now"
+		}
+		switch dot.state {
+		case "indexed": return dot.at.map { Board.age($0) == "now" ? "Indexed just now" : "Indexed " + Board.age($0) + " ago" } ?? "Indexed"
+		case "stale": return "Changed since indexed"
+		case "missing": return "Not indexed"
+		default: return ""
+		}
+	}
+
+	var body: some View {
+		Group {
+			if live {
+				TimelineView(.animation(minimumInterval: 1 / 30)) { time in
+					let lit = (sin(time.date.timeIntervalSinceReferenceDate * .pi / 0.9) + 1) / 2
+					Circle().fill(Ink.accent).opacity(0.35 + 0.65 * lit)
+				}
+			} else if dot?.state == "indexed" {
+				Circle().fill(Ink.good.opacity(0.45))
+			} else if dot?.state == "stale" {
+				Circle().fill(Ink.warn)
+			} else if dot?.state == "missing" {
+				Circle().strokeBorder(Ink.dim, lineWidth: 1)
+			} else {
+				Color.clear
+			}
+		}
+		.frame(width: 5, height: 5)
+		.tip(said)
 	}
 }

@@ -441,7 +441,7 @@ struct MemoryPanel: View {
 											Label(recall.sessions.first { $0.store == memo.store && $0.session == memo.s }.map { $0.title.isEmpty ? memo.s : $0.title } ?? memo.s, systemImage: "text.bubble")
 										}
 									}
-									.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle).textSelection(.enabled).cursor(.iBeam)
+									.font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 								}
 								Rectangle().fill(Ink.line).frame(height: 1)
 								HStack(spacing: 6) {

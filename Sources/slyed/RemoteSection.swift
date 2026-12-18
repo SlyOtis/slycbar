@@ -34,7 +34,6 @@ struct RemoteSection: View {
 		.padding(.horizontal, 7).padding(.vertical, 3)
 		.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.tile))
 		.fixedSize()
-		.textSelection(.enabled)
 	}
 
 	func crumb(_ label: String, _ value: String, _ tip: String, _ go: (() -> Void)?) -> some View {
@@ -209,7 +208,7 @@ struct RemoteSection: View {
 		let reviews = reviewers()
 		return ScrollView {
 			VStack(alignment: .leading, spacing: 8) {
-				Text(one.title).font(.system(size: 13, weight: .semibold)).textSelection(.enabled).cursor(.iBeam)
+				Text(one.title).font(.system(size: 13, weight: .semibold))
 				HStack(spacing: 6) {
 					chip(one.draft && one.state == "open" ? "draft" : one.state, tint(one))
 					if one.state == "open", !remote.info.mergeState.isEmpty {

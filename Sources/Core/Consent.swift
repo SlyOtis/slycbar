@@ -201,17 +201,109 @@ public enum Consent {
 		return Array(found.dropFirst())
 	}
 
+	private struct Facts {
+		var made: [String]
+		var apart: [Int]
+		var merged: Bool
+	}
+
+	private static var facts: [String: (key: String, byHead: [String: Facts])] = [:]
+
+	private static func touched(_ path: String) -> Double {
+		var info = stat()
+		guard stat(path, &info) == 0 else { return 0 }
+		return Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
+	}
+
+	private static func sweep(_ dir: String) -> String {
+		var latest = touched(dir), count = 0
+		if let walk = FileManager.default.enumerator(atPath: dir) {
+			for case let name as String in walk {
+				latest = max(latest, touched(dir + "/" + name))
+				count += 1
+			}
+		}
+		return "\(latest)#\(count)"
+	}
+
+	/// One string that changes when a ref, a HEAD, the packed refs, the stash or the list of linked worktrees of the repo moves; the same string means the same refs.
+	public static func stamp(_ repo: String) -> String {
+		let fm = FileManager.default
+		var own = repo + "/.git"
+		var folder: ObjCBool = false
+		guard fm.fileExists(atPath: own, isDirectory: &folder) else { return "" }
+		if !folder.boolValue {
+			let link = Base.read(own).trimmingCharacters(in: .whitespacesAndNewlines)
+			guard link.hasPrefix("gitdir: ") else { return "" }
+			let target = String(link.dropFirst(8))
+			own = target.hasPrefix("/") ? target : repo + "/" + target
+		}
+		var common = own
+		let shared = Base.read(own + "/commondir").trimmingCharacters(in: .whitespacesAndNewlines)
+		if !shared.isEmpty {
+			common = shared.hasPrefix("/") ? shared : own + "/" + shared
+		}
+		return [own + "/HEAD", own + "/logs/HEAD", common + "/HEAD", common + "/packed-refs", common + "/logs/refs/stash"].map { "\(touched($0))" }.joined(separator: "|") + "|" + sweep(common + "/refs") + "|" + sweep(common + "/worktrees")
+	}
+
+	private static func gather(_ root: String, _ heads: [String], _ lister: (String) -> Facts) -> [String: Facts] {
+		var found: [String: Facts] = [:]
+		var made: [String: [String]] = [:]
+		let logged = Base.run("/usr/bin/git", ["-C", root, "log", "--no-walk=unsorted", "--format=%H%x1f%h%x1f%cI%x1f%s%x1e"] + heads).out
+		for record in logged.components(separatedBy: "\u{1e}") {
+			let parts = record.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\u{1f}")
+			if parts.count > 1 { made[parts[0]] = Array(parts.dropFirst()) }
+		}
+		var apart: [String: [Int]] = [:]
+		for line in Base.run("/usr/bin/git", ["-C", root, "for-each-ref", "--format=%(objectname) %(ahead-behind:HEAD)", "refs/heads"]).out.split(separator: "\n") {
+			let parts = line.split(separator: " ").map(String.init)
+			if parts.count == 3, let ahead = Int(parts[1]), let behind = Int(parts[2]) { apart[parts[0]] = [behind, ahead] }
+		}
+		for head in heads {
+			guard let when = made[head], let counts = apart[head] else {
+				found[head] = lister(head)
+				continue
+			}
+			found[head] = Facts(made: when, apart: counts, merged: counts[1] == 0)
+		}
+		return found
+	}
+
 	public static func worktrees(_ root: String, _ store: Store) -> [[String: Any]] {
 		let project = Index.project(store, root)
 		let primary = Base.run("/usr/bin/git", ["-C", root, "branch", "--show-current"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
-		return linked(root).map { one in
+		let list = linked(root)
+		let heads = Array(Set(list.compactMap { $0["HEAD"] }.filter { !$0.isEmpty })).sorted()
+		let key = stamp(root) + "\n" + heads.joined(separator: " ")
+		lock.lock()
+		let kept = facts[root]?.key == key ? facts[root]?.byHead : nil
+		lock.unlock()
+		let byHead = kept ?? gather(root, heads) { sha in
+			let made = Base.run("/usr/bin/git", ["-C", root, "log", "-1", "--format=%h%x1f%cI%x1f%s", sha]).out.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\u{1f}")
+			let apart = Base.run("/usr/bin/git", ["-C", root, "rev-list", "--left-right", "--count", "HEAD..." + sha]).out.split(whereSeparator: { $0 == "\t" || $0 == " " || $0 == "\n" }).map { Int($0) ?? 0 }
+			return Facts(made: made, apart: apart, merged: Base.run("/usr/bin/git", ["-C", root, "merge-base", "--is-ancestor", sha, "HEAD"]).code == 0)
+		}
+		if kept == nil {
+			lock.lock()
+			facts[root] = (key, byHead)
+			lock.unlock()
+		}
+		var changed = [Int](repeating: 0, count: list.count)
+		let slots = NSLock()
+		DispatchQueue.concurrentPerform(iterations: list.count) { at in
+			guard list[at]["prunable"] == nil else { return }
+			let count = Base.run("/usr/bin/git", ["-C", list[at]["worktree"] ?? "", "status", "--porcelain"]).out.split(separator: "\n").count
+			slots.lock()
+			changed[at] = count
+			slots.unlock()
+		}
+		return list.enumerated().map { at, one in
 			let path = one["worktree"] ?? "", sha = one["HEAD"] ?? ""
 			let branch = (one["branch"] ?? "").replacingOccurrences(of: "refs/heads/", with: "")
 			let prunable = one["prunable"] != nil
-			let made = Base.run("/usr/bin/git", ["-C", root, "log", "-1", "--format=%h%x1f%cI%x1f%s", sha]).out.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\u{1f}")
-			let apart = Base.run("/usr/bin/git", ["-C", root, "rev-list", "--left-right", "--count", "HEAD..." + sha]).out.split(whereSeparator: { $0 == "\t" || $0 == " " || $0 == "\n" }).map { Int($0) ?? 0 }
-			let merged = Base.run("/usr/bin/git", ["-C", root, "merge-base", "--is-ancestor", sha, "HEAD"]).code == 0
-			let dirty = prunable ? 0 : Base.run("/usr/bin/git", ["-C", path, "status", "--porcelain"]).out.split(separator: "\n").count
+			let fact = byHead[sha] ?? Facts(made: [""], apart: [], merged: false)
+			let made = fact.made, apart = fact.apart, merged = fact.merged
+			let dirty = changed[at]
 			let task = project.flatMap { id in
 				branch.isEmpty ? nil : store.rows("SELECT id, status FROM tasks WHERE project_id = ? AND tree = ? ORDER BY id DESC", [id, branch]).first
 			}

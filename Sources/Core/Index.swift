@@ -187,7 +187,7 @@ struct Resolver {
 }
 
 enum Index {
-	static let usage = "usage: slybar index [--full]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n|--all]|checkout <path> [<commit>]|checkout --tree <commit> <folder>|revisions <path>|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
+	static let usage = "usage: slybar index [--full]|all [--full]|files [<dir>] [--json]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n|--all]|checkout <path> [<commit>]|checkout --tree <commit> <folder>|revisions <path>|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
 	static let largest = 1_500_000
 	static let common = 40
 	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
@@ -598,11 +598,14 @@ enum Index {
 			}
 			jobs.append(Job(path: path, size: Int(info.st_size), mtime: mtime, id: known[path]?.id, hash: known[path]?.hash ?? ""))
 		}
+		let progress = Progress(root, "indexing", total: jobs.count)
+		defer { progress.end() }
 		var results = [Result](repeating: Result(), count: jobs.count)
 		results.withUnsafeMutableBufferPointer { buffer in
 			let slots = buffer
 			DispatchQueue.concurrentPerform(iterations: jobs.count) { at in
 				let job = jobs[at]
+				progress.step(job.path)
 				guard let data = FileManager.default.contents(atPath: root + "/" + job.path) else { return }
 				let hash = digest(data)
 				let marker = Parse.language(job.path) == "env" ? "" : Parse.generated([UInt8](data.prefix(2048)))
@@ -672,6 +675,7 @@ enum Index {
 					[folder, "directory", (path as NSString).lastPathComponent, dir(path) == "." ? nil : dir(path), at + 1, at + 1, 1, path]
 				})
 			}
+			progress.moved("mapping", total: changedIds.count)
 			History.resolve(store, project)
 			resolveImports(store, project)
 			let after = names(store, project)
@@ -696,6 +700,7 @@ enum Index {
 			}
 			var inserts: [[Any?]] = []
 			for (id, parsed) in changedIds {
+				progress.step(changedPaths[id] ?? "")
 				let language = parsed.language
 				let symbols = parsed.symbols.filter { named.contains("'" + $0.kind + "'") }.map { (name: $0.name, line: $0.line, member: $0.container != nil) }
 				inserts += scan(store, id, changedPaths[id] ?? "", language, parsed.view, after, nil, symbols)
@@ -772,6 +777,8 @@ enum Index {
 				if head.code == 0 { _ = History.run(store, project, top, [sha]) }
 			}
 			return 0
+		case "all": return all(Array(args.dropFirst()))
+		case "files": return files(Array(args.dropFirst()), top, here)
 		case "history":
 			guard Consent.allows(top, "index") else { return Base.fail(off(top), 3) }
 			return History.history(Array(args.dropFirst()), top)

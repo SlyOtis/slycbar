@@ -31,11 +31,22 @@ struct Divergence: Equatable {
 		var committed: [Delta] = []
 		if !tree.primary.isEmpty {
 			let range = tree.primary + "...HEAD"
-			let sizes = counted(["diff", "--numstat", "-z", "--no-renames", range, "--"])
-			let names = split(["diff", "--name-status", "-z", "--no-renames", range, "--"])
-			for at in stride(from: 0, to: names.count - 1, by: 2) {
-				let path = names[at + 1]
-				committed.append(Delta(code: String(names[at].prefix(1)), path: path, added: sizes[path]?.0 ?? 0, removed: sizes[path]?.1 ?? 0))
+			let parts = split(["diff", "--raw", "--numstat", "-z", "--no-renames", range, "--"])
+			var at = 0
+			var named: [(String, String)] = []
+			while at + 1 < parts.count, parts[at].hasPrefix(":") {
+				named.append((String(parts[at].split(separator: " ").last?.prefix(1) ?? ""), parts[at + 1]))
+				at += 2
+			}
+			var sizes: [String: (Int, Int)] = [:]
+			for line in parts[at...] {
+				let cells = line.split(separator: "\t", maxSplits: 2).map(String.init)
+				if cells.count == 3 {
+					sizes[cells[2]] = (Int(cells[0]) ?? 0, Int(cells[1]) ?? 0)
+				}
+			}
+			for (code, path) in named {
+				committed.append(Delta(code: code, path: path, added: sizes[path]?.0 ?? 0, removed: sizes[path]?.1 ?? 0))
 			}
 		}
 		let sizes = counted(["diff", "--numstat", "-z", "--no-renames", "HEAD", "--"])

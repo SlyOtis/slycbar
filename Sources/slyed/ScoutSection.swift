@@ -184,7 +184,7 @@ struct ScoutSection: View {
 		ScrollView {
 			VStack(alignment: .leading, spacing: 8) {
 				picture(item)
-				Text(item.title).font(.system(size: 13, weight: .semibold)).textSelection(.enabled).cursor(.iBeam)
+				Text(item.title).font(.system(size: 13, weight: .semibold))
 				Text(item.source + " · first seen " + String(item.first.prefix(10))).font(.system(size: 10)).foregroundStyle(Ink.dim).lineLimit(1)
 				HStack(alignment: .bottom, spacing: 10) {
 					Label("\(item.score)", systemImage: item.kind == "repo" ? "star" : "arrow.up").font(.system(size: 11, weight: .medium)).monospacedDigit().tip(item.kind == "repo" ? "Stars of the repo" : "Points of the post")

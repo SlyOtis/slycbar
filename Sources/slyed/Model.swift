@@ -137,8 +137,22 @@ final class Model: ObservableObject {
 	var fill: () -> Void = {}
 	@Published var atlas = ""
 	@Published var inspected = ""
+	@Published var graphed = ""
+	@Published var graphScope = ""
+	@Published var graphLens = "layers"
 	@Published var graphAim = ""
-	@Published var indexed = 0
+	@Published var indexed = 0 {
+		didSet { probe() }
+	}
+	@Published var indexing: Set<String> = []
+	var tried: Set<String> = []
+	struct Dot: Equatable {
+		var state: String
+		var at: Date?
+	}
+	@Published var dots: [String: Dot] = [:]
+	var probing = false
+	var reprobe = false
 	@Published var set: [String: Any] = [:]
 	@Published var looking = ""
 	@Published var vectoring = ""
@@ -428,6 +442,7 @@ final class Model: ObservableObject {
 	@Published var standing = Standing()
 	@Published var worktrees: [Worktree] = []
 	var untree: ([String]) -> Void = { _ in }
+	var tidy: () -> Void = {}
 	var gate: (String, String, String, Bool) -> Void = { _, _, _, _ in }
 	var allow: (String, Bool) -> Void = { _, _ in }
 	var unrule: (Int) -> Void = { _ in }
@@ -484,6 +499,7 @@ final class Model: ObservableObject {
 			memoryOpen = false
 			screen = ""
 			inspected = ""
+			graphed = ""
 			stream()
 		}
 	}
@@ -522,35 +538,133 @@ final class Model: ObservableObject {
 		}
 		graph = on
 		drawing = drawn
+		whole = false
 		store("graph", on ? "true" : "false")
 		store("drawing", drawn ? "true" : "false")
 		stream()
 	}
 
 	func chart(_ path: String) {
-		guard atlas != path else {
-			atlas = ""
+		graph(path)
+	}
+
+	func home(_ path: String) -> String {
+		if let held = (roots + [root]).filter({ !$0.isEmpty && (path == $0 || path.hasPrefix($0 + "/")) }).max(by: { $0.count < $1.count }) {
+			return held
+		}
+		var folder: ObjCBool = false
+		return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : (path as NSString).deletingLastPathComponent
+	}
+
+	func graph(_ path: String) {
+		boardOpen = false
+		kitOpen = false
+		memoryOpen = false
+		screen = ""
+		inspected = ""
+		guard graphed != path else {
+			graphed = ""
 			return
 		}
-		atlas = path
-		if !boardOpen {
-			board()
+		graphScope = home(path) == path ? "repo" : "box " + path
+		if graphLens == "orbit" {
+			graphLens = "layers"
 		}
-		lower(false, true)
-		whole = true
+		graphed = path
+	}
+
+	func building(_ path: String) -> String? {
+		indexing.contains("*") ? "*" : indexing.first { path == $0 || path.hasPrefix($0 + "/") }
 	}
 
 	func indexNow(_ path: String) {
+		reindex(path)
+	}
+
+	func reindex(_ path: String, _ args: [String] = ["index"], once: Bool = false) {
 		var folder: ObjCBool = false
-		let dir = FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : (path as NSString).deletingLastPathComponent
+		let every = path == "*"
+		let dir = every ? "" : FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : (path as NSString).deletingLastPathComponent
 		let cli = NSHomeDirectory() + "/.local/bin/slybar"
-		status = "indexing " + (projectRoot(path) as NSString).lastPathComponent
 		DispatchQueue.global().async {
-			let ran = slyed.call(cli, ["index"], dir: dir)
-			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			let top = every ? "*" : projectRoot(dir)
 			DispatchQueue.main.async {
-				self.status = said.isEmpty ? "slybar index failed in " + dir : said
-				self.indexed += 1
+				let name = every ? "every project" : self.label(top)
+				if once {
+					guard !self.tried.contains(top) else { return }
+					self.tried.insert(top)
+				}
+				guard every ? self.indexing.isEmpty : self.building(top) == nil else {
+					if !once {
+						self.status = name + " is being indexed already"
+					}
+					return
+				}
+				self.indexing.insert(top)
+				Indexing.shared.wake()
+				DispatchQueue.global().async {
+					let ran = slyed.call(cli, args, dir: every ? nil : dir)
+					let out = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+					let err = String(decoding: ran.err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+					let said = String((ran.code == 0 || err.isEmpty ? out : err).split(separator: "\n").last ?? "")
+					DispatchQueue.main.async {
+						self.indexing.remove(top)
+						self.status = said.isEmpty ? "slybar " + args.joined(separator: " ") + " failed in " + (every ? "every project" : dir) : said
+						self.indexed += 1
+					}
+				}
+			}
+		}
+	}
+
+	func probe() {
+		let root = self.root
+		guard !root.isEmpty else {
+			dots = [:]
+			return
+		}
+		guard !probing else {
+			reprobe = true
+			return
+		}
+		probing = true
+		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		DispatchQueue.global(qos: .utility).async {
+			let top = projectRoot(root)
+			let ran = slyed.call(cli, ["index", "files", root, "--json"], dir: root)
+			let rows = (try? JSONSerialization.jsonObject(with: ran.out)) as? [[String: Any]] ?? String(decoding: ran.out, as: UTF8.self).split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+			let plain = ISO8601DateFormatter()
+			let fine = ISO8601DateFormatter()
+			fine.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+			let rank = ["missing": 3, "stale": 2, "indexed": 1]
+			var found: [String: Dot] = [:]
+			for row in ran.code == 0 ? rows : [] {
+				guard let given = row["path"] as? String, let state = row["state"] as? String, let weight = rank[state] else { continue }
+				let path = given.hasPrefix("/") ? given : top + "/" + given
+				guard path.hasPrefix(root + "/") else { continue }
+				let stamp = row["at"] as? String ?? ""
+				let at = plain.date(from: stamp) ?? fine.date(from: stamp) ?? (row["at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+				found[path] = Dot(state: state, at: at)
+				var up = (path as NSString).deletingLastPathComponent
+				while up.hasPrefix(root + "/") {
+					let have = rank[found[up]?.state ?? ""] ?? 0
+					if weight > have {
+						found[up] = Dot(state: state, at: at)
+					} else if weight == have, let at, at < found[up]?.at ?? .distantFuture {
+						found[up]?.at = at
+					}
+					up = (up as NSString).deletingLastPathComponent
+				}
+			}
+			DispatchQueue.main.async {
+				self.probing = false
+				if root == self.root {
+					self.dots = found
+				}
+				if self.reprobe || root != self.root {
+					self.reprobe = false
+					self.probe()
+				}
 			}
 		}
 	}
@@ -560,19 +674,20 @@ final class Model: ObservableObject {
 		kitOpen = false
 		memoryOpen = false
 		screen = ""
+		graphed = ""
 		inspected = inspected == path ? "" : path
 	}
 
 	func aim(_ root: String, _ relative: String, _ symbol: Int) {
+		boardOpen = false
+		kitOpen = false
+		memoryOpen = false
+		screen = ""
 		inspected = ""
 		graphAim = root + "\t" + relative + "\t\(symbol)\t\(Date().timeIntervalSince1970)"
-		if atlas != root {
-			chart(root)
-		} else if !boardOpen {
-			board()
-			lower(false, true)
-			whole = true
-		}
+		graphScope = "repo"
+		graphLens = "orbit"
+		graphed = root
 	}
 	@Published var asking: Agent?
 	var answer: (Agent, String) -> Void = { _, _ in }

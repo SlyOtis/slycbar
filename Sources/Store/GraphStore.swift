@@ -10,8 +10,10 @@ public struct GraphEdge {
 	public var path: String
 	public var commit: String
 	public var at: String
+	public var origin: String
+	public var by: String
 
-	public init(_ project: Int, _ sourceKind: String, _ source: Any, _ rel: String, _ targetKind: String, _ target: Any, path: String = "", commit: String = "", at: String = "") {
+	public init(_ project: Int, _ sourceKind: String, _ source: Any, _ rel: String, _ targetKind: String, _ target: Any, path: String = "", commit: String = "", at: String = "", origin: String = "", by: String = "") {
 		self.project = project
 		self.sourceKind = sourceKind
 		self.source = "\(source)"
@@ -21,6 +23,8 @@ public struct GraphEdge {
 		self.path = path
 		self.commit = commit
 		self.at = at
+		self.origin = origin
+		self.by = by
 	}
 }
 
@@ -194,10 +198,14 @@ public final class GraphStore {
 			END IF;
 		END
 		$$;
+		""",
+		"""
+		ALTER TABLE edges ADD COLUMN IF NOT EXISTS props jsonb NOT NULL DEFAULT '{"origin": "unknown"}'
 		"""
 	]
 
-	static let shape = "project int, source_kind text, source text, rel text, target_kind text, target text, path text, commit_sha text, at text"
+	static let shape = "project int, source_kind text, source text, rel text, target_kind text, target text, path text, commit_sha text, at text, props jsonb"
+	public static let origins: Set<String> = ["user", "agent", "index", "history"]
 
 	static let walk = """
 		WITH RECURSIVE walk (depth, rel, kind, id, path, trail, rels, seq) AS (
@@ -220,10 +228,10 @@ public final class GraphStore {
 	public static let single: Set<String> = ["parent", "session", "review", "assignee"]
 	public static let whole: Set<String> = ["session", "review", "assignee"]
 
-	public static func relation(_ project: Int, _ task: Int, _ key: String, _ value: String) -> [GraphEdge] {
+	public static func relation(_ project: Int, _ task: Int, _ key: String, _ value: String, origin: String = "", by: String = "") -> [GraphEdge] {
 		guard let kind = relational[key] else { return [] }
 		let targets = whole.contains(key) ? [value.trimmingCharacters(in: .whitespaces)] : value.filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init)
-		return targets.filter { !$0.isEmpty }.map { GraphEdge(project, "task", task, key, kind, $0) }
+		return targets.filter { !$0.isEmpty }.map { GraphEdge(project, "task", task, key, kind, $0, origin: origin, by: by) }
 	}
 
 	public func carry(_ held: [Row], _ keys: [String]) -> Bool {
@@ -387,7 +395,11 @@ public final class GraphStore {
 	static func adds(_ edges: [GraphEdge], _ who: String) -> [(sql: String, args: [Any?])] {
 		guard !edges.isEmpty else { return [] }
 		let stamp = ISO8601DateFormatter()
-		let body = edges.map { ["project": $0.project, "source_kind": $0.sourceKind, "source": $0.source, "rel": $0.rel, "target_kind": $0.targetKind, "target": $0.target, "path": $0.path, "commit_sha": $0.commit, "at": stamp.date(from: $0.at) == nil ? "" : $0.at] as [String: Any] }
+		let body = edges.map { edge in
+			var row: [String: Any] = ["project": edge.project, "source_kind": edge.sourceKind, "source": edge.source, "rel": edge.rel, "target_kind": edge.targetKind, "target": edge.target, "path": edge.path, "commit_sha": edge.commit, "at": stamp.date(from: edge.at) == nil ? "" : edge.at]
+			if origins.contains(edge.origin) { row["props"] = ["origin": edge.origin, "by": edge.by] }
+			return row
+		}
 		let json = (try? JSONSerialization.data(withJSONObject: body)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
 		return [
 			("""
@@ -402,8 +414,8 @@ public final class GraphStore {
 			""", [json, who]),
 			("""
 			WITH made AS (
-				INSERT INTO edges (project, source_kind, source, rel, target_kind, target, path, commit_sha, at)
-				SELECT e.project, e.source_kind, e.source, e.rel, e.target_kind, e.target, e.path, e.commit_sha, coalesce(nullif(e.at, '')::timestamptz, now()) FROM jsonb_to_recordset($1::jsonb) AS e(\(shape))
+				INSERT INTO edges (project, source_kind, source, rel, target_kind, target, path, commit_sha, at, props)
+				SELECT e.project, e.source_kind, e.source, e.rel, e.target_kind, e.target, e.path, e.commit_sha, coalesce(nullif(e.at, '')::timestamptz, now()), coalesce(e.props, '{"origin": "unknown"}'::jsonb) FROM jsonb_to_recordset($1::jsonb) AS e(\(shape))
 				ON CONFLICT DO NOTHING RETURNING project, source_kind, source, rel, target_kind, target, commit_sha, at
 			)
 			INSERT INTO revisions (project, kind, id, at, who, change, commit_sha) SELECT project, source_kind, source, at, $2::text, jsonb_build_object('edge', 'add', 'rel', rel, 'kind', target_kind, 'id', target), commit_sha FROM made

@@ -41,17 +41,21 @@ struct GitSection: View {
 				}
 			}
 			Spacer(minLength: 2)
-			if hovered {
-				if staged {
-					Act(name: "minus.circle", tip: "Unstage") { depot.git(["restore", "--staged", "--", change.path], "") }
-				} else {
-					Act(name: "arrow.uturn.backward.circle", tip: "Discard the changes in this file, asks first", danger: true) {
-						depot.git(change.work == "?" ? ["clean", "-f", "--", change.path] : ["restore", "--", change.path], "discard " + change.path)
-					}
-					Act(name: change.conflict ? "checkmark.circle" : "plus.circle", tip: change.conflict ? "Mark as resolved" : "Stage") { depot.git(["add", "--", change.path], "") }
+			ZStack(alignment: .trailing) {
+				if let count = model.counts[depot.dir + "/" + change.path], !staged {
+					Counts(added: count.0, removed: count.1).opacity(hovered ? 0 : 1)
 				}
-			} else if let count = model.counts[depot.dir + "/" + change.path], !staged {
-				Counts(added: count.0, removed: count.1)
+				HStack(spacing: 6) {
+					if staged {
+						Act(name: "minus.circle", tip: "Unstage") { depot.git(["restore", "--staged", "--", change.path], "") }
+					} else {
+						Act(name: "arrow.uturn.backward.circle", tip: "Discard the changes in this file, asks first", danger: true) {
+							depot.git(change.work == "?" ? ["clean", "-f", "--", change.path] : ["restore", "--", change.path], "discard " + change.path)
+						}
+						Act(name: change.conflict ? "checkmark.circle" : "plus.circle", tip: change.conflict ? "Mark as resolved" : "Stage") { depot.git(["add", "--", change.path], "") }
+					}
+				}
+				.opacity(hovered ? 1 : 0).allowsHitTesting(hovered)
 			}
 		}
 		.frame(minHeight: 22)
@@ -81,7 +85,15 @@ struct GitSection: View {
 			return
 		}
 		opened = opened == one.id ? "" : one.id
-		held = opened.isEmpty ? [] : String(decoding: git(depot.dir, ["show", "--name-status", "--format=", one.short]).out, as: UTF8.self).split(separator: "\n").map(String.init)
+		held = []
+		guard !opened.isEmpty else { return }
+		let dir = depot.dir, id = one.id
+		DispatchQueue.global().async {
+			let shown = String(decoding: git(dir, ["show", "--name-status", "--format=", one.short]).out, as: UTF8.self).split(separator: "\n").map(String.init)
+			DispatchQueue.main.async {
+				if opened == id { held = shown }
+			}
+		}
 	}
 
 	func badge(_ branch: String, _ tint: Color, _ one: Lanes.Row) -> some View {

@@ -21,7 +21,6 @@ struct Feedback: View {
 					Text("\(model.hunk + 1) of \(model.hunks.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim)
 					Mentioned(model: model, text: step.title, base: model.base, size: 13, semibold: true, lines: 1, lazy: true)
 					Text(model.short(step.path) + ":\(hunk.line)" + (hunk.end > hunk.line ? "-\(hunk.end)" : "")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
-						.textSelection(.enabled).cursor(.iBeam)
 					Spacer(minLength: 6)
 					Counts(added: step.added, removed: step.removed)
 					Text(model.phase + (model.round > 1 ? " · round \(model.round)" : "") + " · \(model.decided)/\(model.aimed)").font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.dim)

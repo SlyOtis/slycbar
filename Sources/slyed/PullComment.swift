@@ -41,7 +41,7 @@ struct PullComment: View {
 				}
 			}
 			if !note.path.isEmpty, lead {
-				Text(note.path + (note.line > 0 ? ":\(note.line)" : "")).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head).textSelection(.enabled).cursor(.iBeam)
+				Text(note.path + (note.line > 0 ? ":\(note.line)" : "")).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 			}
 			if !note.body.isEmpty {
 				PullMarkdown(text: note.body, visit: visit)

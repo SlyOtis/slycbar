@@ -20,7 +20,6 @@ struct Ops: View {
 					Button(model.short(parent)) { model.climb(parent) }
 				}
 			}
-			Button(model.atlas == path ? "Hide Code Graph" : "Code Graph") { model.chart(path) }
 			Button(model.screen == "changelog" ? "Close Changelog" : "Generate Changelog") { model.openChangelog() }
 			Button(model.screen == "design" ? "Close Designer" : "Designer") { model.openDesign() }
 			Button(model.screen == "scout" ? "Close Inspiration" : "Inspiration") { model.openScout() }
@@ -71,6 +70,7 @@ struct Ops: View {
 		}
 		Divider()
 		Button(model.inspected == path ? "Hide Architecture" : "Show Architecture") { model.inspect(path) }
+		Button(model.graphed == path ? "Hide Code Graph" : "Code Graph") { model.graph(path) }
 		Divider()
 		Button("Copy Path") { copy(path) }
 		Button("Copy Relative Path") { copy(model.relative(path)) }

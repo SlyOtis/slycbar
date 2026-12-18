@@ -648,3 +648,13 @@ body {
   border-radius: 999px;
   background: linear-gradient(rgba(240, 130, 33, 0.95), rgba(181, 99, 46, 0.95));
 }
+
+.np-doc .mar-block-editor-content .mar-be-html {
+  border-color: #d9d4c7;
+  background: #f4f1ea;
+}
+
+.np-doc .mar-block-editor-content .mar-be-html-frame {
+  color-scheme: light;
+  background: #f4f1ea;
+}

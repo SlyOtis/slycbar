@@ -261,6 +261,8 @@ enum Retrieve {
 	static func index(_ store: Store, _ graph: GraphStore, _ project: Int, limit: Int = 300) -> Int {
 		let known = Dictionary(graph.rows("SELECT id, attrs ->> 'hash' FROM nodes WHERE project = $1::int AND kind = 'file' AND attrs ->> 'hash' IS NOT NULL", [project]).map { ($0.text(0), $0.text(1)) }, uniquingKeysWith: { first, _ in first })
 		let stale = store.rows("SELECT id, path, hash, language FROM files WHERE project_id = ?", [project]).filter { known[$0.text(1)] != $0.text(2) }
+		let progress = stale.isEmpty ? nil : Progress.root(project).map { Progress($0, "mapping", total: min(stale.count, limit)) }
+		defer { progress?.end() }
 		let marks = { (count: Int) in Array(repeating: "?", count: count).joined(separator: ", ") }
 		for from in stride(from: 0, to: min(stale.count, limit), by: 100) {
 			let part = Array(stale[from..<min(from + 100, min(stale.count, limit))])
@@ -274,7 +276,7 @@ enum Retrieve {
 				let id = path + "#" + symbol.text(2)
 				guard made.insert(id).inserted else { continue }
 				current[path, default: []].append(id)
-				if sources[path] == nil { sources[path] = source(graph, project, path) ?? [] }
+				if sources[path] == nil { progress?.step(path); sources[path] = source(graph, project, path) ?? [] }
 				let container = symbol.has(3) ? symbol.text(3) : ""
 				let body = symbol.text(1) + " " + (container.isEmpty ? "" : container + ".") + symbol.text(2) + "\n" + symbol.text(6) + "\n" + described(sources[path], symbol.int(4), symbol.int(5))
 				entries.append(Entry(project: project, kind: "symbol", id: id, attrs: json(["kind": symbol.text(1), "container": container, "signature": symbol.text(6), "digest": Memory.digest(body)]), body: body, names: [symbol.text(2)] + (container.isEmpty ? [] : [container + "." + symbol.text(2)])))
@@ -335,6 +337,8 @@ enum Retrieve {
 		let args: [Any?] = [json(kinds), model, project]
 		let total = graph.rows("SELECT count(*) " + todo, args).first?.int(0) ?? 0
 		done.held = (graph.rows("SELECT count(*) " + have, args).first?.int(0) ?? 0) - total
+		let feed = total == 0 ? nil : project.flatMap(Progress.root).map { Progress($0, "vectors", total: total) }
+		defer { feed?.end() }
 		var progress = 0
 		var indexed = false
 		while true {
@@ -359,6 +363,7 @@ enum Retrieve {
 				graph.exec("CREATE INDEX IF NOT EXISTS vectors_hnsw_\(size) ON vectors USING hnsw ((embedding::vector(\(size))) vector_cosine_ops) WHERE vector_dims(embedding) = \(size)")
 			}
 			progress += batch.count
+			feed?.step(batch.last.map { $0.text(1) + " " + $0.text(2) } ?? "", by: batch.count)
 			done.made += batch.count
 			say("embedded \(progress) of \(total)")
 		}

@@ -2,7 +2,7 @@ import Foundation
 import Store
 
 enum Graph {
-	static let usage = "usage: slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|work [--top n]|project|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
+	static let usage = "usage: slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|work [--top n]|project|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>|path <a> <b> [--depth n]|explain <node>|affected <node> [--depth n] [--limit n]; a node is a file path, a symbol name, task:<id>, a commit sha prefix or kind:id; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
 	static let clouds = ["dependency", "external"]
 	static let cylinders = ["store", "database", "table"]
 	static let order = ["project", "plan", "dir", "file", "symbol", "dependency", "external", "task", "record"]
@@ -1146,7 +1146,7 @@ enum Graph {
 		let flags: Set<String> = ["--json", "--d2", "--mermaid", "--render"]
 		let given = Set(args.filter { flags.contains($0) })
 		let (named, words) = Memory.options(args.filter { !flags.contains($0) })
-		guard let command = words.first, ["find", "box", "repo", "work", "external", "all", "plan", "project"].contains(command) else { return Base.fail(usage, 2) }
+		guard let command = words.first, (["find", "box", "repo", "work", "external", "all", "plan", "project"] + GraphQuery.commands).contains(command) else { return Base.fail(usage, 2) }
 		guard !(given.contains("--d2") && given.contains("--mermaid")) else { return Base.fail(usage, 2) }
 		if let limit = named["limit"], (Int(limit) ?? 0) < 1 { return Base.fail(usage, 2) }
 		if let depth = named["depth"], (Int(depth) ?? 0) < 1 { return Base.fail(usage, 2) }
@@ -1164,6 +1164,9 @@ enum Graph {
 		let root = Index.root(here)
 		let writes = command == "plan" && ["new", "node", "edge"].contains(rest.first ?? "")
 		guard let project = Index.project(store, root, create: writes) else { return Base.fail("graph: no index of \(root) in \(Index.database), run slybar index") }
+		if GraphQuery.commands.contains(command) {
+			return GraphQuery.run(store, project, root, command, rest, named, given)
+		}
 		switch command {
 		case "find":
 			guard let model = find(store, project, root, here, rest, named) else { return 1 }

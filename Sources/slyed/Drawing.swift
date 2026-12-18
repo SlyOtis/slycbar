@@ -49,6 +49,10 @@ struct Drawing: View {
 	var within = ""
 	var page = false
 	var zoomed = 1.0
+	var lens = ""
+	@State private var shape = ""
+	@State private var tiered = Tier()
+	@State private var degrees: [String: Int] = [:]
 	@State private var chosen = ""
 	@State private var term = ""
 	@State private var nodes: [Node] = []
@@ -74,6 +78,21 @@ struct Drawing: View {
 
 	var shown: String {
 		chosen.isEmpty ? scope : chosen
+	}
+
+	var folder: String {
+		!within.isEmpty ? within : model.atlas.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : model.atlas
+	}
+
+	var stacked: Bool {
+		lens.isEmpty ? model.layers : lens == "layers"
+	}
+
+	static func degree(_ ties: [Tie]) -> [String: Int] {
+		ties.filter { $0.rel != "contains" }.reduce(into: [String: Int]()) { sum, tie in
+			sum[tie.from, default: 0] += 1
+			sum[tie.to, default: 0] += 1
+		}
 	}
 
 	static func tint(_ kind: String) -> NSColor {
@@ -289,12 +308,9 @@ struct Drawing: View {
 	}
 
 	var layered: some View {
-		let tier = Drawing.tier(nodes)
+		let tier = tiered
 		let known = Dictionary(nodes.map { ($0.id, $0) }) { first, _ in first }
-		let degree = ties.filter { $0.rel != "contains" }.reduce(into: [String: Int]()) { sum, tie in
-			sum[tie.from, default: 0] += 1
-			sum[tie.to, default: 0] += 1
-		}
+		let degree = degrees
 		return GeometryReader { area in
 			let across = min(max(area.size.width / 6, 120), 190)
 			let down = min(max(area.size.height / 5, 56), 84)
@@ -375,13 +391,15 @@ struct Drawing: View {
 
 	func load() {
 		let scope = shown
-		let dir = !within.isEmpty ? within : model.atlas.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : model.atlas
+		let dir = folder
 		let off = muted
 		let zoomed = zoomed
+		let builds = !lens.isEmpty
 		loading = true
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + ["--json", "--limit", "160"], dir: dir.isEmpty ? nil : dir)
 			let found = (try? JSONSerialization.jsonObject(with: ran.out)) as? [String: Any]
+			let said = String(decoding: ran.err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			let got = (found?["nodes"] as? [[String: Any]] ?? []).map { one in
 				Node(id: one["id"] as? String ?? "", kind: one["kind"] as? String ?? "", label: one["label"] as? String ?? "", parent: one["parent"] as? String ?? "", layer: one["layer"] as? Int ?? 0, form: one["form"] as? String ?? "", note: one["note"] as? String ?? "", path: one["path"] as? String ?? "", line: one["line"] as? Int, state: one["state"] as? String ?? "")
 			}
@@ -390,17 +408,24 @@ struct Drawing: View {
 			}
 			let visible = got.filter { !off.contains($0.kind) }
 			let spread = Drawing.lay(visible, tied)
+			let tier = Drawing.tier(visible)
+			let degree = Drawing.degree(tied)
 			let far = spread.0.map { hypot($0.at.x, $0.at.z) }.max() ?? 0
 			DispatchQueue.main.async {
-				guard scope == shown else { return }
+				guard scope == shown, dir == folder else { return }
+				if builds, found == nil, !dir.isEmpty, said.contains("no index") {
+					model.reindex(dir, once: true)
+				}
 				loaded = got
 				nodes = visible
 				zoom = zoomed
 				ties = tied
 				laid = spread
+				tiered = tier
+				degrees = degree
 				title = found?["title"] as? String ?? ""
 				base = found?["root"] as? String ?? ""
-				problem = dir.isEmpty ? "no repo is open" : found == nil ? "slybar graph " + scope + " answered nothing in " + (dir as NSString).lastPathComponent : got.isEmpty ? "nothing to draw for " + scope : ""
+				problem = dir.isEmpty ? "no repo is open" : found == nil ? (said.isEmpty ? "slybar graph " + scope + " answered nothing in " + (dir as NSString).lastPathComponent : said) : got.isEmpty ? "nothing to draw for " + scope : ""
 				kept = ""
 				camera.zoomed = zoomed
 				home = (scope + "\t\(Date().timeIntervalSince1970)", SCNVector3(0, 0, 0), min(90, max(1.5, min(90, max(8, far * 2.4 + 4)) / zoomed)))
@@ -410,7 +435,7 @@ struct Drawing: View {
 	}
 
 	func listPlans() {
-		let dir = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
+		let dir = folder
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, ["graph", "plan", "list", "--json"], dir: dir.isEmpty ? nil : dir)
 			let found = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").compactMap { line in
@@ -418,13 +443,16 @@ struct Drawing: View {
 			}.compactMap { one in
 				(one["id"] as? Int).map { ($0, one["title"] as? String ?? "") }
 			}
-			DispatchQueue.main.async { plans = found }
+			DispatchQueue.main.async {
+				guard dir == folder else { return }
+				plans = found
+			}
 		}
 	}
 
 	func source(_ flag: String, _ name: String) {
 		let scope = shown
-		let dir = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
+		let dir = folder
 		DispatchQueue.global().async {
 			let ran = call(Drawing.cli, Drawing.args(scope) + [flag, "--limit", "400"], dir: dir.isEmpty ? nil : dir)
 			let text = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -449,17 +477,19 @@ struct Drawing: View {
 		DispatchQueue.global().async {
 			let visible = all.filter { !off.contains($0.kind) }
 			let spread = Drawing.lay(visible, tied)
+			let tier = Drawing.tier(visible)
 			DispatchQueue.main.async {
-				guard off == muted else { return }
+				guard off == muted, all.map(\.id) == loaded.map(\.id) else { return }
 				nodes = visible
 				laid = spread
+				tiered = tier
 			}
 		}
 	}
 
 	func pick(_ id: String) {
 		guard let node = nodes.first(where: { $0.id == id }) else { return }
-		let inside = within.isEmpty ? (model.repo.isEmpty ? model.root : model.repo) : within
+		let inside = folder
 		if node.kind == "task" {
 			model.kitOpen = false
 			model.boardOpen = false
@@ -475,18 +505,24 @@ struct Drawing: View {
 			return
 		}
 		let places = node.path.hasPrefix("/") ? [node.path] : [inside + "/" + node.path]
-		let file = node.path.isEmpty ? nil : places.first { place in
-			var folder: ObjCBool = false
-			return FileManager.default.fileExists(atPath: place, isDirectory: &folder) && !folder.boolValue
-		}
-		if let file {
-			model.kitOpen = false
-			model.boardOpen = false
-			model.memoryOpen = false
-			model.inspected = ""
-			model.jump(file, node.line)
-		} else if let aim = Drawing.aim(node) {
-			chosen = aim
+		let empty = node.path.isEmpty
+		DispatchQueue.global(qos: .userInitiated).async {
+			let file = empty ? nil : places.first { place in
+				var folder: ObjCBool = false
+				return FileManager.default.fileExists(atPath: place, isDirectory: &folder) && !folder.boolValue
+			}
+			DispatchQueue.main.async {
+				if let file {
+					model.kitOpen = false
+					model.boardOpen = false
+					model.memoryOpen = false
+					model.inspected = ""
+					model.graphed = ""
+					model.jump(file, node.line)
+				} else if let aim = Drawing.aim(node) {
+					chosen = aim
+				}
+			}
 		}
 	}
 
@@ -510,13 +546,15 @@ struct Drawing: View {
 
 	var strip: some View {
 		HStack(spacing: 8) {
-			Toggles {
-				choice("Work", "work", "The worktrees, tasks and sessions of this repo: which tools each model called, what it ran and which files it read and edited, with when")
-				choice("Code", "repo", "The folders, files and functions of this repo and what each calls, uses and imports")
-				choice("Dependencies", "external", "What this repo imports from outside it")
-				choice("Projects", "all", "Every indexed project and which depends on which")
-				if !model.file.isEmpty {
-					choice("File", "box " + model.file, "The open file with its symbols, callers, dependencies, tasks and records")
+			if lens.isEmpty {
+				Toggles {
+					choice("Work", "work", "The worktrees, tasks and sessions of this repo: which tools each model called, what it ran and which files it read and edited, with when")
+					choice("Code", "repo", "The folders, files and functions of this repo and what each calls, uses and imports")
+					choice("Dependencies", "external", "What this repo imports from outside it")
+					choice("Projects", "all", "Every indexed project and which depends on which")
+					if !model.file.isEmpty {
+						choice("File", "box " + model.file, "The open file with its symbols, callers, dependencies, tasks and records")
+					}
 				}
 			}
 			Menu {
@@ -537,14 +575,16 @@ struct Drawing: View {
 				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 3)
 				.background(RoundedRectangle(cornerRadius: Ink.row).fill(Ink.well)).frame(maxWidth: 220)
 				.onSubmit { find() }
-			Toggles {
-				Icon(name: "circle.hexagongrid", on: !model.layers, tip: "Web: the graph in 3D, clustered by the folder that holds each node") { model.layers = false }
-				Icon(name: "list.bullet.indent", on: model.layers, tip: "Layers: the graph top down, one band per layer, parents joined to what they contain") { model.layers = true }
+			if lens.isEmpty {
+				Toggles {
+					Icon(name: "circle.hexagongrid", on: !model.layers, tip: "Web: the graph in 3D, clustered by the folder that holds each node") { model.layers = false }
+					Icon(name: "list.bullet.indent", on: model.layers, tip: "Layers: the graph top down, one band per layer, parents joined to what they contain") { model.layers = true }
+				}
 			}
 			Text(loading ? "reading the index" : problem.isEmpty ? title + " · \(nodes.count) nodes · \(ties.count) edges" : problem)
 				.font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 			Spacer(minLength: 8)
-			if model.layers {
+			if stacked {
 				Icon(name: "arrow.up.left.and.arrow.down.right", on: whole, tip: "Fit the whole graph in the pane") {
 					whole.toggle()
 					zoom = 1
@@ -596,17 +636,17 @@ struct Drawing: View {
 		let counted = Dictionary(grouping: loaded, by: \.kind).mapValues(\.count)
 		let known = Drawing.kinds.map(\.0)
 		let present = known.filter { counted[$0] != nil } + counted.keys.filter { !known.contains($0) }.sorted()
-		let node = nodes.first { $0.id == (model.layers || !over.isEmpty ? over : kept) }
+		let node = nodes.first { $0.id == (stacked || !over.isEmpty ? over : kept) }
 		VStack(spacing: 0) {
 			if !page {
 				strip
 				Rectangle().fill(Ink.line).frame(height: 1)
 			}
-			if model.layers {
+			if stacked {
 				trail
 			}
 			ZStack(alignment: .topLeading) {
-				if model.layers {
+				if stacked {
 					layered.background(Ink.slab.opacity(0.55))
 				} else {
 					Graph(spots: laid.0, links: laid.1, flashes: [:], hover: { id in
@@ -619,7 +659,7 @@ struct Drawing: View {
 						.allowsHitTesting(false)
 				}
 				if let node {
-					header(node).fixedSize(horizontal: false, vertical: true).offset(x: model.layers ? pointer.x + 16 : page ? -10 : 10, y: model.layers ? pointer.y + 18 : 10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: page && !model.layers ? .topTrailing : .topLeading).allowsHitTesting(!model.layers)
+					header(node).fixedSize(horizontal: false, vertical: true).offset(x: stacked ? pointer.x + 16 : page ? -10 : 10, y: stacked ? pointer.y + 18 : 10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: page && !stacked ? .topTrailing : .topLeading).allowsHitTesting(!stacked)
 				}
 				VStack(alignment: .leading, spacing: 0) {
 					if !page {
@@ -636,7 +676,7 @@ struct Drawing: View {
 						}
 						if !page {
 							Spacer(minLength: 8)
-							Text(model.layers ? "scroll pans · pinch zooms · click zooms in · double click opens" : "drag orbits · pinch zooms · click opens").lineLimit(1).foregroundStyle(Ink.dim)
+							Text(stacked ? "scroll pans · pinch zooms · click zooms in · double click opens" : "drag orbits · pinch zooms · click opens").lineLimit(1).foregroundStyle(Ink.dim)
 						}
 					}
 					.font(.system(size: 11)).foregroundStyle(Ink.fg)
@@ -658,10 +698,11 @@ struct Drawing: View {
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear {
+			shape = lens
 			load()
 			listPlans()
 			wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-				guard inside, model.layers, !event.modifierFlags.intersection([.command, .control]).isEmpty else { return event }
+				guard inside, lens.isEmpty ? model.layers : shape == "layers", !event.modifierFlags.intersection([.command, .control]).isEmpty else { return event }
 				zoom = min(20, max(0.3, zoom * (1 + event.scrollingDeltaY * 0.01)))
 				return nil
 			}
@@ -671,6 +712,7 @@ struct Drawing: View {
 			wheel = nil
 		}
 		.onChange(of: scope) { chosen = "" }
+		.onChange(of: lens) { shape = lens }
 		.onChange(of: shown) { load() }
 		.onChange(of: within) {
 			load()
@@ -683,6 +725,10 @@ struct Drawing: View {
 			home = ("zoom\(zoomed)", camera.aim, min(90, max(1.5, camera.far / ratio)))
 		}
 		.onChange(of: model.repo) {
+			load()
+			listPlans()
+		}
+		.onChange(of: model.atlas) {
 			load()
 			listPlans()
 		}

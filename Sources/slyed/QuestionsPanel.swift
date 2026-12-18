@@ -9,6 +9,7 @@ struct QuestionsPanel: View {
 	let window: CGSize
 	@ObservedObject var depot: Depot
 	@ObservedObject var recall: Recall
+	@ObservedObject var asking = Asking.shared
 	@State private var unfolded: Set<String> = ["Why it was asked", "What refused it", "Choices", "Answer", "Why it is waiting", "Challenged record"]
 	@State private var lit = ""
 	@State private var risen = false
@@ -64,7 +65,64 @@ struct QuestionsPanel: View {
 	}
 
 	func head(_ title: String) -> some View {
-		Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
+		PanelHead<EmptyView>.caps(title)
+	}
+
+	var transcript: some View {
+		let agent = model.tick.agents.first { $0.sid == asking.sid }
+		let rows = asking.shown(model).map(Asking.parts)
+		return VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 6) {
+				head("Asked in the reply")
+				crumb(asking.name).font(.system(size: 11))
+				Text("\(rows.count)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
+				Spacer(minLength: 4)
+				Icon(name: "xmark", size: 10, tip: "Close this section") { asking.sid = "" }
+			}
+			.padding(.horizontal, 10).padding(.top, 8)
+			ScrollViewReader { proxy in
+				ScrollView {
+					LazyVStack(alignment: .leading, spacing: 4) {
+						if rows.isEmpty {
+							Text("No open question is left in the last reply of " + asking.name + ".").font(.system(size: 12)).foregroundStyle(Ink.dim)
+						}
+						ForEach(Array(rows.enumerated()), id: \.offset) { _, part in
+							let current = part.label == asking.label
+							VStack(alignment: .leading, spacing: 3) {
+								HStack(spacing: 4) {
+									Image(systemName: "questionmark.circle").foregroundStyle(Ink.dim)
+									Text(part.label).fontWeight(.semibold).monospacedDigit()
+									Spacer(minLength: 0)
+								}
+								.font(.system(size: 11))
+								Mentioned(model: model, text: part.text, base: agent?.dir ?? model.folder, color: current ? Ink.fg : Ink.dim, lines: current ? 0 : 2, lazy: true)
+							}
+							.padding(.horizontal, 8).padding(.vertical, 6)
+							.frame(maxWidth: .infinity, alignment: .leading)
+							.background(RoundedRectangle(cornerRadius: Ink.row).fill(current ? Ink.hover : Color.clear))
+							.modifier(Glow(radius: Ink.row, on: current))
+							.contentShape(Rectangle())
+							.cursor(.pointingHand).onTapGesture {
+								asking.label = part.label
+								asking.focus += 1
+							}
+							.id(part.label)
+						}
+					}
+					.padding(.horizontal, 10).padding(.bottom, 6)
+					.background(Thin())
+				}
+				.scrollIndicators(.visible)
+				.onAppear { DispatchQueue.main.async { proxy.scrollTo(asking.label, anchor: .center) } }
+				.onChange(of: asking.label) { _, at in
+					withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(at, anchor: .center) }
+				}
+			}
+			Reply(text: $asking.draft, hint: agent == nil ? asking.name + " is not running" : "Answer " + asking.label + " of " + asking.name, tip: "Send to " + asking.name + " as the answer to " + asking.label + ", ↩", focus: asking.focus, send: { asking.send(model) }, close: { asking.sid = "" }) {
+				EmptyView()
+			}
+			.disabled(agent == nil)
+		}
 	}
 
 	func crumb(_ text: String) -> some View {
@@ -183,7 +241,7 @@ struct QuestionsPanel: View {
 							let current = asked.id == held
 							VStack(alignment: .leading, spacing: 3) {
 								line(asked)
-								Mentioned(model: model, text: asked.said, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2)
+								Mentioned(model: model, text: asked.said, base: model.folder, color: current ? Ink.fg : Ink.dim, lines: 2, lazy: true)
 								if asked.status == "answered", !asked.delivered.isEmpty {
 									Text(asked.delivered).font(.system(size: 10)).foregroundStyle(Ink.dim)
 								}
@@ -219,7 +277,7 @@ struct QuestionsPanel: View {
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
 				Text("\(at + 1)").font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.accent)
 					.frame(width: 18, height: 18).background(Circle().fill(Ink.accent.opacity(0.16)))
-				Mentioned(model: model, text: text, base: model.folder, size: 12.5)
+				Mentioned(model: model, text: text, base: model.folder, size: 12.5, lazy: true)
 				Icon(name: "text.insert", tip: "Put this in the answer field to edit it before sending; nothing is sent") {
 					pulse.draft = text
 					pulse.focus += 1
@@ -534,21 +592,19 @@ struct QuestionsPanel: View {
 
 	var body: some View {
 		VStack(spacing: 0) {
-			HStack(spacing: 8) {
-				Image(systemName: "questionmark.bubble").font(.system(size: 12)).foregroundStyle(Ink.accent)
-				Text("Questions").font(.system(size: 13, weight: .semibold))
-				Text((model.folder as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
-				Spacer(minLength: 8)
+			PanelHead(icon: "questionmark.bubble", title: "Questions", detail: (model.folder as NSString).lastPathComponent) {
 				ForEach([("question", "Questions"), ("todo", "Todos"), ("draft", "Drafts")], id: \.0) { kind in
 					Pill(title: kind.1 + " \(kind.0 == "draft" ? recall.waiting.count : model.questions.filter { $0.status == "pending" && (kind.0 == "todo") == $0.todo }.count)", on: model.items == kind.0) { model.items = model.items == kind.0 ? "" : kind.0 }
 						.fixedSize()
 						.tip(model.items == kind.0 ? "Show every kind again" : "Show only the " + kind.1.lowercased())
 				}
 			}
-			.padding(.horizontal, 14).padding(.vertical, 10)
-			Rectangle().fill(Ink.line).frame(height: 1)
 			GeometryReader { box in
 				VStack(spacing: 0) {
+					if !asking.sid.isEmpty {
+						transcript.frame(maxHeight: box.size.height * 0.5)
+						Rectangle().fill(Ink.line).frame(height: 1)
+					}
 					list.frame(minHeight: 120, maxHeight: .infinity)
 					Rectangle().fill(Ink.line).frame(height: 1)
 					detail.frame(maxHeight: box.size.height * 0.62, alignment: .bottom).fixedSize(horizontal: false, vertical: true)
@@ -558,9 +614,12 @@ struct QuestionsPanel: View {
 		}
 		.modifier(Dialog(model: model, window: window, share: 0.36, least: 380, most: 560))
 		.onAppear {
-			pulse.focus += 1
+			if asking.sid.isEmpty {
+				pulse.focus += 1
+			}
 			settle()
 		}
+		.onDisappear { asking.sid = "" }
 		.onChange(of: held) { _, _ in pulse.focus += 1 }
 		.onChange(of: model.items) { _, _ in settle() }
 		.onChange(of: recall.lessons) { _, _ in settle() }

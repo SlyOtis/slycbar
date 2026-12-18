@@ -4,10 +4,9 @@ import tray
 
 struct Board: View {
 	@ObservedObject var model: Model
-	@State private var tall: CGFloat = 600
-	@State private var across: CGFloat = 900
 	@ObservedObject var live: Live
 	@ObservedObject var tick: Tick
+	@ObservedObject var lanes = BoardLanes.shared
 	@Namespace private var places
 	@State private var grown: Set<String> = []
 	@State private var listing: [String: [Touch.Piece]] = [:]
@@ -136,8 +135,8 @@ struct Board: View {
 						Mentioned(model: model, text: rest, base: model.base, size: 11, color: said ? Ink.fg : Ink.dim, lead: said ? nil : tint, mono: true, lines: open ? 0 : 1, markdown: said, spacing: 0, lazy: true)
 							.fixedSize(horizontal: false, vertical: open)
 					}
-					if over, touch != nil || !wide {
-						Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim)
+					if touch != nil || !wide {
+						Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.dim).opacity(over ? 1 : 0)
 					}
 				}
 				.padding(.horizontal, 4).padding(.vertical, 1)
@@ -183,7 +182,31 @@ struct Board: View {
 			Text(title.uppercased()).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
 			Text("\(count)").font(.system(size: 10)).monospacedDigit().foregroundStyle(Ink.dim)
 			Spacer(minLength: 0)
+			if title == "done" {
+				spun("clean") {
+					Icon(name: "checkmark.seal", size: 10, tip: "Clean verified done: hide the done tasks that landed in a commit from the board, after you confirm the count" + (lanes.cleaned.isEmpty ? "" : "; \(lanes.cleaned.count) are hidden now, the right click menu shows them again")) { lanes.clean(live, model) }
+						.contextMenu {
+							if !lanes.cleaned.isEmpty {
+								Button("Show the \(lanes.cleaned.count) Hidden Done Tasks") { lanes.unclean(model) }
+							}
+						}
+				}
+			}
+			spun(title) {
+				Icon(name: "arrow.clockwise", size: 10, tip: "Read the " + title + " tasks again from the store") { lanes.reload(title, live, model) }
+			}
 		}
+	}
+
+	func spun<Shown: View>(_ key: String, @ViewBuilder _ icon: () -> Shown) -> some View {
+		ZStack {
+			if lanes.busy.contains(key) {
+				ProgressView().controlSize(.mini)
+			} else {
+				icon()
+			}
+		}
+		.frame(width: 20, height: 18)
 	}
 
 	func card(_ card: Card, _ workers: [Feed], _ repos: Int) -> some View {
@@ -209,7 +232,17 @@ struct Board: View {
 					Circle().fill(feed.busy ? Ink.busy : Color.white.opacity(0.4)).frame(width: 6, height: 6).tip(feed.name + " · " + feed.detail)
 				}
 				if asking {
-					Image(systemName: "questionmark.bubble.fill").font(.system(size: 10)).foregroundStyle(Board.asked).tip("Open questions")
+					Image(systemName: "questionmark.bubble.fill").font(.system(size: 10)).foregroundStyle(Board.asked)
+						.contentShape(Rectangle())
+						.cursor(.pointingHand).onTapGesture {
+							if let feed = workers.first(where: { !$0.questions.isEmpty }) {
+								ask(feed)
+							} else {
+								model.inquiry = card.repo
+								if model.questionsOpen { model.loadQuestions() } else { model.openQuestions() }
+							}
+						}
+						.tip("Open questions, click opens them in the questions panel")
 				}
 				Text(Board.age(card.updated)).font(.system(size: 9.5)).monospacedDigit().foregroundStyle(Ink.dim).tip("Last changed " + card.updated.formatted(date: .abbreviated, time: .shortened))
 			}
@@ -254,6 +287,10 @@ struct Board: View {
 		}
 	}
 
+	func ask(_ feed: Feed) {
+		Asking.shared.open(model, sid: feed.group, feed: feed.id, name: feed.name, questions: feed.questions, label: "")
+	}
+
 	func cell(_ feed: Feed) -> some View {
 		let wide = grown.contains(feed.id)
 		return VStack(alignment: .leading, spacing: 4) {
@@ -273,21 +310,21 @@ struct Board: View {
 					}
 					.font(.system(size: 10)).foregroundStyle(Board.asked).fixedSize()
 					.padding(.horizontal, 5).background(Capsule().fill(Board.asked.opacity(0.16)))
-					.tip(feed.questions.joined(separator: "\n"))
+					.contentShape(Capsule())
+					.cursor(.pointingHand).onTapGesture { ask(feed) }
+					.tip(feed.questions.joined(separator: "\n") + "\nClick opens them in the questions panel")
 				}
 				Act(name: wide ? "chevron.up" : "chevron.down", tip: wide ? "Collapse" : "Expand the work log") {
 					if wide { grown.remove(feed.id) } else { grown.insert(feed.id) }
 				}
 			}
-			ViewThatFits(in: .vertical) {
+			ScrollView {
 				log(feed.id, feed.lines, feed.touches, wide, feed.files)
-				ScrollView {
-					log(feed.id, feed.lines, feed.touches, wide, feed.files)
-				}
-				.defaultScrollAnchor(.bottom)
-				.scrollIndicators(.never)
 			}
-			.frame(maxHeight: wide ? 520 : 150)
+			.defaultScrollAnchor(.bottom)
+			.scrollIndicators(.never)
+			.frame(maxHeight: wide ? 520 : 150, alignment: .bottom)
+			.clipped()
 			if wide {
 				ForEach(feed.questions, id: \.self) { asked in
 					Mentioned(model: model, text: asked, base: model.base, size: 11, color: Board.asked, lazy: true).fixedSize(horizontal: false, vertical: true)
@@ -302,8 +339,14 @@ struct Board: View {
 	}
 
 	var body: some View {
+		GeometryReader { area in
+			board(area.size)
+		}
+	}
+
+	@ViewBuilder func board(_ size: CGSize) -> some View {
 		let picked = live.cards.filter(model.passes)
-		let lanes = Dictionary(grouping: picked, by: \.status)
+		let lanes = Dictionary(grouping: picked.filter { !self.lanes.cleaned.contains($0.id) }, by: \.status)
 		let present = Set(live.cards.map(\.status))
 		let repos = Set(live.cards.map(\.repo)).count
 		let shown = Board.order.filter { ["draft", "doing", "review", "blocked", "done"].contains($0) || present.contains($0) } + present.subtracting(Board.order).sorted()
@@ -312,7 +355,7 @@ struct Board: View {
 		let usual = 1 / Double(max(shown.count, 1))
 		let shares = shown.map { model.splits["split.lane." + $0] ?? usual }
 		let sum = CGFloat(max(shares.reduce(0, +), 0.01))
-		let room = max(across - 6 * CGFloat(max(shown.count - 1, 0)), 1)
+		let room = max(size.width - 6 * CGFloat(max(shown.count - 1, 0)), 1)
 		VStack(spacing: 0) {
 			if !whole {
 				HStack(alignment: .top, spacing: 0) {
@@ -334,11 +377,11 @@ struct Board: View {
 						.background(RoundedRectangle(cornerRadius: Ink.card).fill(Ink.pane))
 					}
 				}
-				.frame(height: chat ? max(80, (tall - 8) * (model.splits["split.board"] ?? 0.5)) : nil)
+				.frame(height: chat ? max(80, (size.height - 8) * (model.splits["split.board"] ?? 0.5)) : nil)
 				.frame(maxHeight: chat ? nil : .infinity)
 			}
 			if chat, !whole {
-				Splitter(model: model, key: "split.board", total: tall, down: true)
+				Splitter(model: model, key: "split.board", total: size.height, down: true)
 			}
 			if chat, model.drawing {
 				Drawing(model: model, scope: model.atlas.isEmpty ? "work" : "repo").transition(.opacity)
@@ -387,10 +430,9 @@ struct Board: View {
 				.frame(maxHeight: .infinity)
 			}
 		}
-		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+		.frame(width: size.width, height: size.height, alignment: .top)
 		.foregroundStyle(Ink.fg)
 		.environment(\.openURL, OpenURLAction { model.follow($0) })
-		.background(GeometryReader { area in Color.clear.onAppear { tall = area.size.height; across = area.size.width }.onChange(of: area.size) { _, next in tall = next.height; across = next.width } })
 		.animation(.spring(response: 0.45, dampingFraction: 0.82), value: live.cards.map { $0.id + $0.status })
 	}
 }

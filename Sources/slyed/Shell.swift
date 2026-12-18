@@ -241,74 +241,76 @@ struct Shell: View {
 		.padding(6)
 	}
 
+	func fileRow(_ agent: Agent, _ path: String) -> some View {
+		HStack(spacing: 5) {
+			Text((path as NSString).lastPathComponent).foregroundStyle(path == model.file ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
+			Spacer(minLength: 2)
+			if let count = model.counts[path] {
+				Counts(added: count.0, removed: count.1)
+			}
+			Badge(text: agent.acts[path] ?? "open", color: agent.color, scale: model.scale)
+		}
+			.font(.system(size: 12 * model.scale))
+			.padding(.leading, 17).padding(.vertical, 2)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.background(RoundedRectangle(cornerRadius: Ink.row).fill(path == model.file ? Ink.hover : Color.clear))
+			.background {
+				if agent.status == "busy", path == agent.files.first {
+					RowGlow(color: agent.color)
+				}
+			}
+			.contentShape(Rectangle())
+			.cursor(.pointingHand).onTapGesture { model.review(path, agent.acts[path] == "reads" ? agent.name : "") }
+			.tip(model.hint(agent, path))
+			.onHover { model.status = $0 ? model.hint(agent, path) : "" }
+			.contextMenu { Button("Copy Path") { copy(path) } }
+			.transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
+	}
+
+	func agentHead(_ agent: Agent) -> some View {
+		HStack(spacing: 6) {
+			Beat(color: agent.color, on: agent.status == "busy")
+			Mentioned(model: model, text: agent.name, base: model.base, size: 10.5 * model.scale, semibold: true, lines: 1, lazy: true)
+			Text(agent.status).foregroundStyle(Ink.dim)
+			Spacer(minLength: 0)
+			Act(name: "checklist", tip: "Review what " + agent.name + " wrote, in the order it wrote it") { model.audit(agent) }
+			Hover { over in
+				Text("×").font(.system(size: 13)).foregroundStyle(over ? Ink.bad : Ink.dim).padding(.horizontal, 2).contentShape(Rectangle())
+					.onTapGesture(count: 2) { model.end(agent) }
+			}
+			.fixedSize()
+			.tip("Double click to close " + agent.name + ", the process gets SIGTERM")
+		}
+		.font(.system(size: 12 * model.scale))
+		.padding(.horizontal, 4).padding(.top, 4)
+		.contentShape(Rectangle())
+		.cursor(.pointingHand).onTapGesture {
+			model.asking = agent
+			model.palette = "answer"
+			model.query = ""
+		}
+		.tip(agent.status == "busy" || agent.status == "idle" ? agent.dir : agent.name + " is waiting, click to answer")
+		.contextMenu {
+			Button("Close Session") {
+				model.end(agent)
+			}
+			Button("Hide") { model.hide(agent) }
+			Gate(model: model, kind: "agent", target: agent.sid, title: "this session")
+		}
+	}
+
 	var agents: some View {
 		LazyVStack(alignment: .leading, spacing: 4) {
 				VStack(alignment: .leading, spacing: 1) {
 					ForEach(model.tick.shown) { agent in
-						HStack(spacing: 6) {
-							Circle().fill(agent.color).frame(width: 7, height: 7)
-								.phaseAnimator([false, true]) { dot, lit in
-									dot.scaleEffect(agent.status == "busy" && lit ? 1.35 : 1).shadow(color: agent.color.opacity(agent.status == "busy" && lit ? 0.9 : 0), radius: 4)
-								} animation: { _ in .easeInOut(duration: 0.9) }
-							Mentioned(model: model, text: agent.name, base: model.base, size: 10.5 * model.scale, semibold: true, lines: 1, lazy: true)
-							Text(agent.status).foregroundStyle(Ink.dim)
-							Spacer(minLength: 0)
-							if agent.answer?.state == "done" {
-								if depot.armedGit == "close " + agent.name {
-									Text("click again to close").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.bad).lineLimit(1).fixedSize()
-								}
-								Act(name: "xmark.circle", tip: "Close " + agent.name + ": it answered that it is done, the process gets SIGTERM", danger: true) {
-									if depot.ask("close " + agent.name) { model.end(agent) }
-								}
-							}
-							Act(name: "checklist", tip: "Review what " + agent.name + " wrote, in the order it wrote it") { model.audit(agent) }
-						}
-						.font(.system(size: 12 * model.scale))
-						.padding(.horizontal, 4).padding(.top, 4)
-						.contentShape(Rectangle())
-						.cursor(.pointingHand).onTapGesture {
-							model.asking = agent
-							model.palette = "answer"
-							model.query = ""
-						}
-						.tip(agent.status == "busy" || agent.status == "idle" ? agent.dir : agent.name + " is waiting, click to answer")
-						.contextMenu {
-							Button(depot.armedGit == "close " + agent.name ? "Click Again to Close" : "Close Session…") {
-								if depot.ask("close " + agent.name) { model.end(agent) }
-							}
-							Button("Hide") { model.hide(agent) }
-							Gate(model: model, kind: "agent", target: agent.sid, title: "this session")
-						}
+						agentHead(agent)
 						if let check = agent.answer {
 							Text(check.text).font(.system(size: 11 * model.scale)).foregroundStyle(check.state == "waiting" ? Ink.warn : check.state == "done" ? Ink.good : Ink.dim)
 								.lineLimit(2).padding(.leading, 17).frame(maxWidth: .infinity, alignment: .leading)
 								.tip(agent.name + " answered Slyed's idle check")
 						}
 						ForEach(agent.files, id: \.self) { path in
-							HStack(spacing: 5) {
-								Text((path as NSString).lastPathComponent).foregroundStyle(path == model.file ? Ink.fg : Ink.dim).lineLimit(1).truncationMode(.middle)
-								Spacer(minLength: 2)
-								if let count = model.counts[path] {
-									Counts(added: count.0, removed: count.1)
-								}
-								Badge(text: agent.acts[path] ?? "open", color: agent.color, scale: model.scale)
-							}
-								.font(.system(size: 12 * model.scale))
-								.padding(.leading, 17).padding(.vertical, 2)
-								.frame(maxWidth: .infinity, alignment: .leading)
-								.background(RoundedRectangle(cornerRadius: Ink.row).fill(path == model.file ? Ink.hover : Color.clear))
-								.background {
-									if agent.status == "busy", path == agent.files.first {
-										RoundedRectangle(cornerRadius: Ink.row).fill(agent.color)
-											.phaseAnimator([0.06, 0.2]) { row, glow in row.opacity(glow) } animation: { _ in .easeInOut(duration: 1.1) }
-									}
-								}
-								.contentShape(Rectangle())
-								.cursor(.pointingHand).onTapGesture { model.review(path, agent.acts[path] == "reads" ? agent.name : "") }
-								.tip(model.hint(agent, path))
-								.onHover { model.status = $0 ? model.hint(agent, path) : "" }
-								.contextMenu { Button("Copy Path") { copy(path) } }
-								.transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
+							fileRow(agent, path)
 						}
 						.animation(.spring(response: 0.36, dampingFraction: 0.82), value: agent.files)
 					}
@@ -329,6 +331,10 @@ struct Shell: View {
 					.overlay(alignment: .topTrailing) { Tally(count: model.doubted.count) }
 					.padding(.trailing, 4)
 				}
+				Icon(name: "moon.zzz", size: 12 * model.scale, tip: "End the idle sessions: every Claude Code session that is idle, has no open question and runs no subagent is sent a terminate signal after you confirm the list; working and waiting ones are kept") {
+					model.tidy()
+				}
+				.padding(.trailing, 4)
 				Icon(name: "square.grid.3x1.below.line.grid.1x2", on: model.boardOpen, size: 12 * model.scale, tip: "Board: the tasks and the live work of every agent, esc closes") {
 					model.board()
 				}
@@ -394,7 +400,14 @@ struct Shell: View {
 	}
 
 	@ViewBuilder var bar: some View {
-		if !model.inspected.isEmpty, !model.boardOpen {
+		if model.boardOpen {
+			let chat = !model.hidden.contains("chat")
+			Toggles {
+				Icon(name: "rectangle.split.3x1", on: chat && !model.graph && !model.drawing, size: 11, tip: "Agents: the live work of every session below the lanes") { model.lower(false) }
+				Icon(name: "circle.hexagongrid", on: chat && model.graph, size: 11, tip: "Graph: sessions, agents, tasks, commits and the files they changed, in 3D and live") { model.lower(true) }
+				Icon(name: "point.3.connected.trianglepath.dotted", on: chat && model.drawing, size: 11, tip: "Drawing: the folders, files, symbols, dependencies, plans and records of the repo, drawn from slybar graph") { model.lower(false, true) }
+			}
+		} else if !model.inspected.isEmpty {
 			Text(model.short(model.inspected)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 			Toggles {
 				Icon(name: "point.3.connected.trianglepath.dotted", on: !model.outline, tip: "Graph: this level drawn with what it holds, calls and uses") { model.outline = false }
@@ -402,6 +415,8 @@ struct Shell: View {
 			}
 			Icon(name: "arrow.clockwise", tip: "Index Now") { model.indexNow(model.inspected) }
 			Icon(name: "xmark", tip: "Close Architecture, esc") { model.inspected = "" }
+		} else if !model.graphed.isEmpty, !model.kitOpen, !model.memoryOpen {
+			GraphBar(model: model)
 		} else if model.kitOpen {
 			Text(model.short(model.base)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 		} else {
@@ -424,13 +439,12 @@ struct Shell: View {
 				Spacer().frame(width: 70)
 				Icon(name: "chevron.left", tip: "Back, ⌘[") { model.back() }.disabled(!model.earlier).opacity(model.earlier ? 1 : 0.3)
 				Icon(name: "chevron.right", tip: "Forward, ⌘]") { model.forward() }.disabled(!model.later).opacity(model.later ? 1 : 0.3)
-				Text(model.memoryOpen ? "Memory" : model.kitOpen ? "Project" : model.paged ? Shell.titles[model.screen] ?? "" : !model.inspected.isEmpty ? (model.inspected as NSString).lastPathComponent + " - Architecture" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
+				Text(model.memoryOpen ? "Memory" : model.kitOpen ? "Project" : model.paged ? Shell.titles[model.screen] ?? "" : !model.inspected.isEmpty ? (model.inspected as NSString).lastPathComponent + " - Architecture" : !model.graphed.isEmpty && !model.boardOpen ? model.label(model.graphed) + " - Graph" : model.file.isEmpty ? "Slyed" : (model.file as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
 				if !model.paged, !model.memoryOpen, !model.kitOpen, model.dirty.contains(model.file) {
 					Circle().fill(Ink.dim).frame(width: 6, height: 6)
 				}
-				if !model.paged, !model.memoryOpen, !model.kitOpen, model.inspected.isEmpty, !model.file.isEmpty {
+				if !model.paged, !model.memoryOpen, !model.kitOpen, model.inspected.isEmpty, model.graphed.isEmpty, !model.file.isEmpty {
 					Text(model.short(model.file)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
-						.textSelection(.enabled)
 						.tip("Click to copy the path")
 						.cursor(.pointingHand).onTapGesture {
 							copy(model.file)
@@ -623,21 +637,25 @@ struct Shell: View {
 							Crew(tick: model.tick) { crew in
 								if !model.tick.shown.isEmpty {
 									Color.clear.frame(height: 12)
-										.contentShape(Rectangle())
-										.cursor(.resizeUpDown)
-										.onHover { over in
-											if over { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+										.overlay {
+											Color.clear.frame(height: 26)
+												.contentShape(Rectangle())
+												.cursor(.resizeUpDown)
+												.onHover { over in
+													if over { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+												}
+												.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+													model.high = max(40, (model.high > 0 ? model.high : model.grown) - drag.translation.height + model.dragged)
+													model.dragged = drag.translation.height
+													UserDefaults.standard.set(model.high, forKey: "high")
+												}.onEnded { _ in model.dragged = 0 })
+												.onTapGesture(count: 2) {
+													model.high = 0
+													UserDefaults.standard.set(0, forKey: "high")
+												}
+												.tip("Drag to resize, double click to fit the agents")
 										}
-										.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
-											model.high = max(40, (model.high > 0 ? model.high : model.grown) - drag.translation.height + model.dragged)
-											model.dragged = drag.translation.height
-											UserDefaults.standard.set(model.high, forKey: "high")
-										}.onEnded { _ in model.dragged = 0 })
-										.onTapGesture(count: 2) {
-											model.high = 0
-											UserDefaults.standard.set(0, forKey: "high")
-										}
-										.tip("Drag to resize, double click to fit the agents")
+										.zIndex(1)
 									agentsHead
 									ScrollView {
 										agents.fixedSize(horizontal: false, vertical: true)
@@ -679,7 +697,7 @@ struct Shell: View {
 					VStack(spacing: 6) {
 						ZStack {
 							GeometryReader { area in panes(coding, area.size.width) }
-							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || framed || !model.inspected.isEmpty ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !framed && model.inspected.isEmpty)
+							.opacity(model.boardOpen || model.kitOpen || model.memoryOpen || model.sheeted || framed || !model.inspected.isEmpty || !model.graphed.isEmpty ? 0 : 1).allowsHitTesting(!model.boardOpen && !model.kitOpen && !model.memoryOpen && !model.sheeted && !framed && model.inspected.isEmpty && model.graphed.isEmpty)
 							if !model.boardOpen, !model.kitOpen, !model.memoryOpen, model.sheeted, !model.paged {
 								Zoomer(pulse: model.pulse, model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 							}
@@ -715,6 +733,9 @@ struct Shell: View {
 							if !model.inspected.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 								FunctionGraph(model: model, path: model.inspected).transition(.opacity)
 							}
+							if !model.graphed.isEmpty, model.inspected.isEmpty, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
+								GraphPage(model: model, path: model.graphed).transition(.opacity)
+							}
 						}
 						if model.reviewing || model.sheeted || model.noting, !model.paged, !model.boardOpen, !model.kitOpen, !model.memoryOpen {
 							Feedback(model: model)
@@ -722,14 +743,6 @@ struct Shell: View {
 					}
 					.padding(model.full ? EdgeInsets() : EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 6))
 					HStack(spacing: 10) {
-						if model.boardOpen {
-							let chat = !model.hidden.contains("chat")
-							Toggles {
-								Icon(name: "rectangle.split.3x1", on: chat && !model.graph && !model.drawing, size: 11, tip: "Agents: the live work of every session below the lanes") { model.lower(false) }
-								Icon(name: "circle.hexagongrid", on: chat && model.graph, size: 11, tip: "Graph: sessions, agents, tasks, commits and the files they changed, in 3D and live") { model.lower(true) }
-								Icon(name: "point.3.connected.trianglepath.dotted", on: chat && model.drawing, size: 11, tip: "Drawing: the folders, files, symbols, dependencies, plans and records of the repo, drawn from slybar graph") { model.lower(false, true) }
-							}
-						}
 						if !model.status.isEmpty || !model.running.isEmpty {
 							Label {
 								Mentioned(model: model, text: model.status.isEmpty ? model.running : model.status, base: model.base, size: 11, lines: 1, markdown: false, spacing: 0, lazy: true)
@@ -752,10 +765,11 @@ struct Shell: View {
 						if let count = model.counts[model.file] {
 							Counts(added: count.0, removed: count.1).tip("Lines added and removed against HEAD")
 						}
+						Indexed(base: model.base, building: model.indexing)
+						Spacer(minLength: 8)
 						if !model.hidden.contains("stats") {
 							Readout(pulse: model.pulse, cursor: false)
 						}
-						Spacer(minLength: 8)
 						if model.claude {
 							Text("Claude Code").tip("A Claude Code session is connected to this editor through /ide")
 						}
@@ -861,7 +875,14 @@ struct Shell: View {
 					.padding(60)
 				}
 			}
-			if !model.palette.isEmpty {
+			if model.palette == "answer", let agent = model.asking {
+				GeometryReader { window in
+					ZStack {
+						Color.black.opacity(0.4).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.close() }
+						Answering(model: model, agent: agent, window: window.size).transition(.scale(scale: 0.95).combined(with: .opacity))
+					}
+				}
+			} else if !model.palette.isEmpty {
 				ZStack(alignment: .top) {
 					Color.black.opacity(0.2).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.close() }
 					Palette(model: model).movable().padding(.top, 70).transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -14)))
@@ -888,6 +909,36 @@ struct Shell: View {
 					}
 				}
 			}
+		}
+	}
+}
+
+struct Beat: View {
+	let color: Color
+	let on: Bool
+
+	var body: some View {
+		if on {
+			TimelineView(.animation(minimumInterval: 1 / 30)) { time in
+				let lit = (sin(time.date.timeIntervalSinceReferenceDate * .pi / 0.9) + 1) / 2
+				Circle().fill(color).frame(width: 7, height: 7)
+					.scaleEffect(1 + 0.35 * lit)
+					.shadow(color: color.opacity(0.9 * lit), radius: 4)
+			}
+			.frame(width: 7, height: 7)
+		} else {
+			Circle().fill(color).frame(width: 7, height: 7)
+		}
+	}
+}
+
+struct RowGlow: View {
+	let color: Color
+
+	var body: some View {
+		TimelineView(.animation(minimumInterval: 1 / 30)) { time in
+			let lit = (sin(time.date.timeIntervalSinceReferenceDate * .pi / 1.1) + 1) / 2
+			RoundedRectangle(cornerRadius: Ink.row).fill(color.opacity(0.06 + 0.14 * lit))
 		}
 	}
 }

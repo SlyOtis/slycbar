@@ -154,10 +154,15 @@ func taskFocus(_ main: String) -> String {
 	return focus
 }
 
-func call(_ path: String, _ args: [String], dir: String? = nil, input: Data? = nil) -> (code: Int32, out: Data) {
+final class Fault: @unchecked Sendable {
+	var data = Data()
+}
+
+func call(_ path: String, _ args: [String], dir: String? = nil, input: Data? = nil) -> (code: Int32, out: Data, err: Data) {
 	let task = Process()
 	let pipe = Pipe()
 	let feed = Pipe()
+	let fault = Pipe()
 	task.executableURL = URL(fileURLWithPath: path)
 	task.arguments = args
 	if let dir {
@@ -165,14 +170,21 @@ func call(_ path: String, _ args: [String], dir: String? = nil, input: Data? = n
 	}
 	task.environment = tools()
 	task.standardOutput = pipe
-	task.standardError = FileHandle.nullDevice
+	task.standardError = fault
 	if input != nil {
 		task.standardInput = feed
 	}
 	do {
 		try task.run()
 	} catch {
-		return (127, Data())
+		return (127, Data(), Data())
+	}
+	let kept = Fault()
+	let drained = DispatchGroup()
+	drained.enter()
+	DispatchQueue.global().async {
+		kept.data = fault.fileHandleForReading.readDataToEndOfFile()
+		drained.leave()
 	}
 	if let input {
 		feed.fileHandleForWriting.write(input)
@@ -180,10 +192,11 @@ func call(_ path: String, _ args: [String], dir: String? = nil, input: Data? = n
 	}
 	let data = pipe.fileHandleForReading.readDataToEndOfFile()
 	task.waitUntilExit()
-	return (task.terminationStatus, data)
+	drained.wait()
+	return (task.terminationStatus, data, kept.data)
 }
 
-func git(_ dir: String, _ args: [String]) -> (code: Int32, out: Data) {
+func git(_ dir: String, _ args: [String]) -> (code: Int32, out: Data, err: Data) {
 	call("/usr/bin/git", ["-C", dir] + args)
 }
 

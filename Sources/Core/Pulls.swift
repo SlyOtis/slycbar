@@ -274,7 +274,7 @@ public enum Pulls {
 	}
 
 	public static func listed(_ store: Store, _ limit: Int = 400) -> [[String: Any]] {
-		store.rows("SELECT \(fields) FROM pulls p ORDER BY p.updated_at DESC, p.id DESC LIMIT ?", [limit]).map(summary)
+		store.rows("SELECT \(fields) FROM pulls p ORDER BY p.created_at DESC, p.id DESC LIMIT ?", [limit]).map(summary)
 	}
 
 	public static func read(_ store: Store, _ id: Int) -> [String: Any]? {

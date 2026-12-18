@@ -152,7 +152,7 @@ struct DesignSection: View {
 									Text(pin.status == "present" ? "still present" : pin.status == "partial" ? "partly resolved" : pin.status).font(.system(size: 11)).foregroundStyle(pin.tint)
 									Text("round \(pin.round)").font(.system(size: 10)).foregroundStyle(Ink.dim)
 								}
-								Text(pin.text).font(.system(size: 12)).textSelection(.enabled).cursor(.iBeam)
+								Text(pin.text).font(.system(size: 12))
 							}
 							Spacer(minLength: 0)
 						}

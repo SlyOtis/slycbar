@@ -8,6 +8,7 @@ struct Orbit: View {
 	@ObservedObject var live: Live
 	@ObservedObject var tick: Tick
 	let cards: [Card]
+	var within = ""
 	@State private var over = ""
 	@State private var code = Code()
 	@State private var lens = ""
@@ -15,6 +16,7 @@ struct Orbit: View {
 	@State private var laid: ([Galaxy.Spot], [(String, String)], [String: String]) = ([], [], [:])
 	@State private var studied: (String, [String], [(String, [Int])]) = ("", [], [])
 	@State private var studying: DispatchWorkItem?
+	@State private var arranged = 0
 	static let kinds: [(String, String, Int)] = [("session", "sessions", 0xf2a66b), ("agent", "agents", 0xd5b778), ("task", "tasks", 0x56a8f5), ("commit", "commits", 0x57c1c8), ("file", "files", 0x6aab73), ("tool", "tools", 0x2aacb8), ("skill", "skills", 0xc9a26d), ("search", "searches", 0xff7eb6), ("module", "modules", 0xe06c75), ("package", "packages", 0xb48ead), ("symbol", "symbols", 0xe5c07b)]
 	static let code: Set<String> = ["module", "package", "symbol"]
 	static let reader = DispatchQueue(label: "no.slytech.slyed.orbit", qos: .userInitiated)
@@ -236,6 +238,7 @@ struct Orbit: View {
 		case "y:":
 			if let place = code.frame.placed[id] {
 				model.boardOpen = false
+				model.graphed = ""
 				model.jump(place.path, place.line)
 			}
 		case "d:":
@@ -250,6 +253,7 @@ struct Orbit: View {
 		default:
 			if let path = laid.0.first(where: { $0.id == id })?.target, FileManager.default.fileExists(atPath: path) {
 				model.boardOpen = false
+				model.graphed = ""
 				model.jump(path, nil)
 			}
 		}
@@ -322,22 +326,43 @@ struct Orbit: View {
 		Orbit.reader.async(execute: work)
 	}
 
+	var atlas: String {
+		within.isEmpty ? model.atlas : within
+	}
+
 	func arrange() {
+		guard within.isEmpty else {
+			let made = code.frame.laid
+			arranged += 1
+			let mine = arranged
+			Orbit.reader.async {
+				let found = Orbit.lay([], [], [], [], [:], [], [], code: made)
+				DispatchQueue.main.async {
+					if mine == arranged {
+						laid = found
+					}
+				}
+			}
+			return
+		}
 		laid = Orbit.lay(model.tick.agents, live.feeds, cards, live.commits, live.trees, live.repos, live.moves, code: model.atlas.isEmpty ? ([], []) : code.frame.laid)
 	}
 
 	func chart() {
-		let atlas = model.atlas
+		let atlas = self.atlas
 		Orbit.reader.async {
 			let made = Code()
 			made.open(atlas)
 			let first = atlas.isEmpty ? nil : made.lay(made.far, made.center)
 			DispatchQueue.main.async {
-				guard atlas == model.atlas else { return }
+				guard atlas == self.atlas else { return }
 				if let first {
 					made.frame = first
 				}
 				code = made
+				if !within.isEmpty, made.modules.isEmpty, made.frame.shown.hasPrefix("no ") {
+					model.reindex(atlas, once: true)
+				}
 				lens = made.frame.shown
 				if !atlas.isEmpty {
 					home = ("atlas\t" + atlas + "\t\(Date().timeIntervalSince1970)", made.center, made.far)
@@ -350,7 +375,7 @@ struct Orbit: View {
 
 	func aim() {
 		let parts = model.graphAim.components(separatedBy: "\t")
-		guard parts.count >= 3, parts[0] == model.atlas, let file = code.files.values.first(where: { $0.path == parts[0] + "/" + parts[1] }) else { return }
+		guard parts.count >= 3, parts[0] == atlas, let file = code.files.values.first(where: { $0.path == parts[0] + "/" + parts[1] }) else { return }
 		let held = code
 		held.frame.key = held.key(2.5, file.at)
 		Orbit.reader.async {
@@ -369,7 +394,7 @@ struct Orbit: View {
 	}
 
 	func zoomed(_ far: CGFloat, _ aim: SCNVector3) {
-		guard !model.atlas.isEmpty, code.key(far, aim) != code.frame.key else { return }
+		guard !atlas.isEmpty, code.key(far, aim) != code.frame.key else { return }
 		DispatchQueue.main.async {
 			guard code.key(far, aim) != code.frame.key else { return }
 			let held = code
@@ -414,17 +439,17 @@ struct Orbit: View {
 				}
 				Spacer(minLength: 0)
 				HStack(spacing: 12) {
-					ForEach(Orbit.kinds, id: \.0) { kind in
+					ForEach(within.isEmpty ? Orbit.kinds : Orbit.kinds.filter { Orbit.code.contains($0.0) || $0.0 == "file" }, id: \.0) { kind in
 						HStack(spacing: 5) {
 							Circle().fill(Color(nsColor: Sheet.tone(kind.2))).frame(width: 6, height: 6).shadow(color: Color(nsColor: Sheet.tone(kind.2)), radius: 3)
 							Text("\(counted[kind.0] ?? 0) " + kind.1).monospacedDigit()
 						}
 					}
 					Spacer(minLength: 8)
-					if !model.atlas.isEmpty {
+					if !atlas.isEmpty {
 						Text(lens).foregroundStyle(Ink.fg)
 					}
-					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, come close to read, click opens, ⌘↵ fills the window").foregroundStyle(Ink.dim.opacity(0.7))
+					Text("drag orbits, shift or right drag pans, scroll or pinch zooms, come close to read, click opens" + (within.isEmpty ? ", ⌘↵ fills the window" : "")).foregroundStyle(Ink.dim.opacity(0.7))
 				}
 				.font(.system(size: 11)).foregroundStyle(Ink.dim)
 			}
@@ -436,7 +461,7 @@ struct Orbit: View {
 		.overlay(RoundedRectangle(cornerRadius: Ink.card).strokeBorder(Ink.line, lineWidth: 1))
 		.frame(maxWidth: .infinity, maxHeight: .infinity)
 		.onAppear { chart() }
-		.onChange(of: model.atlas) { chart() }
+		.onChange(of: atlas) { chart() }
 		.onChange(of: over) { study() }
 		.onChange(of: model.graphAim) {
 			aim()

@@ -75,7 +75,7 @@ struct Reading: Decodable {
 }
 
 enum Ask {
-	case free([String]), space, doctor, diagnose, use(String), forget(String), warp(String), impact, celery, edit, login, refresh, fit
+	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), impact, celery, edit, login, refresh, fit
 }
 
 struct Tip: Equatable {
@@ -661,12 +661,7 @@ struct Listed: View {
 				parts.append(Part(id: name, rows: [row]))
 			}
 		}
-		guard space ? by == "disk" : by == "cpu" || by == "mem" else { return parts }
-		let sum: (Part) -> Double = { part in
-			let key = self.key(kind(part.id, space))
-			return part.rows.reduce(0) { $0 + key($1) }
-		}
-		return parts.sorted { sum($0) > sum($1) }
+		return parts
 	}
 
 	func key(_ type: String) -> (Reading.Row) -> Double {
@@ -709,9 +704,34 @@ struct Listed: View {
 		}
 	}
 
+	var sorted: Bool {
+		space ? by == "disk" : by == "cpu" || by == "mem"
+	}
+
+	var flat: some View {
+		let key = self.key("")
+		let rows = rows.sorted { key($0) > key($1) }
+		let most = max(1, rows.first.map(key) ?? 0)
+		return VStack(spacing: 4) {
+			Text(("sorted by " + by).uppercased()).tracking(0.6).lineLimit(1)
+				.font(.system(size: 10))
+				.foregroundStyle(Ink.dim)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(.horizontal, 2)
+				.padding(.top, 5)
+			ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+				Item(model: model, row: row, type: kind(row.group ?? "", space), space: space, share: (key(row) * 100 / most).rounded() / 100)
+			}
+		}
+	}
+
 	var body: some View {
-		ForEach(parts) { part in
-			section(part)
+		if sorted {
+			flat
+		} else {
+			ForEach(parts) { part in
+				section(part)
+			}
 		}
 	}
 }
@@ -722,9 +742,10 @@ struct Resources: View {
 	var body: some View {
 		let space = model.reading.space
 		Panel(model: model, id: "resources", title: "Resource management", panel: Color(red: 0.282, green: 0.463, blue: 0.839).opacity(0.13)) {
-			if space?.scanning == true {
-				Text("scanning…").foregroundStyle(Ink.dim)
+			if space?.scanning == true || space?.asking == true {
+				Text(space?.asking == true ? "claude is looking…" : "scanning…").foregroundStyle(Ink.dim)
 			}
+			Round(tint: Ink.fg, tip: "Read the processes again, scan the disk by the known patterns and have Claude look deeper, then rebuild the list", action: { model.send(.sweep) }) { Image(systemName: "arrow.clockwise").font(.system(size: 11)) }
 		} content: {
 			if model.closed["resources"] != true {
 				VStack(alignment: .leading, spacing: 4) {
@@ -1466,6 +1487,12 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 				diagnosing = shell(["diagnose"]) { _ in self.load() }
 				load()
 			}
+		case .sweep:
+			if probing?.isRunning != true {
+				probing = shell(["resources"]) { _ in self.load() }
+			}
+			self.ask(.space)
+			self.ask(.diagnose)
 		case .doctor:
 			dismiss()
 			doctor()

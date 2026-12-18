@@ -5,7 +5,7 @@ enum Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
 	static let kinds = ["feature", "bug", "check"]
 	static let askable = ["frontend": ["name", "component"], "data": ["name", "drop"], "access": ["holder", "level"], "backend": ["contract"]]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|rows [--keys <key,key>] [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
+	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|events [--since <id>] [--json]|rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]|target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]|where <id> [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static func primary(_ dir: String? = nil) -> String {
 		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: dir).out.split(separator: "\n").first.map(String.init) ?? ""
@@ -95,6 +95,7 @@ enum Tasks {
 	@discardableResult
 	static func git(_ args: [String], _ dir: String? = nil) -> (code: Int32, out: String) {
 		let ran = Base.run("/usr/bin/git", args, dir: dir ?? main)
+		if snapshot != nil, let first = args.first, ["worktree", "checkout", "switch", "branch"].contains(first), args.dropFirst().first != "list" { snapshot?.worktrees = nil }
 		return (ran.code, ran.out.trimmingCharacters(in: .whitespacesAndNewlines))
 	}
 
@@ -125,26 +126,142 @@ enum Tasks {
 		}.sorted { row($0) < row($1) }.map { folder + "/" + $0 }
 	}
 
+	// What one command has read of the tasks: a task's columns come in one row, a list of tasks in one query,
+	// every edge field of every task in one graph query, the worktrees in one `git worktree list`.
+	// It lives only inside `reading`, on the thread that opened it; a write through `set`, `create`, `related`
+	// and `git` keeps it true.
+	private final class Snapshot {
+		var rows: [Int: [String: String]] = [:]
+		var slugs: [Int: String] = [:]
+		var whole = false
+		var lists: [String: [Int]] = [:]
+		var ties: [Int: [String: [String]]]?
+		var worktrees: [(path: String, branch: String)]?
+	}
+
+	private static let slot = "slycbar.tasks.reading"
+
+	private static var snapshot: Snapshot? {
+		Thread.current.threadDictionary[slot] as? Snapshot
+	}
+
+	static func reading<T>(_ body: () -> T) -> T {
+		guard snapshot == nil else { return body() }
+		Thread.current.threadDictionary[slot] = Snapshot()
+		defer { Thread.current.threadDictionary.removeObject(forKey: slot) }
+		return body()
+	}
+
+	private static func forget() {
+		if snapshot != nil { Thread.current.threadDictionary[slot] = Snapshot() }
+	}
+
+	private static func cell(_ held: Any?) -> String {
+		(held as? String) ?? (held as? Int64).map { String($0) } ?? (held as? Double).map { String($0) } ?? ""
+	}
+
+	private static func fetch(_ clause: String, _ args: [Any?]) -> [(id: Int, slug: String, fields: [String: String])] {
+		guard let store = store() else { return [] }
+		return store.rows("SELECT slug, " + columns.joined(separator: ", ") + " FROM tasks WHERE project_id = ?" + clause, [project] + args).map { one in
+			var made: [String: String] = [:]
+			for (at, column) in columns.enumerated() { made[column] = cell(one[at + 1]) }
+			return (one.int(1), one.text(0), made)
+		}.sorted { $0.id < $1.id }
+	}
+
+	private static func name(_ id: Int) -> String {
+		"\(id)-\(snapshot?.slugs[id] ?? "")"
+	}
+
+	private static func list(_ key: String, _ clause: String, _ args: [Any?], _ keep: ([String: String]) -> Bool) -> [String] {
+		guard snapshot != nil else {
+			return (store()?.rows("SELECT id, slug FROM tasks WHERE project_id = ?" + clause, [project] + args) ?? []).sorted { $0.int(0) < $1.int(0) }.map { "\($0.int(0))-\($0.text(1))" }
+		}
+		if snapshot?.whole == true, let held = snapshot?.rows {
+			return held.filter { keep($0.value) }.keys.sorted().map(name)
+		}
+		if let ids = snapshot?.lists[key] { return ids.map(name) }
+		let found = fetch(clause, args)
+		for one in found {
+			snapshot?.rows[one.id] = one.fields
+			snapshot?.slugs[one.id] = one.slug
+		}
+		snapshot?.lists[key] = found.map(\.id)
+		if clause.isEmpty { snapshot?.whole = true }
+		return found.map { name($0.id) }
+	}
+
 	static func files() -> [String] {
-		(store()?.rows("SELECT id, slug FROM tasks WHERE project_id = ? ORDER BY id", [project]) ?? []).map { "\($0.int(0))-\($0.text(1))" }
+		list("", "", []) { _ in true }
+	}
+
+	static func files(status statuses: [String]) -> [String] {
+		guard !statuses.isEmpty else { return [] }
+		return list("status " + statuses.joined(separator: ","), " AND status IN (" + statuses.map { _ in "?" }.joined(separator: ", ") + ")", statuses) { statuses.contains($0["status"] ?? "") }
+	}
+
+	static func unfinished() -> [String] {
+		list("unfinished", " AND status <> 'done'", []) { $0["status"] != "done" }
+	}
+
+	static func files(tree branch: String) -> [String] {
+		list("tree " + branch, " AND tree = ?", [branch]) { $0["tree"] == branch }
+	}
+
+	static func byTree() -> [String: [String]] {
+		Dictionary(grouping: files(), by: { get($0, "tree") })
 	}
 
 	static func find(_ id: String) -> String? {
-		store()?.rows("SELECT id, slug FROM tasks WHERE project_id = ? AND id = ?", [project, Int(id) ?? -1]).first.map { "\($0.int(0))-\($0.text(1))" }
+		let task = Int(id) ?? -1
+		guard snapshot != nil else {
+			return store()?.rows("SELECT id, slug FROM tasks WHERE project_id = ? AND id = ?", [project, task]).first.map { "\($0.int(0))-\($0.text(1))" }
+		}
+		if snapshot?.rows[task] == nil, snapshot?.whole != true, let one = fetch(" AND id = ?", [task]).first {
+			snapshot?.rows[task] = one.fields
+			snapshot?.slugs[task] = one.slug
+		}
+		return snapshot?.rows[task] == nil ? nil : name(task)
 	}
 
 	static func missing(_ id: String) -> Int32 {
 		Base.fail("task \(id): not in the task store \(Index.database), slybar tasks upgrade takes .claude/tasks in", 2)
 	}
 
-	static func get(_ file: String, _ key: String) -> String {
-		guard fields.contains(key) else { return "" }
-		if GraphStore.relational[key] != nil || key == "plan" {
-			let held = edges(project, row(file), key)
-			return GraphStore.single.contains(key) || key == "plan" ? held.first ?? "" : "[" + held.joined(separator: ", ") + "]"
+	private static func values(_ task: Int, fresh: Bool = false) -> [String: String] {
+		if !fresh, let held = snapshot?.rows[task] { return held }
+		if !fresh, snapshot?.whole == true { return [:] }
+		guard let one = fetch(" AND id = ?", [task]).first else { return [:] }
+		if snapshot != nil {
+			snapshot?.rows[task] = one.fields
+			snapshot?.slugs[task] = one.slug
 		}
-		guard let held = store()?.rows("SELECT \(key) FROM tasks WHERE project_id = ? AND id = ?", [project, row(file)]).first?[0] else { return "" }
-		return (held as? String) ?? (held as? Int64).map { String($0) } ?? (held as? Double).map { String($0) } ?? ""
+		return one.fields
+	}
+
+	static func get(_ file: String, _ key: String, fresh: Bool = false) -> String {
+		guard fields.contains(key) else { return "" }
+		let task = row(file)
+		guard GraphStore.relational[key] != nil || key == "plan" else {
+			return values(task, fresh: fresh)[key] ?? ""
+		}
+		_ = store()
+		if fresh { snapshot?.ties = nil }
+		let held = tied(task, key)
+		return GraphStore.single.contains(key) || key == "plan" ? held.first ?? "" : "[" + held.joined(separator: ", ") + "]"
+	}
+
+	private static func tied(_ task: Int, _ key: String) -> [String] {
+		guard snapshot != nil else { return edges(project, task, key) }
+		if snapshot?.ties == nil {
+			let pairs = GraphStore.relational.sorted { $0.key < $1.key }.map { "('\($0.key)', '\($0.value)')" }.joined(separator: ", ")
+			var held: [Int: [String: [String]]] = [:]
+			for edge in Index.graph()?.rows("SELECT seq, source, rel, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND (rel, target_kind) IN (\(pairs)) UNION ALL SELECT seq, target, 'plan', source FROM edges WHERE project = $1::int AND source_kind = 'plan' AND rel = 'planned' AND target_kind = 'task' ORDER BY 1", [project]) ?? [] {
+				if let at = Int(edge.text(1)) { held[at, default: [:]][edge.text(2), default: []].append(edge.text(3)) }
+			}
+			snapshot?.ties = held
+		}
+		return snapshot?.ties?[task]?[key] ?? []
 	}
 
 	static func edges(_ project: Int, _ task: Int, _ key: String, graph: GraphStore? = Index.graph()) -> [String] {
@@ -167,28 +284,54 @@ enum Tasks {
 		ISO8601DateFormatter().string(from: Date())
 	}
 
+	// A field revision by the same actor within ten minutes of its last one on the same task and field folds into
+	// that row: the value it moved to and its time follow, the value it came from stays. Status, session and
+	// review stay one row per change, since the cycle time, reopens and rejections count those rows.
+	static let burst: TimeInterval = 600
+	static let unfolded: Set<String> = ["id", "status", "session", "review"]
+
 	@discardableResult
 	static func revise(_ task: Int, _ key: String, _ from: String?, _ to: String?, by: String = agent) -> Int {
 		guard let store = store() else { return 0 }
-		return store.rows("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", [project, task, by, stamp(), key, from, to]).first?.int(0) ?? 0
+		let now = stamp()
+		if fields.contains(key), !unfolded.contains(key), let last = store.rows("SELECT id, agent, CASE WHEN at >= ? THEN 1 ELSE 0 END FROM task_revisions WHERE project_id = ? AND task_id = ? AND key = ? ORDER BY id DESC LIMIT 1", [ISO8601DateFormatter().string(from: Date().addingTimeInterval(-burst)), project, task, key]).first,
+			last.text(1) == by, last.int(2) == 1, store.exec("UPDATE task_revisions SET to_value = ?, at = ? WHERE id = ?", [to, now, last.int(0)]) {
+			return last.int(0)
+		}
+		return store.rows("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", [project, task, by, now, key, from, to]).first?.int(0) ?? 0
+	}
+
+	// One row per task write, read after an id by `slybar tasks events`: created, field, edge, status, claimed, released.
+	static func event(_ store: Store, _ project: Int, _ task: Int, _ kind: String, _ field: String = "", _ old: String? = nil, _ new: String? = nil, by: String = agent) {
+		store.exec("INSERT INTO task_events (project, task, kind, field, old, new, by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [project, task, kind, field, old, new, by, stamp()])
+	}
+
+	// Who wrote a task edge: an agent when SLYCBAR_AGENT names one, the user's command otherwise.
+	static var origin: String {
+		Base.env["SLYCBAR_AGENT"].flatMap { $0.isEmpty ? nil : $0 } == nil ? "user" : "agent"
 	}
 
 	static func governed(_ task: Int, _ domain: String) {
 		let held = domain == "frontend"
-		Index.graph()?.write(drop: held ? [] : [Drop(project, sourceKind: "design", sources: [Boxes.only], rels: ["governs"], targetKind: "task", targets: [task])], add: held ? [GraphEdge(project, "design", Boxes.only, "governs", "task", task)] : [])
+		Index.graph()?.write(drop: held ? [] : [Drop(project, sourceKind: "design", sources: [Boxes.only], rels: ["governs"], targetKind: "task", targets: [task])], add: held ? [GraphEdge(project, "design", Boxes.only, "governs", "task", task, origin: origin, by: agent)] : [])
 	}
 
-	static func set(_ store: Store, _ task: Int, _ key: String, _ value: String) {
+	static func set(_ store: Store, _ task: Int, _ key: String, _ value: String, was: String? = nil) {
 		guard fields.contains(key), key != "id" else { return }
 		guard columns.contains(key) else {
-			related(project, task, [key: value])
+			related(project, task, [key: value], was: was.map { [key: $0] } ?? [:])
 			return
 		}
-		store.exec("UPDATE tasks SET \(key) = ? WHERE project_id = ? AND id = ?", [value, project, task])
+		if store.exec("UPDATE tasks SET \(key) = ? WHERE project_id = ? AND id = ?", [value, project, task]) {
+			snapshot?.rows[task]?[key] = value
+			snapshot?.lists = [:]
+			if key != "updated_at" { event(store, project, task, key == "status" ? "status" : "field", key, was, value) }
+		}
 		if key == "domain" { governed(task, value) }
 	}
 
-	static func related(_ project: Int, _ task: Int, _ values: [String: String], graph: GraphStore? = Index.graph()) {
+	// The events go to the store of the graph Tasks itself opened; a caller with a graph of its own writes the edges only.
+	static func related(_ project: Int, _ task: Int, _ values: [String: String], graph: GraphStore? = Index.graph(), was: [String: String] = [:], logged: Bool = true) {
 		let held = values.filter { GraphStore.relational[$0.key] != nil || $0.key == "plan" }
 		guard !held.isEmpty, let graph else { return }
 		var edges: [GraphEdge] = []
@@ -197,14 +340,20 @@ enum Tasks {
 			let named = value.trimmingCharacters(in: .whitespaces)
 			if key == "plan" {
 				gone.append(Drop(project, sourceKind: "plan", rels: ["planned"], targetKind: "task", targets: [task]))
-				if !named.isEmpty { edges.append(GraphEdge(project, "plan", named, "planned", "task", task)) }
+				if !named.isEmpty { edges.append(GraphEdge(project, "plan", named, "planned", "task", task, origin: origin, by: agent)) }
 			} else {
-				edges += GraphStore.relation(project, task, key, value)
+				edges += GraphStore.relation(project, task, key, value, origin: origin, by: agent)
 			}
 		}
 		let rels = held.keys.filter { $0 != "plan" }
 		if !rels.isEmpty { gone.append(Drop(project, sourceKind: "task", sources: [task], rels: Array(rels))) }
-		graph.write(drop: gone, add: edges)
+		let wrote = graph.write(drop: gone, add: edges)
+		snapshot?.ties = nil
+		guard wrote, logged, graph === Index.graphed, let store = Index.open() else { return }
+		for (key, value) in held.sorted(by: { $0.key < $1.key }) {
+			let kind = key != "session" ? "edge" : value.trimmingCharacters(in: .whitespaces).isEmpty ? "released" : "claimed"
+			event(store, project, task, kind, key, was[key], value)
+		}
 	}
 
 	static let watched = ["title", "description", "scope"]
@@ -222,9 +371,9 @@ enum Tasks {
 	static func put(_ file: String, _ key: String, _ value: String) {
 		guard let store = store(), fields.contains(key) else { return }
 		let task = row(file)
-		let was = get(file, key)
+		let was = get(file, key, fresh: true)
 		guard was != value else { return }
-		set(store, task, key, value)
+		set(store, task, key, value, was: was)
 		set(store, task, "updated_at", stamp())
 		let revision = revise(task, key, was, value)
 		if watched.contains(key) { changed(file, revision, key + " is now " + String(value.prefix(160))) }
@@ -250,6 +399,7 @@ enum Tasks {
 	}
 
 	static func trees() -> [(path: String, branch: String)] {
+		if let held = snapshot?.worktrees { return held }
 		var found: [(String, String)] = []
 		var path = ""
 		for line in git(["worktree", "list", "--porcelain"]).out.split(separator: "\n") {
@@ -260,6 +410,7 @@ enum Tasks {
 				found.append((path, String(line.dropFirst(18))))
 			}
 		}
+		snapshot?.worktrees = found
 		return found
 	}
 
@@ -275,10 +426,28 @@ enum Tasks {
 		git(["show-ref", "--verify", "--quiet", "refs/heads/" + branch]).code == 0
 	}
 
-	static func stack() -> [pid_t] {
-		Base.run("/usr/bin/pgrep", ["-fx", serving]).out.split(separator: "\n").compactMap { pid_t($0) }.filter { pid in
-			Base.run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]).out.split(separator: "\n").contains { $0 == "n" + main }
+	static func heads() -> Set<String> {
+		Set(git(["for-each-ref", "--format=%(refname)", "refs/heads"]).out.split(separator: "\n").map { String($0.dropFirst(11)) })
+	}
+
+	static func processes() -> [(pid: pid_t, command: String)] {
+		Base.run("/bin/ps", ["-axww", "-o", "pid=,command="]).out.split(separator: "\n").compactMap { line in
+			let text = line.drop { $0 == " " }
+			guard let space = text.firstIndex(of: " "), let pid = pid_t(text[..<space]) else { return nil }
+			return (pid, String(text[text.index(after: space)...]))
 		}
+	}
+
+	static func stack() -> [pid_t] {
+		let running = processes().filter { $0.command == serving || $0.command.range(of: "^(?:" + serving + ")$", options: .regularExpression) != nil }.map(\.pid).sorted()
+		guard !running.isEmpty else { return [] }
+		var here: Set<pid_t> = []
+		var pid: pid_t = 0
+		for line in Base.run("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fpn", "-p", running.map(String.init).joined(separator: ",")]).out.split(separator: "\n") {
+			if line.hasPrefix("p") { pid = pid_t(line.dropFirst()) ?? 0 }
+			if line == "n" + main { here.insert(pid) }
+		}
+		return running.filter(here.contains)
 	}
 
 	static func interrupt(_ pid: pid_t) {
@@ -294,9 +463,11 @@ enum Tasks {
 
 	static func unneeded() {
 		var lines: [String] = []
-		for tree in trees() where tree.path != main {
+		let others = trees().filter { $0.path != main }
+		let owners = others.isEmpty ? [:] : byTree()
+		for tree in others {
 			guard dirty(tree.path).isEmpty, git(["rev-list", "--count", dev + ".." + tree.branch]).out == "0" else { continue }
-			let held = files().filter { get($0, "tree") == tree.branch }
+			let held = owners[tree.branch] ?? []
 			if held.allSatisfy({ get($0, "status") == "done" }) {
 				lines.append("  git -C \"\(main)\" worktree remove \"\(tree.path)\"")
 			}
@@ -318,17 +489,20 @@ enum Tasks {
 		store.exec("INSERT INTO task_board_revisions (project_id, key, agent, at, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)", [project, key, by, stamp(), was.flatMap { $0[0] as? String }, value])
 	}
 
-	static func place(_ file: String) -> Int {
+	static func place(_ file: String, _ focus: String? = nil) -> Int {
 		let domain = get(file, "domain")
-		if !domain.isEmpty, domain == kept("focus") { return 0 }
+		if !domain.isEmpty, domain == focus ?? kept("focus") { return 0 }
 		if domain == "documentation" { return 7 }
 		return (domains.firstIndex(of: domain) ?? 5) + 1
 	}
 
-	static func queue() -> [(at: Int, file: String)] {
-		files().filter { get($0, "status") != "done" }.map { file in
-			(place(file), get(file, "type") == "bug" ? 0 : 1, row(file), file)
-		}.sorted { ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2) }.map { ($0.0, $0.3) }
+	static func queue(_ focus: String? = nil) -> [(at: Int, file: String)] {
+		reading {
+			let front = focus ?? kept("focus")
+			return unfinished().map { file in
+				(place(file, front), get(file, "type") == "bug" ? 0 : 1, row(file), file)
+			}.sorted { ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2) }.map { ($0.0, $0.3) }
+		}
 	}
 
 	static func named(_ kind: String, _ domain: String) -> String? {
@@ -338,6 +512,10 @@ enum Tasks {
 	}
 
 	static func run(_ args: [String]) -> Int32 {
+		reading { routed(args) }
+	}
+
+	private static func routed(_ args: [String]) -> Int32 {
 		guard !main.isEmpty else { return Base.fail("tasks: not inside a git repository", 2) }
 		guard args.first == "answer" || Consent.allows(main, "tasks") else { return Base.fail("tasks: tasks are off for \(main); slybar project on tasks turns them on", 3) }
 		guard let graph = Index.graph() else { return Base.fail("tasks: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
@@ -360,7 +538,10 @@ enum Tasks {
 		case "pass": return rest.isEmpty ? pass() : schedule(rest)
 		case "accept": return accept(rest)
 		case "activity": return activity(rest)
+		case "events": return events(rest)
 		case "rows": return rows(rest)
+		case "target": return Targets.target(rest)
+		case "where": return Targets.located(rest)
 		case "ledger": return Ledger.run(rest)
 		case "ask": return ask(rest)
 		case "answer": return answer(rest)
@@ -409,8 +590,9 @@ enum Tasks {
 		}
 	}
 
-	static func idle() -> Bool {
-		!queue().contains { ["doing", "review", "testing"].contains(get($0.file, "status")) }
+	static func idle(_ entries: [(at: Int, file: String)]? = nil) -> Bool {
+		if let entries { return !entries.contains { ["doing", "review", "testing"].contains(get($0.file, "status")) } }
+		return store()?.rows("SELECT 1 FROM tasks WHERE project_id = ? AND status IN ('doing', 'review', 'testing') LIMIT 1", [project]).isEmpty ?? true
 	}
 
 	static let common: Set<String> = ["a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "its", "of", "on", "or", "so", "that", "the", "their", "then", "this", "to", "was", "when", "where", "which", "with", "without", "every"]
@@ -488,7 +670,7 @@ enum Tasks {
 		let days = facts["expire"] as? Int ?? 14
 		let live = Set(Agents.all().flatMap { [$0.id, $0.name] })
 		let iso = ISO8601DateFormatter()
-		for file in files() where get(file, "status") == "doing" {
+		for file in files(status: ["doing"]) {
 			let session = get(file, "session")
 			guard !alive(session, live) else { continue }
 			let revised = store()?.rows("SELECT max(at) FROM task_revisions WHERE project_id = ? AND task_id = ?", [project, row(file)]).first?.text(0) ?? ""
@@ -549,13 +731,14 @@ enum Tasks {
 		due()
 		let live = Set(Agents.all().flatMap { [$0.id, $0.name] })
 		withdraw(live)
-		Base.say("focus: " + kept("focus"))
+		let focus = kept("focus")
+		Base.say("focus: " + focus)
 		Base.say("queue")
 		var others = 0
 		var papers = 0
 		var running: [(Int, String)] = []
 		var resume: [String] = []
-		let entries = queue()
+		let entries = queue(focus)
 		let picked = picks(n, entries)
 		for entry in entries {
 			let file = entry.file
@@ -593,7 +776,7 @@ enum Tasks {
 		if papers > 0, others > 0 {
 			Base.say("held: \(papers) documentation, until the \(others) other open are done")
 		}
-		if idle() {
+		if idle(entries) {
 			Base.say("clear: no task is doing, in review or in testing, the board holds every task")
 		}
 		if Consent.allows(main, "scout"), Scout.due() {
@@ -671,11 +854,16 @@ enum Tasks {
 		let values = ["depends": "[]", "relations": "[]", "title": title, "type": kind, "domain": domain, "size": size, "status": "draft", "tree": "\(kind == "bug" ? "fix" : "feat")/\(id)-\(slug)", "session": Review.session()["sessionId"] as? String ?? "",
 			"assignee": git(["config", "user.name"]).out, "tags": "[]", "scope": "[]", "repos": "[]", "skills": "[]", "commits": "[]", "updated_at": now, "images": "[]"]
 		let inserted = columns.filter { $0 != "id" && $0 != "created_at" }
-		store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(inserted.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(inserted.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, words, now] + inserted.map { (values[$0] ?? "") as Any? })
-		related(project, id, values)
-		Index.graph()?.write(add: [GraphEdge(project, "architecture", Boxes.only, "governs", "task", id)])
+		if store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at, \(inserted.joined(separator: ", "))) VALUES (?, ?, ?, ?, ?, \(inserted.map { _ in "?" }.joined(separator: ", ")))", [project, id, slug, words, now] + inserted.map { (values[$0] ?? "") as Any? }) {
+			snapshot?.rows[id] = Dictionary(uniqueKeysWithValues: columns.map { ($0, $0 == "id" ? String(id) : $0 == "created_at" ? now : values[$0] ?? "") })
+			snapshot?.slugs[id] = slug
+			snapshot?.lists = [:]
+		}
+		related(project, id, values, logged: false)
+		Index.graph()?.write(add: [GraphEdge(project, "architecture", Boxes.only, "governs", "task", id, origin: origin, by: agent)])
 		if domain == "frontend" { governed(id, domain) }
 		revise(id, "take", nil, title)
+		event(store, project, id, "created", "", nil, title)
 		return (id, "\(id)-\(slug)", follows)
 	}
 
@@ -825,10 +1013,12 @@ enum Tasks {
 	}
 
 	static func working() -> [String] {
-		files().filter { file in
-			let session = get(file, "session")
-			return get(file, "status") == "doing" && !session.isEmpty && Base.run("/usr/bin/pgrep", ["-f", session]).code == 0
-		}.map { get($0, "id") }
+		reading {
+			let held = files(status: ["doing"]).filter { !get($0, "session").isEmpty }
+			guard !held.isEmpty else { return [] }
+			let commands = processes().map(\.command)
+			return held.filter { file in commands.contains { $0.contains(get(file, "session")) } }.map { get($0, "id") }
+		}
 	}
 
 	static func distribute(_ args: [String]) -> Int32 {
@@ -847,8 +1037,8 @@ enum Tasks {
 			drafts += ids.compactMap { id in find(id).flatMap { get($0, "status") == "draft" ? (id, items($0, "depends").map { $0.filter(\.isNumber) }, items($0, "scope")) : nil } }
 		}
 		let live = working()
-		let flying = files().filter { ["doing", "review", "testing"].contains(get($0, "status")) }.map { items($0, "scope") }
-		let done = Set(files().filter { get($0, "status") == "done" }.map { get($0, "id") })
+		let flying = files(status: ["doing", "review", "testing"]).map { items($0, "scope") }
+		let done = Set(files(status: ["done"]).map { String(row($0)) })
 		let wave = planned(drafts, max(workers - live.count, 0), done: done, flight: flying).waves.first ?? []
 		for waiting in drafts where !wave.contains(waiting.id) {
 			let behind = waiting.depends.filter { !done.contains($0) }
@@ -1191,7 +1381,7 @@ enum Tasks {
 		guard args.count <= 1, limit > 0 else { return Base.fail("usage: slybar tasks fanout waves [limit]", 2) }
 		let open = queue().map(\.file)
 		let drafts = open.filter { get($0, "status") == "draft" }.map { (get($0, "id"), items($0, "depends").map { $0.filter(\.isNumber) }, items($0, "scope")) }
-		let done = Set(files().filter { get($0, "status") == "done" }.map { get($0, "id") })
+		let done = Set(files(status: ["done"]).map { String(row($0)) })
 		let flying = open.filter { ["doing", "review", "testing"].contains(get($0, "status")) }
 		let made = planned(drafts, limit, done: done, flight: flying.map { items($0, "scope") })
 		Base.say("waves: \(drafts.count) draft tasks, at most \(limit) a wave, a task after what it depends on, none beside a task whose scope it meets")
@@ -1419,7 +1609,7 @@ enum Tasks {
 	static func serve(_ args: [String]) -> Int32 {
 		var ids = args
 		if ids.isEmpty {
-			ids = files().filter { !get($0, "tree").isEmpty && ["review", "testing", "done"].contains(get($0, "status")) }.map { get($0, "id") }
+			ids = files(status: ["review", "testing", "done"]).filter { !get($0, "tree").isEmpty }.map { get($0, "id") }
 		}
 		for id in ids {
 			guard let file = find(id) else { return missing(id) }
@@ -1434,7 +1624,7 @@ enum Tasks {
 				Base.say("task \(id): \(tree) has uncommitted changes, nothing served")
 				return 3
 			}
-			let scope = files().filter { get($0, "tree") == work }.flatMap { items($0, "scope") }
+			let scope = files(tree: work).flatMap { items($0, "scope") }
 			let stray = git(["diff", "--name-only", dev + "..." + work]).out.split(separator: "\n").map(String.init).filter { !$0.hasPrefix(".claude/") && !$0.hasPrefix("test/") && !owned(scope, $0) }
 			if !stray.isEmpty {
 				Base.say("task \(id): \(work) commits files outside the scope of its tree's tasks, nothing served")
@@ -1501,7 +1691,7 @@ enum Tasks {
 			guard let file = find(id) else { continue }
 			let work = get(file, "tree")
 			let tree = checkout(work)
-			guard !tree.isEmpty, tree != main, dirty(tree).isEmpty, !files().contains(where: { get($0, "tree") == work && get($0, "status") != "done" }) else { continue }
+			guard !tree.isEmpty, tree != main, dirty(tree).isEmpty, !files(tree: work).contains(where: { get($0, "status") != "done" }) else { continue }
 			if git(["worktree", "remove", tree]).code == 0 {
 				Base.say("tree: \(tree) removed, \(work) is merged into \(dev)")
 			}
@@ -1525,7 +1715,7 @@ enum Tasks {
 
 	static func pass() -> Int32 {
 		var count = 0
-		for file in files() where get(file, "status") == "testing" {
+		for file in files(status: ["testing"]) {
 			put(file, "status", "done")
 			Base.say("task \(get(file, "id")): done")
 			count += 1
@@ -2186,13 +2376,14 @@ enum Tasks {
 		guard args.count <= 1, ["stop", "remove", "keep"].contains(mode) else { return Base.fail("usage: slybar tasks close [stop|remove|keep] [--apply]", 2) }
 		Base.say(apply ? "close: applied" : "close: preview, nothing is changed; --apply does it")
 		Base.say("trees")
+		let owners = byTree()
 		for tree in trees() where tree.path != main {
 			let short = (tree.path as NSString).lastPathComponent
 			if !dirty(tree.path).isEmpty {
 				Base.say("  \(short): uncommitted changes, kept")
 				continue
 			}
-			let held = files().filter { get($0, "tree") == tree.branch }
+			let held = owners[tree.branch] ?? []
 			if let open = held.last(where: { get($0, "status") != "done" }) {
 				Base.say("  \(short): task \(get(open, "id")) is \(get(open, "status")), kept")
 				continue
@@ -2205,10 +2396,10 @@ enum Tasks {
 			Base.say("  \(short): \(apply ? "removed" : "would be removed"), \(tree.branch) stays")
 		}
 		Base.say("branches")
-		let named = Set(files().map { get($0, "tree") })
+		let named = Set(owners.keys)
 		var swept = 0
 		for branch in git(["for-each-ref", "--format=%(refname:short)", "refs/heads/feat", "refs/heads/fix"]).out.split(separator: "\n").map(String.init) where named.contains(branch) {
-			let held = files().filter { get($0, "tree") == branch }
+			let held = owners[branch] ?? []
 			let tree = checkout(branch)
 			guard held.allSatisfy({ get($0, "status") == "done" }), git(["rev-list", "--count", dev + ".." + branch]).out == "0", tree.isEmpty || !apply && dirty(tree).isEmpty else { continue }
 			if apply { git(["branch", "-q", "-d", branch]) }
@@ -2252,17 +2443,19 @@ enum Tasks {
 
 	static func showBoard() -> Int32 {
 		due()
-		Base.say("focus: " + kept("focus"))
+		let focus = kept("focus")
+		Base.say("focus: " + focus)
 		Base.say("tasks")
+		let branches = heads()
 		func row(_ file: String) {
 			let number = get(file, "github").isEmpty ? "" : issue(file)
 			let pr = pull(file)
 			let domain = get(file, "domain")
 			let branch = get(file, "tree")
-			Base.say("  \(get(file, "id"))\t\(get(file, "type"))\t\(domain.isEmpty ? "no domain" : domain)\t\(get(file, "status"))\t\(get(file, "title"))\t\(exists(branch) || !get(file, "base").isEmpty ? branch : "")" + (local ? "" : "\t\(number.isEmpty ? "not synced" : "issue " + number)\t\(pr.isEmpty ? "no PR" : "PR " + pr)"))
+			Base.say("  \(get(file, "id"))\t\(get(file, "type"))\t\(domain.isEmpty ? "no domain" : domain)\t\(get(file, "status"))\t\(get(file, "title"))\t\(branches.contains(branch) || !get(file, "base").isEmpty ? branch : "")" + (local ? "" : "\t\(number.isEmpty ? "not synced" : "issue " + number)\t\(pr.isEmpty ? "no PR" : "PR " + pr)"))
 		}
-		let open = queue().map(\.file)
-		let merged = files().filter { get($0, "status") == "done" && !get($0, "tree").isEmpty }
+		let open = queue(focus).map(\.file)
+		let merged = files(status: ["done"]).filter { !get($0, "tree").isEmpty }
 		(open + merged).forEach(row)
 		if open.isEmpty, merged.isEmpty {
 			Base.say("  none")
@@ -2708,6 +2901,7 @@ enum Tasks {
 				store.many("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, 'upgrade', ?)", kept.map { [project, task, $0.heading, $0.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), at] })
 				store.many("INSERT INTO task_notes (project_id, task_id, n, agent, state, commit_sha, line, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", notes)
 			}
+			forget()
 			related(project, task, Dictionary(values.map { ($0.key, $0.value) }, uniquingKeysWith: { $1 }))
 			revise(task, "upgrade", nil, name, by: "upgrade")
 			taken += 1
@@ -2823,11 +3017,12 @@ enum Tasks {
 		Base.say("tasks")
 		var open = 0
 		var landable: [String] = []
+		let branches = heads()
 		for file in files() {
 			let state = get(file, "status")
 			let branch = get(file, "tree")
 			guard state != "done" || !branch.isEmpty else { continue }
-			if state == "done", checkout(branch).isEmpty, !exists(branch) || git(["rev-list", "--count", "origin/main.." + branch]).out == "0" {
+			if state == "done", checkout(branch).isEmpty, !branches.contains(branch) || git(["rev-list", "--count", "origin/main.." + branch]).out == "0" {
 				landable.append(get(file, "id"))
 				continue
 			}
@@ -2837,7 +3032,7 @@ enum Tasks {
 			if state != "done", get(file, "domain").isEmpty { found.append("no domain") }
 			if branch.isEmpty {
 				found.append("no branch")
-			} else if !exists(branch) {
+			} else if !branches.contains(branch) {
 				found.append(git(["ls-remote", "--exit-code", "--heads", "origin", branch]).code == 0 ? "branch only on origin" : "branch never cut or gone")
 			} else {
 				let base = get(file, "base")
@@ -2862,9 +3057,10 @@ enum Tasks {
 		}
 		Base.say("worktrees")
 		var listed = 0
+		let owners = byTree()
 		for tree in trees() where tree.path != main {
 			listed += 1
-			let held = files().filter { get($0, "tree") == tree.branch }
+			let held = owners[tree.branch] ?? []
 			let live = held.filter { get($0, "status") != "done" }.map { get($0, "id") }
 			let ahead = git(["rev-list", "--count", dev + ".." + tree.branch]).out
 			let changed = dirty(tree.path).count
@@ -2876,7 +3072,7 @@ enum Tasks {
 		}
 		unneeded()
 		Base.say("branches")
-		let named = Set(files().map { get($0, "tree") })
+		let named = Set(owners.keys)
 		let loose = git(["for-each-ref", "--format=%(refname:short)", "refs/heads/feat", "refs/heads/fix"]).out.split(separator: "\n").map(String.init).filter { !named.contains($0) }
 		for branch in loose {
 			Base.say("  \(branch)\tno task names it\t\(git(["rev-list", "--count", dev + ".." + branch]).out) not on \(dev)\tlast \(git(["log", "-1", "--format=%cs", branch]).out)")
@@ -3079,7 +3275,7 @@ enum Tasks {
 
 	static func gated(_ work: String) -> String {
 		guard !gating.isEmpty, let store = store() else { return "" }
-		let held = files().filter { get($0, "tree") == work }
+		let held = files(tree: work)
 		let ids = held.map { String(row($0)) }.joined(separator: ", ")
 		let head = git(["rev-parse", work]).out
 		guard let last = store.rows("SELECT status, head FROM task_gates WHERE project_id = ? AND ran = ? AND task_id IN (\(ids)) ORDER BY head = ? DESC, id DESC LIMIT 1", [project, gating, head]).first else { return "the gate has not run on \(work)" }
@@ -3148,6 +3344,23 @@ enum Tasks {
 			}
 		}
 		if held.isEmpty { Base.say("activity: none") }
+		return 0
+	}
+
+	static func events(_ given: [String]) -> Int32 {
+		let json = given.contains("--json")
+		let args = given.filter { $0 != "--json" }
+		guard let since = args.isEmpty ? 0 : args.count == 2 && args[0] == "--since" ? Int(args[1]) : nil else { return Base.fail("usage: slybar tasks events [--since <id>] [--json]", 2) }
+		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
+		let held = store.rows("SELECT id, task, kind, field, old, new, by, at FROM task_events WHERE project = ? AND id > ? ORDER BY id", [project, since])
+		for one in held {
+			if json {
+				Base.say(Base.text(["id": one.int(0), "task": one.int(1), "kind": one.text(2), "field": one.text(3), "old": one.has(4) ? one.text(4) : NSNull(), "new": one.has(5) ? one.text(5) : NSNull(), "by": one.text(6), "at": one.text(7)] as Json))
+			} else {
+				Base.say("\(one.int(0))\t\(one.int(1))\t\(one.text(2))\t\(one.text(3).isEmpty ? "-" : one.text(3))\t\(one.has(4) ? one.text(4) : "-") -> \(one.has(5) ? one.text(5) : "-")\t\(one.text(6))\t\(one.text(7))")
+			}
+		}
+		if held.isEmpty, !json { Base.say("events: none after \(since)") }
 		return 0
 	}
 
@@ -3336,7 +3549,7 @@ enum Tasks {
 		return Array(Set(noted + own)).sorted()
 	}
 
-	static func outcome(_ file: String) -> Outcome {
+	static func outcome(_ file: String, runs held: [Run]? = nil) -> Outcome {
 		var made = Outcome()
 		guard let store = store() else { return made }
 		let task = row(file)
@@ -3347,7 +3560,7 @@ enum Tasks {
 		let to = finished(file)
 		if let from, let to, to >= from { made.seconds = Int(to.timeIntervalSince(from)) }
 		let session = get(file, "session")
-		let ran = (Index.graph().map { Roles.runs($0, project) } ?? []).filter { $0.task == id && !$0.open }
+		let ran = (held ?? Index.graph().map { Roles.runs($0, project) } ?? []).filter { $0.task == id && !$0.open }
 		made.used += ran.map { ($0.role, $0.model, Spent(input: $0.number("tokens_in") - $0.number("cache_write") - $0.number("cache_read"), output: $0.number("tokens_out"), cacheWrite: $0.number("cache_write"), cacheRead: $0.number("cache_read"), turns: $0.number("turns"))) }
 		if UUID(uuidString: session) != nil, !ran.contains(where: { $0.id == session }) {
 			for project in projects where FileManager.default.fileExists(atPath: project + "/" + session + ".jsonl") {
@@ -3396,10 +3609,11 @@ enum Tasks {
 			chosen = files()
 		}
 		let kept = Set(store.rows("SELECT task_id FROM task_outcomes WHERE project_id = ?", [project]).map { $0.int(0) })
+		let runs = Index.graph().map { Roles.runs($0, project) } ?? []
 		Base.say("task\tstatus\tsize\tin\tout\tcache_write\tcache_read\tturns\tseconds\tgates\tfirst_gate\treopens\trejections\tlines\tfirst_pass\tstored")
 		var sum = Spent()
 		for file in chosen {
-			let made = outcome(file)
+			let made = outcome(file, runs: runs)
 			let all = made.total
 			sum.add(all)
 			let size = get(file, "size")
@@ -3419,11 +3633,13 @@ enum Tasks {
 	}
 
 	static func roster() -> Int32 {
+		_ = store()
+		let runs = Index.graph().map { Roles.runs($0, project) } ?? []
 		var held: [String: (tasks: Int, done: Int, passed: Int, rejections: Int, tokens: Int)] = [:]
 		for file in files() {
 			let names = named(file)
 			guard !names.isEmpty else { continue }
-			let made = outcome(file)
+			let made = outcome(file, runs: runs)
 			for name in names {
 				var one = held[name, default: (0, 0, 0, 0, 0)]
 				one.tasks += 1
@@ -3478,30 +3694,52 @@ enum Tasks {
 
 	static func rows(_ args: [String]) -> Int32 {
 		let (named, rest) = Memory.options(args)
-		guard rest.isEmpty, let store = store() else { return Base.fail("usage: slybar tasks rows [--keys <key,key>] [--json]", 2) }
+		guard rest.isEmpty, let store = store() else { return Base.fail("usage: slybar tasks rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]", 2) }
 		let keys = named["keys"].map { $0.split(separator: ",").map(String.init) } ?? fields.filter { $0 != "id" }
-		guard keys.allSatisfy({ fields.contains($0) && $0 != "id" }) else { return Base.fail("rows: --keys names none of the keys of a task: " + fields.joined(separator: " "), 2) }
+		guard keys.allSatisfy({ (fields.contains($0) || $0 == "targets") && $0 != "id" }) else { return Base.fail("rows: --keys names none of the keys of a task: " + fields.joined(separator: " ") + " targets", 2) }
+		var home = project
+		if let wanted = named["project"] {
+			let found = wanted.isEmpty ? [] : store.rows("SELECT id, root FROM projects WHERE root = ?1 OR substr(root, length(root) - length(?1)) = '/' || ?1 ORDER BY root", [wanted])
+			guard found.count == 1 else { return Base.fail(found.isEmpty ? "rows: no project \(wanted) in the store" : "rows: \(wanted) names \(found.count) projects: " + found.map { $0.text(1) }.joined(separator: " "), 2) }
+			home = found[0].int(0)
+		}
+		var clause = ""
+		var given: [Any?] = [home]
+		if let wanted = named["status"] {
+			let states = wanted.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+			guard !states.isEmpty else { return Base.fail("rows: --status names none of draft, doing, review, testing, blocked, done", 2) }
+			clause += " AND status IN (" + states.map { _ in "?" }.joined(separator: ", ") + ")"
+			given += states
+		}
+		if let wanted = named["agent"] {
+			guard !wanted.isEmpty else { return Base.fail("rows: --agent names the session that holds the tasks", 2) }
+			let held = (Index.graph()?.rows("SELECT source FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel = 'session' AND target_kind = 'session' AND target = $2::text", [home, wanted]) ?? []).compactMap { Int($0.text(0)) }
+			clause += held.isEmpty ? " AND 0 = 1" : " AND id IN (" + held.map { _ in "?" }.joined(separator: ", ") + ")"
+			given += held
+		}
 		let kept = keys.filter { columns.contains($0) }
 		var held: [Int: [String: [String]]] = [:]
 		let ties = keys.filter { GraphStore.relational[$0] != nil }
 		if let graph = Index.graph() {
 			if !ties.isEmpty {
-				for edge in graph.rows("SELECT source, CASE rel WHEN 'landed in' THEN 'commits' ELSE rel END, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY seq", [project, Base.text(ties.map { $0 == "commits" ? "landed in" : $0 })]) {
+				for edge in graph.rows("SELECT source, CASE rel WHEN 'landed in' THEN 'commits' ELSE rel END, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel IN (SELECT jsonb_array_elements_text($2::jsonb)) ORDER BY seq", [home, Base.text(ties.map { $0 == "commits" ? "landed in" : $0 })]) {
 					if let task = Int(edge.text(0)) { held[task, default: [:]][edge.text(1), default: []].append(edge.text(2)) }
 				}
 			}
 			if keys.contains("plan") {
-				for edge in graph.rows("SELECT target, source FROM edges WHERE project = $1::int AND source_kind = 'plan' AND rel = 'planned' AND target_kind = 'task' ORDER BY seq", [project]) {
+				for edge in graph.rows("SELECT target, source FROM edges WHERE project = $1::int AND source_kind = 'plan' AND rel = 'planned' AND target_kind = 'task' ORDER BY seq", [home]) {
 					if let task = Int(edge.text(0)) { held[task, default: [:]]["plan", default: []].append(edge.text(1)) }
 				}
 			}
 		}
-		let asked = Dictionary(store.rows("SELECT task_id, count(*) FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND answer IS NULL GROUP BY task_id", [project]).map { ($0.int(0), $0.int(1)) }, uniquingKeysWith: { first, _ in first })
+		let targets = keys.contains("targets") ? Dictionary(grouping: Index.graph().map { Targets.held($0, home) } ?? [], by: \.task).mapValues { Base.text($0.map(Targets.row)) } : [:]
+		let asked = Dictionary(store.rows("SELECT task_id, count(*) FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND answer IS NULL GROUP BY task_id", [home]).map { ($0.int(0), $0.int(1)) }, uniquingKeysWith: { first, _ in first })
 		var found: [Json] = []
-		for one in store.rows("SELECT id" + kept.map { ", CAST(\($0) AS TEXT)" }.joined() + " FROM tasks WHERE project_id = ? ORDER BY id", [project]) {
+		for one in store.rows("SELECT id" + kept.map { ", CAST(\($0) AS TEXT)" }.joined() + " FROM tasks WHERE project_id = ?" + clause + " ORDER BY id", given) {
 			var made: Json = ["id": String(one.int(0)), "asked": String(asked[one.int(0)] ?? 0)]
 			for (at, key) in kept.enumerated() { made[key] = one.text(at + 1) }
-			for key in keys where columns.contains(key) == false {
+			if keys.contains("targets") { made["targets"] = targets[one.int(0)] ?? "[]" }
+			for key in keys where columns.contains(key) == false && key != "targets" {
 				let targets = held[one.int(0)]?[key] ?? []
 				made[key] = GraphStore.single.contains(key) || key == "plan" ? targets.first ?? "" : "[" + targets.joined(separator: ", ") + "]"
 			}
@@ -3565,11 +3803,17 @@ enum Tasks {
 		guard !shas.isEmpty else { return }
 		if let failed = History.run(store, project, main, shas) { Base.say("history: \(failed.prefix(9)) was not recorded") }
 		let plans = edges(project, task, "plan")
-		graph.write(add: shas.flatMap { sha in [GraphEdge(project, "task", task, "landed in", "commit", sha), GraphEdge(project, "task", task, "commits", "commit", sha)] + plans.map { GraphEdge(project, "plan", $0, "landed in", "commit", sha) } }, who: agent)
-		for other in files() where !served.contains(get(other, "id")) && ["doing", "review"].contains(get(other, "status")) {
+		graph.write(add: shas.flatMap { sha in [GraphEdge(project, "task", task, "landed in", "commit", sha, origin: "history", by: agent), GraphEdge(project, "task", task, "commits", "commit", sha, origin: "history", by: agent)] + plans.map { GraphEdge(project, "plan", $0, "landed in", "commit", sha, origin: "history", by: agent) } }, who: agent)
+		snapshot?.ties = nil
+		let held = Set(served)
+		let others = files(status: ["doing", "review"]).filter { !held.contains(get($0, "id")) }
+		guard !others.isEmpty else { return }
+		var touched: [String: [String]] = [:]
+		for change in store.rows("SELECT commit_sha, path FROM task_changes WHERE project_id = ? AND task_id = ? ORDER BY id", [project, task]) { touched[change.text(0), default: []].append(change.text(1)) }
+		for other in others {
 			let scope = items(other, "scope")
 			for sha in shas {
-				for path in store.rows("SELECT path FROM task_changes WHERE project_id = ? AND task_id = ? AND commit_sha = ?", [project, task, sha]).map({ $0.text(0) }) where owned(scope, path) {
+				for path in touched[sha] ?? [] where owned(scope, path) {
 					let words = "A file in the scope of task \(get(other, "id")), \(path), changed in commit \(sha.prefix(9)) from task \(get(file, "id")). Stop what you are doing, re-read it with slybar tasks brief \(get(other, "id")) and work from the latest."
 					Base.say(Boxes.mark(graph, project, row(other), get(other, "session"), ("file", path, path), commit: sha, who: agent, since: "commit \(sha.prefix(9))", words: words))
 				}

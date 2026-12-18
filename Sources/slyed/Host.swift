@@ -78,6 +78,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	var lensed = ""
 	var primaries: [String: String] = [:]
 	var traced = Date.distantPast
+	var toplevels: [String: String] = [:]
+	var gitKept: (key: String, text: String, drift: [String: [Int]], stashes: [String], gitdir: String)?
+	var listedTrees: [String: (key: String, trees: [String: String])] = [:]
+	var tracedRepos: [String: (key: String, commits: [Commit])] = [:]
 	var swiped = 0.0
 	var fired = false
 	var pending: Int?
@@ -1197,6 +1201,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			model.memoryOpen = false
 			model.screen = ""
 			model.inspected = ""
+			model.graphed = ""
 		}
 	}
 
@@ -1207,6 +1212,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			model.kitOpen = false
 			model.screen = ""
 			model.inspected = ""
+			model.graphed = ""
 			loadMemory()
 			surface()
 		}
@@ -1551,25 +1557,46 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 	}
 
+	func worktreeRows(_ listed: [[String: Any]]) -> [Worktree] {
+		let ago = RelativeDateTimeFormatter()
+		ago.unitsStyle = .abbreviated
+		let stamp = ISO8601DateFormatter()
+		return listed.map { one in
+			let task = one["task"] as? [String: Any]
+			let made = (one["date"] as? String).flatMap { stamp.date(from: $0) }
+			return Worktree(repo: one["repo"] as? String ?? "", path: one["path"] as? String ?? "", branch: one["branch"] as? String ?? "", subject: one["subject"] as? String ?? "", primary: one["primary"] as? String ?? "",
+				age: made.map { ago.localizedString(for: $0, relativeTo: Date()) } ?? "", at: made ?? .distantPast,
+				ahead: one["ahead"] as? Int ?? 0, behind: one["behind"] as? Int ?? 0,
+				merged: one["merged"] as? Bool ?? false, dirty: one["dirty"] as? Int ?? 0, prunable: one["prunable"] as? Bool ?? false, stale: one["stale"] as? Bool ?? false,
+				task: task?["id"] as? Int ?? 0, status: task?["status"] as? String ?? "")
+		}
+	}
+
 	func loadWorktrees() {
 		model.grove.busy = true
+		let open = top
 		DispatchQueue.global().async {
-			let listed = library().map { store in Consent.projects(store).flatMap { Consent.worktrees($0, store) } }
+			let store = library()
+			let projects = store.map { Consent.projects($0) } ?? []
+			var mine: [[String: Any]]?
+			if let store, projects.contains(open) {
+				let found = Consent.worktrees(open, store)
+				mine = found
+				DispatchQueue.main.async {
+					var merged = self.model.worktrees
+					let first = merged.firstIndex { $0.repo == open }
+					merged.removeAll { $0.repo == open }
+					merged.insert(contentsOf: self.worktreeRows(found), at: min(first ?? merged.count, merged.count))
+					if self.model.worktrees != merged {
+						self.model.worktrees = merged
+					}
+				}
+			}
+			let listed = store.map { store in projects.flatMap { $0 == open && mine != nil ? mine! : Consent.worktrees($0, store) } }
 			DispatchQueue.main.async {
 				self.model.grove.busy = false
 				guard let listed else { return }
-				let ago = RelativeDateTimeFormatter()
-				ago.unitsStyle = .abbreviated
-				let stamp = ISO8601DateFormatter()
-				let found = listed.map { one in
-					let task = one["task"] as? [String: Any]
-					let made = (one["date"] as? String).flatMap { stamp.date(from: $0) }
-					return Worktree(repo: one["repo"] as? String ?? "", path: one["path"] as? String ?? "", branch: one["branch"] as? String ?? "", subject: one["subject"] as? String ?? "", primary: one["primary"] as? String ?? "",
-						age: made.map { ago.localizedString(for: $0, relativeTo: Date()) } ?? "", at: made ?? .distantPast,
-						ahead: one["ahead"] as? Int ?? 0, behind: one["behind"] as? Int ?? 0,
-						merged: one["merged"] as? Bool ?? false, dirty: one["dirty"] as? Int ?? 0, prunable: one["prunable"] as? Bool ?? false, stale: one["stale"] as? Bool ?? false,
-						task: task?["id"] as? Int ?? 0, status: task?["status"] as? String ?? "")
-				}
+				let found = self.worktreeRows(listed)
 				if self.model.worktrees != found {
 					self.model.worktrees = found
 				}
@@ -2318,6 +2345,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			model.questionsOpen = false
 		}
 		model.inspected = ""
+		model.graphed = ""
 		model.screen = name
 		model.unseen[name] = nil
 		loadScreen(name)
@@ -3775,8 +3803,16 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func refresh() {
 		let root = model.root
 		guard !root.isEmpty else { return }
+		let known = toplevels[root].flatMap { top -> String? in
+			var at = root
+			while at != top, at.count > 1 {
+				if FileManager.default.fileExists(atPath: at + "/.git") { return nil }
+				at = (at as NSString).deletingLastPathComponent
+			}
+			return at == top && FileManager.default.fileExists(atPath: top + "/.git") ? top : nil
+		}
 		DispatchQueue.global().async {
-			let found = git(root, ["rev-parse", "--show-toplevel"])
+			let found = known == nil ? git(root, ["rev-parse", "--show-toplevel"]) : (code: 0, out: Data(known!.utf8), err: Data())
 			let top = found.code == 0 ? String(decoding: found.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : ""
 			var ignored: [String] = []
 			var marks: [String: String] = [:]
@@ -3814,12 +3850,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			DispatchQueue.main.async {
 				self.top = top
 				self.model.top = top
+				self.toplevels[root] = top.isEmpty ? nil : top
 				self.model.ignored = Set(ignored)
 				self.model.marks = marks
 				self.model.counts = counts
 				self.model.kids = [:]
 				self.recount()
 				self.loadStanding()
+				self.model.probe()
 			}
 		}
 	}
@@ -4062,6 +4100,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.indexNow(model.base)
 	}
 
+	@objc func reindexFull(_ sender: Any?) {
+		guard !model.base.isEmpty else { return }
+		model.reindex(model.base, ["index", "--full"])
+	}
+
+	@objc func reindexAll(_ sender: Any?) {
+		model.reindex("*", ["index", "all"])
+	}
+
 	func renew(_ path: String) {
 		var folder: ObjCBool = false
 		refresh()
@@ -4245,6 +4292,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let top = self.top
 		let chosen = model.depot.dir
 		let reach = model.depot.reach
+		let kept = gitKept
 		DispatchQueue.global().async {
 			let listed = String(decoding: git(top, ["worktree", "list", "--porcelain"]).out, as: UTF8.self).components(separatedBy: "\n\n").map { $0.split(separator: "\n").map(String.init) }.filter { $0.first?.hasPrefix("worktree ") == true }
 			let primary = listed.first.map { String($0[0].dropFirst(9)) } ?? top
@@ -4273,24 +4321,55 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				changes.append(Change(path: String(part.dropFirst(3)), staged: String(code[0]), work: String(code[1])))
 				skip = code[0] == "R" || code[0] == "C"
 			}
-			let checkouts = listed.compactMap { block -> Checkout? in
-				let path = String(block[0].dropFirst(9))
+			let entries = listed.compactMap { block -> (path: String, head: String, branch: String)? in
 				guard let head = block.first(where: { $0.hasPrefix("HEAD ") }) else { return nil }
 				let held = block.first { $0.hasPrefix("branch ") }.map { String($0.dropFirst(7)).replacingOccurrences(of: "refs/heads/", with: "") } ?? ""
-				let dirty = path == dir ? changes.count : FileManager.default.fileExists(atPath: path) ? git(path, ["status", "--porcelain"]).out.split(separator: UInt8(ascii: "\n")).count : 0
-				return Checkout(path: path, head: String(head.dropFirst(5)), branch: held, dirty: dirty)
+				return (String(block[0].dropFirst(9)), String(head.dropFirst(5)), held)
 			}
-			let text = String(decoding: git(dir, ["log", "--branches", "--remotes", "--date-order", "--decorate=full", "-n", "\(reach)", Lanes.format] + checkouts.map(\.head)).out, as: UTF8.self)
-			let rows = Lanes.rows(text, checkouts.filter { $0.dirty > 0 }.map { (path: $0.path, head: $0.head) })
+			var counted = [Int](repeating: 0, count: entries.count)
+			let slots = NSLock()
+			let here = changes.count
+			DispatchQueue.concurrentPerform(iterations: entries.count) { at in
+				let path = entries[at].path
+				let dirty = path == dir ? here : FileManager.default.fileExists(atPath: path) ? git(path, ["status", "--porcelain"]).out.split(separator: UInt8(ascii: "\n")).count : 0
+				slots.lock()
+				counted[at] = dirty
+				slots.unlock()
+			}
+			let checkouts = entries.enumerated().map { Checkout(path: $0.element.path, head: $0.element.head, branch: $0.element.branch, dirty: counted[$0.offset]) }
+			let stamp = Consent.stamp(top)
+			let key = ([stamp, dir, "\(reach)", primaryBranch] + checkouts.map { $0.path + " " + $0.head + " " + $0.branch }).joined(separator: "\n")
+			let text: String
 			var drift: [String: [Int]] = [:]
-			for held in String(decoding: git(dir, ["branch", "--format=%(refname:short)"]).out, as: UTF8.self).split(separator: "\n").map(String.init) where !primaryBranch.isEmpty && held != primaryBranch {
-				let counts = String(decoding: git(dir, ["rev-list", "--left-right", "--count", primaryBranch + "..." + held]).out, as: UTF8.self).split(whereSeparator: { $0 == "\t" || $0 == "\n" || $0 == " " }).compactMap { Int($0) }
-				if counts.count == 2 {
-					drift[held] = [counts[1], counts[0]]
+			let stashes: [String]
+			let gitdir: String
+			if let kept, !stamp.isEmpty, kept.key == key {
+				(text, drift, stashes, gitdir) = (kept.text, kept.drift, kept.stashes, kept.gitdir)
+			} else {
+				text = String(decoding: git(dir, ["log", "--branches", "--remotes", "--date-order", "--decorate=full", "-n", "\(reach)", Lanes.format] + checkouts.map(\.head)).out, as: UTF8.self)
+				if !primaryBranch.isEmpty {
+					let ran = git(dir, ["for-each-ref", "--format=%(refname:short)%09%(ahead-behind:refs/heads/" + primaryBranch + ")", "refs/heads"])
+					if ran.code == 0 {
+						for line in String(decoding: ran.out, as: UTF8.self).split(separator: "\n") {
+							let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+							let counts = parts.count == 2 ? parts[1].split(separator: " ").compactMap { Int($0) } : []
+							if counts.count == 2, parts[0] != primaryBranch {
+								drift[parts[0]] = counts
+							}
+						}
+					} else {
+						for held in String(decoding: git(dir, ["branch", "--format=%(refname:short)"]).out, as: UTF8.self).split(separator: "\n").map(String.init) where held != primaryBranch {
+							let counts = String(decoding: git(dir, ["rev-list", "--left-right", "--count", primaryBranch + "..." + held]).out, as: UTF8.self).split(whereSeparator: { $0 == "\t" || $0 == "\n" || $0 == " " }).compactMap { Int($0) }
+							if counts.count == 2 {
+								drift[held] = [counts[1], counts[0]]
+							}
+						}
+					}
 				}
+				stashes = String(decoding: git(dir, ["stash", "list", "--format=%gd%x09%s"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
+				gitdir = String(decoding: git(dir, ["rev-parse", "--absolute-git-dir"]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			}
-			let stashes = String(decoding: git(dir, ["stash", "list", "--format=%gd%x09%s"]).out, as: UTF8.self).split(separator: "\n").map(String.init)
-			let gitdir = String(decoding: git(dir, ["rev-parse", "--absolute-git-dir"]).out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+			let rows = Lanes.rows(text, checkouts.filter { $0.dirty > 0 }.map { (path: $0.path, head: $0.head) })
 			let fm = FileManager.default
 			let state = fm.fileExists(atPath: gitdir + "/MERGE_HEAD") ? "merging" : fm.fileExists(atPath: gitdir + "/CHERRY_PICK_HEAD") ? "cherry-picking"
 				: fm.fileExists(atPath: gitdir + "/rebase-merge") || fm.fileExists(atPath: gitdir + "/rebase-apply") ? "rebasing" : ""
@@ -4306,6 +4385,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				self.model.depot.drift = drift
 				self.model.depot.stashes = stashes
 				self.model.depot.state = state
+				self.gitKept = stamp.isEmpty ? nil : (key, text, drift, stashes, gitdir)
 			}
 		}
 	}
@@ -4622,6 +4702,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let known = lens == lensed ? streamed : [:]
 		let start = primaries
 		let wired = worktrees
+		let listedTrees = self.listedTrees
+		let tracedRepos = self.tracedRepos
 		let due = Date().timeIntervalSince(listed) > 30
 		let tracing = lens == "orbit" && Date().timeIntervalSince(traced) > 4
 		let root = model.root
@@ -4642,16 +4724,25 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				}
 			}
 			var worktrees = due ? [:] : wired
+			var listedNow = listedTrees
 			for repo in due ? repos : [] {
+				let key = Consent.stamp(repo)
+				if let kept = listedTrees[repo], !key.isEmpty, kept.key == key {
+					worktrees.merge(kept.trees) { _, new in new }
+					continue
+				}
 				var path = ""
+				var found: [String: String] = [:]
 				for line in String(decoding: git(repo, ["worktree", "list", "--porcelain"]).out, as: UTF8.self).split(separator: "\n") {
 					if line.hasPrefix("worktree ") {
 						path = String(line.dropFirst(9))
 					}
 					if line.hasPrefix("branch refs/heads/"), path != repo {
-						worktrees[path] = String(line.dropFirst(18))
+						found[path] = String(line.dropFirst(18))
 					}
 				}
+				listedNow[repo] = (key, found)
+				worktrees.merge(found) { _, new in new }
 			}
 			var fresh: [String: (Int, Feed)] = [:]
 			var feeds: [Feed] = []
@@ -4762,7 +4853,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			var commits: [Commit] = []
 			let ago = RelativeDateTimeFormatter()
 			ago.unitsStyle = .abbreviated
+			var tracedNow = tracedRepos
 			for repo in tracing ? repos : [] {
+				let key = Consent.stamp(repo)
+				if let kept = tracedRepos[repo], !key.isEmpty, kept.key == key {
+					commits += kept.commits.map { Commit(id: $0.id, subject: $0.subject, who: $0.who, when: ago.localizedString(for: Date(timeIntervalSince1970: $0.at), relativeTo: Date()), repo: $0.repo, refs: $0.refs, files: $0.files, at: $0.at) }
+					continue
+				}
+				var read: [Commit] = []
 				let out = String(decoding: git(repo, ["log", "--all", "--source", "-n", "48", "--format=%x1e%h%x1f%s%x1f%an%x1f%ct%x1f%S%x1f%D", "--name-only"]).out, as: UTF8.self)
 				for record in out.split(separator: "\u{1e}") {
 					let lines = record.split(separator: "\n").map(String.init)
@@ -4770,9 +4868,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					let parts = head.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
 					guard parts.count == 6 else { continue }
 					let at = Double(parts[3]) ?? 0
-					commits.append(Commit(id: parts[0], subject: parts[1], who: parts[2], when: ago.localizedString(for: Date(timeIntervalSince1970: at), relativeTo: Date()),
+					read.append(Commit(id: parts[0], subject: parts[1], who: parts[2], when: ago.localizedString(for: Date(timeIntervalSince1970: at), relativeTo: Date()),
 						repo: repo, refs: parts[4] + ", " + parts[5], files: lines.dropFirst().filter { !$0.isEmpty }, at: at))
 				}
+				tracedNow[repo] = (key, read)
+				commits += read
 			}
 			commits.sort { $0.at > $1.at }
 			DispatchQueue.main.async {
@@ -4785,9 +4885,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				if due {
 					self.worktrees = worktrees
 					self.listed = Date()
+					self.listedTrees = listedNow
 				}
 				if tracing {
 					self.traced = Date()
+					self.tracedRepos = tracedNow
 					if self.model.live.commits != commits {
 						self.model.live.commits = commits
 					}
@@ -4826,6 +4928,29 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				}
 			}
 		}
+	}
+
+	func tidyAgents() {
+		func quiet(_ agent: Agent) -> Bool {
+			agent.status == "idle" && agent.questions.isEmpty && agent.logs.count <= 1
+		}
+		let idle = model.tick.agents.filter(quiet)
+		guard !idle.isEmpty else {
+			model.status = "no session is idle without a question or a subagent"
+			return
+		}
+		let alert = NSAlert()
+		alert.messageText = idle.count == 1 ? "End this idle session?" : "End these \(idle.count) idle sessions?"
+		alert.informativeText = "Each is sent a terminate signal. A session that works, waits on a question or runs a subagent is kept.\n\n" + idle.map { $0.name + ", " + model.short($0.dir) }.joined(separator: "\n")
+		alert.addButton(withTitle: "End")
+		alert.addButton(withTitle: "Cancel")
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		let ending = model.tick.agents.filter { agent in quiet(agent) && idle.contains { $0.id == agent.id } }
+		for agent in ending {
+			kill(pid_t(agent.id), SIGTERM)
+		}
+		model.status = "ended \(ending.count) idle " + (ending.count == 1 ? "session" : "sessions")
+		DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.watch() }
 	}
 
 	func watch() {
@@ -5407,7 +5532,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 
 	@objc func fullScreen(_ sender: Any?) { model.fill() }
 	@objc func boardPanel(_ sender: Any?) { model.board() }
-	@objc func graphPanel(_ sender: Any?) { model.chart(model.root) }
+	@objc func graphPanel(_ sender: Any?) { model.graph(model.home(model.file.isEmpty ? model.root : model.file)) }
 	@objc func inspectPanel(_ sender: Any?) { model.inspect(model.file) }
 	@objc func warpPage(_ sender: Any?) { model.warp() }
 	@objc func impactPage(_ sender: Any?) { model.impact() }
@@ -5557,7 +5682,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let open: [Selector: Bool] = [#selector(boardPanel(_:)): model.boardOpen, #selector(kitPanel(_:)): model.kitOpen, #selector(memoryPanel(_:)): model.memoryOpen, #selector(questionsPanel(_:)): model.questionsOpen,
 			#selector(worktreePanel(_:)): model.screen == "git", #selector(gitPanel(_:)): model.screen == "git", #selector(projectPanel(_:)): model.screen == "project", #selector(scoutPanel(_:)): model.screen == "scout", #selector(insightPanel(_:)): model.screen == "insight",
 			#selector(changelogPanel(_:)): model.screen == "changelog", #selector(designPanel(_:)): model.screen == "design", #selector(tuning(_:)): model.screen == "settings",
-			#selector(graphPanel(_:)): !model.atlas.isEmpty, #selector(inspectPanel(_:)): !model.inspected.isEmpty]
+			#selector(graphPanel(_:)): !model.graphed.isEmpty, #selector(inspectPanel(_:)): !model.inspected.isEmpty]
 		if let on = open[action] {
 			item.state = on ? .on : .off
 		}
@@ -5574,7 +5699,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		case #selector(copySpot(_:)), #selector(format(_:)), #selector(declaration(_:)), #selector(findServer(_:)): return text
 		case #selector(findNext(_:)), #selector(findPrevious(_:)), #selector(replace(_:)): return finding
 		case #selector(find(_:)): return finding || model.paged || model.memoryOpen
-		case #selector(newFile(_:)), #selector(newFolder(_:)), #selector(resync(_:)), #selector(reindex(_:)), #selector(graphPanel(_:)): return !model.root.isEmpty
+		case #selector(newFile(_:)), #selector(newFolder(_:)), #selector(resync(_:)), #selector(reindex(_:)), #selector(reindexFull(_:)), #selector(graphPanel(_:)): return !model.root.isEmpty
 		case #selector(closeProject(_:)): return model.roots.count > 1
 		case #selector(closeSide(_:)): return !model.beside.isEmpty
 		case #selector(back(_:)): return model.earlier
@@ -5611,7 +5736,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let file = add("File", [("New File…", #selector(newFile(_:)), "n", .command), ("New Folder…", #selector(newFolder(_:)), "n", [.command, .shift]), ("-", nil, "", []),
 			("Open…", #selector(pick(_:)), "o", .command), ("Open Recent", nil, "", []), ("Open as a Project…", #selector(openProject(_:)), "o", [.command, .option]), ("Close Project", #selector(closeProject(_:)), "w", [.command, .shift]), ("-", nil, "", []),
 			("Save", #selector(save(_:)), "s", .command), ("Save All", #selector(saveAll(_:)), "s", [.command, .option]), ("-", nil, "", []),
-			("Reload File from Disk", #selector(reload(_:)), "r", [.command, .option]), ("Resync Project", #selector(resync(_:)), "r", [.command, .control]), ("Reindex Project", #selector(reindex(_:)), "i", [.command, .control]), ("-", nil, "", []),
+			("Reload File from Disk", #selector(reload(_:)), "r", [.command, .option]), ("Resync Project", #selector(resync(_:)), "r", [.command, .control]), ("Reindex Project", #selector(reindex(_:)), "i", [.command, .control]), ("Full Reindex Project", #selector(reindexFull(_:)), "", []), ("Reindex All Projects", #selector(reindexAll(_:)), "", []), ("-", nil, "", []),
 			("Reveal in Finder", #selector(reveal(_:)), "j", [.command, .shift]), ("-", nil, "", []),
 			("Close", #selector(NSWindow.performClose(_:)), "w", .command)])
 		let recent = NSMenu(title: "Open Recent")
@@ -5891,6 +6016,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				self.model.screen = ""
 				return nil
 			}
+			if event.keyCode == 53, !self.model.graphed.isEmpty, self.model.inspected.isEmpty, self.model.palette.isEmpty, !self.model.boardOpen, !self.model.kitOpen, !self.model.memoryOpen, self.model.talk == nil, !self.model.filtering, self.model.peeked.isEmpty {
+				self.model.graphed = ""
+				return nil
+			}
 			guard event.keyCode == 53, self.model.kitOpen || self.model.talk != nil || self.model.filtering || !self.model.palette.isEmpty || self.model.boardOpen else { return event }
 			if self.model.filtering {
 				self.model.filtering = false
@@ -6048,6 +6177,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.putLoop = { [unowned self] in self.changeLoop([$0, "put", $1], input: Data($2.utf8), refused: "slybar loop did not take the text") }
 		model.acceptLoop = { [unowned self] in self.changeLoop([$0, "accept", $1], refused: "slybar loop has no proposed revision to accept") }
 		model.untree = { [unowned self] in self.dropWorktrees($0) }
+		model.tidy = { [unowned self] in self.tidyAgents() }
 		model.stepScout = { [unowned self] in self.stepScout($0, $1) }
 		model.judgeScout = { [unowned self] in self.judgeScout($0) }
 		model.lookout.load = { [unowned self] in self.loadScout() }

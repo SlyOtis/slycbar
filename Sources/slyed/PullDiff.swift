@@ -65,10 +65,11 @@ struct PullDiff: View {
 					Text((file.path as NSString).lastPathComponent).foregroundStyle(Ink.fg).lineLimit(1).truncationMode(.middle)
 					Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
 					Spacer(minLength: 2)
-					if over {
+					HStack(spacing: 5) {
 						Act(name: "checklist", tip: "Review the pull request from this file, inline or side by side") { remote.review(pull, file.path) }
 						Act(name: "arrow.up.forward.square", tip: "Open this file's diff on its own, base against head") { open() }
 					}
+					.opacity(over ? 1 : 0).allowsHitTesting(over)
 					if !notes.isEmpty {
 						Label("\(notes.count)", systemImage: "text.bubble").labelStyle(.titleAndIcon).font(.system(size: 10)).foregroundStyle(Ink.accent)
 					}
