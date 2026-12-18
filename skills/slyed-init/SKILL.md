@@ -9,6 +9,8 @@ allowed-tools: Bash(bash */skills/slyed-init/scripts/*), Bash(git *), Bash(just 
 
 The generic part of the tasks system ships with the plugin. This skill sets the part that is the project's own: its facts in the store, its agents and its skills inside the project's `.claude` folder, so `slybar tasks` and Slyed find them. It writes files there on its own standing permission, and nothing outside `.claude`.
 
+This skill is part of the full plugin `slycbar@slycbar`, which a session loads only in a folder where `slybar project on` switched it on; the initiator plugin `slycbar-init@slycbar`, on at user level, only asks whether slycbar is used in a folder.
+
 ## What it writes
 
 1. The project's facts, kept in the store where `slybar tasks` reads them, read with `slybar project facts` and written with `slybar project facts -` from json on stdin:

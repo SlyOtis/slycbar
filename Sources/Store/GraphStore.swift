@@ -194,7 +194,7 @@ public final class GraphStore {
 		BEGIN
 			IF to_regclass('vectors') IS NOT NULL THEN
 				CREATE INDEX IF NOT EXISTS vectors_kind ON vectors (kind, model, id);
-				EXECUTE format('ALTER ROLE %I SET hnsw.iterative_scan = relaxed_order', current_user);
+				EXECUTE format('ALTER ROLE %I IN DATABASE %I SET hnsw.iterative_scan = relaxed_order', current_user, current_database());
 			END IF;
 		END
 		$$;

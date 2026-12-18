@@ -273,7 +273,7 @@ enum Guard {
 		return (false, "slybar guard: \(path) is a markdown or documentation file and nothing accepted in Slyed matches what this call would write. Put the full proposed contents of every such file up for review first, with review_open or `slybar review -`, wait with review_wait, revise on what comes back, and write a file only once its change is accepted, with exactly the accepted contents. The md-review agent does this for a batch of files.")
 	}
 
-	static let usage = "usage: slybar guard [sizes|registry|pr <body-file> [--title text]] [--root path]; with no command it is the hook and reads its event on stdin; .claude/guard.json declares sizes {path: bytes}, registry {file, items, shape, unique} and pr {title: {pattern, max}, body: {max, sections: [{name, max}], match, forbid, boxes}}; .claude/slyed.json gate runs before a git push and format {extension: command} after an edit"
+	static let usage = "usage: slybar guard [sizes|registry|pr <body-file> [--title text]] [--root path]; with no command it is the hook and reads its event on stdin, and --init says the slycbar-init plugin is the caller; .claude/guard.json declares sizes {path: bytes}, registry {file, items, shape, unique} and pr {title: {pattern, max}, body: {max, sections: [{name, max}], match, forbid, boxes}}; .claude/slyed.json gate runs before a git push and format {extension: command} after an edit"
 
 	static func project(_ dir: String) -> (top: String, root: String)? {
 		guard FileManager.default.fileExists(atPath: dir) else { return nil }
@@ -524,7 +524,7 @@ enum Guard {
 		let (named, rest) = Memory.options(args)
 		let dir = named["root"] ?? FileManager.default.currentDirectoryPath
 		let verb = rest.first ?? ""
-		if verb.isEmpty { return hook() }
+		if verb.isEmpty { return hook(initiator: named["init"] != nil) }
 		guard ["sizes", "registry", "pr"].contains(verb) else { return Base.fail(usage, 2) }
 		guard let found = project(dir) else { return Base.fail("guard: \(dir) is not inside a git repository", 2) }
 		let rules = Base.json(found.root + "/.claude/guard.json")
@@ -545,7 +545,42 @@ enum Guard {
 		return 0
 	}
 
-	static func hook() -> Int32 {
+	static var loads: String { Base.cache + "/loaded" }
+
+	static func initiate(_ event: String, _ tool: String, _ input: Json, _ here: String, _ mark: String) -> Int32 {
+		let fm = FileManager.default
+		let root = Consent.root(here) ?? here
+		let held = Consent.state(here)
+		guard held != "off" else { return 0 }
+		let opens = event == "SessionStart" || event == "UserPromptSubmit"
+		if !mark.isEmpty, Tools.enabled(Tools.full, root) {
+			for _ in 0..<10 where !fm.fileExists(atPath: mark) {
+				Thread.sleep(forTimeInterval: 0.1)
+			}
+		}
+		let loaded = !mark.isEmpty && fm.fileExists(atPath: mark)
+		if held == "on", loaded { return 0 }
+		if held.isEmpty, opens {
+			if !loaded, let ask = Memory.context(event, Consent.question(here)) {
+				Base.say(ask)
+			}
+			return 0
+		}
+		var said: String?
+		if held == "on", opens, !fm.fileExists(atPath: mark + ".told") {
+			said = Memory.context(event, Consent.reload(here))
+			if !mark.isEmpty {
+				try? fm.createDirectory(atPath: loads, withIntermediateDirectories: true)
+				Base.write(mark + ".told", "")
+			}
+		}
+		if let out = Context.hook(event, tool, input, said, compacts: held == "on") {
+			Base.say(out)
+		}
+		return 0
+	}
+
+	static func hook(initiator: Bool = false) -> Int32 {
 		let started = Base.now
 		let input = Base.parse(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)) ?? [:]
 		let named = input["hook_event_name"] as? String ?? ""
@@ -562,6 +597,12 @@ enum Guard {
 		let sid = input["session_id"] as? String ?? ""
 		let cwd = input["cwd"] as? String ?? ""
 		let here = cwd.isEmpty ? FileManager.default.currentDirectoryPath : cwd
+		let mark = sid.isEmpty ? "" : loads + "/" + sid
+		if initiator { return initiate(event, tool, input, here, mark) }
+		if !mark.isEmpty, ["SessionStart", "UserPromptSubmit", "Stop"].contains(event), !FileManager.default.fileExists(atPath: mark) {
+			try? FileManager.default.createDirectory(atPath: loads, withIntermediateDirectories: true)
+			Base.write(mark, "")
+		}
 		let held = Consent.state(here)
 		if held != "on" {
 			if held.isEmpty, event == "SessionStart" || event == "UserPromptSubmit", let ask = Memory.context(event, Consent.question(here)) {

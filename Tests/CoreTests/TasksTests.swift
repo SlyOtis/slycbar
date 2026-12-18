@@ -595,7 +595,7 @@ private func stored(_ x: Served) -> Store? {
 	#expect(x.slybar(["project"]).out.contains("off"))
 	try #require(x.must(["project", "on"]) != nil)
 	held = Base.json(file)
-	#expect((held["enabledPlugins"] as? Json)?["slycbar@slycbar"] == nil)
+	#expect((held["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == true)
 	#expect((held["enabledPlugins"] as? Json)?["other@market"] as? Bool == true)
 	Base.write(file, "not json")
 	let refused = x.slybar(["project", "off"])
@@ -1333,7 +1333,7 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 		#expect(mcp(x, tool, in: plain) == "slycbar is off in " + plain)
 	}
 	#expect(x.slybar(["project", "on"], in: plain).code == 0)
-	#expect((Base.json(plain + "/.claude/settings.local.json")["enabledPlugins"] as? Json)?["slycbar@slycbar"] == nil)
+	#expect((Base.json(plain + "/.claude/settings.local.json")["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == true)
 	#expect(!told("SessionStart").contains("slybar project off --root"))
 	#expect(call("PreToolUse", polling).out.contains("permissionDecision"))
 	#expect(mcp(x, "review_status", in: plain) == "no review 1")

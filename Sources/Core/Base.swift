@@ -5,7 +5,7 @@ typealias Json = [String: Any]
 
 enum Base {
 	static let env = ProcessInfo.processInfo.environment
-	static let home = NSHomeDirectory()
+	static let home = env["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
 	static let cache = env["SLYCBAR_CACHE"] ?? (env["XDG_CACHE_HOME"] ?? home + "/.cache") + "/slycbar"
 	static let tray = cache + "/tray"
 	static let claude = env["CLAUDE_CONFIG_DIR"] ?? home + "/.claude"

@@ -35,7 +35,7 @@ enum Context {
 	}
 
 	static func decide(_ tokens: Int, _ compact: Int, _ clear: Int, held: Bool, idle: Bool, agents: Int) -> String {
-		if tokens >= clear, held, idle, agents == 0 { return "clear" }
+		if tokens >= clear, agents == 0, idle || !held { return "clear" }
 		return tokens >= compact ? "compact" : ""
 	}
 
@@ -48,7 +48,7 @@ enum Context {
 		return (decide(tokens, compact, clear, held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
 	}
 
-	static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?) -> String? {
+	static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, compacts: Bool = true) -> String? {
 		let sid = input["session_id"] as? String ?? ""
 		guard !sid.isEmpty, let log = input["transcript_path"] as? String, !log.isEmpty else { return said }
 		guard ["UserPromptSubmit", "Stop"].contains(event) || (event == "PostToolUse" && ["Agent", "Task"].contains(tool)) else { return said }
@@ -57,7 +57,8 @@ enum Context {
 		let was = held.first ?? ""
 		let told = held.count > 1 ? held[1] : ""
 		let quiet = held.count > 2 ? Int(held[2]) ?? 0 : 0
-		let now = signal(log)
+		var now = signal(log)
+		if !compacts, now.state == "compact" { now.state = "" }
 		let speak = event == "UserPromptSubmit" && !now.state.isEmpty && (told != now.state || quiet + 1 >= every)
 		let kept = now.state.isEmpty || speak ? 0 : quiet + (event == "UserPromptSubmit" ? 1 : 0)
 		let record = [now.state, speak ? now.state : now.state.isEmpty ? "" : told, String(kept)].joined(separator: "\t")

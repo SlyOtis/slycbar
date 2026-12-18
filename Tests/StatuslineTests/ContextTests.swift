@@ -47,6 +47,12 @@ import Testing
 	#expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: true, agents: 0) == "clear")
 	#expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: false, agents: 0) == "compact")
 	#expect(Context.decide(200_000, 400_000, 150_000, held: true, idle: true, agents: 2) == "")
-	#expect(Context.decide(200_000, 400_000, 150_000, held: false, idle: false, agents: 0) == "")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: false, idle: false, agents: 0) == "clear")
+	#expect(Context.decide(450_000, 400_000, 150_000, held: false, idle: false, agents: 0) == "clear")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: false, idle: false, agents: 1) == "")
+	#expect(Context.decide(450_000, 400_000, 150_000, held: false, idle: false, agents: 1) == "compact")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: true, idle: false, agents: 0) == "")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: true, idle: true, agents: 0) == "clear")
+	#expect(Context.decide(149_999, 400_000, 150_000, held: false, idle: false, agents: 0) == "")
 	for _ in 0..<5 { #expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: true, agents: 1) == "compact") }
 }

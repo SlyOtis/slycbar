@@ -58,7 +58,8 @@ private func seeded(_ x: Served) -> Bool {
 	try #require(x.must(["tasks", "take", "Show the card", "show-card", "feature", "frontend"]) != nil)
 	let before = try #require(x.must(["tasks", "rows", "--keys", "title,status,type,domain", "--json"]))
 	let open = try #require(listener())
-	defer { close(open.fd) }
+	var listening = true
+	defer { if listening { close(open.fd) } }
 	let url = "http://127.0.0.1:\(open.port)/list?page=2"
 	let added = try #require(x.must(["tasks", "target", "1", "--url", url, "--selector", "#hello .card", "--pid", String(getpid()), "--rect", "1,2,30,40"]))
 	#expect(added.contains(" at src/view.ts:3"))
@@ -93,6 +94,7 @@ private func seeded(_ x: Served) -> Bool {
 	#expect(tabs.map { $0["live"] as? Bool ?? false } == [true, false])
 	#expect(found["gone"] as? Bool == false)
 	close(open.fd)
+	listening = false
 	#expect(Targets.resolve(one, Targets.Live(ports: Targets.listening()))["gone"] as? Bool == true)
 }
 

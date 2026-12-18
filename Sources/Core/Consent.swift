@@ -74,7 +74,13 @@ public enum Consent {
 
 	static func question(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		return "slycbar has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Is slycbar on or off in \(root)?\", the header \"slycbar\", and exactly two options, \"On\" (slycbar works in this folder: memory, tasks, the guard and the review of written files) and \"Off\" (slycbar stays silent in this folder). Then run slybar project on --root \(root) when the answer is on, or slybar project off --root \(root) when it is off, never edit .claude/settings.local.json yourself. On off, tell the user that slycbar is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, slycbar does nothing in this folder and creates nothing here."
+		return "slycbar has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Is slycbar on or off in \(root)?\", the header \"slycbar\", and exactly two options, \"On\" (slycbar works in this folder: memory, tasks, the guard and the review of written files) and \"Off\" (slycbar stays silent in this folder). Then run slybar project on --root \(root) when the answer is on, or slybar project off --root \(root) when it is off, never edit .claude/settings.local.json yourself. On on, pass on to the user the line it prints about loading the full plugin. On off, tell the user that slycbar is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, slycbar does nothing in this folder and creates nothing here."
+	}
+
+	static func reload(_ dir: String) -> String {
+		let root = root(dir) ?? dir
+		let first = Tools.enabled(Tools.full, root) ? "" : "Run slybar project on --root \(root) first, it switches the plugin on for this folder. "
+		return "slycbar is on in \(root) and its full plugin is not loaded in this session. \(first)Tell the user in one line that the full slycbar plugin is set up for this folder and that /reload-plugins loads it into this session now, or claude --continue after a restart. Then carry on with what the user asked for."
 	}
 
 	static func show(_ root: String, _ piped: Bool) {
@@ -416,10 +422,12 @@ public enum Consent {
 			let was = held(root).state
 			let settings = root + "/.claude/settings.local.json"
 			let excluded = args[0] == "off" && picked.isEmpty
-			if excluded || (Base.json(settings)["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == false {
+			let included = args[0] == "on"
+			let set = Tools.switched(Tools.full, settings)
+			if excluded || (included ? set != true : set == false) {
 				guard Tools.merge(settings, { all in
 					var plugins = all["enabledPlugins"] as? Json ?? [:]
-					plugins["slycbar@slycbar"] = excluded ? false : nil
+					plugins[Tools.full] = excluded ? false : included ? true : nil
 					all["enabledPlugins"] = plugins.isEmpty ? nil : plugins
 				}) else { return Base.fail("project: \(settings) is not json and is left as it is, nothing changed", 2) }
 			}
@@ -444,6 +452,16 @@ public enum Consent {
 			show(root, piped)
 			if excluded {
 				Base.say("project: slycbar is switched off for \(root), \(settings) holds enabledPlugins slycbar@slycbar false; it takes effect when the session is restarted")
+			} else if included, was != "on" || set != true, Tools.generated(Tools.full) != nil || Tools.installed(Tools.full, root) != nil {
+				let carried = Tools.version()
+				if let stale = Tools.drift(Tools.full, root, carried) {
+					guard !Tools.scratch(Base.env, Base.home, NSHomeDirectory()) else {
+						Base.say("project: \(settings) holds enabledPlugins \(Tools.full) true, and \(stale); run slybar plugin install --claude, then /reload-plugins in this session")
+						return 0
+					}
+					guard Tools.install("claude", carried) == 0 else { return Base.fail("project: \(root) is on and \(settings) holds enabledPlugins \(Tools.full) true, and the plugin install failed at the step named above") }
+				}
+				Base.say("project: the full slycbar plugin is switched on for \(root), \(settings) holds enabledPlugins \(Tools.full) true; tell the user that /reload-plugins loads it into this session now, or claude --continue after a restart")
 			}
 			return 0
 		case "rule":
