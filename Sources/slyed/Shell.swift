@@ -885,7 +885,11 @@ struct Shell: View {
 			} else if !model.palette.isEmpty {
 				ZStack(alignment: .top) {
 					Color.black.opacity(0.2).contentShape(Rectangle()).cursor(.arrow).onTapGesture { model.close() }
-					Palette(model: model).movable().padding(.top, 70).transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -14)))
+					if model.palette == "order" {
+						PlanBox(model: model).movable().padding(.top, 70).transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -14)))
+					} else {
+						Palette(model: model).movable().padding(.top, 70).transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -14)))
+					}
 				}
 			}
 			}

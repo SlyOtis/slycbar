@@ -17,10 +17,15 @@ struct PlanTarget: View {
 			let project = model.roots.contains(model.pointed) || model.pointed == model.root
 			var isFolder: ObjCBool = false
 			let kind = project ? "project" : FileManager.default.fileExists(atPath: model.pointed, isDirectory: &isFolder) && isFolder.boolValue ? "folder" : "file"
-			Text((project ? (model.pointed as NSString).lastPathComponent : model.relative(model.pointed)) + " · " + kind)
-				.font(.system(size: 11, weight: .semibold))
-				.foregroundStyle(Color.white).padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Ink.accent))
-				.tip("The order is planned on this " + kind)
+			HStack(spacing: 4) {
+				Image(systemName: project ? "shippingbox" : kind == "folder" ? "folder" : "doc").foregroundStyle(Ink.dim)
+				Text((project ? (model.pointed as NSString).lastPathComponent : model.relative(model.pointed)) + " · " + kind).lineLimit(1).truncationMode(.head)
+			}
+			.font(.system(size: 11, design: .monospaced))
+			.padding(.horizontal, 6).padding(.vertical, 3)
+			.background(RoundedRectangle(cornerRadius: Ink.chip).fill(Ink.well))
+			.overlay(RoundedRectangle(cornerRadius: Ink.chip).strokeBorder(Ink.line, lineWidth: 1))
+			.tip("The order is planned on this " + kind)
 		}
 	}
 }

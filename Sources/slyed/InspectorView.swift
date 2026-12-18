@@ -4,6 +4,7 @@ import SwiftUI
 struct InspectorView: View {
 	@ObservedObject var inspector: Inspector
 	@ObservedObject var model: Model
+	@FocusState private var writingFocus: Bool
 
 	func chip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
 		HStack(spacing: 4) { content() }
@@ -94,10 +95,12 @@ struct InspectorView: View {
 
 	var writing: some View {
 		let empty = inspector.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-		return VStack(alignment: .leading, spacing: 6) {
-			TextField("Write a note about what you pointed at", text: $inspector.note, axis: .vertical)
-				.textFieldStyle(.plain).cursor(.iBeam).font(.system(size: 12)).lineLimit(3...8)
-				.frame(maxWidth: .infinity, alignment: .leading)
+		let pointed = inspector.found?.role.isEmpty == false || inspector.region != nil || !inspector.shot.isEmpty
+		return VStack(alignment: .leading, spacing: 8) {
+			if pointed {
+				chips
+			}
+			NoteField(placeholder: "Write a note about what you pointed at", text: $inspector.note, focus: $writingFocus, send: { if !empty { inspector.send() } }, close: { writingFocus = false })
 			HStack(spacing: 6) {
 				let said = inspector.status.isEmpty ? inspector.voice.status : inspector.status
 				if !said.isEmpty {
@@ -105,11 +108,10 @@ struct InspectorView: View {
 				}
 				Spacer(minLength: 0)
 				dictation
-				Act(name: "paperplane.fill", tip: "Send the note, it is planned as tasks of the project") { inspector.send() }
-					.opacity(empty ? 0.35 : 1).disabled(empty)
+				SendDisc(tip: "Send the note, it is planned as tasks of the project", enabled: !empty) { inspector.send() }
 			}
 		}
-		.modifier(Composer(deep: 0))
+		.modifier(NoteCard(focused: writingFocus))
 	}
 
 	var history: some View {
@@ -185,7 +187,6 @@ struct InspectorView: View {
 				Text("Accessibility is not granted to Slyed: System Settings, Privacy and Security, Accessibility")
 					.font(.system(size: 11)).foregroundStyle(Ink.warn).frame(maxWidth: .infinity, alignment: .leading)
 			}
-			chips
 			writing
 			tabs
 			if inspector.tab == "tasks" {
