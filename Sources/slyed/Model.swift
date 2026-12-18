@@ -159,6 +159,7 @@ final class Model: ObservableObject {
 	var store: (String, String) -> Void = { _, _ in }
 	var embed: () -> Void = {}
 	let live = Live()
+	let inspector = Inspector()
 	var stream: () -> Void = {}
 	let depot = Depot()
 	var openGit: () -> Void = {}
@@ -370,6 +371,7 @@ final class Model: ObservableObject {
 	@Published var scale = UserDefaults.standard.double(forKey: "scale") == 0 ? 1.1 : UserDefaults.standard.double(forKey: "scale")
 	@Published var zoomed = UserDefaults.standard.double(forKey: "zoom") == 0 ? 1.2 : UserDefaults.standard.double(forKey: "zoom")
 	@Published var palette = ""
+	@Published var pointed = ""
 	@Published var query = "" { didSet { search() } }
 	@Published var results: [String] = []
 	@Published var hits: [Hit] = []
