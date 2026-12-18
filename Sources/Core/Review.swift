@@ -748,12 +748,13 @@ public enum Review {
 
 
 	static func mcp() -> Int32 {
+		signal(SIGPIPE, SIG_IGN)
 		let lock = NSLock()
 		let send = { (message: Json) in
 			var body = message
 			body["jsonrpc"] = "2.0"
 			lock.lock()
-			FileHandle.standardOutput.write(Data((Base.text(body) + "\n").utf8))
+			if (try? FileHandle.standardOutput.write(contentsOf: Data((Base.text(body) + "\n").utf8))) == nil { exit(0) }
 			lock.unlock()
 		}
 		let group = DispatchGroup()
