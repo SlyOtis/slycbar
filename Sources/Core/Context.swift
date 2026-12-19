@@ -34,15 +34,32 @@ enum Context {
 		}.count
 	}
 
+	static let floor = 0.3
+
+	// One formula: both sizes keep (1 - 0.7 * fill) of their stored ceiling, fill being the larger of the 5 hour and 7 day utilization (0 to 1), so a full plan says compact and clear at 30% of the stored sizes.
+	static func scaled(_ size: Double, five: Double, seven: Double) -> Int {
+		Int(size * (1 - (1 - floor) * min(max(max(five, seven) / 100, 0), 1)))
+	}
+
+	static func fill(_ session: String) -> (five: Double, seven: Double) {
+		guard let store = Index.open() else { return (0, 0) }
+		if let one = store.rows("SELECT five_pct, seven_pct FROM statusline_sessions WHERE session = ?", [session]).first, one.has(0) || one.has(1) { return (one.real(0), one.real(1)) }
+		let one = store.rows("SELECT five_pct, seven_pct FROM account_usage WHERE email = ?", [Accounts.active()]).first
+		return (one?.real(0) ?? 0, one?.real(1) ?? 0)
+	}
+
+	// Clear when nothing needs the chat: the board is idle, or every task in doing, review or testing is on the board with an agent running (agents report on the board, not in the chat).
 	static func decide(_ tokens: Int, _ compact: Int, _ clear: Int, held: Bool, idle: Bool, agents: Int) -> String {
-		if tokens >= clear, agents == 0, idle || !held { return "clear" }
+		let handed = agents == 0 ? idle || !held : held && !idle
+		if tokens >= clear, handed { return "clear" }
 		return tokens >= compact ? "compact" : ""
 	}
 
-	static func signal(_ log: String) -> (state: String, tokens: Int) {
+	static func signal(_ log: String, _ session: String) -> (state: String, tokens: Int) {
 		let tokens = size(log)
-		let compact = Int(limit("context.compact"))
-		let clear = Int(limit("context.clear"))
+		let used = fill(session)
+		let compact = scaled(limit("context.compact"), five: used.five, seven: used.seven)
+		let clear = scaled(limit("context.clear"), five: used.five, seven: used.seven)
 		guard Double(tokens) >= far * Double(min(compact, clear)) else { return ("", tokens) }
 		let held = !Tasks.main.isEmpty && !Tasks.files().isEmpty
 		return (decide(tokens, compact, clear, held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
@@ -57,7 +74,7 @@ enum Context {
 		let was = held.first ?? ""
 		let told = held.count > 1 ? held[1] : ""
 		let quiet = held.count > 2 ? Int(held[2]) ?? 0 : 0
-		var now = signal(log)
+		var now = signal(log, sid)
 		if !compacts, now.state == "compact" { now.state = "" }
 		let speak = event == "UserPromptSubmit" && !now.state.isEmpty && (told != now.state || quiet + 1 >= every)
 		let kept = now.state.isEmpty || speak ? 0 : quiet + (event == "UserPromptSubmit" ? 1 : 0)
@@ -73,7 +90,7 @@ enum Context {
 			return said ?? Base.text(["systemMessage": title] as Json)
 		}
 		let line = (now.state == "clear"
-			? "slybar context: \(k)k tokens and no task in flight, clear now. Hand the user /clear alone in a code block."
+			? "slybar context: \(k)k tokens, nothing needs this chat, clear now. First finish and clean up what this session started: land or close what is done, run slybar tasks close remove --apply for landed trees, stop the dev servers, debug binaries and containers nothing needs; agents still out report on the board (slybar tasks report), not here. Hand the user /clear alone in a code block."
 			: "slybar context: \(k)k tokens, compact now. The board and the reports hold the work, the conversation must not be relied on to distribute tasks. Hand the user /compact alone in a code block.")
 			+ "\nBefore it, write the hand over in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). Put it on the task this session holds with slybar tasks section <id> \"Hand over\" (the text on stdin), or under a final **Hand over** header in the reply when it holds no task."
 		var out = said.flatMap { Base.parse($0) } ?? [:]

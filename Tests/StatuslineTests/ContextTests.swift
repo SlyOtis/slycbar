@@ -56,3 +56,23 @@ import Testing
 	#expect(Context.decide(149_999, 400_000, 150_000, held: false, idle: false, agents: 0) == "")
 	for _ in 0..<5 { #expect(Context.decide(450_000, 400_000, 150_000, held: true, idle: true, agents: 1) == "compact") }
 }
+
+@Test func clearIsSaidWithAgentsOutOnlyWhenTheBoardHoldsTheWork() {
+	#expect(Context.decide(200_000, 400_000, 150_000, held: true, idle: false, agents: 2) == "clear")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: true, idle: true, agents: 2) == "")
+	#expect(Context.decide(200_000, 400_000, 150_000, held: false, idle: false, agents: 2) == "")
+	#expect(Context.decide(449_999, 400_000, 150_000, held: true, idle: false, agents: 1) == "clear")
+	#expect(Context.decide(149_999, 400_000, 150_000, held: true, idle: false, agents: 1) == "")
+}
+
+@Test func theSizesFollowTheLargerOfTheFiveHourAndSevenDayUtilization() {
+	#expect(Context.scaled(400_000, five: 0, seven: 0) == 400_000)
+	#expect(Context.scaled(150_000, five: 50, seven: 0) == 97_500)
+	#expect(Context.scaled(150_000, five: 10, seven: 50) == 97_500)
+	#expect(Context.scaled(150_000, five: 100, seven: 20) == 45_000)
+	#expect(Context.scaled(150_000, five: 250, seven: 0) == 45_000)
+	#expect(Context.scaled(150_000, five: -5, seven: -5) == 150_000)
+	let clear = Context.scaled(150_000, five: 80, seven: 0)
+	#expect(Context.decide(clear, Context.scaled(400_000, five: 80, seven: 0), clear, held: false, idle: false, agents: 0) == "clear")
+	#expect(Context.decide(clear - 1, Context.scaled(400_000, five: 80, seven: 0), clear, held: false, idle: false, agents: 0) == "")
+}

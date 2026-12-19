@@ -1,4 +1,5 @@
 import Foundation
+import Store
 import Testing
 @testable import Core
 
@@ -300,4 +301,39 @@ private func context(_ said: String) -> String {
 	#expect(Tools.switched(Tools.full, x.app + "/.claude/settings.local.json") == true)
 	#expect(x.slybar(["project", "--json", "--root", x.app]).out.contains("\"state\":\"on\""))
 	#expect(own.map(Base.modified) == before)
+}
+
+@Test func clearIsSaidWhileAnAgentRunsOnceTheBoardHoldsTheWorkAndTheLineSaysWhereReportsLand() throws {
+	let x = Hooked()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	x.agent()
+	x.usage(200_000)
+	#expect(x.prompt().isEmpty)
+	let store = try #require(Store(x.root + "/store/slycbar.db"))
+	_ = Base.run("/usr/bin/git", ["init", "-q", "-b", "main"], dir: x.app)
+	let main = Tasks.primary(x.app)
+	#expect(!main.isEmpty)
+	if store.rows("SELECT id FROM projects WHERE root = ?", [main]).isEmpty { #expect(store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', '2026-01-01T00:00:00Z')", [main])) }
+	let project = try #require(store.rows("SELECT id FROM projects WHERE root = ?", [main]).first?.int(0))
+	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, status, words, created_at) VALUES (?, 1, 'a', 'doing', 'words', '2026-01-01T00:00:00Z')", [project]))
+	let said = context(x.prompt())
+	#expect(said.contains("clear now"))
+	#expect(said.contains("slybar tasks close remove --apply"))
+	#expect(said.contains("slybar tasks report"))
+	#expect(said.contains("what the task is, where it stands now"))
+}
+
+@Test func theSizesTheGuardUsesShrinkAsThePlanUsageFills() throws {
+	let x = Hooked()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	x.usage(1_000)
+	#expect(x.prompt().isEmpty)
+	let store = try #require(Store(x.root + "/store/slycbar.db"))
+	#expect(store.exec("INSERT INTO statusline_sessions (session, five_pct, seven_pct, input_at) VALUES ('s1', 80, 10, 1)"))
+	x.usage(70_000)
+	#expect(x.prompt().contains("clear now (70k)"))
+	let calm = Hooked()
+	defer { try? FileManager.default.removeItem(atPath: calm.root) }
+	calm.usage(70_000)
+	#expect(calm.prompt().isEmpty)
 }
