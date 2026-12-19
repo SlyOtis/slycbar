@@ -102,13 +102,17 @@ enum Install {
 		try? fm.createDirectory(atPath: Base.home + "/.slycbar", withIntermediateDirectories: true)
 		Base.write(Base.home + "/.slycbar/home", Base.here + "\n")
 		let settings = Base.claude + "/settings.json"
-		if (Base.json(settings)["statusLine"] as? Json)?["command"] as? String == "slycbar statusline" || ((Base.json(settings)["statusLine"] as? Json)?["command"] as? String ?? "").hasSuffix("/slycbar statusline") {
+		let old = ["sly", "bar"].joined()
+		for key in ["statusLine", "subagentStatusLine"] {
+			let command = (Base.json(settings)[key] as? Json)?["command"] as? String ?? ""
+			let words = command.split(separator: " ", maxSplits: 1).map(String.init)
+			guard let first = words.first, first == old || first.hasSuffix("/" + old), words.count > 1, words[1].hasPrefix("statusline") else { continue }
 			_ = Tools.merge(settings) { all in
-				var line = all["statusLine"] as? Json ?? [:]
-				line["command"] = Side.slycbar.bin + " statusline"
-				all["statusLine"] = line
+				var line = all[key] as? Json ?? [:]
+				line["command"] = Side.slycbar.bin + " " + words[1]
+				all[key] = line
 			}
-			Base.say("install: the Claude Code status line runs \(Side.slycbar.bin) statusline")
+			Base.say("install: the Claude Code \(key) runs \(Side.slycbar.bin) \(words[1])")
 		}
 
 		try? fm.createDirectory(atPath: (Base.plist as NSString).deletingLastPathComponent, withIntermediateDirectories: true)

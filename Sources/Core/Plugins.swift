@@ -188,6 +188,11 @@ extension Tools {
 	}
 
 	static func migrate() {
+		let entries = (Base.json(Base.claude + "/plugins/installed_plugins.json")["plugins"] as? Json)?[light] as? [Json] ?? []
+		for entry in entries where entry["scope"] as? String != "user" && (entry["version"] as? String ?? "").hasPrefix("v1.") {
+			guard let path = entry["projectPath"] as? String, FileManager.default.fileExists(atPath: path) else { continue }
+			Base.run("/bin/sh", ["-c", "claude plugin uninstall \"$0\" --scope \"$1\" 2>&1", light, entry["scope"] as? String ?? "local"], dir: path)
+		}
 		let roots = Index.open()?.rows("SELECT root FROM projects").map { $0.text(0) } ?? []
 		for root in roots {
 			for file in [root + "/.claude/settings.local.json", root + "/.claude/settings.json"] {
