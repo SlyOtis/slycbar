@@ -1635,7 +1635,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		let frame = NSRect(x: 0, y: 0, width: b.width, height: b.least)
 		win = Keyed(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 		win.hidesOnDeactivate = false
-		win.title = "Slyed"
+		win.title = "slycbar"
 		win.isOpaque = false
 		win.backgroundColor = .clear
 		win.hasShadow = true
