@@ -1,0 +1,93 @@
+<p align="center"><img src="../../assets/slycbar/icon.png" width="160" alt="The slycbar owl: shades, a handlebar mustache and a crown of meters"></p>
+
+<h1 align="center">slycbar</h1>
+
+<p align="center"><b>sly · cee · bar</b>, said like <i>Zanzibar</i>: /ˈslaɪ siː bɑːr/</p>
+
+<p align="center">The machine side of Claude Code on your Mac: a status line, a menu bar tray, a desktop widget, every agent account you are logged in to with its limits, and a guard that keeps the machine and the context in check.</p>
+
+---
+
+slycbar watches. It is the owl in the menu bar that knows how much of your Claude week is left, which session is stuck, which dev server has eaten 14 GB, and when a context has grown too big to be worth keeping. It does not write code and it does not plan work; that is [Slyed](../slyed/README.md), its sibling.
+
+## What it does
+
+| Part | What it does |
+| --- | --- |
+| Status line | A thin table under the Claude Code prompt: where you are, and one cell per fact about the session: mode, context, tokens, cache, cost, time, limits, lines, Remote Control, shells and agents. |
+| Tray | `slycbar.app` in the menu bar: every Claude account with its 5h, 7d and fable limits, the agent subscriptions, every running session, and cpu, memory and disk with what can be closed. |
+| Widget | A desktop widget, medium or large, with every running Claude session. |
+| Subscriptions | `slycbar subscriptions` finds every agent this Mac is logged in to: Claude, Codex, Gemini CLI, Antigravity, Cursor, GitHub Copilot, opencode, pi, Continue, Cline and Ollama, with the account, the plan and the limits where a local source gives them. No token is ever printed. |
+| Accounts | Several Claude logins kept in the keychain; a click switches Claude Code between them without a new login and without losing a session. |
+| Space | `slycbar space` finds what takes disk, memory and cpu and turns what can go into copyable commands. Nothing is removed for you. |
+| Guard | The `slycbar` plugin refuses a write when the disk is full, refuses a command that polls, names a call repeated in a loop, and says `clear now` or `compact now` when the context is no longer worth its tokens. |
+
+## Install
+
+slycbar lives in the same checkout as Slyed and shares its store.
+
+```
+git clone https://github.com/SlyOtis/slycbar.git
+cd slycbar
+cp .env.example .env
+just install-slycbar
+slycbar plugin install
+```
+
+`just install-slycbar` builds and places `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, and the launch agent `no.slytech.slycbar` that keeps the tray running. It also points the Claude Code status line at `slycbar statusline` when it ran the old `slybar statusline`, and leaves `~/.local/bin/slybar` as a link so old hooks and scripts keep working. After the first install, add the widget again from the widget gallery under slycbar, and allow screen recording for slycbar the first time warp or impact asks.
+
+The status line, in `~/.claude/settings.json`:
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "~/.local/bin/slycbar statusline",
+  "padding": 0,
+  "refreshInterval": 5
+},
+"subagentStatusLine": {
+  "type": "command",
+  "command": "~/.local/bin/slycbar statusline --agents"
+}
+```
+
+## The plugin, per repo and per session
+
+`slycbar plugin install` installs `slycbar@slycbar`: the skills `slycbar` and `space-n-resources` and the machine guard, with no MCP server, so it costs a session nothing until a hook has something to say. It is on at user level, because the machine is the same in every folder.
+
+```
+slycbar plugin off --root ~/Projects/quiet    off in one repo, in its .claude/settings.local.json
+slycbar plugin on --root ~/Projects/quiet     on again
+slycbar plugin off --session <id>             silent for one running session, from its next event
+slycbar plugin on --session <id>              back on for that session
+slycbar plugin status                         installed, generated and switched, here and at user level
+```
+
+A folder switch takes effect in a running session with `/reload-plugins`. `--codex`, `--gemini`, `--chatgpt` and the other host flags put the skills and the guard where that host reads them.
+
+## The cli
+
+```
+slycbar state                         accounts, subscriptions, sessions and resources as json
+slycbar subscriptions [--json]        every agent account found on this Mac
+slycbar refresh [email]               read the limits of one Claude account, or of all
+slycbar use <email>                   switch the signed in Claude account
+slycbar login                         add a Claude account
+slycbar forget <email>                drop an account that is not in use
+slycbar agents list|get|read|prompt|wait|explain   the running sessions and their state
+slycbar open                          show the tray
+slycbar space <command>               disk, memory and cpu analysis
+slycbar statusline                    the status line, run by Claude Code
+slycbar plugin install|status|on|off  the plugin, see above
+slycbar install                       build and install slycbar.app and the cli
+```
+
+A Slyed command given to `slycbar`, such as `slycbar tasks board`, is handed to `slyed`.
+
+## Limits and accounts
+
+Every Claude login is kept in the macOS keychain under the service `slycbar` and never leaves the machine. The limits are read from the endpoints Claude Code uses, which are not documented and can change. Codex limits are read from the newest Codex session log once one exists; the other agents keep no limit on disk, so slycbar shows the account and the plan and says so.
+
+## License
+
+MIT, see [LICENSE](../../LICENSE). Made by Martin Ottersland ([SlyOtis](https://github.com/SlyOtis)).

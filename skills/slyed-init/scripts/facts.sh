@@ -6,7 +6,7 @@ if [ -z "$main" ]; then
     echo "facts: not inside a git repository" >&2
     exit 2
 fi
-if ! command -v slybar >/dev/null 2>&1; then
+if ! command -v slyed >/dev/null 2>&1; then
     echo "facts: slyed is not on PATH, the facts are in its store" >&2
     exit 1
 fi

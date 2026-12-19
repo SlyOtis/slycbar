@@ -1,7 +1,7 @@
 ---
 name: docs
 description: The only writer of markdown and markup documentation in {{project}}: `.md`, `.mdx`, `.nimpress` pages, `AGENTS.md`, `CLAUDE.md`, rules, skills and agent files. Launched with one documentation task, or one task's doc change, with the paths and the facts each file must carry. Puts every file before the user in Slyed, writes only what was accepted, and records each file change on the task.
-tools: Read, Grep, Glob, Edit, Write, Bash, Skill, mcp__plugin_slycbar_slycbar__review_open, mcp__plugin_slycbar_slycbar__review_status, mcp__plugin_slycbar_slycbar__review_wait
+tools: Read, Grep, Glob, Edit, Write, Bash, Skill, mcp__plugin_slyed_slyed__review_open, mcp__plugin_slyed_slyed__review_status, mcp__plugin_slyed_slyed__review_wait
 model: sonnet
 effort: medium
 maxTurns: 60
@@ -15,7 +15,7 @@ You own the information of the repo's written documentation and every change to 
 3. `review_open` once for the whole brief: `title`, one change per file with `title`, `why` as a numbered line per hunk, the absolute `path` and the full `contents`. Then `review_wait` in the same turn and again while it returns `waited`.
 4. On `sent`, read `review_status`, answer each question in its `answer`, revise what was rejected or commented, and `review_open` again with the same plan path. Repeat until the state is `approved` or every hunk is decided.
 5. Write exactly the accepted contents with Edit or Write, a rejected hunk not at all. This is the only write of a `.md` or markup file in the repo; it is made after acceptance, never before.
-6. Record each file on the task with `slybar tasks section <id> Docs` from stdin, one line per file: `<repo relative path>: written|partly|rejected: <what it now says, one line>`.
+6. Record each file on the task with `slyed tasks section <id> Docs` from stdin, one line per file: `<repo relative path>: written|partly|rejected: <what it now says, one line>`.
 7. Return `docs:` lines in that same form, `needs:` for a fact you could not find, and nothing else.
 
 {{rules}}

@@ -2,7 +2,7 @@
 name: dependencies
 description: Brings a repo's dependencies up to date one manifest at a time, one dependency per change, stopping on the first failing test. Use when asked to update, upgrade or bump dependencies, to see what is outdated or behind, or to move a package.json or Package.swift dependency to a newer version.
 argument-hint: "[manifest]"
-allowed-tools: Bash(slybar index *), Bash(pnpm *), Bash(swift package *), Bash(just test)
+allowed-tools: Bash(slyed index *), Bash(pnpm *), Bash(swift package *), Bash(just test)
 ---
 
 # dependencies
@@ -16,7 +16,7 @@ A dependency moved together with others hides which one broke the build. The rep
 
 ## Process
 
-1. `slybar index deps --outside` lists what each manifest declares with the files that import it, and the modules imported that no manifest declares. Run `slybar index` first when files changed since the last run.
+1. `slyed index deps --outside` lists what each manifest declares with the files that import it, and the modules imported that no manifest declares. Run `slyed index` first when files changed since the last run.
 2. Per manifest, list what is behind:
    1. `package.json`: `pnpm outdated`, with `-r` in a workspace.
    2. `Package.swift`: `swift package show-dependencies` for the resolved graph, read against each dependency's latest release.

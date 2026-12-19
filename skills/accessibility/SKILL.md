@@ -12,7 +12,7 @@ Accessibility is measured, not judged: the accessibility tree an app reports, th
 ## When to use it
 
 1. Asked to check the accessibility, contrast, control sizes or reduced motion of a native macOS app or of a web page.
-2. Not for a question about the app's own code, which is `slybar index` and `slybar graph`.
+2. Not for a question about the app's own code, which is `slyed index` and `slyed graph`.
 
 ## Process
 

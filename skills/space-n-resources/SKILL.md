@@ -1,35 +1,35 @@
 ---
 name: space-n-resources
 description: Finds what takes disk space, memory and cpu on this Mac and turns what can go into copyable kill, rm or prune commands. Analyses free space, caches, docker, models, simulators, build artifacts, heavy processes, dev servers, orphaned browsers and mcp servers, and claude sessions with their memory, and shows what runs right now, with a pause that gives one session the machine. Use when asked what is taking up space, what is slowing the machine down, what can be removed or closed, why the fans spin, or to clean up disk or memory, and when the machine freezes, crashes or runs out of memory.
-allowed-tools: Bash(slybar space *)
+allowed-tools: Bash(slycbar space *)
 ---
 
-Four commands of the slybar cli, one job each. `slybar space check` says in 20 ms whether disk, memory or cpu is over its limit; `slybar space` analyses; `slybar space free` turns what it found into commands; `slybar space log` is the hook's process log. The answer is read from their output, not from new `du` or `ps` calls.
+Four commands of the slyed cli, one job each. `slycbar space check` says in 20 ms whether disk, memory or cpu is over its limit; `slycbar space` analyses; `slycbar space free` turns what it found into commands; `slycbar space log` is the hook's process log. The answer is read from their output, not from new `du` or `ps` calls.
 
 ```
-slybar space check [path] [bytes]   disk free, memory used, cpu used, each with its limit and ok or over; exit 1 when any is over
-slybar space all                    disk, then memory and cpu
-slybar space disk                   free space, home, library, the usual suspects, docker, models, simulators, files over 500M
-slybar space build [days]           build artifacts under ~/Projects, largest first, stale when the project is untouched for days (60)
-slybar space mem                    swap, pressure, load, top cpu, processes over 150M, apps summed, dev servers, orphans, claude sessions
-slybar space candidates [days] [--json]   one tab separated row per thing that can go: kind, kb, action, target, why, group; with --json one array of objects with those keys
-slybar space running                what runs now: idle and rogue claude sessions, listening servers, lost processes, what closed sessions left, duplicates, processes over 150M, headless browsers, open applications, containers, orbstack
-slybar space pause                  kill -STOP every claude session and its process tree except the one asking
-slybar space resume                 kill -CONT what pause stopped
-slybar space free [--kind orphan,stale,cache,redundant,data,running,rogue]   reads candidates or running rows on stdin and prints the groups with their commands
+slycbar space check [path] [bytes]   disk free, memory used, cpu used, each with its limit and ok or over; exit 1 when any is over
+slycbar space all                    disk, then memory and cpu
+slycbar space disk                   free space, home, library, the usual suspects, docker, models, simulators, files over 500M
+slycbar space build [days]           build artifacts under ~/Projects, largest first, stale when the project is untouched for days (60)
+slycbar space mem                    swap, pressure, load, top cpu, processes over 150M, apps summed, dev servers, orphans, claude sessions
+slycbar space candidates [days] [--json]   one tab separated row per thing that can go: kind, kb, action, target, why, group; with --json one array of objects with those keys
+slycbar space running                what runs now: idle and rogue claude sessions, listening servers, lost processes, what closed sessions left, duplicates, processes over 150M, headless browsers, open applications, containers, orbstack
+slycbar space pause                  kill -STOP every claude session and its process tree except the one asking
+slycbar space resume                 kill -CONT what pause stopped
+slycbar space free [--kind orphan,stale,cache,redundant,data,running,rogue]   reads candidates or running rows on stdin and prints the groups with their commands
 
-slybar space candidates | slybar space free
-slybar space running | slybar space free
+slycbar space candidates | slycbar space free
+slycbar space running | slycbar space free
 ```
 
 ## When the machine freezes or runs out of resources
 
 `running` is the view for this: it reads `ps`, `lsof`, `launchctl` and the `space_guard` log only, walks no disk, never starts OrbStack and answers in seconds. It lists everything else that runs, what `candidates` protects included. The asking session is never listed as a session, and neither is a claude session whose transcript moved in the last 30 minutes: that is what the person is working in.
 
-1. `slybar space pause` first. Every other claude session and everything in its tree is stopped with `kill -STOP`, nothing is lost, and the pids are kept in `$TMPDIR/space-n-resources.paused`. Run from a plain terminal it pauses every session.
-2. `slybar space running | slybar space free`, handed over group by group: `processes`, `servers`, `containers`, `open applications`, `sessions`, `rogue sessions`.
-3. The person confirms a group, or names what in it goes. Only then is that command run, as `slybar space free` printed it.
-4. `slybar space resume` when the person says so. A paused claude session sits suspended in its terminal and comes back with `fg` there.
+1. `slycbar space pause` first. Every other claude session and everything in its tree is stopped with `kill -STOP`, nothing is lost, and the pids are kept in `$TMPDIR/space-n-resources.paused`. Run from a plain terminal it pauses every session.
+2. `slycbar space running | slycbar space free`, handed over group by group: `processes`, `servers`, `containers`, `open applications`, `sessions`, `rogue sessions`.
+3. The person confirms a group, or names what in it goes. Only then is that command run, as `slycbar space free` printed it.
+4. `slycbar space resume` when the person says so. A paused claude session sits suspended in its terminal and comes back with `fg` there.
 
 What `running` counts as what:
 
@@ -43,22 +43,22 @@ When docker is down it stays down: `running` says `docker is down, orbstack was 
 
 ## The hook and its log
 
-`~/.claude/hooks/space_guard.sh` is registered in `~/.claude/settings.json` on `SessionStart`, on `PreToolUse` for `Edit|Write|MultiEdit|NotebookEdit` and for `Bash|mcp__.*|Agent|Task`, and on `PostToolUse` for `Bash|mcp__.*|Agent|Task`. It holds no logic of its own: it reads the event, calls `slybar space check` before a tool starts and `slybar space log` around the tools that start processes.
+`~/.claude/hooks/space_guard.sh` is registered in `~/.claude/settings.json` on `SessionStart`, on `PreToolUse` for `Edit|Write|MultiEdit|NotebookEdit` and for `Bash|mcp__.*|Agent|Task`, and on `PostToolUse` for `Bash|mcp__.*|Agent|Task`. It holds no logic of its own: it reads the event, calls `slycbar space check` before a tool starts and `slycbar space log` around the tools that start processes.
 
-`slybar space check [path] [bytes]` is the one fast read of the machine, 20 ms, callable by hand. It prints a tab separated row each for `disk`, `mem` and `cpu`: name, value, limit, `ok` or `over`. `disk` is the megabytes free on the volume of the path after the bytes are written, over when under `SPACE_MIN_FREE_MB` (2048); `mem` is the percent of memory used, 100 minus `kern.memorystatus_level`, over when above `SPACE_MAX_MEM` (90); `cpu` is the percent of all cores used, over when above `SPACE_MAX_CPU` (90). It exits 0 when all are ok, 1 when any is over, 2 when a source cannot be read.
+`slycbar space check [path] [bytes]` is the one fast read of the machine, 20 ms, callable by hand. It prints a tab separated row each for `disk`, `mem` and `cpu`: name, value, limit, `ok` or `over`. `disk` is the megabytes free on the volume of the path after the bytes are written, over when under `SPACE_MIN_FREE_MB` (2048); `mem` is the percent of memory used, 100 minus `kern.memorystatus_level`, over when above `SPACE_MAX_MEM` (90); `cpu` is the percent of all cores used, over when above `SPACE_MAX_CPU` (90). It exits 0 when all are ok, 1 when any is over, 2 when a source cannot be read.
 
-1. Before every write, Bash, mcp or agent call the hook runs `slybar space check`. A write that would leave `disk` over is denied. Any other `over` does not block: the session is told the numbers and to run `slybar space running | slybar space free` for what can be killed and `slybar space candidates | slybar space free` for what frees storage, and it hands the groups to the person. It is told once per `SPACE_TOLD_MIN` (10) minutes per session, not on every call.
-2. `slybar space log`, on every event but a write, appends to `~/.claude/space-n-resources.log` (`SPACE_LOG`) one tab separated row per process of the session it has not logged yet: epoch, session id, claude pid, origin, tool, pid, start time, the session's folder, command. The session's tree and every process carrying its `CLAUDE_CODE_SESSION_ID` count; the hooks' own processes do not. The claude process is the row whose tool is `session` and whose pid is the claude pid. A process seen before a tool call or at session start has the tool `session`; one that appears after a tool call has that tool's name, `Bash` or the `mcp__<server>__<tool>` that started it.
+1. Before every write, Bash, mcp or agent call the hook runs `slycbar space check`. A write that would leave `disk` over is denied. Any other `over` does not block: the session is told the numbers and to run `slycbar space running | slycbar space free` for what can be killed and `slycbar space candidates | slycbar space free` for what frees storage, and it hands the groups to the person. It is told once per `SPACE_TOLD_MIN` (10) minutes per session, not on every call.
+2. `slycbar space log`, on every event but a write, appends to `~/.claude/space-n-resources.log` (`SPACE_LOG`) one tab separated row per process of the session it has not logged yet: epoch, session id, claude pid, origin, tool, pid, start time, the session's folder, command. The session's tree and every process carrying its `CLAUDE_CODE_SESSION_ID` count; the hooks' own processes do not. The claude process is the row whose tool is `session` and whose pid is the claude pid. A process seen before a tool call or at session start has the tool `session`; one that appears after a tool call has that tool's name, `Bash` or the `mcp__<server>__<tool>` that started it.
 3. `origin` is `ghostty` when Ghostty is in the session's parent chain, else the name of the topmost parent.
 4. The pid and its start time together identify a process, so a reused pid is never mistaken. On `SessionStart`, and whenever the log passes `SPACE_LOG_ROWS` (2000) rows, the rows of processes that no longer run are dropped.
 
 ## The storage doctor
 
-The tray's drive icon, beside the editor and Celery Man buttons, opens the Storage doctor dialog. It shows the disk as used and free bars, what can go as a bar, and the `candidates` rows by group, each with its share bar and the same double click × as a process, which runs `slybar free <target>`. The trash of a group frees every row of it. Opening it with no scan starts one.
+The tray's drive icon, beside the editor and Celery Man buttons, opens the Storage doctor dialog. It shows the disk as used and free bars, what can go as a bar, and the `candidates` rows by group, each with its share bar and the same double click × as a process, which runs `slycbar free <target>`. The trash of a group frees every row of it. Opening it with no scan starts one.
 
-1. `scan` is `slybar scan`, which writes the candidates to the tray's `space.tsv`.
-2. `ask claude` is `slybar diagnose`: `claude -p` with this skill and `--output-format json`, told to look deeper than the patterns and to answer one JSON array of `{kind, target, why, group}`.
-3. An item is kept only when its target exists under `$HOME`, `/private/tmp` or `/private/var/folders` and is not home, `~/Projects`, `~/Library`, `~/Documents`, `~/Desktop`, `~/Downloads` or `~/Pictures` themselves. It is sized with `du` and written to `doctor.tsv` as an `rm` row in a group named `claude: <group>`, which the dialog lists and `slybar free` removes like any other row.
+1. `scan` is `slycbar scan`, which writes the candidates to the tray's `space.tsv`.
+2. `ask claude` is `slycbar diagnose`: `claude -p` with this skill and `--output-format json`, told to look deeper than the patterns and to answer one JSON array of `{kind, target, why, group}`.
+3. An item is kept only when its target exists under `$HOME`, `/private/tmp` or `/private/var/folders` and is not home, `~/Projects`, `~/Library`, `~/Documents`, `~/Desktop`, `~/Downloads` or `~/Pictures` themselves. It is sized with `du` and written to `doctor.tsv` as an `rm` row in a group named `claude: <group>`, which the dialog lists and `slycbar free` removes like any other row.
 
 ## Active work is never listed
 
@@ -83,7 +83,7 @@ Transcript folders under `~/.claude/projects` are the working directory with eve
 
 `SPACE_ORPHAN_MIN`, `SPACE_IDLE_HOURS`, `SPACE_STALE_DAYS`, `SPACE_UNUSED_DAYS`, `SPACE_PROJECTS`, `SPACE_RSS_MB`, `SPACE_MIN_FREE_MB`, `SPACE_MAX_MEM`, `SPACE_MAX_CPU` and `SPACE_DU_TIMEOUT` move the thresholds. `disk` and `candidates` walk `$HOME` once with `du -xk -d4` and cache it for 30 minutes in `$TMPDIR/space-n-resources.du`; `SPACE_CACHE_MIN=0` forces a new walk.
 
-`slybar space free` prints one block per group of things that belong together and nothing else, the easiest to remove first and what loses the most last: processes, servers, containers, open applications, sessions, rogue sessions, trash, package caches, browser caches, tool caches, app caches, docker, worktrees, build folders, toolchains and images, applications, browser profiles, transcripts, projects, installers, emulators, docker volumes, files, folders, unpushed projects. A block is `== <group>: <what removing it costs>`, a blank line, then each reason indented as `<why>, <size>` with equal reasons counted as one (`8 × <why>`), directly followed by its own commands and a blank line: one `kill <pid>` for every process, one `rm -rf "<path>"` for every path and each command of a tool, every command on its own line, absolute paths, runnable from any directory, so one thing goes without the rest of its group. Largest first within a group. The group is the sixth column of a `slybar space candidates` row; `--kind` still filters on the first. `slybar space candidates` prints no progress lines, only an error when it cannot read its source.
+`slycbar space free` prints one block per group of things that belong together and nothing else, the easiest to remove first and what loses the most last: processes, servers, containers, open applications, sessions, rogue sessions, trash, package caches, browser caches, tool caches, app caches, docker, worktrees, build folders, toolchains and images, applications, browser profiles, transcripts, projects, installers, emulators, docker volumes, files, folders, unpushed projects. A block is `== <group>: <what removing it costs>`, a blank line, then each reason indented as `<why>, <size>` with equal reasons counted as one (`8 × <why>`), directly followed by its own commands and a blank line: one `kill <pid>` for every process, one `rm -rf "<path>"` for every path and each command of a tool, every command on its own line, absolute paths, runnable from any directory, so one thing goes without the rest of its group. Largest first within a group. The group is the sixth column of a `slycbar space candidates` row; `--kind` still filters on the first. `slycbar space candidates` prints no progress lines, only an error when it cannot read its source.
 
 ## Usual suspects
 
@@ -99,6 +99,6 @@ Processes that have slowed it before: `pnpm dlx` mcp servers and `uvx` children 
 
 ## Rules
 
-1. The answer is the output of `slybar space candidates | slybar space free` and nothing else: no report before it, no free space, no largest consumers, no process list, unless the person asks for them.
-2. Each group is handed over as `slybar space free` prints it, in its order: the group and what removing it costs, then each reason as a line with its own commands in a code block below it, never as a numbered list, never merged with another group and never two reasons' commands in one block. Use `slybar space candidates | slybar space free --kind orphan,stale` when the ask is what is left running, `slybar space candidates | slybar space free --kind cache` when the ask is what is safe.
-3. Never run a command `slybar space free` prints from `candidates`. A command it prints from `running` is run only after the person has confirmed its group in this conversation, and `pause` and `resume` are the only commands run without that. A process another session started is named with its session folder in the report.
+1. The answer is the output of `slycbar space candidates | slycbar space free` and nothing else: no report before it, no free space, no largest consumers, no process list, unless the person asks for them.
+2. Each group is handed over as `slycbar space free` prints it, in its order: the group and what removing it costs, then each reason as a line with its own commands in a code block below it, never as a numbered list, never merged with another group and never two reasons' commands in one block. Use `slycbar space candidates | slycbar space free --kind orphan,stale` when the ask is what is left running, `slycbar space candidates | slycbar space free --kind cache` when the ask is what is safe.
+3. Never run a command `slycbar space free` prints from `candidates`. A command it prints from `running` is run only after the person has confirmed its group in this conversation, and `pause` and `resume` are the only commands run without that. A process another session started is named with its session folder in the report.
