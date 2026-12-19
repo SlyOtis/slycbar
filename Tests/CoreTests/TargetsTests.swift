@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 private func listener() -> (fd: Int32, port: Int)? {
 	let fd = socket(AF_INET, SOCK_STREAM, 0)

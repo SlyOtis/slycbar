@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 private func scratch() -> String {
 	let dir = NSTemporaryDirectory() + "slycbar-review-\(getpid())-\(UInt32.random(in: 0..<100000))"

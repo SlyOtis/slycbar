@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func scopeRefusesWhatIsNotARepoPath() {
 	#expect(Tasks.outside("Sources/Core/Tasks.swift") == nil)

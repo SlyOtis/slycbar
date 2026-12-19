@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 let trailBlock = """
 func Collect(rows []string, cap int) []string {

@@ -1,4 +1,5 @@
 import Foundation
+import Kit
 
 enum Compress {
 	static let usage = "usage: slybar compress wrap -- <command>|get <id>|stats|check|discover [--since days] [dir]"

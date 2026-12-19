@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func historyKeepsSymbolsAcrossCommits() throws {
 	let fm = FileManager.default

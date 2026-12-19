@@ -1,5 +1,6 @@
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func orderComposeKeepsTheWordsAloneWithoutAbout() {
 	#expect(Order.compose("  build the thing \n", about: []) == "build the thing")

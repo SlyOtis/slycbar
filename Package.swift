@@ -27,7 +27,8 @@ let package = Package(
 		.target(name: "Statusline", dependencies: ["Store"]),
 		.target(name: "Space"),
 		.target(name: "Store"),
-		.target(name: "Core", dependencies: ["Space", "Store"]),
+		.target(name: "Kit", dependencies: ["Store"]),
+		.target(name: "Core", dependencies: ["Space", "Store", "Kit"]),
 		.executableTarget(name: "slybar", dependencies: ["Statusline", "Space", "Core"]),
 		.target(name: "tray", dependencies: ["Store"]),
 		.executableTarget(name: "slyed", dependencies: ["tray", "Store", "Core", "SwiftTreeSitter",
@@ -38,8 +39,8 @@ let package = Package(
 			.product(name: "TreeSitterCSS", package: "tree-sitter-css"), .product(name: "TreeSitterSwift", package: "tree-sitter-swift"),
 			.product(name: "TreeSitterSvelte", package: "tree-sitter-svelte")]),
 		.executableTarget(name: "widget", swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
-		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "Core", "Store"]),
-		.testTarget(name: "CoreTests", dependencies: ["Core", "Store", "slybar"]),
+		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "Core", "Store", "Kit"]),
+		.testTarget(name: "CoreTests", dependencies: ["Core", "Store", "Kit", "slybar"]),
 	],
 	swiftLanguageModes: [.v5]
 )

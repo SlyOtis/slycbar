@@ -1,4 +1,5 @@
 import Foundation
+import Kit
 import Store
 
 // A long read of a project's files kept in the feed `index:<root>` for Slyed: the phase (`indexing`, `mapping`,

@@ -1,5 +1,6 @@
 import AudioToolbox
 import Foundation
+import Kit
 import ImageIO
 
 enum Manifest {

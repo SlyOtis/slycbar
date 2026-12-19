@@ -1,14 +1,17 @@
 import Foundation
+import Kit
 import Store
 
 public enum Core {
 	static let usage = "usage: slybar open|state|refresh [email]|use <email>|login|forget <email>|resources|scan|diagnose|free <target>...|warp [email] [display]|changes <path> [display]|impact [display|live|fill]|widget|edit <path> [line] [end]|review <id|-> [status|wait [seconds]|verify|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|agents <command>|memory <command>|ask <question> [--kind k,k] [--top n] [--json]|changelog [<range>|<command>]|design [<command>]|scout [<command>]|pulls [<command>]|project [<command>]|index <command>|code selector <selector>|graph <command>|box <command>|loop <command>|store start|stop|status [--json]|migrate|evaluate [<command>]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|status|install [--cutover]|guard [sizes|registry|pr <body-file> [--title text]]|improve [--since <days>] [--plan]|improve history [<run>]|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]|statusline|space <command>"
 
 	public static func reading(_ store: Store) {
+		Index.opening = { Tools.take($0, []) }
 		Index.opened = store
 	}
 
 	public static func run(_ args: [String]) -> Int32 {
+		Index.opening = { Tools.take($0, []) }
 		Base.prepare()
 		let rest = Array(args.dropFirst())
 		let code = switch args.first ?? "" {

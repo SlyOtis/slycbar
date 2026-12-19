@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 func parse(_ path: String, _ text: String) -> Parsed {
 	Parse.run(path, Data(text.utf8))

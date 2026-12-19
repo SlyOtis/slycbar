@@ -1,4 +1,5 @@
 import Foundation
+import Kit
 import Store
 
 public enum Consent {

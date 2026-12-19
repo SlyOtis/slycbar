@@ -5,6 +5,7 @@ import Store
 import Testing
 import UniformTypeIdentifiers
 @testable import Core
+@testable import Kit
 
 private func fresh() throws -> (store: Store, dir: String) {
 	let dir = NSTemporaryDirectory() + "slycbar-design-\(getpid())-\(UInt32.random(in: 0..<1000000))"

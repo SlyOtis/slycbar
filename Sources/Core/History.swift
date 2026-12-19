@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Kit
 import Store
 
 enum History {
