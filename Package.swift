@@ -10,7 +10,7 @@ let package = Package(
 		.executable(name: "widget", targets: ["widget"]),
 	],
 	dependencies: [
-		.package(url: "https://github.com/ChimeHQ/SwiftTreeSitter", from: "0.25.0"),
+		.package(url: "https://github.com/ChimeHQ/SwiftTreeSitter", revision: "08ef81eb8620617b55b08868126707ad72bf754f"),
 		.package(url: "https://github.com/tree-sitter/tree-sitter-json", from: "0.24.8"),
 		.package(url: "https://github.com/tree-sitter/tree-sitter-javascript", exact: "0.23.1"),
 		.package(url: "https://github.com/tree-sitter/tree-sitter-typescript", from: "0.23.2"),
