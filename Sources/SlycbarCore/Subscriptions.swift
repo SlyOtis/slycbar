@@ -1,7 +1,7 @@
 import Foundation
 import Kit
 
-enum Subscriptions {
+public enum Subscriptions {
 	static let usage = "usage: slycbar subscriptions [--json]; lists every agent this Mac is logged in to, with the account, the plan and the limits where a local source gives them"
 
 	struct Limit {
@@ -23,7 +23,7 @@ enum Subscriptions {
 		var json: Json { ["agent": agent, "account": account, "plan": plan, "limits": limits.map(\.json), "path": path, "note": note] }
 	}
 
-	static func run(_ args: [String]) -> Int32 {
+	public static func run(_ args: [String]) -> Int32 {
 		guard args.allSatisfy({ $0 == "--json" }) else { return Base.fail(usage, 2) }
 		let found = all()
 		if args.contains("--json") || isatty(1) == 0 {

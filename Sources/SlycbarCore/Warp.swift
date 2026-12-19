@@ -2,7 +2,7 @@ import Foundation
 import Kit
 import Store
 
-enum Warp {
+public enum Warp {
 	static func lines(_ files: [String], _ budget: Int) -> [Json] {
 		var found: [Json] = []
 		var used = 0
@@ -43,7 +43,7 @@ enum Warp {
 		return found
 	}
 
-	static func warp(_ mail: String, _ display: String) -> Int32 {
+	public static func warp(_ mail: String, _ display: String) -> Int32 {
 		let fm = FileManager.default
 		let email = mail.isEmpty ? Accounts.active() : mail
 		let desktop = Base.tray + "/desktop.jpg"
@@ -105,7 +105,7 @@ enum Warp {
 		return 0
 	}
 
-	static func impact(_ display: String) -> Int32 {
+	public static func impact(_ display: String) -> Int32 {
 		guard let store = Index.open() else { return Base.fail("impact: no store at \(Index.database)") }
 		let fm = FileManager.default
 		let desktop = Base.tray + "/desktop.jpg"
@@ -194,7 +194,7 @@ enum Warp {
 		return 0
 	}
 
-	static func changes(_ target: String, _ display: String) -> Int32 {
+	public static func changes(_ target: String, _ display: String) -> Int32 {
 		let fm = FileManager.default
 		var isDir: ObjCBool = false
 		guard fm.fileExists(atPath: target, isDirectory: &isDir) else { return Base.fail("no file at \(target)") }

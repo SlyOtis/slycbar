@@ -1,15 +1,14 @@
 import Foundation
-import Kit
 import Store
 
-enum Accounts {
-	static func secret(_ service: String, _ account: String? = nil) -> String? {
+public enum Accounts {
+	public static func secret(_ service: String, _ account: String? = nil) -> String? {
 		let found = Base.run("/usr/bin/security", ["find-generic-password", "-s", service] + (account.map { ["-a", $0] } ?? []) + ["-w"])
 		return found.code == 0 ? found.out.trimmingCharacters(in: .newlines) : nil
 	}
 
 	@discardableResult
-	static func keep(_ service: String, _ account: String, _ value: String) -> Bool {
+	public static func keep(_ service: String, _ account: String, _ value: String) -> Bool {
 		let hex = Data(value.utf8).map { String(format: "%02x", $0) }.joined()
 		for _ in 0..<3 {
 			Base.run("/usr/bin/security", ["-i"], input: "add-generic-password -U -a \"\(account)\" -s \"\(service)\" -X \(hex)\n")
@@ -42,11 +41,11 @@ enum Accounts {
 		return ""
 	}
 
-	static func active() -> String {
+	public static func active() -> String {
 		(Base.json(Base.config)["oauthAccount"] as? Json)?["emailAddress"] as? String ?? ""
 	}
 
-	static func name(_ email: String) -> String {
+	public static func name(_ email: String) -> String {
 		Index.open()?.rows("SELECT name FROM accounts WHERE email = ?", [email]).first?.text(0) ?? email
 	}
 
@@ -105,9 +104,9 @@ enum Accounts {
 		return fresh
 	}
 
-	static let usageColumns = "email, five_pct, five_reset, seven_pct, seven_reset, fable_pct, fable_reset, credits_pct, credits_used, credits_limit, credits_currency, credits_places, polled_at, due, retry, wait, error"
+	public static let usageColumns = "email, five_pct, five_reset, seven_pct, seven_reset, fable_pct, fable_reset, credits_pct, credits_used, credits_limit, credits_currency, credits_places, polled_at, due, retry, wait, error"
 
-	static func usages(_ store: Store) -> Json {
+	public static func usages(_ store: Store) -> Json {
 		var all: Json = [:]
 		for found in store.rows("SELECT \(usageColumns) FROM account_usage") {
 			func number(_ at: Int) -> Any {
@@ -129,7 +128,7 @@ enum Accounts {
 		return all
 	}
 
-	static func values(_ email: String, _ row: Json) -> [Any?] {
+	public static func values(_ email: String, _ row: Json) -> [Any?] {
 		func slot(_ key: String) -> [Any?] {
 			let one = row[key] as? Json
 			return [(one?["pct"] as? NSNumber)?.doubleValue, (one?["reset"] as? NSNumber)?.int64Value]
@@ -238,7 +237,7 @@ enum Accounts {
 		}
 	}
 
-	static func sync() {
+	public static func sync() {
 		guard Base.lock("lock", wait: false, stale: 60) else { return }
 		let email = save()
 		if !email.isEmpty {
@@ -247,7 +246,7 @@ enum Accounts {
 		Base.unlock("lock")
 	}
 
-	static func refresh(_ only: String) -> Int32 {
+	public static func refresh(_ only: String) -> Int32 {
 		_ = Base.lock("lock", wait: true, stale: 60)
 		defer { Base.unlock("lock") }
 		_ = save()
@@ -257,7 +256,7 @@ enum Accounts {
 		return 0
 	}
 
-	static func use(_ email: String) -> Int32 {
+	public static func use(_ email: String) -> Int32 {
 		_ = Base.lock("lock", wait: true, stale: 60)
 		defer { Base.unlock("lock") }
 		guard let stored = secret(Base.store, email).flatMap(Base.parse) else { return Base.fail("no stored login for \(email)") }
@@ -287,7 +286,7 @@ enum Accounts {
 		return found
 	}
 
-	static func login() -> Int32 {
+	public static func login() -> Int32 {
 		let dir = Base.tray + "/login"
 		try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 		let before = items()
@@ -331,7 +330,7 @@ enum Accounts {
 		return 0
 	}
 
-	static func forget(_ email: String) -> Int32 {
+	public static func forget(_ email: String) -> Int32 {
 		_ = Base.lock("lock", wait: true, stale: 60)
 		defer { Base.unlock("lock") }
 		if email == active() {

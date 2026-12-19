@@ -90,7 +90,7 @@ struct Reading: Decodable {
 }
 
 enum Ask {
-	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), impact, celery, edit, login, refresh, fit
+	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), impact, celery, login, refresh, fit
 }
 
 struct Tip: Equatable {
@@ -110,7 +110,6 @@ final class Model: ObservableObject {
 	@Published var tip: Tip?
 	@Published var now = Date()
 	@Published var height = 0.0
-	@Published var remote = 0
 	var send: (Ask) -> Void = { _ in }
 
 	func toggle(_ group: String) {
@@ -923,13 +922,6 @@ struct Top: View {
 					}
 				}
 				Spacer(minLength: 0)
-				Round(tint: Ink.ok, tip: model.remote > 0 ? "Open the editor, \(model.remote) remote changes on pull requests and comments" : "Open the editor", action: { model.send(.edit) }) { Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: 10)) }
-					.overlay(alignment: .topTrailing) {
-						if model.remote > 0 {
-							Text("\(model.remote)").font(.system(size: 8, weight: .bold)).monospacedDigit().foregroundStyle(Color.white)
-								.padding(.horizontal, 3).background(Capsule().fill(Ink.accent)).offset(x: 3, y: -2).allowsHitTesting(false)
-						}
-					}
 				Round(tint: Ink.ok, tip: "Storage doctor: what takes up space and what can go", action: { model.send(.doctor) }) { Image(systemName: "internaldrive").font(.system(size: 11)) }
 				if let video = ProcessInfo.processInfo.environment["SLYCBAR_CELERY"], FileManager.default.fileExists(atPath: video), ["celery.html", "celery.m4a"].allSatisfy({ FileManager.default.fileExists(atPath: (Bundle.main.resourcePath ?? "") + "/" + $0) }) {
 					Round(tint: Ink.ok, tip: "Celery Man", action: { model.send(.celery) }) { Image(systemName: "leaf").font(.system(size: 11)) }
@@ -1188,7 +1180,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var loading = false
 	var again = false
 	var waiting: [() -> Void] = []
-	public var edit: () -> Void = {}
 
 	let feeds: Store?
 
@@ -1479,9 +1470,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 
 	func ask(_ ask: Ask) {
 		switch ask {
-		case .edit:
-			dismiss()
-			edit()
 		case .fit:
 			DispatchQueue.main.async { self.fit() }
 		case .free(let targets):
@@ -1597,18 +1585,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		dismiss()
 	}
 
-	func pull() {
-		let held = feeds?.rows("SELECT body FROM feeds WHERE name = 'pulls'").first?.text(0) ?? ""
-		let reading = (try? JSONSerialization.jsonObject(with: Data(held.utf8))) as? [String: Any] ?? [:]
-		let unseen = reading["unseen"] as? Int ?? 0
-		if model.remote != unseen {
-			model.remote = unseen
-		}
-	}
-
 	func tick() {
 		ticks += 1
-		pull()
 		if win.isVisible || ticks % 3 == 0 {
 			load()
 		}

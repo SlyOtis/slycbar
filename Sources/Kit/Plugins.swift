@@ -1,11 +1,10 @@
 import Foundation
-import Kit
 import Store
 
 extension Tools {
-	static let hosts = ["claude", "codex", "gemini", "opencode", "desktop", "chatgpt", "antigravity", "cursor"]
+	public static let hosts = ["claude", "codex", "gemini", "opencode", "desktop", "chatgpt", "antigravity", "cursor"]
 	static let light = "slycbar@slycbar"
-	static let full = "slyed@slycbar"
+	public static let full = "slyed@slycbar"
 	static let initiator = "slyed-init@slycbar"
 	static let retired = ["slycbar-init@slycbar"]
 	static let machineSkills: Set = ["slycbar", "space-n-resources"]
@@ -15,7 +14,7 @@ extension Tools {
 		initiator: "Asks once whether Slyed is used in a folder; the slyed cli answers",
 	]
 
-	static func folder(_ plugin: String) -> String {
+	public static func folder(_ plugin: String) -> String {
 		String(plugin.split(separator: "@").first ?? "")
 	}
 
@@ -23,7 +22,7 @@ extension Tools {
 		plugin == light ? .slycbar : .slyed
 	}
 
-	static func version() -> String {
+	public static func version() -> String {
 		var text = ""
 		for skill in ((try? FileManager.default.contentsOfDirectory(atPath: Base.here + "/skills")) ?? []).sorted() {
 			for file in ((try? FileManager.default.subpathsOfDirectory(atPath: Base.here + "/skills/" + skill)) ?? []).sorted() {
@@ -78,7 +77,7 @@ extension Tools {
 			(gemini ? "AfterTool" : "PostToolUse"): [["matcher": write, "hooks": [call(30)]], ["matcher": run, "hooks": [call(5)]]]]
 	}
 
-	static func found(_ host: String) -> Bool {
+	public static func found(_ host: String) -> Bool {
 		let fm = FileManager.default
 		switch host {
 		case "desktop": return fm.fileExists(atPath: Base.home + "/Library/Application Support/Claude")
@@ -110,7 +109,7 @@ extension Tools {
 		Base.write(path, body)
 	}
 
-	static func merge(_ path: String, _ change: (inout Json) -> Void) -> Bool {
+	public static func merge(_ path: String, _ change: (inout Json) -> Void) -> Bool {
 		let text = Base.read(path)
 		var all: Json = [:]
 		if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -156,34 +155,34 @@ extension Tools {
 		return "plugin: claude plugin \(step.joined(separator: " ")) exited \(ran.code)" + (said.isEmpty ? "" : ", " + said)
 	}
 
-	static func switched(_ plugin: String, _ file: String) -> Bool? {
+	public static func switched(_ plugin: String, _ file: String) -> Bool? {
 		(Base.json(file)["enabledPlugins"] as? Json)?[plugin] as? Bool
 	}
 
-	static func enabled(_ plugin: String, _ root: String) -> Bool {
+	public static func enabled(_ plugin: String, _ root: String) -> Bool {
 		switched(plugin, root + "/.claude/settings.local.json") ?? switched(plugin, root + "/.claude/settings.json") ?? switched(plugin, Base.claude + "/settings.json") ?? false
 	}
 
-	static func installed(_ plugin: String, _ root: String) -> String? {
+	public static func installed(_ plugin: String, _ root: String) -> String? {
 		let entries = (Base.json(Base.claude + "/plugins/installed_plugins.json")["plugins"] as? Json)?[plugin] as? [Json] ?? []
 		return (entries.first { $0["projectPath"] as? String == root } ?? entries.first { $0["scope"] as? String == "user" })?["version"] as? String
 	}
 
-	static func generated(_ plugin: String) -> String? {
+	public static func generated(_ plugin: String) -> String? {
 		Base.json(Base.plugin + "/" + folder(plugin) + "/.claude-plugin/plugin.json")["version"] as? String
 	}
 
-	static func drift(_ plugin: String, _ root: String, _ carried: String) -> String? {
+	public static func drift(_ plugin: String, _ root: String, _ carried: String) -> String? {
 		let held = installed(plugin, root), made = generated(plugin)
 		guard held != carried || made != carried else { return nil }
 		return "\(plugin) is installed as \(held ?? "nothing") and generated as \(made ?? "nothing") while this checkout carries \(carried)"
 	}
 
-	static func scratch(_ env: [String: String], _ home: String, _ own: String) -> Bool {
+	public static func scratch(_ env: [String: String], _ home: String, _ own: String) -> Bool {
 		env["SLYCBAR_DB"] != nil && home == own
 	}
 
-	static func owned(_ side: Side) -> [String] {
+	public static func owned(_ side: Side) -> [String] {
 		side == .slycbar ? [light] : [full, initiator]
 	}
 
@@ -207,7 +206,7 @@ extension Tools {
 		}
 	}
 
-	static func install(_ host: String, _ carried: String, _ side: Side) -> Int32 {
+	public static func install(_ host: String, _ carried: String, _ side: Side) -> Int32 {
 		let fm = FileManager.default
 		let server: Json = ["command": Side.slyed.bin, "args": ["mcp"]]
 		switch host {
@@ -298,68 +297,5 @@ extension Tools {
 		guard Index.open()?.exec("INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET version = excluded.version, at = excluded.at", [side.rawValue + ":" + host, carried, Tasks.stamp()]) == true else { return Base.fail("plugin: no store at \(Index.database)") }
 		Base.say("installed \(side.rawValue) \(carried) for \(host)")
 		return 0
-	}
-
-	static func plugin(_ args: [String], _ side: Side) -> Int32 {
-		let carried = version()
-		let cli = side.rawValue
-		let usage = "usage: \(cli) plugin install [" + hosts.map { "--" + $0 }.joined(separator: "] [") + "]|status" + (side == .slycbar ? "|on|off [--root path] [--session id]" : "")
-		switch args.first ?? "status" {
-		case "on" where side == .slycbar, "off" where side == .slycbar:
-			let (named, _) = Memory.options(Array(args.dropFirst()))
-			if let sid = named["session"] { return Side.session(.slycbar, sid, on: args[0] == "on") }
-			let folder = named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath
-			return Side.folder(.slycbar, Consent.root(folder) ?? folder, on: args[0] == "on")
-		case "install":
-			var picked = args.dropFirst().map { String($0.dropFirst(2)) }
-			guard args.dropFirst().allSatisfy({ $0.hasPrefix("--") }), picked.allSatisfy(hosts.contains) else { return Base.fail(usage, 2) }
-			if picked.isEmpty {
-				let found = hosts.filter(Tools.found)
-				let flags = "pass " + hosts.map { "--" + $0 }.joined(separator: ", ") + " to pick"
-				guard !found.isEmpty else { return Base.fail("none of \(hosts.joined(separator: ", ")) is found on this machine, \(flags)") }
-				picked = found
-				if found.count > 1 {
-					guard isatty(0) != 0, isatty(2) != 0 else { return Base.fail("\(found.joined(separator: ", ")) are installed, \(flags)", 2) }
-					for (at, host) in found.enumerated() {
-						FileHandle.standardError.write(Data("\(at + 1)  \(host)\n".utf8))
-					}
-					FileHandle.standardError.write(Data("install for which, numbers separated by spaces, or all: ".utf8))
-					let words = (readLine() ?? "").replacingOccurrences(of: ",", with: " ").split(separator: " ").map(String.init)
-					if !words.contains("all") {
-						picked = words.compactMap { Int($0) }.filter { $0 >= 1 && $0 <= found.count }.map { found[$0 - 1] }
-						guard !picked.isEmpty, picked.count == words.count else { return Base.fail("no host was picked, \(flags)", 2) }
-					}
-				}
-			}
-			for host in picked {
-				let code = install(host, carried, side)
-				if code != 0 { return code }
-			}
-			return 0
-		case "status":
-			guard let store = Index.open() else { return Base.fail("plugin: no store at \(Index.database)") }
-			let installed = Dictionary(store.rows("SELECT host, version FROM hosts").map { ($0.text(0), $0.text(1)) }) { $1 }
-			let root = Consent.root(FileManager.default.currentDirectoryPath) ?? FileManager.default.currentDirectoryPath
-			let known = owned(side).contains { generated($0) != nil || Tools.installed($0, root) != nil }
-			guard installed.keys.contains(where: { $0.hasPrefix(cli + ":") }) || known else { return Base.fail("the \(cli) plugin is not installed, run \(cli) plugin install") }
-			if known {
-				func word(_ held: Bool?) -> String { held.map { $0 ? "on" : "off" } ?? "unset" }
-				for plugin in owned(side) {
-					let here = switched(plugin, root + "/.claude/settings.local.json") ?? switched(plugin, root + "/.claude/settings.json")
-					Base.say("\(plugin)  installed \(Tools.installed(plugin, root) ?? "nothing")  generated \(generated(plugin) ?? "nothing")  user \(word(switched(plugin, Base.claude + "/settings.json")))  project \(word(here)) in \(root)")
-				}
-				let stale = owned(side).compactMap { drift($0, root, carried) }
-				guard stale.isEmpty else { return Base.fail(stale.joined(separator: "\n") + "\nrun \(cli) plugin install --claude") }
-				Base.say("the \(cli) plugin \(carried) is current for claude")
-			}
-			for host in hosts where host != "claude" {
-				guard let version = installed[cli + ":" + host] else { continue }
-				guard version == carried else { return Base.fail("the \(cli) plugin installed for \(host) is \(version), this checkout carries \(carried), run \(cli) plugin install --\(host)") }
-				Base.say("the \(cli) plugin \(carried) is current for \(host)")
-			}
-			return 0
-		default:
-			return Base.fail(usage, 2)
-		}
 	}
 }

@@ -20,7 +20,7 @@ extension State {
 		return all
 	}
 
-	static func state() -> Int32 {
+	public static func state() -> Int32 {
 		Accounts.sync()
 		let fm = FileManager.default
 		let manifests = ((try? fm.contentsOfDirectory(atPath: Base.sessions)) ?? []).filter { $0.hasSuffix(".json") }.sorted()
@@ -35,10 +35,10 @@ extension State {
 				live[f[0]] = ["cpu": (Double(f[1]) ?? 0).rounded(), "kb": Double(f[2]) ?? 0]
 			}
 		}
-		let store = Index.open()
+		guard let store = Index.open() else { return Base.fail("state: no store at \(Index.database)") }
 		var bar: Any = NSNull()
 		var barAt = 0.0
-		if let found = store?.rows("SELECT dir, model, cost, duration_ms, context_pct, five_pct, five_reset, seven_pct, seven_reset, input_at FROM statusline_sessions WHERE input_at IS NOT NULL ORDER BY input_at DESC LIMIT 1").first {
+		if let found = store.rows("SELECT dir, model, cost, duration_ms, context_pct, five_pct, five_reset, seven_pct, seven_reset, input_at FROM statusline_sessions WHERE input_at IS NOT NULL ORDER BY input_at DESC LIMIT 1").first {
 			func number(_ at: Int) -> Any {
 				(found[at] as? Int64).map { NSNumber(value: $0) } ?? (found[at] as? Double).map { NSNumber(value: $0) } ?? NSNull()
 			}
@@ -49,8 +49,8 @@ extension State {
 			barAt = found.real(9)
 		}
 		let active = Accounts.active()
-		let known = store?.rows("SELECT email, name, org, plan, subscription, subscribed_at FROM accounts ORDER BY email") ?? []
-		let usage = store.map { Accounts.usages($0) } ?? [:]
+		let known = store.rows("SELECT email, name, org, plan, subscription, subscribed_at FROM accounts ORDER BY email")
+		let usage = Accounts.usages(store)
 		let accounts: [Json] = known.map { found in
 			let email = found.text(0)
 			var all: Json = ["name": found.text(1), "org": found.text(2), "plan": found.text(3), "subscription": found.text(4), "subscribed": found.text(5)]
@@ -93,7 +93,7 @@ extension State {
 		return 0
 	}
 
-	static func resources() -> Int32 {
+	public static func resources() -> Int32 {
 		guard let checks = Space.check(path: Base.home, bytes: 0) else { return Base.fail("slycbar: df, sysctl or ps read nothing") }
 		let tray = feed("pid").body
 		var env = Base.tools()
@@ -131,7 +131,7 @@ extension State {
 		return 0
 	}
 
-	static func space() -> Int32 {
+	public static func space() -> Int32 {
 		put("space.pid", String(ProcessInfo.processInfo.processIdentifier))
 		let out = Space.candidates(days: nil).map { ["row", $0.kind, String($0.kb), $0.action, $0.target, $0.why, $0.group.isEmpty ? $0.kind : $0.group].joined(separator: "\t") }
 		put("space", out.isEmpty ? "" : out.joined(separator: "\n") + "\n")
@@ -144,7 +144,7 @@ extension State {
 	Answer with one JSON array and nothing else. Each item is {"kind": "cache" | "stale" | "redundant" | "data", "target": "<one absolute path that exists>", "why": "<what it is and what removing it costs, one line>", "group": "<a short group name>"}. kind data is anything that loses work the person may want. An empty array when nothing is found.
 	"""
 
-	static func diagnose() -> Int32 {
+	public static func diagnose() -> Int32 {
 		put("doctor.pid", String(ProcessInfo.processInfo.processIdentifier))
 		defer { put("doctor.pid", nil) }
 		let said = Base.run("claude", ["-p", deeper, "--output-format", "json", "--allowedTools", "Bash(slycbar space *) Bash(du *) Bash(find *) Bash(ls *) Bash(stat *) Read Glob Grep Skill"], dir: Base.home)
@@ -171,7 +171,7 @@ extension State {
 		Base.run("/usr/bin/pgrep", ["-P", pid]).out.split(separator: "\n").flatMap { tree(String($0)) } + [pid]
 	}
 
-	static func free(_ targets: [String]) -> Int32 {
+	public static func free(_ targets: [String]) -> Int32 {
 		let files = ["resources", "space", "doctor"]
 		for target in targets {
 			var action = ""

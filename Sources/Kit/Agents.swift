@@ -1,5 +1,4 @@
 import Foundation
-import Kit
 import Store
 
 public enum Agents {
@@ -26,13 +25,13 @@ public enum Agents {
 		}
 	}
 
-	struct One {
+	public struct One {
 		let pid: Int
-		let id: String
-		let name: String
+		public let id: String
+		public let name: String
 		let dir: String
 		let status: String
-		let socket: String
+		public let socket: String
 		let log: String
 		var said: [String] = []
 		var open: [(String, String)] = []
@@ -55,7 +54,7 @@ public enum Agents {
 		}
 	}
 
-	static func all() -> [One] {
+	public static func all() -> [One] {
 		let fm = FileManager.default
 		var found: [One] = []
 		for name in ((try? fm.contentsOfDirectory(atPath: Base.sessions)) ?? []).sorted() where name.hasSuffix(".json") {
@@ -164,7 +163,7 @@ public enum Agents {
 		return Tasks.sessions(project, [one.name, one.id]).filter { held in !store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND id = ? AND status != 'done'", [project, held.task]).isEmpty }.map { String($0.task) }.joined(separator: " ")
 	}
 
-	static func post(_ path: String, _ text: String) -> Bool {
+	public static func post(_ path: String, _ text: String) -> Bool {
 		let fd = socket(AF_UNIX, SOCK_STREAM, 0)
 		guard fd >= 0 else { return false }
 		defer { close(fd) }
@@ -184,7 +183,7 @@ public enum Agents {
 		return "\(one.name)\t\(one.state)\t\(one.pid)\t\(one.dir)\t\(tasks.isEmpty ? "no task" : "tasks " + tasks)\t\(one.check?.text ?? "")"
 	}
 
-	static func run(_ args: [String]) -> Int32 {
+	public static func run(_ args: [String]) -> Int32 {
 		let rest = Array(args.dropFirst())
 		switch args.first ?? "list" {
 		case "list":

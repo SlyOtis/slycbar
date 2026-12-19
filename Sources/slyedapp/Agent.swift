@@ -1,5 +1,6 @@
 import AppKit
 import Core
+import enum Kit.Agents
 import SwiftUI
 
 struct Agent: Identifiable, Equatable {

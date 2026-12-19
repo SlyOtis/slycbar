@@ -1,5 +1,6 @@
 import Foundation
 import Kit
+import SlycbarCore
 import Store
 
 public enum Core {

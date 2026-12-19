@@ -1,8 +1,7 @@
 import Foundation
-import Kit
 import Store
 
-enum Context {
+public enum Context {
 	static let far = 0.5
 	static let every = 10
 	static var dir: String { Base.cache + "/context" }
@@ -27,7 +26,7 @@ enum Context {
 		return 0
 	}
 
-	static func running(_ log: String) -> Int {
+	public static func running(_ log: String) -> Int {
 		let folder = (log as NSString).deletingPathExtension + "/subagents"
 		return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { name in
 			guard name.hasSuffix(".meta.json"), Base.json(folder + "/" + name)["finished"] as? Bool != true else { return false }
@@ -66,7 +65,7 @@ enum Context {
 		return (decide(tokens, compact, clear, held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
 	}
 
-	static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, compacts: Bool = true) -> String? {
+	public static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, compacts: Bool = true) -> String? {
 		let sid = input["session_id"] as? String ?? ""
 		guard !sid.isEmpty, let log = input["transcript_path"] as? String, !log.isEmpty else { return said }
 		guard ["UserPromptSubmit", "Stop"].contains(event) || (event == "PostToolUse" && ["Agent", "Task"].contains(tool)) else { return said }
