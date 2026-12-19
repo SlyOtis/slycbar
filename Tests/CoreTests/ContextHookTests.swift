@@ -155,12 +155,17 @@ private func context(_ said: String) -> String {
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	x.usage(200_000)
 	#expect(context(x.hook("SessionStart", initiator: true)) == Consent.question(x.app))
-	let asked = x.hook("UserPromptSubmit", ["prompt": "go on"], initiator: true)
-	#expect(context(asked) == Consent.question(x.app))
-	#expect(Base.parse(asked)?.count == 1)
+	#expect(x.hook("UserPromptSubmit", ["prompt": "go on"], initiator: true).isEmpty)
 	#expect(Base.parse(x.hook("Stop", initiator: true)) as NSDictionary? == ["systemMessage": "clear now (200k)"] as NSDictionary)
 	#expect(x.hook("PostToolUse", ["tool_name": "Agent"], initiator: true).isEmpty)
+	#expect(x.hook("UserPromptSubmit", ["prompt": "go on"], initiator: true).isEmpty)
+}
+
+@Test func theQuestionIsAskedOnTheFirstPromptWhenSessionStartDidNotAskAndThenNeverAgain() {
+	let x = Hooked(state: "")
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	#expect(context(x.hook("UserPromptSubmit", ["prompt": "go on"], initiator: true)) == Consent.question(x.app))
+	for _ in 0..<3 { #expect(x.hook("UserPromptSubmit", ["prompt": "go on"], initiator: true).isEmpty) }
 }
 
 @Test func theInitiatorSaysNothingWhereSlycbarIsOff() {

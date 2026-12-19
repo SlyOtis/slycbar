@@ -561,7 +561,12 @@ enum Guard {
 		let loaded = !mark.isEmpty && fm.fileExists(atPath: mark)
 		if held == "on", loaded { return 0 }
 		if held.isEmpty, opens {
-			if !loaded, let ask = Memory.context(event, Consent.question(here)) {
+			let asked = mark + ".asked"
+			if !loaded, mark.isEmpty || !fm.fileExists(atPath: asked), let ask = Memory.context(event, Consent.question(here)) {
+				if !mark.isEmpty {
+					try? fm.createDirectory(atPath: loads, withIntermediateDirectories: true)
+					Base.write(asked, "")
+				}
 				Base.say(ask)
 			}
 			return 0
