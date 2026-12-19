@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 func wave(_ path: String, _ samples: [Float], rate: Int = 8000) {
 	var data = Data()

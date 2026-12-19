@@ -1,6 +1,7 @@
 import Accelerate
 import CryptoKit
 import Foundation
+import Kit
 import Store
 
 public enum Memory {

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func aCommandFindsItsFamilyPastCdAndEnv() {
 	#expect(Compress.family("cd web && FOO=1 pnpm exec vitest run") == "tests")

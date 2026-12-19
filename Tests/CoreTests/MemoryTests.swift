@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func memoryMentionsNameCodeNotProse() {
 	let found = Memory.mentions("Employee goes. Before that, read `kind` in internal/db/models.go:12 and Store.rows, employee_cv, EmployeeCv, /api/emails/{id}, #12 and abc1234f.", "/repo")

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func aUserPipelineOfTheSameNameReplacesTheBuiltInOne() {
 	let own = #"[{"name": "go", "match": "^go\\s+run\\b", "steps": ["dedup"]}, {"name": "mine", "match": "^make\\b", "steps": [{"step": "truncate", "lines": 3}]}]"#

@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func improveShapesCommands() {
 	#expect(Improve.shape("cd /Users/x/repo && just test 2>&1 | tail -20") == "just test")

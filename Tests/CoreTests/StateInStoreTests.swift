@@ -5,6 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import Store
 @testable import Core
+@testable import Kit
 
 private final class Anchor {}
 

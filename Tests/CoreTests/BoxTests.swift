@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 @Test func aUnifiedDiffReplaysToTheTextItCameFrom() {
 	let texts = ["", "one\n", "one\ntwo\nthree\n", "one\nTWO\nthree\nfour", "zero\none\nTWO\nthree\nfour\n", "a\na\na\nb\na\na\n", "a\na\nb\na\na\na\n", "\n\n", "x"]

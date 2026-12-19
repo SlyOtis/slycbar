@@ -1,17 +1,13 @@
 import Foundation
+import Kit
 import Store
 
-enum Tasks {
+extension Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
 	static let kinds = ["feature", "bug", "check"]
 	static let askable = ["frontend": ["name", "component"], "data": ["name", "drop"], "access": ["holder", "level"], "backend": ["contract"]]
 	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|events [--since <id>] [--json]|rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]|target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]|where <id> [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
-	static func primary(_ dir: String? = nil) -> String {
-		let first = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: dir).out.split(separator: "\n").first.map(String.init) ?? ""
-		return first.hasPrefix("worktree ") ? String(first.dropFirst(9)) : ""
-	}
-	static let main: String = primary()
 	static var board: String { main + "/.claude/tasks" }
 	static var name: String { (main as NSString).lastPathComponent }
 	static let facts: Json = facts(of: main)
@@ -99,23 +95,8 @@ enum Tasks {
 		return (ran.code, ran.out.trimmingCharacters(in: .whitespacesAndNewlines))
 	}
 
-	static let fields = ["id", "parent", "depends", "relations", "plan", "title", "type", "domain", "size", "status", "tree", "session", "review", "blocked_from", "retries", "github", "assignee", "description", "tags", "scope", "repos", "skills", "base", "commits", "created_at", "updated_at", "images", "fanout"]
-	static let columns = fields.filter { GraphStore.relational[$0] == nil && $0 != "plan" }
-	private static var held: Int?
-	static var project: Int { held ?? 0 }
-
-	static func store(_ create: Bool = false) -> Store? {
-		guard !main.isEmpty, let store = Index.open() else { return nil }
-		if held == nil { held = Index.project(store, main, create: create) }
-		return held == nil ? nil : store
-	}
-
 	static var agent: String {
 		Base.env["SLYCBAR_AGENT"].flatMap { $0.isEmpty ? nil : $0 } ?? "session"
-	}
-
-	static func row(_ file: String) -> Int {
-		Int(file.prefix { $0.isNumber }) ?? 0
 	}
 
 	static func legacy(_ root: String) -> [String] {
@@ -124,75 +105,6 @@ enum Tasks {
 			let digits = name.prefix { $0.isNumber }
 			return !digits.isEmpty && name.dropFirst(digits.count).hasPrefix("-") && name.hasSuffix(".md")
 		}.sorted { row($0) < row($1) }.map { folder + "/" + $0 }
-	}
-
-	// What one command has read of the tasks: a task's columns come in one row, a list of tasks in one query,
-	// every edge field of every task in one graph query, the worktrees in one `git worktree list`.
-	// It lives only inside `reading`, on the thread that opened it; a write through `set`, `create`, `related`
-	// and `git` keeps it true.
-	private final class Snapshot {
-		var rows: [Int: [String: String]] = [:]
-		var slugs: [Int: String] = [:]
-		var whole = false
-		var lists: [String: [Int]] = [:]
-		var ties: [Int: [String: [String]]]?
-		var worktrees: [(path: String, branch: String)]?
-	}
-
-	private static let slot = "slycbar.tasks.reading"
-
-	private static var snapshot: Snapshot? {
-		Thread.current.threadDictionary[slot] as? Snapshot
-	}
-
-	static func reading<T>(_ body: () -> T) -> T {
-		guard snapshot == nil else { return body() }
-		Thread.current.threadDictionary[slot] = Snapshot()
-		defer { Thread.current.threadDictionary.removeObject(forKey: slot) }
-		return body()
-	}
-
-	private static func forget() {
-		if snapshot != nil { Thread.current.threadDictionary[slot] = Snapshot() }
-	}
-
-	private static func cell(_ held: Any?) -> String {
-		(held as? String) ?? (held as? Int64).map { String($0) } ?? (held as? Double).map { String($0) } ?? ""
-	}
-
-	private static func fetch(_ clause: String, _ args: [Any?]) -> [(id: Int, slug: String, fields: [String: String])] {
-		guard let store = store() else { return [] }
-		return store.rows("SELECT slug, " + columns.joined(separator: ", ") + " FROM tasks WHERE project_id = ?" + clause, [project] + args).map { one in
-			var made: [String: String] = [:]
-			for (at, column) in columns.enumerated() { made[column] = cell(one[at + 1]) }
-			return (one.int(1), one.text(0), made)
-		}.sorted { $0.id < $1.id }
-	}
-
-	private static func name(_ id: Int) -> String {
-		"\(id)-\(snapshot?.slugs[id] ?? "")"
-	}
-
-	private static func list(_ key: String, _ clause: String, _ args: [Any?], _ keep: ([String: String]) -> Bool) -> [String] {
-		guard snapshot != nil else {
-			return (store()?.rows("SELECT id, slug FROM tasks WHERE project_id = ?" + clause, [project] + args) ?? []).sorted { $0.int(0) < $1.int(0) }.map { "\($0.int(0))-\($0.text(1))" }
-		}
-		if snapshot?.whole == true, let held = snapshot?.rows {
-			return held.filter { keep($0.value) }.keys.sorted().map(name)
-		}
-		if let ids = snapshot?.lists[key] { return ids.map(name) }
-		let found = fetch(clause, args)
-		for one in found {
-			snapshot?.rows[one.id] = one.fields
-			snapshot?.slugs[one.id] = one.slug
-		}
-		snapshot?.lists[key] = found.map(\.id)
-		if clause.isEmpty { snapshot?.whole = true }
-		return found.map { name($0.id) }
-	}
-
-	static func files() -> [String] {
-		list("", "", []) { _ in true }
 	}
 
 	static func files(status statuses: [String]) -> [String] {
@@ -228,60 +140,8 @@ enum Tasks {
 		Base.fail("task \(id): not in the task store \(Index.database), slybar tasks upgrade takes .claude/tasks in", 2)
 	}
 
-	private static func values(_ task: Int, fresh: Bool = false) -> [String: String] {
-		if !fresh, let held = snapshot?.rows[task] { return held }
-		if !fresh, snapshot?.whole == true { return [:] }
-		guard let one = fetch(" AND id = ?", [task]).first else { return [:] }
-		if snapshot != nil {
-			snapshot?.rows[task] = one.fields
-			snapshot?.slugs[task] = one.slug
-		}
-		return one.fields
-	}
-
-	static func get(_ file: String, _ key: String, fresh: Bool = false) -> String {
-		guard fields.contains(key) else { return "" }
-		let task = row(file)
-		guard GraphStore.relational[key] != nil || key == "plan" else {
-			return values(task, fresh: fresh)[key] ?? ""
-		}
-		_ = store()
-		if fresh { snapshot?.ties = nil }
-		let held = tied(task, key)
-		return GraphStore.single.contains(key) || key == "plan" ? held.first ?? "" : "[" + held.joined(separator: ", ") + "]"
-	}
-
-	private static func tied(_ task: Int, _ key: String) -> [String] {
-		guard snapshot != nil else { return edges(project, task, key) }
-		if snapshot?.ties == nil {
-			let pairs = GraphStore.relational.sorted { $0.key < $1.key }.map { "('\($0.key)', '\($0.value)')" }.joined(separator: ", ")
-			var held: [Int: [String: [String]]] = [:]
-			for edge in Index.graph()?.rows("SELECT seq, source, rel, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND (rel, target_kind) IN (\(pairs)) UNION ALL SELECT seq, target, 'plan', source FROM edges WHERE project = $1::int AND source_kind = 'plan' AND rel = 'planned' AND target_kind = 'task' ORDER BY 1", [project]) ?? [] {
-				if let at = Int(edge.text(1)) { held[at, default: [:]][edge.text(2), default: []].append(edge.text(3)) }
-			}
-			snapshot?.ties = held
-		}
-		return snapshot?.ties?[task]?[key] ?? []
-	}
-
-	static func edges(_ project: Int, _ task: Int, _ key: String, graph: GraphStore? = Index.graph()) -> [String] {
-		guard let graph else { return [] }
-		if key == "plan" {
-			return graph.rows("SELECT source FROM edges WHERE project = $1::int AND source_kind = 'plan' AND rel = 'planned' AND target_kind = 'task' AND target = $2::text ORDER BY seq", [project, task]).map { $0.text(0) }
-		}
-		return graph.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'task' AND source = $2::text AND rel = $3::text AND target_kind = $4::text ORDER BY seq", [project, task, key, GraphStore.relational[key]]).map { $0.text(0) }
-	}
-
 	static func members(_ project: Int, _ plan: Int) -> [Int] {
 		(Index.graph()?.rows("SELECT target FROM edges WHERE project = $1::int AND source_kind = 'plan' AND source = $2::text AND rel = 'planned' AND target_kind = 'task' ORDER BY seq", [project, plan]) ?? []).compactMap { Int($0.text(0)) }
-	}
-
-	static func sessions(_ project: Int, _ only: [String]? = nil) -> [(task: Int, session: String)] {
-		(Index.graph()?.rows("SELECT source, target FROM edges WHERE project = $1::int AND source_kind = 'task' AND rel = 'session' AND target_kind = 'session' AND ($2::jsonb IS NULL OR target IN (SELECT jsonb_array_elements_text($2::jsonb))) ORDER BY source::int", [project, only.map { Base.text($0) }]) ?? []).compactMap { held in Int(held.text(0)).map { ($0, held.text(1)) } }
-	}
-
-	static func stamp() -> String {
-		ISO8601DateFormatter().string(from: Date())
 	}
 
 	// A field revision by the same actor within ten minutes of its last one on the same task and field folds into
@@ -588,11 +448,6 @@ enum Tasks {
 		case "wait": return watch(rest)
 		default: return Base.fail(usage, 2)
 		}
-	}
-
-	static func idle(_ entries: [(at: Int, file: String)]? = nil) -> Bool {
-		if let entries { return !entries.contains { ["doing", "review", "testing"].contains(get($0.file, "status")) } }
-		return store()?.rows("SELECT 1 FROM tasks WHERE project_id = ? AND status IN ('doing', 'review', 'testing') LIMIT 1", [project]).isEmpty ?? true
 	}
 
 	static let common: Set<String> = ["a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "its", "of", "on", "or", "so", "that", "the", "their", "then", "this", "to", "was", "when", "where", "which", "with", "without", "every"]

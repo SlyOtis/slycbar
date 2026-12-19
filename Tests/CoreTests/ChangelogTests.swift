@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 private func commit(_ root: String, _ files: [String: String], _ message: String) -> String {
 	let fm = FileManager.default

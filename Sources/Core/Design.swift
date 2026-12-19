@@ -1,6 +1,7 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
+import Kit
 import Store
 import ImageIO
 import UniformTypeIdentifiers

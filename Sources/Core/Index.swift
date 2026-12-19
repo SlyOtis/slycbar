@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Kit
 import Store
 
 struct Resolver {
@@ -186,7 +187,7 @@ struct Resolver {
 	}
 }
 
-enum Index {
+extension Index {
 	static let usage = "usage: slybar index [--full]|all [--full]|files [<dir>] [--json]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n|--all]|checkout <path> [<commit>]|checkout --tree <commit> <folder>|revisions <path>|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
 	static let largest = 1_500_000
 	static let common = 40
@@ -200,39 +201,6 @@ enum Index {
 
 	static func root(_ from: String) -> String {
 		Memory.root(from) ?? from
-	}
-
-	static var database = Base.env["SLYCBAR_DB"] ?? Base.home + "/.slycbar/slycbar.db"
-	static var opened: Store?
-
-	static func open() -> Store? {
-		if let opened, opened.path == database { return opened }
-		opened = Store(database)
-		if let opened {
-			Tools.take(opened, [])
-		}
-		return opened
-	}
-
-	static var graphed: GraphStore?
-	static var attempted = ""
-
-	static func graph() -> GraphStore? {
-		if let graphed { return graphed }
-		guard let home = GraphStore.home(database), attempted != home else { return nil }
-		attempted = home
-		guard let made = GraphStore(home) else { return nil }
-		graphed = made
-		if !made.remote, let store = open() {
-			made.importLinks(from: store)
-		}
-		return made
-	}
-
-	static func project(_ store: Store, _ root: String, create: Bool = false) -> Int? {
-		if let found = store.rows("SELECT id FROM projects WHERE root = ?", [root]).first { return found.int(0) }
-		guard create, let made = store.rows("INSERT INTO projects (root, state, at) VALUES (?, '', ?) RETURNING id", [root, Tasks.stamp()]).first?.int(0) else { return nil }
-		return made
 	}
 
 	static func listing(_ root: String) -> [String] {

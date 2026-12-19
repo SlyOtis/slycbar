@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Core
+@testable import Kit
 
 func lanesLog(_ commits: [(String, [String], String)]) -> String {
 	commits.map { "\u{1e}" + $0.0 + "\u{1f}" + $0.1.joined(separator: " ") + "\u{1f}" + String($0.0.prefix(3)) + "\u{1f}subject\u{1f}who\u{1f}100\u{1f}" + $0.2 + "\n" }.joined()

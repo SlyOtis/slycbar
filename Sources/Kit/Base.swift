@@ -1,28 +1,28 @@
 import Foundation
 import Store
 
-typealias Json = [String: Any]
+public typealias Json = [String: Any]
 
-enum Base {
-	static let env = ProcessInfo.processInfo.environment
-	static let home = env["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
-	static let cache = env["SLYCBAR_CACHE"] ?? (env["XDG_CACHE_HOME"] ?? home + "/.cache") + "/slycbar"
-	static let tray = cache + "/tray"
-	static let claude = env["CLAUDE_CONFIG_DIR"] ?? home + "/.claude"
-	static let config = (env["CLAUDE_CONFIG_DIR"] ?? home) + "/.claude.json"
-	static let sessions = env["SLYCBAR_SESSIONS"] ?? claude + "/sessions"
-	static let main = "Claude Code-credentials"
-	static let store = "slycbar"
-	static let api = "https://api.anthropic.com/api/oauth"
-	static let token = "https://platform.claude.com/v1/oauth/token"
-	static let client = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-	static let editApp = home + "/Applications/Slyed.app"
-	static let plugin = home + "/.slycbar/plugin"
-	static let agent = "no.slytech.slycbar"
-	static let plist = home + "/Library/LaunchAgents/no.slytech.slycbar.plist"
-	static let bin = home + "/.local/bin/slybar"
+public enum Base {
+	public static let env = ProcessInfo.processInfo.environment
+	public static let home = env["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
+	public static let cache = env["SLYCBAR_CACHE"] ?? (env["XDG_CACHE_HOME"] ?? home + "/.cache") + "/slycbar"
+	public static let tray = cache + "/tray"
+	public static let claude = env["CLAUDE_CONFIG_DIR"] ?? home + "/.claude"
+	public static let config = (env["CLAUDE_CONFIG_DIR"] ?? home) + "/.claude.json"
+	public static let sessions = env["SLYCBAR_SESSIONS"] ?? claude + "/sessions"
+	public static let main = "Claude Code-credentials"
+	public static let store = "slycbar"
+	public static let api = "https://api.anthropic.com/api/oauth"
+	public static let token = "https://platform.claude.com/v1/oauth/token"
+	public static let client = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+	public static let editApp = home + "/Applications/Slyed.app"
+	public static let plugin = home + "/.slycbar/plugin"
+	public static let agent = "no.slytech.slycbar"
+	public static let plist = home + "/Library/LaunchAgents/no.slytech.slycbar.plist"
+	public static let bin = home + "/.local/bin/slybar"
 
-	static let here: String = {
+	public static let here: String = {
 		if let set = env["SLYBAR_HOME"] {
 			return set
 		}
@@ -37,27 +37,27 @@ enum Base {
 		return (try? String(contentsOfFile: home + "/.slycbar/home", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? FileManager.default.currentDirectoryPath
 	}()
 
-	static var now: Double { Date().timeIntervalSince1970 }
+	public static var now: Double { Date().timeIntervalSince1970 }
 
-	static let log = env["SLYCBAR_LOG"]
+	public static let log = env["SLYCBAR_LOG"]
 
-	static func keep(_ text: String) {
+	public static func keep(_ text: String) {
 		guard let log, let store = Index.open() else { return }
 		store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET body = feeds.body || excluded.body, at = excluded.at", [log, text + "\n", ISO8601DateFormatter().string(from: Date())])
 	}
 
-	static func fail(_ message: String, _ code: Int32 = 1) -> Int32 {
+	public static func fail(_ message: String, _ code: Int32 = 1) -> Int32 {
 		FileHandle.standardError.write(Data((message + "\n").utf8))
 		keep(message)
 		return code
 	}
 
-	static func notify(_ view: String, _ root: String) {
+	public static func notify(_ view: String, _ root: String) {
 		guard env["SLYCBAR_FROM"] != "slyed" else { return }
 		DistributedNotificationCenter.default().postNotificationName(Notification.Name("slycbar.changed"), object: view + "\t" + root, userInfo: nil, deliverImmediately: true)
 	}
 
-	static func say(_ text: String) {
+	public static func say(_ text: String) {
 		do {
 			try FileHandle.standardOutput.write(contentsOf: Data((text + "\n").utf8))
 		} catch let error as NSError where (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == Int(EPIPE) {
@@ -66,7 +66,7 @@ enum Base {
 		keep(text)
 	}
 
-	static func tools() -> [String: String] {
+	public static func tools() -> [String: String] {
 		var all = env
 		all["PATH"] = ["/opt/homebrew/bin", home + "/Library/pnpm", home + "/.cargo/bin", home + "/go/bin", home + "/.local/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
 		all["S"] = cache + "/editor/servers"
@@ -74,7 +74,7 @@ enum Base {
 	}
 
 	@discardableResult
-	static func run(_ tool: String, _ args: [String], input: String? = nil, dir: String? = nil, quiet: Bool = true, env: [String: String]? = nil) -> (code: Int32, out: String) {
+	public static func run(_ tool: String, _ args: [String], input: String? = nil, dir: String? = nil, quiet: Bool = true, env: [String: String]? = nil) -> (code: Int32, out: String) {
 		let task = Process()
 		let out = Pipe()
 		let feed = Pipe()
@@ -103,15 +103,15 @@ enum Base {
 		return (task.terminationStatus, String(decoding: data, as: UTF8.self))
 	}
 
-	static func shell(_ command: String, quiet: Bool = true) -> Int32 {
+	public static func shell(_ command: String, quiet: Bool = true) -> Int32 {
 		run("/bin/sh", ["-c", command], quiet: quiet).code
 	}
 
-	static func read(_ path: String) -> String {
+	public static func read(_ path: String) -> String {
 		(try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
 	}
 
-	static func write(_ path: String, _ text: String) {
+	public static func write(_ path: String, _ text: String) {
 		let mode = (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber
 		try? text.write(toFile: path, atomically: true, encoding: .utf8)
 		if let mode {
@@ -119,39 +119,39 @@ enum Base {
 		}
 	}
 
-	static func json(_ path: String) -> Json {
+	public static func json(_ path: String) -> Json {
 		parse(read(path)) ?? [:]
 	}
 
-	static func parse(_ text: String) -> Json? {
+	public static func parse(_ text: String) -> Json? {
 		(try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? Json
 	}
 
-	static func text(_ value: Any, pretty: Bool = false) -> String {
+	public static func text(_ value: Any, pretty: Bool = false) -> String {
 		guard JSONSerialization.isValidJSONObject(value), let data = try? JSONSerialization.data(withJSONObject: value, options: pretty ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes] : [.withoutEscapingSlashes]) else { return "null" }
 		return String(decoding: data, as: UTF8.self)
 	}
 
-	static func edit(_ path: String, _ change: (inout Json) -> Void) {
+	public static func edit(_ path: String, _ change: (inout Json) -> Void) {
 		var all = json(path)
 		change(&all)
 		write(path, text(all))
 	}
 
-	static func modified(_ path: String) -> Double {
+	public static func modified(_ path: String) -> Double {
 		((try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date)?.timeIntervalSince1970 ?? 0
 	}
 
-	static func alive(_ pid: Int) -> Bool {
+	public static func alive(_ pid: Int) -> Bool {
 		pid > 0 && kill(pid_t(pid), 0) == 0
 	}
 
-	static func prepare() {
+	public static func prepare() {
 		signal(SIGPIPE, SIG_IGN)
 		try? FileManager.default.createDirectory(atPath: tray, withIntermediateDirectories: true)
 	}
 
-	static func lock(_ name: String, wait: Bool, stale: Double) -> Bool {
+	public static func lock(_ name: String, wait: Bool, stale: Double) -> Bool {
 		while true {
 			guard let store = Index.open() else { return false }
 			store.exec("DELETE FROM feeds WHERE name = ? AND at < ?", [name, ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -stale))])
@@ -165,11 +165,11 @@ enum Base {
 		}
 	}
 
-	static func unlock(_ name: String) {
+	public static func unlock(_ name: String) {
 		Index.open()?.exec("DELETE FROM feeds WHERE name = ?", [name])
 	}
 
-	static func get(_ url: String, headers: [String: String] = [:], body: Data? = nil) -> (code: Int, text: String) {
+	public static func get(_ url: String, headers: [String: String] = [:], body: Data? = nil) -> (code: Int, text: String) {
 		guard let target = URL(string: url) else { return (0, "") }
 		var request = URLRequest(url: target, timeoutInterval: 15)
 		for (name, value) in headers {

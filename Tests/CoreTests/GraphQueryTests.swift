@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 struct GraphQueryTests {
 	@Test func pathExplainAndAffectedReadTheStoreEdges() throws {

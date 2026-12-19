@@ -2,6 +2,7 @@ import Foundation
 import Store
 import Testing
 @testable import Core
+@testable import Kit
 
 private let worker = "Read every file you will edit in full before the first edit"
 
