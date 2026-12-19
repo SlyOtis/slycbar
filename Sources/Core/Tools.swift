@@ -13,8 +13,8 @@ extension Tools {
 			return 0
 		}
 		let task = Process()
-		task.executableURL = URL(fileURLWithPath: Base.editApp + "/Contents/MacOS/slyed")
-		task.arguments = ["tray", "show"]
+		task.executableURL = URL(fileURLWithPath: Base.barApp + "/Contents/MacOS/slycbar")
+		task.arguments = ["show"]
 		task.environment = Base.env.filter { !$0.key.hasPrefix("CLAUDE") || $0.key == "CLAUDE_CONFIG_DIR" }
 		task.standardInput = FileHandle.nullDevice
 		task.standardOutput = FileHandle.nullDevice
@@ -22,7 +22,7 @@ extension Tools {
 		do {
 			try task.run()
 		} catch {
-			return Base.fail("Slyed is not installed, run slyed install")
+			return Base.fail("slycbar.app is not installed, run slycbar install")
 		}
 		return 0
 	}
