@@ -11,8 +11,8 @@ private struct Owned {
 	var home: String { root + "/home" }
 	var live: String { home + "/.slycbar/slycbar.db" }
 	var apart: String { root + "/apart/slycbar.db" }
-	var installed: String { home + "/.local/bin/slybar" }
-	var built: String { (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slybar" }
+	var installed: String { home + "/.local/bin/slyed" }
+	var built: String { (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slyed" }
 
 	init() {
 		for dir in ["/home/.local/bin", "/cache", "/claude"] {
@@ -54,7 +54,7 @@ private struct Owned {
 	defer { x.remove() }
 	let before = x.behind(x.live)
 	#expect(before == Store.migrations.count - 1)
-	let line = "store: \(x.live) is at step \(before) and this build knows \(Store.migrations.count); only the installed slybar migrates the live store, just install does that"
+	let line = "store: \(x.live) is at step \(before) and this build knows \(Store.migrations.count); only the installed slyed migrates the live store, just install does that"
 	let read = x.run(x.built, x.live, ["settings"])
 	#expect(read.code == 0 && read.out.contains(line), "\(read)")
 	let write = x.run(x.built, x.live, ["settings", "zoom", "1.5"])

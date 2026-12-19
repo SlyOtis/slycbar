@@ -44,10 +44,10 @@ struct Tuning: View {
 		"width": ("Sidebar width", "in points"), "scale": ("Sidebar scale", "the size of the sidebar's text"),
 		"split.preview": ("Preview split", "the editor's share beside a preview"), "split.sides": ("Side by side split", "the left share of a side by side diff"),
 		"split.review": ("Review split", "the diff's share above the review panel"), "split.board": ("Board split", "the lanes' share above the agents"),
-		"workers": ("Worker limit", "how many task workers slybar tasks run keeps going at once"),
+		"workers": ("Worker limit", "how many task workers slyed tasks run keeps going at once"),
 		"idle.ask": ("Idle check", "minutes an idle session waits before Slyed asks if it still waits, is in use or is done"),
 		"context.compact": ("Compact at", "tokens at which a session is told to compact"), "context.clear": ("Clear at", "tokens at which an idle session on a task board is told to clear"),
-		"claude.program": ("Claude command", "the program slybar runs for plans, workers and the judge, SLYCBAR_CLAUDE wins when it is set"),
+		"claude.program": ("Claude command", "the program slyed runs for plans, workers and the judge, SLYCBAR_CLAUDE wins when it is set"),
 		"model.judge": ("Judge model", "the model that judges what memory keeps, MEMORY_JUDGE_MODEL wins when it is set"),
 		"model.planner": ("Planner model", "the rungs of the planner, " + ladder),
 		"model.lead": ("Lead model", "the rungs of the project lead, " + ladder),
@@ -64,7 +64,7 @@ struct Tuning: View {
 		"loop.runs": ("Daily runs", "runs the loop starts per project per day, 0 means no ceiling"),
 		"ollama.address": ("Ollama address", "where Ollama listens for the local rungs, ollama:<model name>"),
 		"ollama.context": ("Ollama context", "tokens of context a local rung runs with, Claude Code needs 32768 at least"),
-		"loop": ("Loop", "on, the loop starts agents on its own within the worker limit, slybar loop on|off in this project"),
+		"loop": ("Loop", "on, the loop starts agents on its own within the worker limit, slyed loop on|off in this project"),
 		"memory.owner": ("Owner", "the git user whose sessions the judge reads, MEMORY_OWNER wins when it is set"),
 		"memory.roots": ("Roots", "folders searched for repos, joined by colons, MEMORY_ROOTS wins when it is set"),
 		"memory.state": ("State folder", "where the judge keeps what it has read, MEMORY_STATE wins when it is set"),
@@ -75,9 +75,9 @@ struct Tuning: View {
 		"vectors.address": ("Ollama address", "where Ollama listens, MEMORY_EMBED_URL wins when it is set"),
 		"vectors.model": ("Embedding model", "the model Ollama embeds with, MEMORY_EMBED_MODEL wins when it is set"),
 		"vectors.memory": ("Memory records", "each record's question and answer"),
-		"vectors.tasks": ("Task and plan text", "task, plan, spec and architecture text is embedded for slybar ask"),
-		"vectors.symbols": ("Code symbols", "symbols with their signature and first lines are embedded for slybar ask"),
-		"vectors.design": ("Design notes", "design text, concepts and image notes are embedded for slybar ask"),
+		"vectors.tasks": ("Task and plan text", "task, plan, spec and architecture text is embedded for slyed ask"),
+		"vectors.symbols": ("Code symbols", "symbols with their signature and first lines are embedded for slyed ask"),
+		"vectors.design": ("Design notes", "design text, concepts and image notes are embedded for slyed ask"),
 		"vectors.again": ("Embed again", "drops the vectors of the embedding model and embeds every memory record anew"),
 		"database": ("Database", "the store of the settings, memory, tasks and reviews, SLYCBAR_DB moves it"),
 		"cache": ("Cache", "the folder of the runs, the logs and the pages Slyed writes, SLYCBAR_CACHE moves it")]
@@ -218,7 +218,7 @@ struct Tuning: View {
 			await MainActor.run {
 				looped[root] = said
 				if ran.code != 0 {
-					model.status = "slybar loop " + (on ? "on" : "off") + " refused in " + model.short(root) + ", exit \(ran.code)"
+					model.status = "slyed loop " + (on ? "on" : "off") + " refused in " + model.short(root) + ", exit \(ran.code)"
 				}
 			}
 		}

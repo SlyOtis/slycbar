@@ -170,7 +170,7 @@ final class Studio: ObservableObject {
 			parts[at] = Sketch(id: one.id, kind: "screen", label: one.label, path: one.path, line: one.line)
 		}
 		let screened = Set(boards.filter { $0.kind == "screens" }.map(\.id))
-		let linked = Dictionary(((try? JSONSerialization.jsonObject(with: call(NSHomeDirectory() + "/.local/bin/slybar", ["design", "graph", "--json"], dir: root).out)) as? [[String: Any]] ?? []).map { ($0["screen"] as? String ?? "", $0) }, uniquingKeysWith: { first, _ in first })
+		let linked = Dictionary(((try? JSONSerialization.jsonObject(with: call(NSHomeDirectory() + "/.local/bin/slyed", ["design", "graph", "--json"], dir: root).out)) as? [[String: Any]] ?? []).map { ($0["screen"] as? String ?? "", $0) }, uniquingKeysWith: { first, _ in first })
 		var shown: [String: [Capture]] = [:]
 		if let project, let graph = Insight.graph() {
 			for row in graph.rows("SELECT source, target, path, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM edges WHERE project = $1::int AND source_kind = 'screen' AND rel = 'shows' AND target_kind = 'image' ORDER BY seq", [project]) {
@@ -192,7 +192,7 @@ final class Studio: ObservableObject {
 			Sketch(id: "i:\(shot.id)", kind: "inspiration", label: (shot.name as NSString).deletingPathExtension, image: shot.id, width: shot.width, height: shot.height, group: boards.first { $0.id == shot.board }?.name ?? "")
 		}
 		let all = parts + unmatched + ink
-		let hint = project == nil && shots.isEmpty ? "Nothing to draw: slybar index builds the code index, slybar design shot <url|file.html> adds the first screenshot" : project == nil ? "No code index of this project: slybar index builds it" : shots.isEmpty ? "No screenshot: slybar design shot <url|file.html> captures a screen" : ""
+		let hint = project == nil && shots.isEmpty ? "Nothing to draw: slyed index builds the code index, slyed design shot <url|file.html> adds the first screenshot" : project == nil ? "No code index of this project: slyed index builds it" : shots.isEmpty ? "No screenshot: slyed design shot <url|file.html> captures a screen" : ""
 		return (root, all, ties, lay(all, ties), captured, hint)
 	}
 }

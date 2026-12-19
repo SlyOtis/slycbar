@@ -405,7 +405,7 @@ struct Shell: View {
 			Toggles {
 				Icon(name: "rectangle.split.3x1", on: chat && !model.graph && !model.drawing, size: 11, tip: "Agents: the live work of every session below the lanes") { model.lower(false) }
 				Icon(name: "circle.hexagongrid", on: chat && model.graph, size: 11, tip: "Graph: sessions, agents, tasks, commits and the files they changed, in 3D and live") { model.lower(true) }
-				Icon(name: "point.3.connected.trianglepath.dotted", on: chat && model.drawing, size: 11, tip: "Drawing: the folders, files, symbols, dependencies, plans and records of the repo, drawn from slybar graph") { model.lower(false, true) }
+				Icon(name: "point.3.connected.trianglepath.dotted", on: chat && model.drawing, size: 11, tip: "Drawing: the folders, files, symbols, dependencies, plans and records of the repo, drawn from slyed graph") { model.lower(false, true) }
 			}
 		} else if !model.inspected.isEmpty {
 			Text(model.short(model.inspected)).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)

@@ -4,7 +4,7 @@ extension Work {
 	func record(_ a: [String]) -> Int32 {
 		guard a.count == 4 else {
 			err("""
-			slybar space log <event> <tool> <session id> <folder>
+			slycbar space log <event> <tool> <session id> <folder>
 
 			Called by the space_guard hook. Appends to ~/.claude/space-n-resources.log (SPACE_LOG) one tab separated row
 			per process of the calling claude session that is not logged yet: epoch, session id, claude pid, origin, tool,
@@ -19,7 +19,7 @@ extension Work {
 		try? fm.createDirectory(atPath: dirname(log), withIntermediateDirectories: true)
 		if !exists(log) { fm.createFile(atPath: log, contents: nil) }
 		guard let h = FileHandle(forWritingAtPath: log) else {
-			err("slybar space log: cannot write \(log)\n")
+			err("slycbar space log: cannot write \(log)\n")
 			return 1
 		}
 		try? h.close()

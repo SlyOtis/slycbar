@@ -87,7 +87,7 @@ struct Outline: View {
 					Rectangle().fill(Ink.well)
 					VStack(spacing: 2) {
 						Text(one.label).font(.system(size: 11, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-						Icon(name: "camera", tip: "Capture \(one.label): slybar design shot with the url or .html file in the field") { studio.capture(one) }
+						Icon(name: "camera", tip: "Capture \(one.label): slyed design shot with the url or .html file in the field") { studio.capture(one) }
 					}
 					.padding(.horizontal, 6)
 				}

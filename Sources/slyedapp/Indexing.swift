@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// The runs of `slybar index` in progress, from the store feeds `index:<root>` that `Core.Progress` writes: the phase,
+// The runs of `slyed index` in progress, from the store feeds `index:<root>` that `Core.Progress` writes: the phase,
 // the files done of the total and the path read now, relative to the root. The feeds are read off the main thread every
 // 300 ms while a run is active: while `Model.indexing` holds a root that `Model.reindex` started (`held`), after a wake,
 // or once a probe every 5 s finds a feed of a run started outside Slyed; polling turns slow again when the run ends. A

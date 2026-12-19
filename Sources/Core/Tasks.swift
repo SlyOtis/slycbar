@@ -6,7 +6,7 @@ extension Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
 	static let kinds = ["feature", "bug", "check"]
 	static let askable = ["frontend": ["name", "component"], "data": ["name", "drop"], "access": ["holder", "level"], "backend": ["contract"]]
-	static let usage = "usage: slybar tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|events [--since <id>] [--json]|rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]|target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]|where <id> [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
+	static let usage = "usage: slyed tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|events [--since <id>] [--json]|rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]|target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]|where <id> [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static var board: String { main + "/.claude/tasks" }
 	static var name: String { (main as NSString).lastPathComponent }
@@ -137,7 +137,7 @@ extension Tasks {
 	}
 
 	static func missing(_ id: String) -> Int32 {
-		Base.fail("task \(id): not in the task store \(Index.database), slybar tasks upgrade takes .claude/tasks in", 2)
+		Base.fail("task \(id): not in the task store \(Index.database), slyed tasks upgrade takes .claude/tasks in", 2)
 	}
 
 	static func members(_ project: Int, _ plan: Int) -> [Int] {
@@ -161,7 +161,7 @@ extension Tasks {
 		return store.rows("INSERT INTO task_revisions (project_id, task_id, agent, at, key, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id", [project, task, by, now, key, from, to]).first?.int(0) ?? 0
 	}
 
-	// One row per task write, read after an id by `slybar tasks events`: created, field, edge, status, claimed, released.
+	// One row per task write, read after an id by `slyed tasks events`: created, field, edge, status, claimed, released.
 	static func event(_ store: Store, _ project: Int, _ task: Int, _ kind: String, _ field: String = "", _ old: String? = nil, _ new: String? = nil, by: String = agent) {
 		store.exec("INSERT INTO task_events (project, task, kind, field, old, new, by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [project, task, kind, field, old, new, by, stamp()])
 	}
@@ -224,7 +224,7 @@ extension Tasks {
 		let session = get(file, "session")
 		let sid = Review.session()["sessionId"] as? String ?? ""
 		guard session.isEmpty || session != sid else { return }
-		let words = "Task \(task) changed in revision \(revision): \(what). Stop what you are doing, re-read it with slybar tasks brief \(task) and work from the latest."
+		let words = "Task \(task) changed in revision \(revision): \(what). Stop what you are doing, re-read it with slyed tasks brief \(task) and work from the latest."
 		Base.say(Boxes.mark(graph, project, task, session, ("task", String(task), String(revision)), commit: "", who: agent, since: "revision \(revision)", words: words))
 	}
 
@@ -377,7 +377,7 @@ extension Tasks {
 
 	private static func routed(_ args: [String]) -> Int32 {
 		guard !main.isEmpty else { return Base.fail("tasks: not inside a git repository", 2) }
-		guard args.first == "answer" || Consent.allows(main, "tasks") else { return Base.fail("tasks: tasks are off for \(main); slybar project on tasks turns them on", 3) }
+		guard args.first == "answer" || Consent.allows(main, "tasks") else { return Base.fail("tasks: tasks are off for \(main); slyed project on tasks turns them on", 3) }
 		guard let graph = Index.graph() else { return Base.fail("tasks: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
 		if let store = store() { imports(graph, store) }
 		let rest = Array(args.dropFirst())
@@ -534,7 +534,7 @@ extension Tasks {
 			let branch = get(file, "tree")
 			put(file, "session", "")
 			put(file, "status", "draft")
-			Base.say("release: task \(get(file, "id")) was quiet \(Int((Date().timeIntervalSince1970 - last) / 86400)) days under \(session.isEmpty ? "no session" : session), draft again, \(branch) kept; slybar tasks tree \(get(file, "id")) takes it up")
+			Base.say("release: task \(get(file, "id")) was quiet \(Int((Date().timeIntervalSince1970 - last) / 86400)) days under \(session.isEmpty ? "no session" : session), draft again, \(branch) kept; slyed tasks tree \(get(file, "id")) takes it up")
 		}
 	}
 
@@ -635,10 +635,10 @@ extension Tasks {
 			Base.say("clear: no task is doing, in review or in testing, the board holds every task")
 		}
 		if Consent.allows(main, "scout"), Scout.due() {
-			Base.say(Improve.start(main, ["scout", "fetch"], "scout") ? "scout: the daily fetch of the sources started in the background, slybar scout search reads it" : "scout: due and did not start")
+			Base.say(Improve.start(main, ["scout", "fetch"], "scout") ? "scout: the daily fetch of the sources started in the background, slyed scout search reads it" : "scout: due and did not start")
 		}
 		if Improve.due(main) {
-			Base.say(Improve.start(main, ["improve"], Improve.feed(main)) ? "improve: started in the background for \(name), the run is stored, slybar improve history lists it" : "improve: due for \(name) and did not start")
+			Base.say(Improve.start(main, ["improve"], Improve.feed(main)) ? "improve: started in the background for \(name), the run is stored, slyed improve history lists it" : "improve: due for \(name) and did not start")
 		}
 		return 0
 	}
@@ -655,7 +655,7 @@ extension Tasks {
 		case "documentation":
 			return Base.fail("focus: documentation runs last and is never the focus", 2)
 		default:
-			guard domains.contains(domain) else { return Base.fail("usage: slybar tasks focus [" + domains.dropLast().joined(separator: "|") + "|none]", 2) }
+			guard domains.contains(domain) else { return Base.fail("usage: slyed tasks focus [" + domains.dropLast().joined(separator: "|") + "|none]", 2) }
 			keep("focus", domain)
 			return next()
 		}
@@ -669,7 +669,7 @@ extension Tasks {
 			size = args[at + 1]
 			args.removeSubrange(at...(at + 1))
 		}
-		guard args.count >= 4 else { return Base.fail("usage: slybar tasks take \"<title>\" <slug> <feature|bug|check> <" + domains.joined(separator: "|") + "> [words] [--size s|m|l|xl] [--anyway]", 2) }
+		guard args.count >= 4 else { return Base.fail("usage: slyed tasks take \"<title>\" <slug> <feature|bug|check> <" + domains.joined(separator: "|") + "> [words] [--size s|m|l|xl] [--anyway]", 2) }
 		let (title, slug, kind, domain) = (args[0], args[1], args[2], args[3])
 		if let why = named(kind, domain) { return Base.fail(why, 2) }
 		if !size.isEmpty, sized(size) == nil { return Base.fail("size: \(size) is none of " + sizes.joined(separator: " "), 2) }
@@ -736,7 +736,7 @@ extension Tasks {
 	static func plan(_ args: [String]) -> Int32 {
 		let parts = Order.split(args)
 		let order = Order.compose(parts.words, about: parts.about)
-		guard !parts.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Base.fail("usage: slybar tasks plan \"<the order in words>\" [--about \"<label>: <value>\"]", 2) }
+		guard !parts.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Base.fail("usage: slyed tasks plan \"<the order in words>\" [--about \"<label>: <value>\"]", 2) }
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let rung = Roles.rung("planner", 0)
 		let began = Roles.now()
@@ -774,7 +774,7 @@ extension Tasks {
 		}
 		if let failed { return Base.fail("plan: the review was not opened: " + failed) }
 		Base.say("review: \(found?["plan"] as? Int ?? 0)" + (found?["editor"] == nil ? "" : ", Slyed did not open it"))
-		Base.say("approve every hunk in Slyed, then slybar tasks run \(plan)")
+		Base.say("approve every hunk in Slyed, then slyed tasks run \(plan)")
 		return 0
 	}
 
@@ -878,7 +878,7 @@ extension Tasks {
 	}
 
 	static func distribute(_ args: [String]) -> Int32 {
-		guard args.count <= 1 else { return Base.fail("usage: slybar tasks run [<plan id>]", 2) }
+		guard args.count <= 1 else { return Base.fail("usage: slyed tasks run [<plan id>]", 2) }
 		guard let store = store(), let exe = Bundle.main.executablePath else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let held = store.rows("SELECT id FROM plans WHERE project_id = ? ORDER BY id", [project]).map { $0.int(0) }
 		let chosen = args.first.map { text in held.filter { String($0) == text } } ?? held
@@ -887,7 +887,7 @@ extension Tasks {
 		for plan in chosen {
 			let ids = members(project, plan).map(String.init)
 			guard Review.approved(store, plan) else {
-				Base.say("plan \(plan): not approved in Slyed, slybar review \(store.rows("SELECT id FROM reviews WHERE plan_id = ? ORDER BY id DESC", [plan]).first?.int(0) ?? 0) status")
+				Base.say("plan \(plan): not approved in Slyed, slyed review \(store.rows("SELECT id FROM reviews WHERE plan_id = ? ORDER BY id DESC", [plan]).first?.int(0) ?? 0) status")
 				continue
 			}
 			drafts += ids.compactMap { id in find(id).flatMap { get($0, "status") == "draft" ? (id, items($0, "depends").map { $0.filter(\.isNumber) }, items($0, "scope")) : nil } }
@@ -931,7 +931,7 @@ extension Tasks {
 	}
 
 	static func label(_ args: [String]) -> Int32 {
-		guard args.count == 3 || args.count == 4 else { return Base.fail("usage: slybar tasks label <id> <feature|bug|check> <" + domains.joined(separator: "|") + "> [" + sizes.joined(separator: "|") + "]", 2) }
+		guard args.count == 3 || args.count == 4 else { return Base.fail("usage: slyed tasks label <id> <feature|bug|check> <" + domains.joined(separator: "|") + "> [" + sizes.joined(separator: "|") + "]", 2) }
 		if let why = named(args[1], args[2]) { return Base.fail(why, 2) }
 		if args.count == 4, sized(args[3]) == nil { return Base.fail("size: \(args[3]) is none of " + sizes.joined(separator: " "), 2) }
 		guard let file = find(args[0]) else { return missing(args[0]) }
@@ -943,7 +943,7 @@ extension Tasks {
 	}
 
 	static func scope(_ args: [String]) -> Int32 {
-		guard let id = args.first else { return Base.fail("usage: slybar tasks scope <id> [path|glob ...]", 2) }
+		guard let id = args.first else { return Base.fail("usage: slyed tasks scope <id> [path|glob ...]", 2) }
 		guard let file = find(id) else { return missing(id) }
 		let paths = Array(args.dropFirst())
 		guard !paths.isEmpty else {
@@ -963,7 +963,7 @@ extension Tasks {
 	}
 
 	static func steps(_ args: [String]) -> Int32 {
-		guard args.count == 1 else { return Base.fail("usage: slybar tasks steps <id> with one path:line symbol what per line on stdin, symbol - for none", 2) }
+		guard args.count == 1 else { return Base.fail("usage: slyed tasks steps <id> with one path:line symbol what per line on stdin, symbol - for none", 2) }
 		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
 		let task = row(file)
 		let said = isatty(0) == 1 ? "" : piped()
@@ -1028,7 +1028,7 @@ extension Tasks {
 	}
 
 	static func align(_ args: [String]) -> Int32 {
-		guard args.count == 1 else { return Base.fail("usage: slybar tasks align <id>", 2) }
+		guard args.count == 1 else { return Base.fail("usage: slyed tasks align <id>", 2) }
 		guard let file = find(args[0]) else { return missing(args[0]) }
 		let lines = aligned(file)
 		Base.say(lines.isEmpty ? "align: no open task and none done in the last 14 days shares a file or a symbol with \(args[0])" : "align: \(args[0]) shares with")
@@ -1049,7 +1049,7 @@ extension Tasks {
 		let left = tree.isEmpty ? 0 : dirty(tree).count
 		put(file, "session", "")
 		put(file, "status", "draft")
-		Base.say("task \(id): stopped, draft again, \(branch) kept with \(left) uncommitted files; slybar tasks tree \(id) takes it up")
+		Base.say("task \(id): stopped, draft again, \(branch) kept with \(left) uncommitted files; slyed tasks tree \(id) takes it up")
 		release()
 		return 0
 	}
@@ -1063,7 +1063,7 @@ extension Tasks {
 			return 2
 		}
 		if !planned, get(file, "status") == "draft", let front = picks(1, queue()).chosen.first, front.id != id {
-			Base.say("task \(id): not next, task \(front.id) is; slybar tasks next names the order, slybar tasks tree \(front.id) takes it up")
+			Base.say("task \(id): not next, task \(front.id) is; slyed tasks next names the order, slyed tasks tree \(front.id) takes it up")
 			return 3
 		}
 		let sid = Review.session()["sessionId"] as? String ?? ""
@@ -1154,11 +1154,11 @@ extension Tasks {
 		for one in ids {
 			guard let held = find(one) else { return missing(one) }
 			if items(held, "scope").isEmpty {
-				Base.say("task \(one): declares no scope; slybar tasks scope \(one) <path ...> lists the paths it owns, the authority serve, next and brief read")
+				Base.say("task \(one): declares no scope; slyed tasks scope \(one) <path ...> lists the paths it owns, the authority serve, next and brief read")
 				return 3
 			}
 			if store()?.rows("SELECT 1 FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Trace' LIMIT 1", [project, row(held)]).isEmpty ?? true {
-				Base.say("task \(one): no Trace section; slybar tasks section \(one) Trace writes it from stdin")
+				Base.say("task \(one): no Trace section; slyed tasks section \(one) Trace writes it from stdin")
 				return 3
 			}
 		}
@@ -1168,7 +1168,7 @@ extension Tasks {
 	static func fanout(_ args: [String]) -> Int32 {
 		guard facts["fanout"] as? Bool == true else { return Base.fail("fanout: off for \(name), .claude/slyed.json turns it on with \"fanout\": true", 2) }
 		if args.first == "waves" { return waves(Array(args.dropFirst())) }
-		guard args.count == 2, let count = Int(args[1]), (2...6).contains(count) else { return Base.fail("usage: slybar tasks fanout <id> <n>, n from 2 to 6|fanout waves [limit]", 2) }
+		guard args.count == 2, let count = Int(args[1]), (2...6).contains(count) else { return Base.fail("usage: slyed tasks fanout <id> <n>, n from 2 to 6|fanout waves [limit]", 2) }
 		let id = args[0]
 		guard let file = find(id) else { return missing(id) }
 		let branch = get(file, "tree")
@@ -1209,7 +1209,7 @@ extension Tasks {
 		}
 		put(file, "fanout", "[" + made.joined(separator: ", ") + "]")
 		put(file, "status", "doing")
-		Base.say("task \(id): doing in \(count) trees; slybar tasks gate \(id) gates each, slybar tasks serve \(id) takes the one that passed with the smallest diff")
+		Base.say("task \(id): doing in \(count) trees; slyed tasks gate \(id) gates each, slyed tasks serve \(id) takes the one that passed with the smallest diff")
 		return 0
 	}
 
@@ -1234,7 +1234,7 @@ extension Tasks {
 
 	static func waves(_ args: [String]) -> Int32 {
 		let limit = args.first.flatMap { Int($0) } ?? facts["wave"] as? Int ?? 3
-		guard args.count <= 1, limit > 0 else { return Base.fail("usage: slybar tasks fanout waves [limit]", 2) }
+		guard args.count <= 1, limit > 0 else { return Base.fail("usage: slyed tasks fanout waves [limit]", 2) }
 		let open = queue().map(\.file)
 		let drafts = open.filter { get($0, "status") == "draft" }.map { (get($0, "id"), items($0, "depends").map { $0.filter(\.isNumber) }, items($0, "scope")) }
 		let done = Set(files(status: ["done"]).map { String(row($0)) })
@@ -1289,7 +1289,7 @@ extension Tasks {
 			}
 		}
 		guard let chosen = passed.min(by: { $0.lines < $1.lines }) else {
-			Base.say("task \(id): no attempt of \(attempts.joined(separator: " ")) passed the gate at its head; slybar tasks gate \(id), nothing served")
+			Base.say("task \(id): no attempt of \(attempts.joined(separator: " ")) passed the gate at its head; slyed tasks gate \(id), nothing served")
 			return 3
 		}
 		put(file, "tree", chosen.branch)
@@ -1308,7 +1308,7 @@ extension Tasks {
 	static func regrade(_ args: [String]) -> Int32 {
 		guard facts["regrade"] as? Bool == true else { return Base.fail("regrade: off for \(name), .claude/slyed.json turns it on with \"regrade\": true", 2) }
 		let days = args.isEmpty ? 7 : Int(args[0]) ?? 0
-		guard args.count <= 1, days > 0 else { return Base.fail("usage: slybar tasks regrade [days]", 2) }
+		guard args.count <= 1, days > 0 else { return Base.fail("usage: slyed tasks regrade [days]", 2) }
 		guard !gating.isEmpty else { return Base.fail("regrade: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\"", 2) }
 		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let since = Date().addingTimeInterval(-Double(days) * 86400)
@@ -1384,7 +1384,7 @@ extension Tasks {
 	static func mutate(_ args: [String]) -> Int32 {
 		guard facts["mutate"] as? Bool == true else { return Base.fail("mutate: off for \(name), .claude/slyed.json turns it on with \"mutate\": true", 2) }
 		let most = args.count == 2 ? Int(args[1]) ?? 0 : 8
-		guard (1...2).contains(args.count), most > 0 else { return Base.fail("usage: slybar tasks mutate <id> [most mutants, 8]", 2) }
+		guard (1...2).contains(args.count), most > 0 else { return Base.fail("usage: slyed tasks mutate <id> [most mutants, 8]", 2) }
 		let id = args[0]
 		guard let file = find(id) else { return missing(id) }
 		guard !gating.isEmpty else { return Base.fail("mutate: no gate, .claude/slyed.json names it once as \"gate\": \"<command>\", so nothing can say a mutant is caught", 2) }
@@ -1450,7 +1450,7 @@ extension Tasks {
 		}
 		checks += items(file, "scope").map { entry in ("scope \(entry)", changed.contains { owned([entry], $0) }) }
 		guard !checks.isEmpty else {
-			Base.say("grade: task \(id) is size \(get(file, "size")) and holds no steps and no scope to hold the diff to; slybar tasks steps \(id), done refused")
+			Base.say("grade: task \(id) is size \(get(file, "size")) and holds no steps and no scope to hold the diff to; slyed tasks steps \(id), done refused")
 			return 3
 		}
 		let untouched = checks.filter { !$0.touched }
@@ -1489,7 +1489,7 @@ extension Tasks {
 			}
 			let state = git(["merge-base", "--is-ancestor", work, dev]).code == 0 ? "" : gated(work)
 			if !state.isEmpty {
-				Base.say("task \(id): \(state); a pass counts only at the HEAD it ran on, slybar tasks gate \(id), nothing served")
+				Base.say("task \(id): \(state); a pass counts only at the HEAD it ran on, slyed tasks gate \(id), nothing served")
 				return 3
 			}
 		}
@@ -1521,7 +1521,7 @@ extension Tasks {
 				guard let ran = locked("\(gating) in \((main as NSString).lastPathComponent)", { execute(main) }) else { return Base.fail("gate: another gate has held the lock for thirty minutes", 4) }
 				if ran.code != 0 {
 					git(["reset", "-q", "--merge", held])
-					Base.say("task \(id): the gate fails on \(dev) with \(work) merged, \(dev) is back at \(git(["rev-parse", "--short", "HEAD"]).out); merge \(dev) into the tree and run slybar tasks gate \(id)")
+					Base.say("task \(id): the gate fails on \(dev) with \(work) merged, \(dev) is back at \(git(["rev-parse", "--short", "HEAD"]).out); merge \(dev) into the tree and run slyed tasks gate \(id)")
 					Base.say(ran.out)
 					return 5
 				}
@@ -1613,9 +1613,9 @@ extension Tasks {
 			}
 			rest.removeFirst(2)
 		}
-		guard rest.isEmpty, let due = at ?? (every > 0 ? Date().addingTimeInterval(TimeInterval(every)) : nil), due > Date() else { return Base.fail("usage: slybar tasks pass [--at <iso, in the future>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel", 2) }
+		guard rest.isEmpty, let due = at ?? (every > 0 ? Date().addingTimeInterval(TimeInterval(every)) : nil), due > Date() else { return Base.fail("usage: slyed tasks pass [--at <iso, in the future>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel", 2) }
 		store.exec("INSERT INTO task_schedules (project_id, kind, due, every, agent, at) VALUES (?, 'pass', ?, ?, ?, ?)", [project, iso.string(from: due), every, agent, stamp()])
-		Base.say("pass: scheduled for \(iso.string(from: due))" + (every > 0 ? ", then every \(every) s" : "") + "; slybar tasks next and board run it when due")
+		Base.say("pass: scheduled for \(iso.string(from: due))" + (every > 0 ? ", then every \(every) s" : "") + "; slyed tasks next and board run it when due")
 		return 0
 	}
 
@@ -1688,7 +1688,7 @@ extension Tasks {
 		let unchecked = each("--unchecked")
 		let anyway = args.contains("--anyway")
 		args.removeAll { $0 == "--anyway" }
-		guard args.count >= 3 else { return Base.fail("usage: slybar tasks ask <id|session> <Q<n>> <words, one sentence that stands on its own: what it is about, with the names, values or files it concerns, so someone who has not read the chat can answer it> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<what was not checked>\" ...] [--anyway]; a step the user does by hand: slybar tasks ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]", 2) }
+		guard args.count >= 3 else { return Base.fail("usage: slyed tasks ask <id|session> <Q<n>> <words, one sentence that stands on its own: what it is about, with the names, values or files it concerns, so someone who has not read the chat can answer it> --why \"<at least 6 words>\" [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<what was not checked>\" ...] [--anyway]; a step the user does by hand: slyed tasks ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]", 2) }
 		guard ["text", "yes-no", "choice", "todo", "decision"].contains(shape) else { return Base.fail("ask: --shape \(shape) is not a shape, it is text, yes-no, choice, todo or decision", 2) }
 		if shape == "choice", choices.count < 2 { return Base.fail("ask: --shape choice needs --choices with at least two entries, \"a|b\"", 2) }
 		if shape != "choice", !choices.isEmpty { return Base.fail("ask: --choices belongs to --shape choice, and the shape is \(shape)", 2) }
@@ -1709,7 +1709,7 @@ extension Tasks {
 				return 3
 			}
 			let label = question(file, text, "", shape, [], label: args[1], session: owner, command: command, link: link)
-			Base.say("\(file == nil ? "session " : "task ")\(args[0]): \(label) " + (shape == "todo" ? "open as a todo for the user" : "recorded as a decision for the user to see") + ", " + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slybar tasks questions opens it"))
+			Base.say("\(file == nil ? "session " : "task ")\(args[0]): \(label) " + (shape == "todo" ? "open as a todo for the user" : "recorded as a decision for the user to see") + ", " + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slyed tasks questions opens it"))
 			return 0
 		}
 		guard why.split(separator: " ").count >= 6 else { return Base.fail("ask: --why says in at least six words what cannot be decided without the answer", 2) }
@@ -1717,7 +1717,7 @@ extension Tasks {
 		if let file {
 			let domain = get(file, "domain")
 			let topics = get(file, "type") == "bug" && domain != "documentation" ? ["behaviour"] : askable[domain] ?? []
-			guard !topics.isEmpty else { return Base.fail(domain.isEmpty ? "ask: task \(args[0]) has no domain, slybar tasks label \(args[0]) sets it" : "ask: \(domain) asks nothing, it is written from what was built", 2) }
+			guard !topics.isEmpty else { return Base.fail(domain.isEmpty ? "ask: task \(args[0]) has no domain, slyed tasks label \(args[0]) sets it" : "ask: \(domain) asks nothing, it is written from what was built", 2) }
 			guard topics.contains(about) else { return Base.fail("ask: task \(args[0]) is \(get(file, "type")) in \(domain), which asks only about " + topics.joined(separator: " or ") + "; --about names what the question is about, and the rest the code or an earlier ruling answers", 2) }
 		}
 		let task = file.map(row)
@@ -1734,11 +1734,11 @@ extension Tasks {
 			Base.say("answered before as \(same.ref), \(Memory.number(same.score)) alike, so it is not asked again:")
 			Base.say("  Q " + same.q)
 			Base.say("  A " + same.a)
-			Base.say("slybar tasks ask ... --anyway asks it all the same")
+			Base.say("slyed tasks ask ... --anyway asks it all the same")
 			return 3
 		}
 		question(file, text, why, shape, choices, label: args[1], session: owner, options: options, summary: summary, unchecked: unchecked)
-		Base.say("\(file == nil ? "session " : "task ")\(args[0]): \(args[1]) " + (replaced ? "replaced" : "open") + (file == nil ? ", " : ", blocked, ") + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slybar tasks questions opens it"))
+		Base.say("\(file == nil ? "session " : "task ")\(args[0]): \(args[1]) " + (replaced ? "replaced" : "open") + (file == nil ? ", " : ", blocked, ") + (questions([], quiet: true) == 0 ? "now before the user in Slyed" : "Slyed did not open it, slyed tasks questions opens it"))
 		if !near.isEmpty {
 			Base.say("answered before")
 			near.prefix(4).forEach { Base.say("  \($0.ref)  \(Memory.number($0.score))  Q \($0.q)\n    A \($0.a)") }
@@ -1844,7 +1844,7 @@ extension Tasks {
 		let kind = ["todo": "step", "decision": "decision"][held.text(3)] ?? "question"
 		var message = "The user answered the question \(asked): " + words
 		switch (outcome, kind) {
-		case ("deleted", _): message = "The user deleted the \(kind) \(asked). You decide whether the work on it stops; if the task should close, record that as a new item with slybar tasks ask, nothing closes by itself."
+		case ("deleted", _): message = "The user deleted the \(kind) \(asked). You decide whether the work on it stops; if the task should close, record that as a new item with slyed tasks ask, nothing closes by itself."
 		case ("dismissed", _): message = "The user dismissed the step \(asked), it is not to be done."
 		case ("done", "decision"): message = "The user let your decision \(asked) stand."
 		case (_, "step"): message = "The user did the step \(asked) by hand."
@@ -1876,7 +1876,7 @@ extension Tasks {
 		let ends = ["withdrawn", "done", "dismissed", "deleted"]
 		let outcome = ends.first { given.contains("--" + $0) }
 		let args = given.filter { !ends.map { "--" + $0 }.contains($0) }
-		guard args.count >= (outcome == nil ? 3 : 2) else { return Base.fail("usage: slybar tasks answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]; --withdrawn closes a question that no longer needs an answer, --done and --dismissed close a todo, --done lets a decision stand, --deleted is the user's delete", 2) }
+		guard args.count >= (outcome == nil ? 3 : 2) else { return Base.fail("usage: slyed tasks answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]; --withdrawn closes a question that no longer needs an answer, --done and --dismissed close a todo, --done lets a decision stand, --deleted is the user's delete", 2) }
 		guard let store = store() else { return missing(args[0]) }
 		let file = find(args[0])
 		guard file != nil || !store.rows("SELECT 1 FROM questions WHERE project_id = ? AND task_id IS NULL AND session = ? LIMIT 1", [project, args[0]]).isEmpty else { return missing(args[0]) }
@@ -2148,7 +2148,7 @@ extension Tasks {
 			}
 			let base = get(file, "base")
 			if !shown.isEmpty, items(file, "images").isEmpty, !git(["diff", "--name-only", base.isEmpty ? "origin/main" : base, work, "--"] + shown).out.isEmpty {
-				Base.say("task \(id): touches \(shown.joined(separator: " ")) and holds no image, slybar design add <file> --board screens, then slybar tasks put \(id) images [<image id>]")
+				Base.say("task \(id): touches \(shown.joined(separator: " ")) and holds no image, slyed design add <file> --board screens, then slyed tasks put \(id) images [<image id>]")
 				lacking = true
 			}
 			if !local, number.isEmpty {
@@ -2229,7 +2229,7 @@ extension Tasks {
 		let apply = given.contains("--apply")
 		let args = given.filter { $0 != "--apply" }
 		let mode = args.first ?? "stop"
-		guard args.count <= 1, ["stop", "remove", "keep"].contains(mode) else { return Base.fail("usage: slybar tasks close [stop|remove|keep] [--apply]", 2) }
+		guard args.count <= 1, ["stop", "remove", "keep"].contains(mode) else { return Base.fail("usage: slyed tasks close [stop|remove|keep] [--apply]", 2) }
 		Base.say(apply ? "close: applied" : "close: preview, nothing is changed; --apply does it")
 		Base.say("trees")
 		let owners = byTree()
@@ -2361,7 +2361,7 @@ extension Tasks {
 	}
 
 	static func section(_ args: [String]) -> Int32 {
-		guard args.count >= 2 else { return Base.fail("usage: slybar tasks section <id> <heading> with the section read from stdin, or printed when stdin is a terminal", 2) }
+		guard args.count >= 2 else { return Base.fail("usage: slyed tasks section <id> <heading> with the section read from stdin, or printed when stdin is a terminal", 2) }
 		guard let file = find(args[0]) else { return missing(args[0]) }
 		let heading = args.dropFirst().joined(separator: " ")
 		if isatty(0) == 1 {
@@ -2377,7 +2377,7 @@ extension Tasks {
 	}
 
 	static func show(_ args: [String]) -> Int32 {
-		guard let id = args.first else { return Base.fail("usage: slybar tasks show <id>", 2) }
+		guard let id = args.first else { return Base.fail("usage: slyed tasks show <id>", 2) }
 		guard let file = find(id), let store = store() else { return missing(id) }
 		let task = row(file)
 		func list(_ title: String, _ lines: [String]) {
@@ -2423,7 +2423,7 @@ extension Tasks {
 			role = rest[at + 1] == "task" ? "" : rest[at + 1]
 			rest.removeSubrange(at...(at + 1))
 		}
-		guard let id = rest.first else { return Base.fail("usage: slybar tasks brief <id> [--for <agent>]", 2) }
+		guard let id = rest.first else { return Base.fail("usage: slyed tasks brief <id> [--for <agent>]", 2) }
 		guard let file = find(id), let store = store() else { return missing(id) }
 		let task = row(file)
 		let limit = 8000
@@ -2494,7 +2494,7 @@ extension Tasks {
 			say("budget: " + (["\(budget.turns) turns", budget.model, budget.effort].filter { !$0.isEmpty }.joined(separator: ", ")))
 			say("partial: at \(budget.turns * 4 / 5) turns, stop and hand back partial: with what remains")
 		} else {
-			say("budget: no size, slybar tasks label \(id) <feature|bug|check> <domain> <" + sizes.joined(separator: "|") + ">")
+			say("budget: no size, slyed tasks label \(id) <feature|bug|check> <domain> <" + sizes.joined(separator: "|") + ">")
 		}
 		say("words")
 		words.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.forEach { say("  " + $0, whole: true) }
@@ -2571,7 +2571,7 @@ extension Tasks {
 		say("instructions")
 		say("  " + (instructions.isEmpty ? "none" : instructions.joined(separator: " ")))
 		if get(file, "domain") == "frontend", let spec = Design.spec(store, project, nil) {
-			say("design, the chosen spec, slybar design get")
+			say("design, the chosen spec, slyed design get")
 			Design.lines(spec).forEach { say("  " + $0) }
 		}
 		let shown = role.isEmpty ? code : code.filter { covers(reach, $0.path) }
@@ -2622,7 +2622,7 @@ extension Tasks {
 		}
 		let moves = store.rows("SELECT at, agent, key, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? AND key IN ('status', 'gate', 'note', 'question', 'answer', 'section', 'accept') ORDER BY id DESC LIMIT 6", [project, task])
 		if !moves.isEmpty {
-			say("activity, slybar tasks activity \(id)")
+			say("activity, slyed tasks activity \(id)")
 			moves.reversed().forEach { say("  \($0.text(0).prefix(16)) \($0.text(1)) \($0.text(2)) \($0.has(3) ? $0.text(3) : "-")") }
 		}
 		say("commits")
@@ -2775,7 +2775,7 @@ extension Tasks {
 			}
 		}
 		Base.say("kind: \(renamed) tasks moved from fix to bug in the store")
-		Base.say("no domain: \(bare.count) open, each takes slybar tasks label <id> <feature|bug|check> <domain>")
+		Base.say("no domain: \(bare.count) open, each takes slyed tasks label <id> <feature|bug|check> <domain>")
 		bare.forEach(Base.say)
 		return backfill()
 	}
@@ -2908,7 +2908,7 @@ extension Tasks {
 			Base.say("  none open")
 		}
 		if !landable.isEmpty {
-			Base.say("done with a branch line, no worktree, nothing off origin/main: \(landable.count), each takes slybar tasks land <id>")
+			Base.say("done with a branch line, no worktree, nothing off origin/main: \(landable.count), each takes slyed tasks land <id>")
 			Base.say("  " + landable.joined(separator: " "))
 		}
 		Base.say("worktrees")
@@ -2946,7 +2946,7 @@ extension Tasks {
 		for name in ((try? fm.contentsOfDirectory(atPath: main + "/.claude")) ?? []).sorted() where name.hasSuffix(".tmp") || name == "board.jsonl" || name == "lcp.json" {
 			left.append("  .claude/\(name)\t" + (name.hasSuffix(".tmp") ? "temporary file" : "file of the old system"))
 		}
-		for path in legacy(main) where find(String(row((path as NSString).lastPathComponent))) == nil { left.append("  .claude/tasks/\((path as NSString).lastPathComponent)\ttask file not in the store, slybar tasks upgrade takes it in") }
+		for path in legacy(main) where find(String(row((path as NSString).lastPathComponent))) == nil { left.append("  .claude/tasks/\((path as NSString).lastPathComponent)\ttask file not in the store, slyed tasks upgrade takes it in") }
 		if facts.isEmpty { left.append("  .claude/slyed.json\tmissing, the slyed-init skill writes it") }
 		(left.isEmpty ? ["  nothing"] : left).forEach(Base.say)
 		return 0
@@ -3135,12 +3135,12 @@ extension Tasks {
 		let ids = held.map { String(row($0)) }.joined(separator: ", ")
 		let head = git(["rev-parse", work]).out
 		guard let last = store.rows("SELECT status, head FROM task_gates WHERE project_id = ? AND ran = ? AND task_id IN (\(ids)) ORDER BY head = ? DESC, id DESC LIMIT 1", [project, gating, head]).first else { return "the gate has not run on \(work)" }
-		if last.text(0) == "unproved" { return "the last gate on \(work) is unproved; slybar tasks accept <id> <who> \"<reason>\" records a proof the user accepted" }
+		if last.text(0) == "unproved" { return "the last gate on \(work) is unproved; slyed tasks accept <id> <who> \"<reason>\" records a proof the user accepted" }
 		if !["passed", "accepted"].contains(last.text(0)) { return "the last gate on \(work) is \(last.text(0))" }
 		if last.text(1) != head { return "the gate is stale: passed at \(last.text(1).prefix(9)) and \(work) is at \(head.prefix(9))" }
 		for file in held where !claims(file).isEmpty {
 			let said = store.rows("SELECT status, head FROM task_gates WHERE project_id = ? AND task_id = ? AND ran = 'claims' ORDER BY id DESC LIMIT 1", [project, row(file)]).first
-			if said?.text(0) != "passed" || said?.text(1) != head { return "the claims of task \(get(file, "id")) are not checked at \(head.prefix(9)), slybar tasks gate \(get(file, "id")) --claims" }
+			if said?.text(0) != "passed" || said?.text(1) != head { return "the claims of task \(get(file, "id")) are not checked at \(head.prefix(9)), slyed tasks gate \(get(file, "id")) --claims" }
 		}
 		return ""
 	}
@@ -3189,7 +3189,7 @@ extension Tasks {
 	static func activity(_ given: [String]) -> Int32 {
 		let json = given.contains("--json")
 		let args = given.filter { $0 != "--json" }
-		guard let id = args.first, args.count <= 2, args.count < 2 || Int(args[1]) != nil else { return Base.fail("usage: slybar tasks activity <id> [n] [--json]", 2) }
+		guard let id = args.first, args.count <= 2, args.count < 2 || Int(args[1]) != nil else { return Base.fail("usage: slyed tasks activity <id> [n] [--json]", 2) }
 		guard let file = find(id), let store = store() else { return missing(id) }
 		let held = store.rows("SELECT id, at, agent, key, from_value, to_value FROM (SELECT id, at, agent, key, from_value, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id", [project, row(file), args.count > 1 ? Int(args[1]) ?? 50 : 50])
 		for one in held {
@@ -3206,7 +3206,7 @@ extension Tasks {
 	static func events(_ given: [String]) -> Int32 {
 		let json = given.contains("--json")
 		let args = given.filter { $0 != "--json" }
-		guard let since = args.isEmpty ? 0 : args.count == 2 && args[0] == "--since" ? Int(args[1]) : nil else { return Base.fail("usage: slybar tasks events [--since <id>] [--json]", 2) }
+		guard let since = args.isEmpty ? 0 : args.count == 2 && args[0] == "--since" ? Int(args[1]) : nil else { return Base.fail("usage: slyed tasks events [--since <id>] [--json]", 2) }
 		guard let store = store() else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		let held = store.rows("SELECT id, task, kind, field, old, new, by, at FROM task_events WHERE project = ? AND id > ? ORDER BY id", [project, since])
 		for one in held {
@@ -3222,7 +3222,7 @@ extension Tasks {
 
 	static func accept(_ args: [String]) -> Int32 {
 		let reason = args.dropFirst(2).joined(separator: " ")
-		guard args.count >= 3 else { return Base.fail("usage: slybar tasks accept <id> <who> \"<reason of at least 6 words>\"", 2) }
+		guard args.count >= 3 else { return Base.fail("usage: slyed tasks accept <id> <who> \"<reason of at least 6 words>\"", 2) }
 		guard reason.split(separator: " ").count >= 6 else { return Base.fail("accept: the reason says in at least six words why the proof is accepted without a failing test", 2) }
 		guard let file = find(args[0]), let store = store() else { return missing(args[0]) }
 		let branch = get(file, "tree")
@@ -3234,7 +3234,7 @@ extension Tasks {
 		}
 		let last = store.rows("SELECT status FROM task_gates WHERE project_id = ? AND task_id = ? AND ran = ? AND head = ? ORDER BY id DESC LIMIT 1", [project, row(file), gating, head]).first?.text(0) ?? ""
 		guard last == "unproved" || last == "accepted" else {
-			Base.say("task \(args[0]): the gate at \(head.prefix(9)) is \(last.isEmpty ? "not run" : last), only an unproved result is accepted; slybar tasks gate \(args[0])")
+			Base.say("task \(args[0]): the gate at \(head.prefix(9)) is \(last.isEmpty ? "not run" : last), only an unproved result is accepted; slyed tasks gate \(args[0])")
 			return 3
 		}
 		let now = stamp()
@@ -3255,7 +3255,7 @@ extension Tasks {
 		let all = args.contains("--all")
 		let only = args.contains("--claims")
 		args.removeAll { $0 == "--all" || $0 == "--claims" }
-		guard args.count == 1 else { return Base.fail("usage: slybar tasks gate <id> [--cause code|env|data|scope] [--all|--claims]", 2) }
+		guard args.count == 1 else { return Base.fail("usage: slyed tasks gate <id> [--cause code|env|data|scope] [--all|--claims]", 2) }
 		guard ["code", "env", "data", "scope"].contains(cause) else { return Base.fail("gate: --cause \(cause) is none of code env data scope", 2) }
 		let id = args[0]
 		guard let file = find(id) else { return missing(id) }
@@ -3265,7 +3265,7 @@ extension Tasks {
 		let branch = get(file, "tree")
 		let tree = branch.isEmpty ? "" : checkout(branch)
 		guard !tree.isEmpty else {
-			Base.say("task \(id): no tree checked out on \(branch.isEmpty ? "no branch" : branch); slybar tasks tree \(id) cuts it")
+			Base.say("task \(id): no tree checked out on \(branch.isEmpty ? "no branch" : branch); slyed tasks tree \(id) cuts it")
 			return 3
 		}
 		let head = git(["rev-parse", "HEAD"], tree).out
@@ -3523,7 +3523,7 @@ extension Tasks {
 		let seconds = args.count > 1 ? Int(args[1]) ?? 0 : 300
 		guard args.count <= 2, (1...longest).contains(seconds) else { return Base.fail("wait: seconds is a whole number from 1 to \(longest), 300 by default", 2) }
 		let states = ["draft", "doing", "review", "testing", "blocked", "done"]
-		guard target == "all" || states.contains(target) || find(target) != nil else { return Base.fail("usage: slybar tasks wait [id|" + states.joined(separator: "|") + "|all] [seconds]", 2) }
+		guard target == "all" || states.contains(target) || find(target) != nil else { return Base.fail("usage: slyed tasks wait [id|" + states.joined(separator: "|") + "|all] [seconds]", 2) }
 		var seen = store.rows("SELECT coalesce(max(id), 0) FROM task_revisions WHERE project_id = ?", [project]).first?.int(0) ?? 0
 		var board = store.rows("SELECT coalesce(max(id), 0) FROM task_board_revisions WHERE project_id = ?", [project]).first?.int(0) ?? 0
 		let end = Date().addingTimeInterval(TimeInterval(seconds))
@@ -3550,7 +3550,7 @@ extension Tasks {
 
 	static func rows(_ args: [String]) -> Int32 {
 		let (named, rest) = Memory.options(args)
-		guard rest.isEmpty, let store = store() else { return Base.fail("usage: slybar tasks rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]", 2) }
+		guard rest.isEmpty, let store = store() else { return Base.fail("usage: slyed tasks rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]", 2) }
 		let keys = named["keys"].map { $0.split(separator: ",").map(String.init) } ?? fields.filter { $0 != "id" }
 		guard keys.allSatisfy({ (fields.contains($0) || $0 == "targets") && $0 != "id" }) else { return Base.fail("rows: --keys names none of the keys of a task: " + fields.joined(separator: " ") + " targets", 2) }
 		var home = project
@@ -3670,7 +3670,7 @@ extension Tasks {
 			let scope = items(other, "scope")
 			for sha in shas {
 				for path in touched[sha] ?? [] where owned(scope, path) {
-					let words = "A file in the scope of task \(get(other, "id")), \(path), changed in commit \(sha.prefix(9)) from task \(get(file, "id")). Stop what you are doing, re-read it with slybar tasks brief \(get(other, "id")) and work from the latest."
+					let words = "A file in the scope of task \(get(other, "id")), \(path), changed in commit \(sha.prefix(9)) from task \(get(file, "id")). Stop what you are doing, re-read it with slyed tasks brief \(get(other, "id")) and work from the latest."
 					Base.say(Boxes.mark(graph, project, row(other), get(other, "session"), ("file", path, path), commit: sha, who: agent, since: "commit \(sha.prefix(9))", words: words))
 				}
 			}

@@ -188,7 +188,7 @@ struct Resolver {
 }
 
 extension Index {
-	static let usage = "usage: slybar index [--full]|all [--full]|files [<dir>] [--json]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n|--all]|checkout <path> [<commit>]|checkout --tree <commit> <folder>|revisions <path>|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
+	static let usage = "usage: slyed index [--full]|all [--full]|files [<dir>] [--json]|find <symbol> [--limit n]|deps <file>|deps --outside|uses [<symbol>|<file>|<folder>] [--limit n]|tests [<file>...] [--json]|stat|history [n|--all]|checkout <path> [<commit>]|checkout --tree <commit> <folder>|revisions <path>|at <sha> find <symbol>|at <sha> files [dir]|log <symbol> [--limit n]|repeats [--min n] [--limit n] [--json]|toc <file.md> [--json]|generated [<path>...] [--json]|manifest [<folder>]|baseline|drift [--json]"
 	static let largest = 1_500_000
 	static let common = 40
 	static let skipped: Set<String> = ["node_modules", "vendor", "dist", "build", "target", ".build", ".git", ".svelte-kit", ".nuxt", ".output", "Pods", "DerivedData", ".venv", "coverage"]
@@ -726,7 +726,7 @@ extension Index {
 	}
 
 	static func off(_ top: String) -> String {
-		"index: the index is off for \(top), nothing is written; slybar project on index turns it on"
+		"index: the index is off for \(top), nothing is written; slyed project on index turns it on"
 	}
 
 	static func run(_ args: [String]) -> Int32 {
@@ -773,7 +773,7 @@ extension Index {
 
 	static func opened(_ root: String) -> (store: Store, project: Int)? {
 		guard let store = open(), let project = Index.project(store, root) else {
-			_ = Base.fail("index: no index of \(root) in \(database), run slybar index", 1)
+			_ = Base.fail("index: no index of \(root) in \(database), run slyed index", 1)
 			return nil
 		}
 		return (store, project)

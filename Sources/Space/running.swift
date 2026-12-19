@@ -67,7 +67,7 @@ extension Work {
 			rows.append(Proc(pid: pid, par: at(w, 1), rss: at(w, 2), age: secs(at(w, 3)), own: own, cwd: dirs[pid] ?? "", cmd: w.dropFirst(5).joined(separator: " "), uid: at(w, 4)))
 		}
 		guard !rows.isEmpty else {
-			err("slybar space: ps read no processes\n")
+			err("slycbar space: ps read no processes\n")
 			throw Halt(code: 1)
 		}
 		return rows
@@ -294,7 +294,7 @@ extension Work {
 				}
 			}
 		} else if orb.isEmpty {
-			note("slybar space: docker is down, orbstack was not started")
+			note("slycbar space: docker is down, orbstack was not started")
 		}
 		if !orb.isEmpty {
 			emit(Space.Row(kind: "running", kb: Int(orb.reduce(0.0) { $0 + num($1.rss) }), action: "run", target: "orb stop", why: "orbstack with \(n) running containers, every container stops with it", group: "containers"))
@@ -303,7 +303,7 @@ extension Work {
 
 	func pause() throws -> Int32 {
 		if let d = FileManager.default.contents(atPath: paused), !d.isEmpty {
-			err("slybar space: sessions are already paused, run slybar space resume first\n")
+			err("slycbar space: sessions are already paused, run slycbar space resume first\n")
 			return 1
 		}
 		let asker = asker()
@@ -319,13 +319,13 @@ extension Work {
 			if let n = Int32(p) { kill(n, SIGSTOP) }
 		}
 		for x in t where x.pid == x.own && x.pid != asker { put("paused the claude session in \(x.cwd), pid \(x.pid)\n") }
-		put("\(stop.count) processes paused, slybar space resume continues them\n")
+		put("\(stop.count) processes paused, slycbar space resume continues them\n")
 		return 0
 	}
 
 	func resume() -> Int32 {
 		guard let d = FileManager.default.contents(atPath: paused), !d.isEmpty else {
-			err("slybar space: nothing is paused\n")
+			err("slycbar space: nothing is paused\n")
 			return 1
 		}
 		let text = String(decoding: d, as: UTF8.self)

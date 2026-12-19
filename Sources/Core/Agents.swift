@@ -3,7 +3,7 @@ import Kit
 import Store
 
 public enum Agents {
-	static let usage = "usage: slybar agents list|get <agent>|read <agent> [lines]|prompt <agent> <text>|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
+	static let usage = "usage: slycbar agents list|get <agent>|read <agent> [lines]|prompt <agent> <text>|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
 	static let states = ["working", "blocked", "idle"]
 	static let marker = "Idle check from Slyed"
 	public static let asking = marker + ", not from the user. This session has been idle a while. Answer in one line and nothing else, starting with waiting: and what it waits on from the user, or in use:, or done:."

@@ -3,7 +3,7 @@ import Kit
 import Store
 
 enum Improve {
-	static let usage = "usage: slybar improve [--since <days>] [--plan]|history [<run>]"
+	static let usage = "usage: slyed improve [--since <days>] [--plan]|history [<run>]"
 	static let filters: Set<String> = ["head", "tail", "wc", "sort", "uniq", "cut", "tr", "grep", "rg", "sed", "awk", "jq", "column", "tee", "xargs", "cat", "less", "fold", "nl", "rev", "paste", "fmt"]
 	static let noise: Set<String> = ["cd", "echo", "printf", "true", "false", "set", "export", "sleep", "exit", "return", "local", "read", "wait", "for", "while", "until", "if", "do", "done", "then", "fi", "else", "elif", "case", "esac", "{", "}", "(", ")", "[", "[[", "test", ":", "break", "continue", "shift", "trap", "source", "."]
 	static let wrappers: Set<String> = ["env", "sudo", "time", "timeout", "gtimeout", "command", "exec", "nohup", "bash", "sh", "zsh", "do", "then", "else", "{", "(", "!"]
@@ -90,7 +90,7 @@ enum Improve {
 	static func run(_ args: [String]) -> Int32 {
 		let root = Index.root(FileManager.default.currentDirectoryPath)
 		if args.first == "history" { return history(root, Array(args.dropFirst())) }
-		guard Consent.allows(root, "improve") else { return Base.fail("improve: the improve pass is off for \(root); slybar project on improve turns it on", 3) }
+		guard Consent.allows(root, "improve") else { return Base.fail("improve: the improve pass is off for \(root); slyed project on improve turns it on", 3) }
 		var since = 7.0
 		var plan = false
 		var at = 0
@@ -110,7 +110,7 @@ enum Improve {
 		guard !dirs.isEmpty else { return Base.fail("improve: no transcripts for \(root) under \(Base.claude)/projects", 1) }
 		var found = analyse(root, dirs, since: since)
 		for repo in Scout.worth(root, found.findings.map { $0.title + " " + $0.examples.joined(separator: " ") }) {
-			found.findings.append(Finding(kind: "repo", key: "repo " + repo.full, title: "Look at " + repo.full + ": " + repo.why, count: 1, extra: repo.url + ", read on your word with slybar scout analyse"))
+			found.findings.append(Finding(kind: "repo", key: "repo " + repo.full, title: "Look at " + repo.full + ": " + repo.why, count: 1, extra: repo.url + ", read on your word with slyed scout analyse"))
 		}
 		guard let store = Index.open(), let project = Index.project(store, root, create: true) else { return Base.fail("improve: no store at \(Index.database)") }
 		let previous = runs(root).last
@@ -655,8 +655,8 @@ enum Improve {
 		out = Array(out.sorted { $0.weight > $1.weight }.prefix(12))
 		if browsed.count >= 20 {
 			let top = Dictionary(grouping: browsed, by: \.shape).sorted { $0.value.count > $1.value.count }.prefix(5).map { "\($0.key) x\($0.value.count)" }
-			var finding = Finding(kind: "browse", key: "browse", title: "code read through Bash (grep, sed, cat, find, git log) instead of the Read and Grep tools or slybar index", count: browsed.count, sessions: Set(browsed.map(\.file)).count, seconds: browsed.reduce(0) { $0 + $1.seconds }, tokens: browsed.reduce(0) { $0 + $1.tokens }, examples: seen(browsed), extra: "top shapes: " + top.joined(separator: ", "))
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "How is code in this repo found and read?", answer: "With the Read and Grep tools, and slybar index find <symbol>, deps <file> and uses <symbol|file> for where a symbol lives and who uses it. \(browsed.count) Bash calls of grep, sed and cat in \(finding.sessions) transcripts did this by hand.", keys: ["read", "grep", "index"]))
+			var finding = Finding(kind: "browse", key: "browse", title: "code read through Bash (grep, sed, cat, find, git log) instead of the Read and Grep tools or slyed index", count: browsed.count, sessions: Set(browsed.map(\.file)).count, seconds: browsed.reduce(0) { $0 + $1.seconds }, tokens: browsed.reduce(0) { $0 + $1.tokens }, examples: seen(browsed), extra: "top shapes: " + top.joined(separator: ", "))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "How is code in this repo found and read?", answer: "With the Read and Grep tools, and slyed index find <symbol>, deps <file> and uses <symbol|file> for where a symbol lives and who uses it. \(browsed.count) Bash calls of grep, sed and cat in \(finding.sessions) transcripts did this by hand.", keys: ["read", "grep", "index"]))
 			out.append(finding)
 		}
 		return out
@@ -695,8 +695,8 @@ enum Improve {
 			let code = name + ":\n" + body.flatMap { $0.split(separator: "\n") }.map { "    " + $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n") + "\n"
 			return Proposal(kind: "recipe", name: "just " + name, path: root + "/justfile", code: code.replacingOccurrences(of: "$ROOT", with: "{{justfile_directory()}}"))
 		}
-		if programs.first == "slybar" {
-			return Proposal(kind: "subcommand", name: "slybar " + shapes[0].split(separator: " ").dropFirst().prefix(1).joined() + " " + slug(Array(shapes.dropFirst())), path: "", code: body.joined(separator: "\n") + "\n")
+		if ["slybar", "slyed", "slycbar"].contains(programs.first ?? "") {
+			return Proposal(kind: "subcommand", name: (programs.first ?? "slyed") + " " + shapes[0].split(separator: " ").dropFirst().prefix(1).joined() + " " + slug(Array(shapes.dropFirst())), path: "", code: body.joined(separator: "\n") + "\n")
 		}
 		let name = slug(shapes)
 		var code = "#!/usr/bin/env bash\nset -euo pipefail\nROOT=\"$(git rev-parse --show-toplevel)\"\ncd \"$ROOT\"\n"
@@ -866,7 +866,7 @@ enum Improve {
 			guard redone.count >= 3 else { continue }
 			let span = (ordered.last?.last ?? 0) - (ordered.first?.first ?? 0)
 			var finding = Finding(kind: "redone", key: "redone " + path, title: path, count: redone.count, sessions: 0, seconds: 0, examples: Array(redone.prefix(4)), extra: String(format: "%d tasks over %.1f days", ordered.count, span / day))
-			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "What do the tasks that keep changing \(path) have in common, and what is read before it is changed again?", answer: "\(redone.count) tasks changed \(path) within three days of each other: " + redone.joined(separator: ", ") + ". Read their notes with slybar tasks before the next change to it.", keys: ["redone", (path as NSString).lastPathComponent]))
+			finding.proposal = Proposal(kind: "memory", name: "memory record", path: root, code: memory(root, question: "What do the tasks that keep changing \(path) have in common, and what is read before it is changed again?", answer: "\(redone.count) tasks changed \(path) within three days of each other: " + redone.joined(separator: ", ") + ". Read their notes with slyed tasks before the next change to it.", keys: ["redone", (path as NSString).lastPathComponent]))
 			out.append(finding)
 		}
 		let reopened = query(store, "SELECT t.slug, count(*) FROM task_revisions r JOIN tasks t ON t.project_id = r.project_id AND t.id = r.task_id WHERE r.project_id = ? AND r.key IN ('status','state') AND r.from_value = 'done' AND coalesce(r.to_value,'') <> 'done' GROUP BY t.slug HAVING count(*) >= 1", [project])
@@ -942,6 +942,6 @@ enum Improve {
 			guard let file = files[path] else { return nil }
 			return ["title": (path as NSString).lastPathComponent, "why": file.why.joined(separator: "\n"), "path": path, "contents": file.contents, "keys": file.keys]
 		}
-		return ["title": "slybar improve: \((analysis.root as NSString).lastPathComponent), last \(Int(analysis.since)) days", "changes": changes]
+		return ["title": "slyed improve: \((analysis.root as NSString).lastPathComponent), last \(Int(analysis.since)) days", "changes": changes]
 	}
 }

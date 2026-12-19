@@ -40,7 +40,7 @@ extension Work {
 			}
 			let n = (try? FileManager.default.attributesOfItem(atPath: tmp)[.size] as? Int) ?? 0
 			guard n > 0 else {
-				err("slybar space: du read nothing under \(home)\n")
+				err("slycbar space: du read nothing under \(home)\n")
 				throw Halt(code: 1)
 			}
 			rename(tmp, cache)

@@ -582,15 +582,15 @@ extension Orbit {
 			guard !root.isEmpty else { return }
 			let started = Date()
 			guard library() != nil else {
-				frame.shown = "no index at " + database + ", run slybar index in " + root
+				frame.shown = "no index at " + database + ", run slyed index in " + root
 				return
 			}
 			guard !texts("SELECT id FROM projects WHERE root = ?1").isEmpty else {
-				frame.shown = "no index at " + database + ", run slybar index in " + root
+				frame.shown = "no index at " + database + ", run slyed index in " + root
 				return
 			}
 			guard (rows("SELECT count(*) FROM symbol_uses WHERE project_id = (SELECT id FROM projects WHERE root = ?1)").first?.first ?? 0) > 0 else {
-				frame.shown = "no usage counts in " + database + ", run slybar index in " + root
+				frame.shown = "no usage counts in " + database + ", run slyed index in " + root
 				return
 			}
 			struct File {

@@ -5,8 +5,10 @@ let package = Package(
 	name: "slybar",
 	platforms: [.macOS(.v14)],
 	products: [
-		.executable(name: "slybar", targets: ["slybar"]),
+		.executable(name: "slycbar", targets: ["slycbar"]),
 		.executable(name: "slyed", targets: ["slyed"]),
+		.executable(name: "slycbarapp", targets: ["slycbarapp"]),
+		.executable(name: "slyedapp", targets: ["slyedapp"]),
 		.executable(name: "widget", targets: ["widget"]),
 	],
 	dependencies: [
@@ -29,9 +31,11 @@ let package = Package(
 		.target(name: "Store"),
 		.target(name: "Kit", dependencies: ["Store"]),
 		.target(name: "Core", dependencies: ["Space", "Store", "Kit"]),
-		.executableTarget(name: "slybar", dependencies: ["Statusline", "Space", "Core"]),
+		.executableTarget(name: "slycbar", dependencies: ["Statusline", "Space", "Core"]),
+		.executableTarget(name: "slyed", dependencies: ["Core"]),
 		.target(name: "tray", dependencies: ["Store"]),
-		.executableTarget(name: "slyed", dependencies: ["tray", "Store", "Core", "SwiftTreeSitter",
+		.executableTarget(name: "slycbarapp", dependencies: ["tray", "Store"]),
+		.executableTarget(name: "slyedapp", dependencies: ["tray", "Store", "Core", "SwiftTreeSitter",
 			.product(name: "TreeSitterJSON", package: "tree-sitter-json"), .product(name: "TreeSitterJavaScript", package: "tree-sitter-javascript"),
 			.product(name: "TreeSitterTypeScript", package: "tree-sitter-typescript"), .product(name: "TreeSitterGo", package: "tree-sitter-go"),
 			.product(name: "TreeSitterPython", package: "tree-sitter-python"), .product(name: "TreeSitterRust", package: "tree-sitter-rust"),
@@ -40,7 +44,7 @@ let package = Package(
 			.product(name: "TreeSitterSvelte", package: "tree-sitter-svelte")]),
 		.executableTarget(name: "widget", swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
 		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "Core", "Store", "Kit"]),
-		.testTarget(name: "CoreTests", dependencies: ["Core", "Store", "Kit", "slybar"]),
+		.testTarget(name: "CoreTests", dependencies: ["Core", "Store", "Kit", "slycbar", "slyed"]),
 	],
 	swiftLanguageModes: [.v5]
 )

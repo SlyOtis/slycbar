@@ -108,7 +108,7 @@ struct LoopSection: View {
 				Text("LOOP · " + (loops.state.isEmpty ? "not read" : loops.state)).font(.system(size: 10, weight: .medium)).tracking(0.6).foregroundStyle(Ink.dim)
 				Spacer(minLength: 6)
 				Toggle("", isOn: Binding(get: { loops.state == "on" }, set: { model.turnLoop($0) })).labelsHidden().toggleStyle(.switch).cursor(.pointingHand).controlSize(.mini).disabled(!loops.tasks)
-					.tip("slybar loop on|off: the loop starts planner, lead, tester, worker and reviewer runs on its own within the worker limit")
+					.tip("slyed loop on|off: the loop starts planner, lead, tester, worker and reviewer runs on its own within the worker limit")
 			}
 			.padding(.top, 8)
 			if !loops.tasks {

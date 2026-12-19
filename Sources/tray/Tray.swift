@@ -67,7 +67,22 @@ struct Reading: Decodable {
 		let asking: Bool?
 		let rows: [Row]
 	}
+	struct Subscription: Decodable, Identifiable {
+		struct Limit: Decodable {
+			let label: String
+			let pct: Double?
+			let reset: Double?
+		}
+		let agent: String
+		let account: String
+		let plan: String
+		let limits: [Limit]
+		let path: String
+		let note: String
+		var id: String { agent + account + path }
+	}
 	let accounts: [Account]?
+	let subscriptions: [Subscription]?
 	let bar: Last?
 	let sessions: [Session]?
 	let resources: Resources?
@@ -1071,6 +1086,7 @@ struct Face: View {
 	var groups: some View {
 		VStack(spacing: 8) {
 			Accounts(model: model)
+			Subscriptions(model: model)
 			Resources(model: model)
 		}
 	}
@@ -1165,10 +1181,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var diagnosing: Process?
 	var doctorWin: NSPanel?
 	var polling: Process?
-	var looping: Process?
-	var pulling: Process?
 	var heeding: NSObjectProtocol?
-	var ending: NSObjectProtocol?
 	var ticks = 0
 	var accounts: [Reading.Account] = []
 	var tried: [String: Double] = [:]
@@ -1178,13 +1191,11 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	public var edit: () -> Void = {}
 
 	let feeds: Store?
-	let graph: GraphStore.Owner?
 
 	public init(script: String, dir: String, show: Bool, database: String) {
 		self.script = script
 		let feeds = Store(database, wait: 2000)
 		self.feeds = feeds
-		self.graph = GraphStore.home(database).map { GraphStore.Owner($0, links: feeds) }
 		self.dir = dir
 		self.show = show
 	}
@@ -1417,7 +1428,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		let at = screenAt()
 		shell(["impact", String(at.display)]) { text in
 			guard !text.isEmpty else {
-				self.log("impact not started, slybar impact gave nothing")
+				self.log("impact not started, slycbar impact gave nothing")
 				return
 			}
 			self.feed("impact", text)
@@ -1593,16 +1604,10 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		if model.remote != unseen {
 			model.remote = unseen
 		}
-		guard pulling?.isRunning != true, Date().timeIntervalSince1970 >= reading["next"] as? Double ?? 0 else { return }
-		pulling = shell(["pulls", "fetch"])
 	}
 
 	func tick() {
 		ticks += 1
-		graph?.tick()
-		if ticks % 3 == 0, looping?.isRunning != true {
-			looping = shell(["loop", "tick"])
-		}
 		pull()
 		if win.isVisible || ticks % 3 == 0 {
 			load()
@@ -1661,14 +1666,19 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		glass.addSubview(face)
 		win.contentView = glass
 
-		graph?.start()
-		ending = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [unowned self] _ in self.graph?.stop() }
 		polling = shell(["refresh"])
 		probe()
 		load()
 		Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [unowned self] _ in self.tick() }
 		heeding = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("slycbar.changed"), object: nil, queue: .main) { [unowned self] note in
-			if note.object as? String == "tray\tshow" { self.reveal() }
+			let parts = (note.object as? String ?? "").components(separatedBy: "\t")
+			guard parts.first == "tray" else { return }
+			switch parts.count > 1 ? parts[1] : "" {
+			case "show": self.reveal()
+			case "impact": self.impact()
+			case "changes" where parts.count > 2: self.warp("", changes: parts[2])
+			default: break
+			}
 		}
 		Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [unowned self] _ in
 			if self.win.isVisible {
@@ -1677,6 +1687,66 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		}
 		if show {
 			Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [unowned self] _ in self.toggle(nil) }
+		}
+	}
+}
+
+struct Subscriptions: View {
+	@ObservedObject var model: Model
+
+	var body: some View {
+		let found = model.reading.subscriptions ?? []
+		if !found.isEmpty {
+			Panel(model: model, id: "subscriptions", title: "Agent subscriptions", panel: Color(red: 0.31, green: 0.76, blue: 0.88).opacity(0.12)) {
+				EmptyView()
+			} content: {
+				if model.closed["subscriptions"] != true {
+					VStack(spacing: 4) {
+						ForEach(found) { one in
+							Line(one: one)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	struct Line: View {
+		let one: Reading.Subscription
+
+		var body: some View {
+			VStack(alignment: .leading, spacing: 3) {
+				HStack(alignment: .firstTextBaseline, spacing: 7) {
+					Text(one.agent).font(.system(size: 12, weight: .semibold))
+					Text([one.account, one.plan].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
+					Spacer(minLength: 0)
+				}
+				if one.limits.isEmpty {
+					Text(one.note).font(.system(size: 10)).foregroundStyle(Ink.dim)
+				} else {
+					HStack(spacing: 8) {
+						ForEach(Array(one.limits.enumerated()), id: \.offset) { _, limit in
+							HStack(spacing: 4) {
+								Text(limit.label).font(.system(size: 10)).foregroundStyle(Ink.dim)
+								GeometryReader { g in
+									ZStack(alignment: .leading) {
+										Capsule().fill(Ink.line)
+										Capsule().fill(tone(limit.pct) ?? Ink.accent).frame(width: g.size.width * min(1, (limit.pct ?? 0) / 100))
+									}
+								}
+								.frame(height: 5)
+								Text(limit.pct.map { "\(Int($0.rounded()))%" } ?? "–").font(.system(size: 10)).monospacedDigit()
+								if let reset = limit.reset {
+									Text(when(reset)).font(.system(size: 10)).foregroundStyle(Ink.dim)
+								}
+							}
+						}
+					}
+				}
+			}
+			.padding(EdgeInsets(top: 4.5, leading: 9, bottom: 4.5, trailing: 9))
+			.background(RoundedRectangle(cornerRadius: 8).fill(Ink.hover))
+			.help(one.path)
 		}
 	}
 }

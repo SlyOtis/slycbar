@@ -7,7 +7,7 @@ enum Reports {
 	}
 
 	static func put(_ id: String, _ args: [String]) -> Int32 {
-		guard args.count >= 4 else { return Base.fail("usage: slybar tasks report <id> put <agent> <state> <commit|-> \"<one sentence>\" with the full report on stdin", 2) }
+		guard args.count >= 4 else { return Base.fail("usage: slyed tasks report <id> put <agent> <state> <commit|-> \"<one sentence>\" with the full report on stdin", 2) }
 		let body = Tasks.piped().trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !body.isEmpty else { return Base.fail("report: the full report is read from stdin and it is empty", 2) }
 		guard let store = Tasks.store(), let task = Int(id) else { return Tasks.missing(id) }
@@ -18,14 +18,14 @@ enum Reports {
 		Tasks.recorded(store, "report", made)
 		Tasks.revise(task, "note", nil, "\(n) \(args[1])", by: args[0])
 		if let file = Tasks.find(id) { Tasks.settle(file) }
-		Base.say("#\(id) \(args[1]) \(commit.isEmpty ? "-" : String(commit.prefix(9))) \(sentence) (slybar tasks report \(id) \(n))")
+		Base.say("#\(id) \(args[1]) \(commit.isEmpty ? "-" : String(commit.prefix(9))) \(sentence) (slyed tasks report \(id) \(n))")
 		return 0
 	}
 
 	static func report(_ args: [String]) -> Int32 {
 		guard let id = args.first, Tasks.find(id) != nil else { return Tasks.missing(args.first ?? "") }
 		if args.count > 1, args[1] == "put" { return put(id, Array(args.dropFirst(2))) }
-		guard args.count < 2 || Int(args[1]) != nil, args.count < 3 else { return Base.fail("usage: slybar tasks report <id> [n] prints a report, slybar tasks report <id> put <agent> <state> <commit|-> \"<one sentence>\" with the full report on stdin writes one", 2) }
+		guard args.count < 2 || Int(args[1]) != nil, args.count < 3 else { return Base.fail("usage: slyed tasks report <id> [n] prints a report, slyed tasks report <id> put <agent> <state> <commit|-> \"<one sentence>\" with the full report on stdin writes one", 2) }
 		let all = numbers(id)
 		guard let n = args.count > 1 ? Int(args[1]) : all.last, all.contains(n), let note = Tasks.store()?.rows("SELECT agent, state, commit_sha, at, line, body FROM task_notes WHERE project_id = ? AND task_id = ? AND n = ?", [Tasks.project, Int(id) ?? -1, n]).first else { return Base.fail("task \(id): no such report, held: " + (all.isEmpty ? "none" : all.map(String.init).joined(separator: " ")), 2) }
 		Base.say("---\nagent: \(note.text(0))\nstate: \(note.text(1))\ncommit: \(note.text(2))\ntime: \(note.text(3))\nline: \(note.text(4))\n---\n\n" + note.text(5))

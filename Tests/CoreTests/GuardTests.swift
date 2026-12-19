@@ -25,7 +25,7 @@ import Testing
 
 @Test func onlyTheOutputOfAFamilyCommandThatPrintsIsCut() {
 	let long: Json = ["stdout": (0..<400).map { "src/a.go:\($0): match \($0)" }.joined(separator: "\n"), "stderr": "", "interrupted": false]
-	#expect((Compress.cut(["command": "grep -rn match src"], long)?["stdout"] as? String)?.contains("slybar compress get") == true)
+	#expect((Compress.cut(["command": "grep -rn match src"], long)?["stdout"] as? String)?.contains("slyed compress get") == true)
 	#expect(Compress.cut(["command": "git log > out.txt"], long) == nil)
 	#expect(Compress.cut(["command": "git diff | tee d.txt"], long) == nil)
 	#expect(Compress.cut(["command": "go test ./...", "run_in_background": true], long) == nil)
@@ -33,7 +33,7 @@ import Testing
 	#expect(Compress.cut(["command": "ls -la"], long) == nil)
 	#expect(Compress.cut(["command": "grep -rn match src; cat src/a.svelte"], long) == nil)
 	#expect(Compress.cut(["command": "grep -n match a.css && sed -n 1,9p b.svelte"], long) == nil)
-	#expect((Compress.cut(["command": "cd src && grep -rn match . ; rg -n match ."], long)?["stdout"] as? String)?.contains("slybar compress get") == true)
+	#expect((Compress.cut(["command": "cd src && grep -rn match . ; rg -n match ."], long)?["stdout"] as? String)?.contains("slyed compress get") == true)
 	#expect(Compress.cut(["command": "git log -5"], ["stdout": "short", "stderr": ""]) == nil)
 	#expect(Compress.cut(["command": "rg -n match src"], long)?["interrupted"] as? Bool == false)
 }
@@ -92,7 +92,7 @@ import Testing
 	let long = Array(repeating: "word", count: 90).joined(separator: " ")
 	#expect(Guard.handback(long) != nil)
 	#expect(Guard.handback("done\nnot looked: none") == nil)
-	#expect(Guard.handback(long + "\n#12 built the thing (slybar tasks report 12 put go built abc \"x\")\nnot looked: web") == nil)
+	#expect(Guard.handback(long + "\n#12 built the thing (slyed tasks report 12 put go built abc \"x\")\nnot looked: web") == nil)
 	#expect(Guard.handback("short") != nil)
 }
 

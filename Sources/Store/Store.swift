@@ -2696,11 +2696,11 @@ public final class Store {
 
 	public static var installed: Bool {
 		let running = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
-		return homes.contains { running == resolved($0 + "/.local/bin/slybar") || running == resolved($0 + "/Applications/Slyed.app/Contents/MacOS/slyed") }
+		return homes.contains { running == resolved($0 + "/.local/bin/slyed") || running == resolved($0 + "/.local/bin/slycbar") || running == resolved($0 + "/Applications/slycbar.app/Contents/MacOS/slycbar") || running == resolved($0 + "/Applications/Slyed.app/Contents/MacOS/slyed") }
 	}
 
 	static func mismatch(_ path: String, _ at: Int, _ knows: Int) {
-		let way = at < knows ? "only the installed slybar migrates the live store, just install does that" : "this build is older than the live store, just install brings the matching build"
+		let way = at < knows ? "only the installed slyed migrates the live store, just install does that" : "this build is older than the live store, just install brings the matching build"
 		FileHandle.standardError.write(Data("store: \(path) is at step \(at) and this build knows \(knows); \(way)\n".utf8))
 	}
 

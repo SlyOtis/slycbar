@@ -20,7 +20,10 @@ public enum Base {
 	public static let plugin = home + "/.slycbar/plugin"
 	public static let agent = "no.slytech.slycbar"
 	public static let plist = home + "/Library/LaunchAgents/no.slytech.slycbar.plist"
-	public static let bin = home + "/.local/bin/slybar"
+	public static let bin = home + "/.local/bin/slyed"
+	public static let barApp = home + "/Applications/slycbar.app"
+	public static let edAgent = "no.slytech.slyed"
+	public static let edPlist = home + "/Library/LaunchAgents/no.slytech.slyed.plist"
 
 	public static let here: String = {
 		if let set = env["SLYBAR_HOME"] {

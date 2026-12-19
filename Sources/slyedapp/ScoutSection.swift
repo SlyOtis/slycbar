@@ -122,7 +122,7 @@ struct ScoutSection: View {
 			ScrollView {
 				VStack(alignment: .leading, spacing: 8) {
 					if shown.isEmpty {
-						Text(lookout.items.isEmpty ? "Nothing fetched yet. slybar scout fetch reads the sources once a day; slybar tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+						Text(lookout.items.isEmpty ? "Nothing fetched yet. slyed scout fetch reads the sources once a day; slyed tasks next starts it when it is due." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
 							.onAppear { lookout.next() }
 					}
 					LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 164, maximum: 240), spacing: 8, alignment: .top), count: columns), alignment: .leading, spacing: 8) {
@@ -168,7 +168,7 @@ struct ScoutSection: View {
 									.tip("Handed to slycbar as an order; its plan was made and its review opens in Slyed. Remembered until Slyed quits, it is not stored")
 							} else {
 								Pill(title: "Take in", on: false) { lookout.take(item, point) }.fixedSize()
-									.tip("Hand this point to slycbar as an order: slybar tasks plan makes the plan from the point, the repo and its url, and the review opens here")
+									.tip("Hand this point to slycbar as an order: slyed tasks plan makes the plan from the point, the repo and its url, and the review opens here")
 							}
 						}
 					}

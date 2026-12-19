@@ -7,7 +7,7 @@ if [ -z "$main" ]; then
     exit 2
 fi
 if ! command -v slybar >/dev/null 2>&1; then
-    echo "facts: slybar is not on PATH, the facts are in its store" >&2
+    echo "facts: slyed is not on PATH, the facts are in its store" >&2
     exit 1
 fi
 mode=${1:-show}
@@ -32,7 +32,7 @@ git ls-files | awk -F/ 'NF>1 {n=split($NF, part, "."); ext=(n>1 ? part[n] : "-")
 echo "agents: $(ls .claude/agents 2>/dev/null | tr '\n' ' ')"
 echo "skills: $(ls .claude/skills 2>/dev/null | tr '\n' ' ')"
 echo "tasks: $(ls .claude/tasks 2>/dev/null | grep -c '\.md$' || true)"
-held="$(slybar project facts | jq -c .)"
+held="$(slyed project facts | jq -c .)"
 if [ "$held" != "{}" ]; then
     echo "facts: stored for $main"
     printf '%s\n' "$held"
@@ -41,7 +41,7 @@ fi
 echo "facts: proposed for $main"
 printf '%s\n' "$found"
 if [ "$mode" = "write" ]; then
-    printf '%s\n' "$found" | slybar project facts - > /dev/null
+    printf '%s\n' "$found" | slyed project facts - > /dev/null
     echo "facts: written"
-    slybar index
+    slyed index
 fi

@@ -31,7 +31,7 @@ extension Space {
 	static func check(_ a: [String]) -> Int32 {
 		if at(a, 0) == "-h" || at(a, 0) == "--help" {
 			err("""
-			slybar space check [path] [bytes]
+			slycbar space check [path] [bytes]
 
 			Reads free disk, memory used and cpu used once and prints one tab separated row each: name, value, limit and
 			ok or over. disk is the megabytes free on the volume of path (home when none is given) after bytes are written
@@ -43,7 +43,7 @@ extension Space {
 			return 2
 		}
 		guard let rows = probe(at(a, 0).isEmpty ? env("HOME", NSHomeDirectory()) : a[0], Int(at(a, 1)) ?? 0) else {
-			err("slybar space check: df, sysctl or ps read nothing\n")
+			err("slycbar space check: df, sysctl or ps read nothing\n")
 			return 2
 		}
 		for r in rows { put("\(r.name)\t\(r.value)\t\(r.limit)\t\(r.over ? "over" : "ok")\n") }
@@ -65,9 +65,9 @@ extension Space {
 		}
 		if bad || isatty(0) == 1 {
 			err("""
-			slybar space candidates | slybar space free [--kind orphan,stale,cache,redundant,data,running,rogue]
+			slycbar space candidates | slycbar space free [--kind orphan,stale,cache,redundant,data,running,rogue]
 
-			Reads the rows slybar space candidates prints, kind, kb, action, target, why and group, and prints one block per
+			Reads the rows slycbar space candidates prints, kind, kb, action, target, why and group, and prints one block per
 			group of things that belong together, the easiest to remove first and what loses the most last: the group and
 			what removing it costs on a line, a blank line, then each reason with its size, equal reasons counted as one,
 			directly followed by its own commands, one kill for every process, one rm for every path and each command of a

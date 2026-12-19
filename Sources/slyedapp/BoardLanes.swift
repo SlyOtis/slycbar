@@ -1,13 +1,13 @@
 import AppKit
 import SwiftUI
 
-// The lane controls of the board: one lane's task rows read again with `slybar tasks rows --status`, mapped to cards as
+// The lane controls of the board: one lane's task rows read again with `slyed tasks rows --status`, mapped to cards as
 // `Host.stream` maps them (a task with an empty status shows as draft, so the draft lane only adds), and the done
-// tasks that landed in a commit hidden from the board. slybar has no command that archives a done task, so they stay in
+// tasks that landed in a commit hidden from the board. slyed has no command that archives a done task, so they stay in
 // the store and are hidden in this board only, kept by card id in the user defaults.
 final class BoardLanes: ObservableObject {
 	static let shared = BoardLanes()
-	static let cli = NSHomeDirectory() + "/.local/bin/slybar"
+	static let cli = NSHomeDirectory() + "/.local/bin/slyed"
 	@Published var busy: Set<String> = []
 	@Published var cleaned = Set(UserDefaults.standard.stringArray(forKey: "board.cleaned") ?? [])
 
@@ -38,7 +38,7 @@ final class BoardLanes: ObservableObject {
 			DispatchQueue.main.async {
 				self.busy.remove(status)
 				guard !read.isEmpty else {
-					model.status = "slybar tasks rows failed, the " + status + " lane is as it was"
+					model.status = "slyed tasks rows failed, the " + status + " lane is as it was"
 					return
 				}
 				var cards = live.cards.filter { !ids.contains($0.id) && !(status != "draft" && read.contains($0.repo) && $0.status == status) } + fresh
@@ -72,7 +72,7 @@ final class BoardLanes: ObservableObject {
 				}
 				let alert = NSAlert()
 				alert.messageText = "Hide \(found.count) verified done task\(found.count == 1 ? "" : "s") from the board?"
-				alert.informativeText = "Verified: done and landed in a commit, as slybar tasks serve and land record it. slybar has no command that archives a done task, so they stay in the store and are hidden in this board only."
+				alert.informativeText = "Verified: done and landed in a commit, as slyed tasks serve and land record it. slyed has no command that archives a done task, so they stay in the store and are hidden in this board only."
 				alert.addButton(withTitle: "Hide \(found.count)")
 				alert.addButton(withTitle: "Cancel")
 				guard alert.runModal() == .alertFirstButtonReturn else { return }

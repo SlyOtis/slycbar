@@ -3,7 +3,7 @@ import Kit
 import Store
 
 public enum Review {
-	static let usage = "usage: slybar review <id|-> [status|wait [seconds]|verify|put|judge|cut], slybar review live with a live review on stdin; a review carries watch {name: path} that wakes a wait and head, the commit it was put up on; .claude/slyed.json labels true or {open, sent, approved} mirrors the state on the pull request of the branch; judge and cut take json on stdin from Slyed, process task|plan <id> [--json]|--list [--json]|--accept <proposal>|--reject <proposal> reviews the process of a closed task or plan"
+	static let usage = "usage: slyed review <id|-> [status|wait [seconds]|verify|put|judge|cut], slyed review live with a live review on stdin; a review carries watch {name: path} that wakes a wait and head, the commit it was put up on; .claude/slyed.json labels true or {open, sent, approved} mirrors the state on the pull request of the branch; judge and cut take json on stdin from Slyed, process task|plan <id> [--json]|--list [--json]|--accept <proposal>|--reject <proposal> reviews the process of a closed task or plan"
 	static let longest = 3600
 
 	static func parent(_ pid: Int32) -> Int32 {
@@ -337,7 +337,7 @@ public enum Review {
 
 	static func show(_ id: Int) -> Int32 {
 		guard Base.env["SLYCBAR_CACHE"] == nil else { return 0 }
-		guard FileManager.default.fileExists(atPath: Base.editApp) else { return Base.fail("Slyed is not installed, run slybar install") }
+		guard FileManager.default.fileExists(atPath: Base.editApp) else { return Base.fail("Slyed is not installed, run slyed install") }
 		return Base.run("/usr/bin/open", ["slyed://review?plan=\(id)"]).code
 	}
 
@@ -583,7 +583,7 @@ public enum Review {
 		let said = why.map { $0.isEmpty ? (path as NSString).lastPathComponent : $0 } ?? "base"
 		let made = git(["commit-tree", tree.out] + (parent.code == 0 ? ["-p", parent.out] : []) + ["-m", said])
 		guard made.code == 0 else {
-			_ = Base.fail("slybar guard: no snapshot of \(path) on \(ref), git commit-tree failed, the repository may have no user.name and user.email")
+			_ = Base.fail("slyed guard: no snapshot of \(path) on \(ref), git commit-tree failed, the repository may have no user.name and user.email")
 			return
 		}
 		_ = git(["update-ref", ref, made.out])
@@ -608,7 +608,7 @@ public enum Review {
 				return nil
 			}
 			store.exec("INSERT INTO review_reminders (session, at) VALUES (?, ?)", [sid, Tasks.stamp()])
-			return "slycbar: this plan was not put up for review. Present the intended changes as their proposed file contents with the slycbar review_open tool, or slybar review - with the plan on stdin, then wait with review_wait or slybar review <id> wait, revise on the feedback, and call ExitPlanMode once every change is accepted. A plan that changes no file calls ExitPlanMode again."
+			return "slycbar: this plan was not put up for review. Present the intended changes as their proposed file contents with the slycbar review_open tool, or slyed review - with the plan on stdin, then wait with review_wait or slyed review <id> wait, revise on the feedback, and call ExitPlanMode once every change is accepted. A plan that changes no file calls ExitPlanMode again."
 		}
 		let marks = changes.map { $0["status"] as? String ?? "pending" }
 		let state = plan["state"] as? String ?? "open"
@@ -618,7 +618,7 @@ public enum Review {
 		}
 		let accepted = marks.filter { $0 == "accepted" }.count
 		let rejected = marks.filter { $0 == "rejected" }.count
-		return "slycbar: the review of \(plan["title"] as? String ?? "the plan"), review \(id), is \(state), round \(plan["round"] as? Int ?? 1): \(accepted) accepted, \(rejected) rejected, \(marks.count - accepted - rejected) pending. Wait for it with review_wait or slybar review \(id) wait, read the feedback with review_status, revise with review_open and this review id, and call ExitPlanMode once every change is accepted."
+		return "slycbar: the review of \(plan["title"] as? String ?? "the plan"), review \(id), is \(state), round \(plan["round"] as? Int ?? 1): \(accepted) accepted, \(rejected) rejected, \(marks.count - accepted - rejected) pending. Wait for it with review_wait or slyed review \(id) wait, read the feedback with review_status, revise with review_open and this review id, and call ExitPlanMode once every change is accepted."
 	}
 
 	static let guide = "slycbar puts a plan of real file changes before the user in Slyed, the slycbar editor. In plan mode, present the intended changes as their full proposed file contents with review_open, never as prose alone: one change per file, in the order the work is done, with title, why, the absolute target path and the contents. Slyed numbers the changes 1, 2, 3 and splits each into its diff hunks, numbered 2.1, 2.2 within change 2; write the why of a change as a numbered list with one line per hunk in file order, and use these numbers whenever you refer to a change. Slyed shows every hunk of every file in one diff, and the user accepts or rejects each hunk, with or without a comment. Call review_wait right after review_open, in the same turn, and call it again when it returns with waited set: nothing comes back until the user has decided every hunk. The result holds, in each change's comments, one entry per hunk in file order with side, line, end, status accepted or rejected, and text when the user commented. When the state is sent, revise the plan as a whole on those entries and call review_open again with the same review id and every change; a change whose contents did not change keeps its verdicts. When the user asks to see only some of the changes, read the hunks listed by review_status, work out which hunks they mean from the two sides at those lines, and call review_open with the review id and focus; Slyed then shows those open, the rest collapsed, and the review is done when the hunks in focus are decided. When the user asks to compare two files, two versions of an api or two applications, put the comparison up the same way: one change per pair of files with base the left file, proposed the right file, path the right file and no contents, after bringing both sides to the same shape first where that removes noise, such as sorted keys and one formatting for json, and for two folders one change per file that differs. Then read the hunks, sort the hunks into groups by what they mean, such as breaking changes, additions, documentation only and noise, with a title for each, collapse the groups the user did not ask about, and send them with review_open, the review id and groups. The user can select lines in the diff and ask a question about them; it arrives as a message and, in a review, as a comment on that change with question true, side, line and end. Answer it by setting answer on that comment and calling review_open with the review id and that change as only its path and its comments; Slyed shows the question and the answer under those lines. A comment of your own with side, line, end and text is shown the same way, as a note under the lines it is about. When the user asks for single view or side by side, call review_open with the review id and view single or sides. When the state is approved, every hunk in focus is accepted: apply exactly that and do not open the review again. Call ExitPlanMode only then; a hook refuses it before."
@@ -649,7 +649,7 @@ public enum Review {
 			"inputSchema": ["type": "object", "properties": ["order": ["type": "string", "description": "The order in words."]] as Json, "required": ["order"]] as Json],
 		["name": "run", "description": "Distribute an approved plan: slycbar cuts the tree of each draft task whose dependencies are done and starts a Claude Code worker with the repo's task agent on its brief, at most three at a time. A task whose dependency is not done waits for a later run. With no id it takes every plan of the repo.",
 			"inputSchema": ["type": "object", "properties": ["id": ["type": "integer", "description": "The plan id; omit for every approved plan."]] as Json]],
-		["name": "ask", "description": "Put a question to the user through slycbar: it is recorded on a task as Q<n>, blocks the task and is put before the user in Slyed; with the id of a session where no task holds the question it is recorded on the session and blocks nothing. It is put with the three options, the summary and the list of what was not checked that you give with it. A question memory or an earlier answer already settles is not asked and the answer is returned. Returns the one line slybar tasks ask prints.",
+		["name": "ask", "description": "Put a question to the user through slycbar: it is recorded on a task as Q<n>, blocks the task and is put before the user in Slyed; with the id of a session where no task holds the question it is recorded on the session and blocks nothing. It is put with the three options, the summary and the list of what was not checked that you give with it. A question memory or an earlier answer already settles is not asked and the answer is returned. Returns the one line slyed tasks ask prints.",
 			"inputSchema": ["type": "object", "properties": [
 				"id": ["type": ["integer", "string"], "description": "The task the question belongs to, or the session id when no task holds it; a question of any shape takes a session id as a todo does."],
 				"label": ["type": "string", "description": "The question's label, Q<n>, the next number of the task; T<n> for a todo."],
@@ -664,7 +664,7 @@ public enum Review {
 				"summary": ["type": "string", "description": "One short line that says what the three options come to and how they differ. A question needs it; a todo and a decision take none."],
 				"unchecked": ["type": "array", "items": ["type": "string"], "description": "One short line for each thing the options rest on that you did not check: a file not read, a behaviour assumed, a fact from memory that may be stale; empty when there is none."],
 				"anyway": ["type": "boolean", "description": "Ask it although an earlier answer is close."]] as Json, "required": ["id", "label", "words"]] as Json],
-		["name": "answer", "description": "Record an answer to an open question: the user's, or the session's own decision when the user said you decide. The id is a task id, or the session id for a question asked in the chat. Returns the one line slybar tasks answer prints.",
+		["name": "answer", "description": "Record an answer to an open question: the user's, or the session's own decision when the user said you decide. The id is a task id, or the session id for a question asked in the chat. Returns the one line slyed tasks answer prints.",
 			"inputSchema": ["type": "object", "properties": [
 				"id": ["type": "string", "description": "The task id, or the session id."],
 				"label": ["type": "string", "description": "The question's label, Q<n>."],
@@ -720,7 +720,7 @@ public enum Review {
 				return (Base.text(wait(store, id, seconds), pretty: true), false)
 			}
 		case "plan", "run", "ask", "answer":
-			guard let exe = Bundle.main.executablePath else { return ("slybar is not at a path", true) }
+			guard let exe = Bundle.main.executablePath else { return ("slyed is not at a path", true) }
 			let task = (args["id"] as? Int).map(String.init) ?? args["id"] as? String ?? ""
 			var rest = [task]
 			switch name {
@@ -785,12 +785,12 @@ public enum Review {
 	}
 
 	static func compare(_ args: [String]) -> Int32 {
-		guard args.count == 2 else { return Base.fail("usage: slybar compare <path> <path>", 2) }
+		guard args.count == 2 else { return Base.fail("usage: slyed compare <path> <path>", 2) }
 		let paths = args.map { $0.hasPrefix("/") ? $0 : FileManager.default.currentDirectoryPath + "/" + $0 }
 		for path in paths where !FileManager.default.fileExists(atPath: path) {
 			return Base.fail("no file at \(path)")
 		}
-		guard FileManager.default.fileExists(atPath: Base.editApp) else { return Base.fail("Slyed is not installed, run slybar install") }
+		guard FileManager.default.fileExists(atPath: Base.editApp) else { return Base.fail("Slyed is not installed, run slyed install") }
 		var allowed = CharacterSet.alphanumerics
 		allowed.insert(charactersIn: "-_.~")
 		let a = paths[0].addingPercentEncoding(withAllowedCharacters: allowed) ?? paths[0]

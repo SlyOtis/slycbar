@@ -40,7 +40,7 @@ struct Drawing: View {
 		let weight: Int
 	}
 
-	static let cli = NSHomeDirectory() + "/.local/bin/slybar"
+	static let cli = NSHomeDirectory() + "/.local/bin/slyed"
 	static let kinds: [(String, String, Int)] = [("project", "projects", 0xd5b778), ("plan", "plans", 0xf2a66b), ("package", "packages", 0xe8bf6a), ("dir", "dirs", 0xe06c75), ("file", "files", 0x6aab73), ("symbol", "symbols", 0xe5c07b), ("dependency", "dependencies", 0xb48ead), ("external", "externals", 0x2aacb8), ("task", "tasks", 0x56a8f5), ("record", "records", 0xff7eb6), ("question", "questions", 0xe5989b), ("worktree", "worktrees", 0x7aa2f7), ("session", "sessions", 0x57c1c8), ("agent", "agents", 0xbb9af7), ("tool", "tools", 0xa9b1bd), ("command", "commands", 0xc9a26d), ("skill", "skills", 0xf7768e)]
 	static let others = [0x57c1c8, 0xc9a26d, 0x7aa2f7, 0xf7768e, 0x9ece6a, 0xbb9af7]
 	static let lift: [String: CGFloat] = ["task": 1.4, "record": -1.4, "plan": 0.8]
@@ -425,7 +425,7 @@ struct Drawing: View {
 				degrees = degree
 				title = found?["title"] as? String ?? ""
 				base = found?["root"] as? String ?? ""
-				problem = dir.isEmpty ? "no repo is open" : found == nil ? (said.isEmpty ? "slybar graph " + scope + " answered nothing in " + (dir as NSString).lastPathComponent : said) : got.isEmpty ? "nothing to draw for " + scope : ""
+				problem = dir.isEmpty ? "no repo is open" : found == nil ? (said.isEmpty ? "slyed graph " + scope + " answered nothing in " + (dir as NSString).lastPathComponent : said) : got.isEmpty ? "nothing to draw for " + scope : ""
 				kept = ""
 				camera.zoomed = zoomed
 				home = (scope + "\t\(Date().timeIntervalSince1970)", SCNVector3(0, 0, 0), min(90, max(1.5, min(90, max(8, far * 2.4 + 4)) / zoomed)))
@@ -458,7 +458,7 @@ struct Drawing: View {
 			let text = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			DispatchQueue.main.async {
 				guard ran.code == 0, !text.isEmpty else {
-					model.status = "slybar graph " + scope + " gave no " + name + " source"
+					model.status = "slyed graph " + scope + " gave no " + name + " source"
 					return
 				}
 				copy(text)

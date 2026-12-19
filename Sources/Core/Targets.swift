@@ -166,7 +166,7 @@ enum Targets {
 
 	static func target(_ args: [String]) -> Int32 {
 		let (named, rest) = Memory.options(args)
-		let usage = "usage: slybar tasks target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]"
+		let usage = "usage: slyed tasks target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]"
 		guard rest.count == 1, let url = named["url"], let selector = named["selector"]?.trimmingCharacters(in: .whitespacesAndNewlines), !selector.isEmpty else { return Base.fail(usage, 2) }
 		guard port(url) != nil else { return Base.fail("target: --url \(url) is not a url with a scheme and a host", 2) }
 		let browser = named["browser"] ?? ""
@@ -209,7 +209,7 @@ enum Targets {
 
 	static func located(_ args: [String]) -> Int32 {
 		let (named, rest) = Memory.options(args)
-		guard rest.count == 1 else { return Base.fail("usage: slybar tasks where <id> [--json]", 2) }
+		guard rest.count == 1 else { return Base.fail("usage: slyed tasks where <id> [--json]", 2) }
 		guard let file = Tasks.find(rest[0]), Tasks.store() != nil, let graph = Index.graph() else { return Tasks.missing(rest[0]) }
 		let held = held(graph, Tasks.project, task: Tasks.row(file))
 		var live = Live()
@@ -223,7 +223,7 @@ enum Targets {
 			Base.say(Base.text(found))
 			return 0
 		}
-		if found.isEmpty { Base.say("task \(rest[0]): no target; slybar tasks target \(rest[0]) --url <u> --selector <s> adds one") }
+		if found.isEmpty { Base.say("task \(rest[0]): no target; slyed tasks target \(rest[0]) --url <u> --selector <s> adds one") }
 		for one in found {
 			let source = one["source"] as? String ?? ""
 			Base.say("target \(one["id"] as? String ?? "")\t\(one["url"] as? String ?? "")\t\(one["selector"] as? String ?? "")\t\(source.isEmpty ? "-" : source)")

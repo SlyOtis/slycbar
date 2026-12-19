@@ -378,7 +378,7 @@ enum History {
 		}
 		let found = graph.rows("SELECT id FROM nodes WHERE project = $1::int AND kind = 'commit' AND attrs ->> 'at' IS NOT NULL AND id LIKE $2::text || '%' ORDER BY id LIMIT 2", [project, word]).map { $0.text(0) }
 		guard found.count == 1 else {
-			_ = Base.fail(found.isEmpty ? "index: commit \(word) is not in the store, run slybar index history" : "index: \(word) names more than one commit", 1)
+			_ = Base.fail(found.isEmpty ? "index: commit \(word) is not in the store, run slyed index history" : "index: \(word) names more than one commit", 1)
 			return nil
 		}
 		return found[0]
@@ -394,7 +394,7 @@ enum History {
 		if let tree {
 			guard let sha = commit(graph, project, tree) else { return 1 }
 			if let gap = graph.rows(chain + "SELECT c.sha FROM chain c LEFT JOIN nodes n ON n.project = $1::int AND n.kind = 'commit' AND n.id = c.sha WHERE n.attrs ->> 'at' IS NULL LIMIT 1", [project, sha]).first {
-				return Base.fail("index: the history of \(sha.prefix(9)) is not whole in the store, \(gap.text(0).prefix(9)) is missing, run slybar index history --all", 1)
+				return Base.fail("index: the history of \(sha.prefix(9)) is not whole in the store, \(gap.text(0).prefix(9)) is missing, run slyed index history --all", 1)
 			}
 			let folder = words[0]
 			var directory: ObjCBool = false
@@ -461,7 +461,7 @@ enum History {
 		let resolved = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "--verify", "--quiet", words[0] + "^{commit}"])
 		let sha = resolved.out.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard resolved.code == 0, !sha.isEmpty else { return Base.fail("index: \(words[0]) is no commit of \(root)", 1) }
-		guard store.rows("SELECT 1 FROM commits WHERE project_id = ? AND sha = ?", [project, sha]).first != nil else { return Base.fail("index: \(sha.prefix(9)) is not recorded, run slybar index history", 1) }
+		guard store.rows("SELECT 1 FROM commits WHERE project_id = ? AND sha = ?", [project, sha]).first != nil else { return Base.fail("index: \(sha.prefix(9)) is not recorded, run slyed index history", 1) }
 		let piped = named["json"] != nil || isatty(1) == 0
 		let limit = Int(named["limit"] ?? "")
 		if words[1] == "find" {
@@ -490,7 +490,7 @@ enum History {
 		let (named, words) = Memory.options(args)
 		guard let query = words.first else { return Base.fail(Index.usage, 2) }
 		guard let (store, project) = Index.opened(root) else { return 1 }
-		guard store.rows("SELECT 1 FROM commits WHERE project_id = ?", [project]).first != nil else { return Base.fail("index: no commit of \(root) is recorded, run slybar index history", 1) }
+		guard store.rows("SELECT 1 FROM commits WHERE project_id = ?", [project]).first != nil else { return Base.fail("index: no commit of \(root) is recorded, run slyed index history", 1) }
 		let piped = named["json"] != nil || isatty(1) == 0
 		let found = events(store, project, query)
 		for event in found.suffix(Int(named["limit"] ?? "") ?? 50) {

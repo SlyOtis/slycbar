@@ -73,7 +73,7 @@ struct DesignSection: View {
 		ScrollViewReader { proxy in
 			ScrollView {
 				if studio.shown.isEmpty {
-					Text("No image on this board. Drop images or urls here, paste one, pick files, or let an agent run slybar design add.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+					Text("No image on this board. Drop images or urls here, paste one, pick files, or let an agent run slyed design add.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
 				}
 				LazyVGrid(columns: [GridItem(.adaptive(minimum: studio.zoom, maximum: studio.zoom * 2), spacing: 8)], alignment: .leading, spacing: 8) {
 					ForEach(Array(studio.shown.enumerated()), id: \.element.id) { at, shot in
@@ -366,7 +366,7 @@ struct DesignSection: View {
 					if studio.opened > 0, studio.part == "grid" {
 						Verdict(accept: true, on: false, tip: "Pin the rectangle with the text in the field", symbol: "pin") { studio.pin() }
 					} else if studio.part == "spec" {
-						Verdict(accept: true, on: false, tip: "Keep the spec; agents read it with slybar design get") { studio.keep() }
+						Verdict(accept: true, on: false, tip: "Keep the spec; agents read it with slyed design get") { studio.keep() }
 					} else if let pin {
 						Verdict(accept: false, on: pin.status == "unverified", tip: "Unverified", symbol: "questionmark") { studio.finding(pin.id, "unverified") }
 							.padding(.trailing, 6)

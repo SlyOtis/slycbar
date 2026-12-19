@@ -194,7 +194,7 @@ enum Docs {
 		let (named, _) = Memory.options(args)
 		guard let (store, project) = Index.opened(root) else { return 1 }
 		let drifted = stale(store, project, root)
-		guard drifted.total > 0 else { return Base.fail("index: no baseline of \(root), run slybar index baseline", 1) }
+		guard drifted.total > 0 else { return Base.fail("index: no baseline of \(root), run slyed index baseline", 1) }
 		if named["json"] != nil {
 			Base.say(Base.text(["baseline": drifted.since, "references": drifted.total, "drift": drifted.found.map { ["doc": $0.text(0), "line": $0.int(1), "kind": $0.text(2), "target": $0.text(3), "change": $0.text(6)] as Json }] as Json))
 			return 0

@@ -83,7 +83,7 @@ private final class Responder {
 
 private func said(_ x: Served, _ args: [String], embed: String, input: String? = nil) -> (code: Int32, out: String) {
 	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-	return Base.run(products + "/slybar", args, input: input, dir: x.app, env: x.env.merging(["MEMORY_EMBED_URL": embed, "MEMORY_EMBED_MODEL": "stub-embed"]) { $1 })
+	return Base.run(products + "/slyed", args, input: input, dir: x.app, env: x.env.merging(["MEMORY_EMBED_URL": embed, "MEMORY_EMBED_MODEL": "stub-embed"]) { $1 })
 }
 
 private func quiet() {

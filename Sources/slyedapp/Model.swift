@@ -587,7 +587,7 @@ final class Model: ObservableObject {
 		var folder: ObjCBool = false
 		let every = path == "*"
 		let dir = every ? "" : FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue ? path : (path as NSString).deletingLastPathComponent
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		DispatchQueue.global().async {
 			let top = every ? "*" : projectRoot(dir)
 			DispatchQueue.main.async {
@@ -605,7 +605,7 @@ final class Model: ObservableObject {
 				self.indexing.insert(top)
 				Indexing.shared.wake()
 				DispatchQueue.global().async {
-					let ran = slyed.call(cli, args, dir: every ? nil : dir)
+					let ran = slyedapp.call(cli, args, dir: every ? nil : dir)
 					let out = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 					let err = String(decoding: ran.err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 					let said = String((ran.code == 0 || err.isEmpty ? out : err).split(separator: "\n").last ?? "")
@@ -630,10 +630,10 @@ final class Model: ObservableObject {
 			return
 		}
 		probing = true
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		DispatchQueue.global(qos: .utility).async {
 			let top = projectRoot(root)
-			let ran = slyed.call(cli, ["index", "files", root, "--json"], dir: root)
+			let ran = slyedapp.call(cli, ["index", "files", root, "--json"], dir: root)
 			let rows = (try? JSONSerialization.jsonObject(with: ran.out)) as? [[String: Any]] ?? String(decoding: ran.out, as: UTF8.self).split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
 			let plain = ISO8601DateFormatter()
 			let fine = ISO8601DateFormatter()

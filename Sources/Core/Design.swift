@@ -7,7 +7,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 public enum Design {
-	static let usage = "usage: slybar design [--json]|add <file|url>... [--board name] [--note text] [--source where] [--licence l] [--author a]|shot <url|file.html>... [--board name] [--note text] [--width px] [--height px] [--screen symbol|name]|tie <image> <screen>|capture <task>|graph [--json]|note <image> <text>|drop <image>...|pin <image> --x f --y f --w f --h f --text t|finding <pin>|--n <number> [--board name] [--status resolved|present|partial|unverified] [--text t]|finding import <report.json> [--image id]|fix [<number>...] [--board name]|round [--board name] [--findings n,n]|concept <name> [--add id,id] [--remove id,id] [--take <image>=palette,type,layout,motion,components] [--entry <json|file>] [--choose] [--drop]|spec <concept> --set <json|tokens file>|--build [--tokens file] [--rule id,id]|get [--concept name]|ledger [image|font|icon [<subject>] [--source s] [--licence l] [--author a]]|ledger drop <font|icon> <subject>|ledger check|rules|rules import <file.csv|file.json>|rules search <word>... [--limit n]|rules check; json in a pipe"
+	static let usage = "usage: slyed design [--json]|add <file|url>... [--board name] [--note text] [--source where] [--licence l] [--author a]|shot <url|file.html>... [--board name] [--note text] [--width px] [--height px] [--screen symbol|name]|tie <image> <screen>|capture <task>|graph [--json]|note <image> <text>|drop <image>...|pin <image> --x f --y f --w f --h f --text t|finding <pin>|--n <number> [--board name] [--status resolved|present|partial|unverified] [--text t]|finding import <report.json> [--image id]|fix [<number>...] [--board name]|round [--board name] [--findings n,n]|concept <name> [--add id,id] [--remove id,id] [--take <image>=palette,type,layout,motion,components] [--entry <json|file>] [--choose] [--drop]|spec <concept> --set <json|tokens file>|--build [--tokens file] [--rule id,id]|get [--concept name]|ledger [image|font|icon [<subject>] [--source s] [--licence l] [--author a]]|ledger drop <font|icon> <subject>|ledger check|rules|rules import <file.csv|file.json>|rules search <word>... [--limit n]|rules check; json in a pipe"
 	static let takes = ["palette", "type", "layout", "motion", "components"]
 	static let statuses = ["resolved", "present", "partial", "unverified"]
 	static let screens = "screens"
@@ -454,7 +454,7 @@ public enum Design {
 			graph.write(add: Set(made).sorted().map { GraphEdge(project, "task", task, "produced", "image", $0) }, who: who)
 		}
 		if !lacking.isEmpty {
-			let body = lacking.map { "\($0), slybar design shot <url|file.html> --screen \($0) records the target of its capture" }.joined(separator: "\n")
+			let body = lacking.map { "\($0), slyed design shot <url|file.html> --screen \($0) records the target of its capture" }.joined(separator: "\n")
 			if store.rows("SELECT 1 FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Screens without a capture target' AND body = ?", [project, task, body]).isEmpty {
 				store.exec("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, 'Screens without a capture target', ?, ?, ?)", [project, task, body, who, Tasks.stamp()])
 			}
@@ -858,7 +858,7 @@ public enum Design {
 		let held = Base.parse(row.text(2)) ?? [:]
 		let picked = ids(named["rule"])
 		let found = Set(store.rows("SELECT id FROM design_rules WHERE project_id = ?", [Tasks.project]).map { $0.int(0) })
-		guard picked.allSatisfy(found.contains) else { return Base.fail("design: no rule " + picked.filter { !found.contains($0) }.map(String.init).joined(separator: ", ") + ", slybar design rules search lists them") }
+		guard picked.allSatisfy(found.contains) else { return Base.fail("design: no rule " + picked.filter { !found.contains($0) }.map(String.init).joined(separator: ", ") + ", slyed design rules search lists them") }
 		var made: Json?
 		if let value = named["set"] {
 			guard var parsed = object(value) else { return Base.fail("design: --set takes the spec as one JSON object or the path of a tokens file", 2) }
@@ -895,7 +895,7 @@ public enum Design {
 			Index.graph()?.write(drop: [Drop(Tasks.project, sourceKind: "concept", sources: [row.int(0)], rels: ["rules"])], add: picked.map { GraphEdge(Tasks.project, "concept", row.int(0), "rules", "rule", $0) })
 		}
 		Base.say("design: spec of \(name) kept" + (named["rule"] != nil ? ", \(picked.count) rules" : ""))
-		if let made { unrecorded(store, made).forEach { Base.say("design: font \($0) has no ledger record, slybar design ledger font \"\($0)\" --source <where> --licence <licence>") } }
+		if let made { unrecorded(store, made).forEach { Base.say("design: font \($0) has no ledger record, slyed design ledger font \"\($0)\" --source <where> --licence <licence>") } }
 		return 0
 	}
 
@@ -1113,7 +1113,7 @@ public enum Design {
 
 	static func run(_ args: [String]) -> Int32 {
 		guard !Tasks.main.isEmpty else { return Base.fail("design: not inside a git repository", 2) }
-		guard Consent.allows(Tasks.main, "design") else { return Base.fail("design: the designer is off for \(Tasks.main); slybar project on design turns it on", 3) }
+		guard Consent.allows(Tasks.main, "design") else { return Base.fail("design: the designer is off for \(Tasks.main); slyed project on design turns it on", 3) }
 		guard let store = Tasks.store(true) else { return Base.fail("design: no store at \(Index.database)") }
 		let rest = Array(args.dropFirst())
 		let (named, words) = Memory.options(rest)
@@ -1231,7 +1231,7 @@ public enum Design {
 		case "ledger": return ledger(store, words, named, piped)
 		case "rules": return rules(store, words, named, piped)
 		case "get":
-			guard let found = spec(store, Tasks.project, named["concept"]) else { return Base.fail("design: no concept is chosen yet, choose one in the Slyed designer or slybar design concept <name> --choose") }
+			guard let found = spec(store, Tasks.project, named["concept"]) else { return Base.fail("design: no concept is chosen yet, choose one in the Slyed designer or slyed design concept <name> --choose") }
 			Base.say(piped ? Base.text(found) : lines(found).joined(separator: "\n"))
 			return 0
 		case "", "--json", "show":

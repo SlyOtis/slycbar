@@ -3,7 +3,7 @@ import Kit
 import Store
 
 enum Ledger {
-	static let usage = "usage: slybar tasks ledger [<id>]|drift|<id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|<id> sync <name>|<id> retire <name>"
+	static let usage = "usage: slyed tasks ledger [<id>]|drift|<id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|<id> sync <name>|<id> retire <name>"
 
 	static func blob(_ rev: String, _ path: String) -> String? {
 		let found = Tasks.git(["rev-parse", "--verify", "-q", rev + ":" + path])
@@ -29,7 +29,7 @@ enum Ledger {
 
 	static func stale(_ task: Int, _ rev: String) -> [String] {
 		guard let store = Tasks.store() else { return [] }
-		return drifted(held(store, task)) { blob(rev, $0) }.map { "property \($0.name): \($0.path) \($0.why) since it was recorded, slybar tasks ledger \(task) sync \($0.name) once the recheck passes" }
+		return drifted(held(store, task)) { blob(rev, $0) }.map { "property \($0.name): \($0.path) \($0.why) since it was recorded, slyed tasks ledger \(task) sync \($0.name) once the recheck passes" }
 	}
 
 	static func covering(_ store: Store, _ entry: String) -> [String] {
@@ -90,7 +90,7 @@ enum Ledger {
 				guard blob(rev, path) != nil else { return Base.fail("ledger: \(path) is not in \(rev.prefix(9))", 2) }
 			}
 			guard store.rows("SELECT 1 FROM task_properties WHERE project_id = ? AND name = ?", [Tasks.project, rest[2]]).isEmpty else {
-				Base.say("ledger: \(rest[2]) is recorded; slybar tasks ledger \(rest[0]) sync \(rest[2]) after the recheck")
+				Base.say("ledger: \(rest[2]) is recorded; slyed tasks ledger \(rest[0]) sync \(rest[2]) after the recheck")
 				return 3
 			}
 			store.transaction {

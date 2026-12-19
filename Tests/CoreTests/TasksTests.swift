@@ -216,7 +216,7 @@ final class Served {
 
 	func slybar(_ args: [String], input: String? = nil, from: String = "", in dir: String? = nil) -> (code: Int32, out: String) {
 		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-		return Base.run(products + "/slybar", args, input: input, dir: dir ?? app, quiet: false, env: env.merging(["SLYCBAR_FROM": from]) { $1 })
+		return Base.run(products + "/slyed", args, input: input, dir: dir ?? app, quiet: false, env: env.merging(["SLYCBAR_FROM": from]) { $1 })
 	}
 
 	func must(_ args: [String], input: String? = nil) -> String? {
@@ -566,9 +566,9 @@ private func stored(_ x: Served) -> Store? {
 	let said = Base.parse(x.hook(["hook_event_name": "SessionStart", "session_id": "s1", "cwd": x.checkout]).out)
 	let text = (said?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String ?? ""
 	#expect(text.contains("Put one question to the user with the AskUserQuestion tool"))
-	#expect(text.contains("Is slycbar on or off in " + x.checkout))
-	#expect(text.contains("slybar project on --root " + x.checkout))
-	#expect(text.contains("slybar project off --root " + x.checkout))
+	#expect(text.contains("Is Slyed on or off in " + x.checkout))
+	#expect(text.contains("slyed project on --root " + x.checkout))
+	#expect(text.contains("slyed project off --root " + x.checkout))
 	#expect(text.contains("never edit .claude/settings.local.json yourself"))
 	#expect(text.contains("takes effect when the session is restarted"))
 	#expect(!text.contains("mcp tool plan"))
@@ -590,13 +590,13 @@ private func stored(_ x: Served) -> Store? {
 	#expect(off.contains("it takes effect when the session is restarted"))
 	var held = Base.json(file)
 	let plugins = held["enabledPlugins"] as? Json
-	#expect(plugins?["slycbar@slycbar"] as? Bool == false)
+	#expect(plugins?["slyed@slycbar"] as? Bool == false)
 	#expect(plugins?["other@market"] as? Bool == true)
 	#expect((held["permissions"] as? Json)?["allow"] as? [String] == ["Bash(ls:*)"])
 	#expect(x.slybar(["project"]).out.contains("off"))
 	try #require(x.must(["project", "on"]) != nil)
 	held = Base.json(file)
-	#expect((held["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == true)
+	#expect((held["enabledPlugins"] as? Json)?["slyed@slycbar"] as? Bool == true)
 	#expect((held["enabledPlugins"] as? Json)?["other@market"] as? Bool == true)
 	Base.write(file, "not json")
 	let refused = x.slybar(["project", "off"])
@@ -1312,16 +1312,16 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	for event in ["SessionStart", "UserPromptSubmit"] {
 		let text = told(event)
 		#expect(text.contains("Put one question to the user with the AskUserQuestion tool"))
-		#expect(text.contains("Is slycbar on or off in " + plain))
-		#expect(text.contains("slybar project on --root " + plain))
-		#expect(text.contains("slybar project off --root " + plain))
+		#expect(text.contains("Is Slyed on or off in " + plain))
+		#expect(text.contains("slyed project on --root " + plain))
+		#expect(text.contains("slyed project off --root " + plain))
 	}
 	#expect(call("PreToolUse", polling).out.isEmpty)
 	#expect(mcp(x, "review_status", in: plain)?.hasPrefix("slycbar is waiting on the on or off choice in " + plain) == true)
 	let off = x.slybar(["project", "off"], in: plain)
 	#expect(off.code == 0)
 	let held = Base.json(plain + "/.claude/settings.local.json")
-	#expect((held["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == false)
+	#expect((held["enabledPlugins"] as? Json)?["slyed@slycbar"] as? Bool == false)
 	#expect(x.slybar(["project"], in: plain).out.contains("off"))
 	let events: [(String, Json)] = [("SessionStart", [:]), ("UserPromptSubmit", ["prompt": "go on"]), ("Stop", [:]), ("SubagentStop", [:]), ("PreToolUse", polling),
 		("PreToolUse", ["tool_name": "Write", "tool_input": ["file_path": plain + "/a.txt", "content": "x"] as Json]), ("PostToolUse", ["tool_name": "Bash", "tool_input": ["command": "ls"] as Json, "tool_response": ["stdout": "a", "stderr": ""] as Json])]
@@ -1334,9 +1334,8 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 		#expect(mcp(x, tool, in: plain) == "slycbar is off in " + plain)
 	}
 	#expect(x.slybar(["project", "on"], in: plain).code == 0)
-	#expect((Base.json(plain + "/.claude/settings.local.json")["enabledPlugins"] as? Json)?["slycbar@slycbar"] as? Bool == true)
-	#expect(!told("SessionStart").contains("slybar project off --root"))
-	#expect(call("PreToolUse", polling).out.contains("permissionDecision"))
+	#expect((Base.json(plain + "/.claude/settings.local.json")["enabledPlugins"] as? Json)?["slyed@slycbar"] as? Bool == true)
+	#expect(!told("SessionStart").contains("slyed project off --root"))
 	#expect(mcp(x, "review_status", in: plain) == "no review 1")
 }
 
@@ -1344,7 +1343,7 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	let x = Served()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	try #require(x.prepare("{}"))
-	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slybar"
+	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slyed"
 	let call = #"{"jsonrpc":"2.0","id":\#(1),"method":"tools/call","params":{"name":"review_status","arguments":{"plan":1}}}"#
 	let later = call.replacingOccurrences(of: #""id":1"#, with: #""id":2"#)
 	let ran = Base.run("/bin/sh", ["-c", "{ echo '\(call)'; sleep 2; \"$0\" project off > /dev/null; echo '\(later)'; } | \"$0\" mcp", products], dir: x.app, env: x.env)
@@ -1472,7 +1471,7 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	bare.git(bare.root, ["init", "-q", "-b", "main", "app"])
 	bare.commit(bare.app, "a.txt")
 	try #require(bare.must(["project", "on"]) != nil)
-	let none = Base.run("/bin/sh", ["-c", "exec \"$0\" \"$@\" 2>&1", (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slybar", "tasks", "board"], dir: bare.app, env: bare.env.filter { $0.key != "SLYCBAR_PG" })
+	let none = Base.run("/bin/sh", ["-c", "exec \"$0\" \"$@\" 2>&1", (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slyed", "tasks", "board"], dir: bare.app, env: bare.env.filter { $0.key != "SLYCBAR_PG" })
 	#expect(none.code == 1 && none.out.contains("tasks: the graph store of") && none.out.contains("is not kept"))
 }
 
@@ -1577,7 +1576,7 @@ private func transcribed(_ x: Served, _ session: String, _ lines: [String]) thro
 	try #require(x.prepare("{}"))
 	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
 	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-	let ran = Base.run("/bin/bash", ["-c", "\"$1\" tasks board 2>\"$2\" | head -1; echo \"${PIPESTATUS[0]}\"", "bash", products + "/slybar", x.root + "/err"], dir: x.app, quiet: false, env: x.env)
+	let ran = Base.run("/bin/bash", ["-c", "\"$1\" tasks board 2>\"$2\" | head -1; echo \"${PIPESTATUS[0]}\"", "bash", products + "/slyed", x.root + "/err"], dir: x.app, quiet: false, env: x.env)
 	#expect(ran.out == "focus: \n0\n", "\(ran.out)")
 	#expect(!Base.read(x.root + "/err").contains("Broken pipe"))
 	#expect(!Base.read(x.root + "/err").contains("NSFileHandleOperationException"))
@@ -1672,9 +1671,9 @@ private func transcribed(_ x: Served, _ session: String, _ lines: [String]) thro
 	try #require(x.must(["tasks", "section", "1", "Result"], input: "the first text\n") != nil)
 	try #require(x.must(["tasks", "section", "1", "Result"], input: "the second text\n") != nil)
 	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-	let shown = Base.run("/usr/bin/script", ["-q", "/dev/null", products + "/slybar", "tasks", "section", "1", "Result"], input: "", dir: x.app, quiet: false, env: x.env)
+	let shown = Base.run("/usr/bin/script", ["-q", "/dev/null", products + "/slyed", "tasks", "section", "1", "Result"], input: "", dir: x.app, quiet: false, env: x.env)
 	#expect(shown.out.contains("the second text") && !shown.out.contains("the first text"), "\(shown)")
-	let none = Base.run("/usr/bin/script", ["-q", "/dev/null", products + "/slybar", "tasks", "section", "1", "Trace"], input: "", dir: x.app, quiet: false, env: x.env)
+	let none = Base.run("/usr/bin/script", ["-q", "/dev/null", products + "/slyed", "tasks", "section", "1", "Trace"], input: "", dir: x.app, quiet: false, env: x.env)
 	#expect(none.out.contains("holds no section Trace"), "\(none)")
 }
 

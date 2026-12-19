@@ -3,10 +3,10 @@ import Kit
 import Store
 
 enum ProcessReview {
-	static let usage = "usage: slybar review process task|plan <id> [--json]|--list [task|plan <id>] [--json]|--accept <proposal>|--reject <proposal>"
+	static let usage = "usage: slyed review process task|plan <id> [--json]|--list [task|plan <id>] [--json]|--accept <proposal>|--reject <proposal>"
 	static let limit = 400
 	static let incidents = 12
-	static let checks = try! NSRegularExpression(pattern: "\\b(just (test|build|lint|check)|swift (test|build)|go (test|build|vet)|pnpm (test|build|lint|check|typecheck)|cargo (test|build|check)|make (test|build)|slybar tasks gate|vue-tsc|tsc|eslint)\\b")
+	static let checks = try! NSRegularExpression(pattern: "\\b(just (test|build|lint|check)|swift (test|build)|go (test|build|vet)|pnpm (test|build|lint|check|typecheck)|cargo (test|build|check)|make (test|build)|slyed tasks gate|vue-tsc|tsc|eslint)\\b")
 	static let corrections = try! NSRegularExpression(pattern: "^\\W*(no|nope|stop|wrong|why did you|that is not|that's not|not what|i said|i told you|don't|do not|never|you (did not|didn't|forgot|missed|should|were))\\b", options: .caseInsensitive)
 	static let classes: [(name: String, pattern: NSRegularExpression)] = [
 		("missing tool", "No such tool|tool .* (is not|isn't) available|not an available tool"),
@@ -72,7 +72,7 @@ enum ProcessReview {
 			return settle(graph, words[1], accept: words[0] == "--accept")
 		case "task", "plan":
 			guard words.count == 2, let id = Int(words[1]) else { return Base.fail(usage, 2) }
-			guard Consent.allows(Tasks.main, "improve") else { return Base.fail("review: the improve pass is off for \(Tasks.main); slybar project on improve turns it on", 3) }
+			guard Consent.allows(Tasks.main, "improve") else { return Base.fail("review: the improve pass is off for \(Tasks.main); slyed project on improve turns it on", 3) }
 			return review(store, graph, words[0], id, json)
 		default: return Base.fail(usage, 2)
 		}
@@ -163,7 +163,7 @@ enum ProcessReview {
 			let role = attrs["role"] as? String ?? ""
 			gathered.roles.insert(role)
 			if !(attrs["end"] as? String ?? "").isEmpty, !["ok", "pass"].contains(attrs["outcome"] as? String ?? "") { gathered.failed[run] = found.id }
-			gathered.trail.add(run, "\(role) \(attrs["model"] as? String ?? "") rung \(attrs["rung"] as? Int ?? 0)\(attrs["escalated"] as? Bool == true ? " a rung up" : ""), \(attrs["start"] as? String ?? "") to \((attrs["end"] as? String ?? "").isEmpty ? "now" : attrs["end"] as? String ?? ""), \((attrs["end"] as? String ?? "").isEmpty ? "still open" : attrs["outcome"] as? String ?? "") \(attrs["reason"] as? String ?? ""), definition revision \(attrs["definition"] as? Int ?? 0), \(attrs["tokens_in"] as? Int ?? 0) in \(attrs["tokens_out"] as? Int ?? 0) out, \(attrs["tool_calls"] as? Int ?? 0) tool calls, \(attrs["turns"] as? Int ?? 0) turns, for \(kind) \(id)" + (attrs["mode"] as? String == "draft" ? ", drafted by slybar tasks plan with its own prompt, so it is not judged by the planner definition and no planner revision follows from it" : ""))
+			gathered.trail.add(run, "\(role) \(attrs["model"] as? String ?? "") rung \(attrs["rung"] as? Int ?? 0)\(attrs["escalated"] as? Bool == true ? " a rung up" : ""), \(attrs["start"] as? String ?? "") to \((attrs["end"] as? String ?? "").isEmpty ? "now" : attrs["end"] as? String ?? ""), \((attrs["end"] as? String ?? "").isEmpty ? "still open" : attrs["outcome"] as? String ?? "") \(attrs["reason"] as? String ?? ""), definition revision \(attrs["definition"] as? Int ?? 0), \(attrs["tokens_in"] as? Int ?? 0) in \(attrs["tokens_out"] as? Int ?? 0) out, \(attrs["tool_calls"] as? Int ?? 0) tool calls, \(attrs["turns"] as? Int ?? 0) turns, for \(kind) \(id)" + (attrs["mode"] as? String == "draft" ? ", drafted by slyed tasks plan with its own prompt, so it is not judged by the planner definition and no planner revision follows from it" : ""))
 			for item in attrs["criteria"] as? [Json] ?? [] where item["pass"] as? Bool == false {
 				gathered.trail.add(run, "criterion \(item["id"] as? String ?? "") failed, cause \(item["cause"] as? String ?? ""): \(item["note"] as? String ?? "")")
 			}
@@ -235,7 +235,7 @@ enum ProcessReview {
 	static func revised(_ text: String, was: String, add: String) -> String? {
 		let given = was.trimmingCharacters(in: .whitespacesAndNewlines)
 		if given.isEmpty { return text + (text.hasSuffix("\n") ? "" : "\n") + add + "\n" }
-		guard let range = text.range(of: given), given.matches(of: #/slybar [a-z]+(?: [a-z]+)?/#).allSatisfy({ add.contains($0.output) }) else { return nil }
+		guard let range = text.range(of: given), given.matches(of: #/slyed [a-z]+(?: [a-z]+)?/#).allSatisfy({ add.contains($0.output) }) else { return nil }
 		return text.replacingCharacters(in: range, with: add)
 	}
 
@@ -372,8 +372,8 @@ enum ProcessReview {
 		}
 		text += "\nwrong\n" + (wrong.isEmpty ? "  none\n" : wrong.map { "  \($0.item["run"] as? String ?? "") line \($0.line): \(Tasks.said($0.item, "what"))\n" }.joined())
 		text += "dropped: \(dropped) entries that cite no line of the trail\n"
-		text += "drafts: " + (saved.isEmpty ? "none" : saved.map { "d\($0)" }.joined(separator: ", ") + ", waiting for slybar memory accept or reject") + "\n"
-		text += "proposals: " + (made.isEmpty ? "none" : made.map { $0.id }.joined(separator: ", ") + ", slybar review process --accept <proposal> or --reject <proposal>") + "\n"
+		text += "drafts: " + (saved.isEmpty ? "none" : saved.map { "d\($0)" }.joined(separator: ", ") + ", waiting for slyed memory accept or reject") + "\n"
+		text += "proposals: " + (made.isEmpty ? "none" : made.map { $0.id }.joined(separator: ", ") + ", slyed review process --accept <proposal> or --reject <proposal>") + "\n"
 		text += "review: \(node), improve run \(pass)"
 		Base.say(text)
 		return 0
@@ -417,7 +417,7 @@ enum ProcessReview {
 				if !item.text(6).isEmpty { Base.say("    proposal \(item.text(6)): \(item.text(7))") }
 			}
 			Base.say("drafts: " + ((attrs["drafts"] as? [Int] ?? []).isEmpty ? "none" : (attrs["drafts"] as? [Int] ?? []).map { "d\($0)" }.joined(separator: ", ")))
-			Base.say("proposals: " + ((attrs["proposals"] as? [String] ?? []).isEmpty ? "none" : (attrs["proposals"] as? [String] ?? []).joined(separator: ", ") + ", slybar loop agent show <proposal> reads one"))
+			Base.say("proposals: " + ((attrs["proposals"] as? [String] ?? []).isEmpty ? "none" : (attrs["proposals"] as? [String] ?? []).joined(separator: ", ") + ", slyed loop agent show <proposal> reads one"))
 			Base.say("trail")
 			trail.forEach { Base.say("  " + $0) }
 		}

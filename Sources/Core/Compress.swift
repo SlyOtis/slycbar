@@ -2,7 +2,7 @@ import Foundation
 import Kit
 
 enum Compress {
-	static let usage = "usage: slybar compress wrap -- <command>|get <id>|stats|check|discover [--since days] [dir]"
+	static let usage = "usage: slyed compress wrap -- <command>|get <id>|stats|check|discover [--since days] [dir]"
 	static let floor = 20
 	static let budgets = ["bash": 800, "read": 40000, "webfetch": 12000]
 	static var dir: String { Base.cache + "/compress" }
@@ -539,7 +539,7 @@ enum Compress {
 		guard after > 0, after <= before * 3 / 4 else { return raw }
 		let id = keep(raw)
 		ledger(kind, before, after, id)
-		return out + "\n[compressed \(kind): \(before) to \(after) bytes, \(100 - after * 100 / before)% off. The whole output is at slybar compress get \(id)]\n"
+		return out + "\n[compressed \(kind): \(before) to \(after) bytes, \(100 - after * 100 / before)% off. The whole output is at slyed compress get \(id)]\n"
 	}
 
 	static func response(_ value: Any?) -> String {
@@ -551,12 +551,12 @@ enum Compress {
 	static func offload(_ tool: String, _ value: Any?) -> String? {
 		let kind = tool.lowercased()
 		let text = response(value)
-		guard let limit = budgets[kind], text.utf8.count > limit, !text.contains("slybar compress get") else { return nil }
+		guard let limit = budgets[kind], text.utf8.count > limit, !text.contains("slyed compress get") else { return nil }
 		let summary = fit(text, limit)
 		guard summary.utf8.count <= text.utf8.count * 3 / 4 else { return nil }
 		let id = keep(text)
 		ledger(kind, text.utf8.count, summary.utf8.count, id)
-		return summary + "\n[offloaded \(kind): \(text.utf8.count) to \(summary.utf8.count) bytes. The whole output is at slybar compress get \(id)\(kind == "read" ? "; a Read with offset and limit reaches any part" : "")]\n"
+		return summary + "\n[offloaded \(kind): \(text.utf8.count) to \(summary.utf8.count) bytes. The whole output is at slyed compress get \(id)\(kind == "read" ? "; a Read with offset and limit reaches any part" : "")]\n"
 	}
 
 	static func wrap(_ command: String) -> Int32 {
@@ -569,7 +569,7 @@ enum Compress {
 		do {
 			try task.run()
 		} catch {
-			return Base.fail("slybar compress: /bin/bash could not start", 127)
+			return Base.fail("slyed compress: /bin/bash could not start", 127)
 		}
 		let data = out.fileHandleForReading.readDataToEndOfFile()
 		task.waitUntilExit()
@@ -649,13 +649,13 @@ enum Compress {
 		case "Bash":
 			guard size > budgets["bash"]! else { return nil }
 			guard let kind = family(what) else { return ("bash, no family", size, false) }
-			if body.contains("slybar compress get") { return ("bash " + kind, size, true) }
+			if body.contains("slyed compress get") { return ("bash " + kind, size, true) }
 			let after = squeeze(kind, body).utf8.count
 			return ("bash " + kind, after == 0 || after > size * 3 / 4 ? size : after, false)
 		case "Read", "WebFetch":
 			let limit = budgets[tool.lowercased()]!
 			guard size > limit else { return nil }
-			if body.contains("slybar compress get") { return (tool.lowercased(), size, true) }
+			if body.contains("slyed compress get") { return (tool.lowercased(), size, true) }
 			return (tool.lowercased(), fit(body, limit).utf8.count, false)
 		default:
 			return nil

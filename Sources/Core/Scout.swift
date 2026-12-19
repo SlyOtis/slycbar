@@ -3,8 +3,8 @@ import Kit
 import Store
 
 public enum Scout {
-	static let usage = "usage: slybar scout [--json] [--limit n] [--sort week]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id|key>|keep <id|key>...|mark <id|key>... seen|look|analysed|dropped|none|analyse <id|key>|add <url|owner/name>...|sources|source add <reddit|github|trending> <name> [--query q]|source drop <id>; trending takes daily, weekly or monthly as its name and a language as --query; json in a pipe"
-	static let evaluateUsage = "usage: slybar evaluate|evaluate answer <n> <text...> [--session id]|evaluate list [--all] [--json]|evaluate search [--top n] [--json]|evaluate method [--json]|evaluate bench <name> --ran <text> --verdict <word> [--num key=value,key=value]|evaluate runs [<name>] [--all] [--json]|evaluate skills [<path>...] [--json]|evaluate adversarial [--json]|evaluate audio <folder> [--json]|evaluate d2 <file.d2>... [--json]|evaluate verify [<ref|rule>...] [--sync] [--json]"
+	static let usage = "usage: slyed scout [--json] [--limit n] [--sort week]|fetch [--force]|reddit login|status|logout|search <terms|/regexp/> [--source s] [--mark m] [--top n] [--json]|show <id|key>|keep <id|key>...|mark <id|key>... seen|look|analysed|dropped|none|analyse <id|key>|add <url|owner/name>...|sources|source add <reddit|github|trending> <name> [--query q]|source drop <id>; trending takes daily, weekly or monthly as its name and a language as --query; json in a pipe"
+	static let evaluateUsage = "usage: slyed evaluate|evaluate answer <n> <text...> [--session id]|evaluate list [--all] [--json]|evaluate search [--top n] [--json]|evaluate method [--json]|evaluate bench <name> --ran <text> --verdict <word> [--num key=value,key=value]|evaluate runs [<name>] [--all] [--json]|evaluate skills [<path>...] [--json]|evaluate adversarial [--json]|evaluate audio <folder> [--json]|evaluate d2 <file.d2>... [--json]|evaluate verify [<ref|rule>...] [--sync] [--json]"
 	static let questions = ["What did not work for you?", "Where did you stop?", "What was in the way?", "What tools are you missing?", "What should be restructured or optimized?"]
 	static let marks = ["seen", "look", "analysed", "dropped"]
 	static let folder = Base.cache + "/scout"
@@ -124,10 +124,10 @@ public enum Scout {
 		case "status":
 			let stored = !(Accounts.secret(keychain, "client_id") ?? "").isEmpty
 			let user = !(Accounts.secret(keychain, "username") ?? "").isEmpty
-			Base.say(stored ? "scout: the reddit app is stored, " + (user ? "password grant" : "app only grant") : "scout: the reddit sources require a reddit account; slybar scout reddit login stores its app and login")
+			Base.say(stored ? "scout: the reddit app is stored, " + (user ? "password grant" : "app only grant") : "scout: the reddit sources require a reddit account; slyed scout reddit login stores its app and login")
 			return 0
 		default:
-			return Base.fail("usage: slybar scout reddit login|status|logout", 2)
+			return Base.fail("usage: slyed scout reddit login|status|logout", 2)
 		}
 	}
 
@@ -165,7 +165,7 @@ public enum Scout {
 	static func fetch(_ force: Bool) -> Int32 {
 		guard let store = store() else { return Base.fail("scout: no store at \(Index.database)") }
 		guard force || due() else {
-			Base.say("scout: fetched within the last day, slybar scout fetch --force runs it again")
+			Base.say("scout: fetched within the last day, slyed scout fetch --force runs it again")
 			return 0
 		}
 		State.put("scout.started", "")
@@ -192,7 +192,7 @@ public enum Scout {
 		}
 		let bearer = token()
 		if bearer == nil {
-			Base.say("scout: the reddit sources require a reddit account and are skipped; slybar scout reddit login stores its app and login")
+			Base.say("scout: the reddit sources require a reddit account and are skipped; slyed scout reddit login stores its app and login")
 		}
 		for source in store.rows("SELECT kind, name, query FROM scout_sources WHERE active ORDER BY id") {
 			let name = source.text(1)
@@ -452,7 +452,7 @@ public enum Scout {
 		let files = Base.run("/usr/bin/git", ["-C", dir, "ls-files"]).out.split(separator: "\n").prefix(300).joined(separator: "\n")
 		let readme = ["README.md", "readme.md", "README"].lazy.map { Base.read(dir + "/" + $0) }.first { !$0.isEmpty } ?? row.text(11)
 		let skills = ((try? FileManager.default.contentsOfDirectory(atPath: Base.here + "/skills")) ?? []).sorted().joined(separator: ", ")
-		let input = "REPO: \(full)\nDESCRIPTION: \(row.text(8))\n\nFILES:\n\(files)\n\nREADME:\n\(String(readme.prefix(8000)))\n\nSLYCBAR TODAY:\nskills: \(skills)\ncli: \(Core.usage)\ntasks: \(Tasks.usage)\nmemory: \(Memory.usage)\nchangelog: \(Changelog.usage)\ndesign: \(Design.usage)\n"
+		let input = "REPO: \(full)\nDESCRIPTION: \(row.text(8))\n\nFILES:\n\(files)\n\nREADME:\n\(String(readme.prefix(8000)))\n\nSLYCBAR TODAY:\nskills: \(skills)\ncli: \(Core.usages[.slycbar] ?? "")\n\(Core.usages[.slyed] ?? "")\ntasks: \(Tasks.usage)\nmemory: \(Memory.usage)\nchangelog: \(Changelog.usage)\ndesign: \(Design.usage)\n"
 		guard let note = Memory.ask(input, reading)?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { return Base.fail("scout: claude -p did not write the note") }
 		store.exec("UPDATE scout_items SET note = ?, mark = 'analysed' WHERE id = ?", [note, id])
 		Base.say("scout: \(full) analysed, clone at \(dir)\n\n" + note)
@@ -460,7 +460,7 @@ public enum Scout {
 	}
 
 	static let reading = """
-	You read one open source repository for the owner of slycbar, a macOS Claude Code toolkit: the slybar cli, the Slyed editor, its tasks, memory, review, index, changelog, designer and improve passes. You never talk to the user and change no file. Write a short findings note in plain technical English, at most 220 words, in four parts, each a heading line and numbered lines under it:
+	You read one open source repository for the owner of slycbar, a macOS Claude Code toolkit: the slyed cli, the Slyed editor, its tasks, memory, review, index, changelog, designer and improve passes. You never talk to the user and change no file. Write a short findings note in plain technical English, at most 220 words, in four parts, each a heading line and numbered lines under it:
 
 	What it is: what the repo does and how, in two or three lines.
 	Already in slycbar: what of it slycbar already has, naming the slycbar command or part.
@@ -553,7 +553,7 @@ public enum Scout {
 		switch args.first ?? "" {
 		case "":
 			for (at, question) in questions.enumerated() {
-				Base.say("\(at + 1). \(question)\n    slybar evaluate answer \(at + 1) <text>")
+				Base.say("\(at + 1). \(question)\n    slyed evaluate answer \(at + 1) <text>")
 			}
 			return 0
 		case "answer":

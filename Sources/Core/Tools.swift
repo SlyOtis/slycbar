@@ -22,7 +22,7 @@ extension Tools {
 		do {
 			try task.run()
 		} catch {
-			return Base.fail("Slyed is not installed, run slybar install")
+			return Base.fail("Slyed is not installed, run slyed install")
 		}
 		return 0
 	}
@@ -77,12 +77,12 @@ extension Tools {
 	}
 
 	static func edit(_ args: [String]) -> Int32 {
-		guard var path = args.first else { return Base.fail("usage: slybar edit <path> [line] [end]", 2) }
+		guard var path = args.first else { return Base.fail("usage: slyed edit <path> [line] [end]", 2) }
 		if !path.hasPrefix("/") {
 			path = FileManager.default.currentDirectoryPath + "/" + path
 		}
 		guard FileManager.default.fileExists(atPath: path) else { return Base.fail("no file at \(path)") }
-		guard FileManager.default.fileExists(atPath: Base.editApp) else { return Base.fail("Slyed is not installed, run slybar install") }
+		guard FileManager.default.fileExists(atPath: Base.editApp) else { return Base.fail("Slyed is not installed, run slyed install") }
 		var allowed = CharacterSet.alphanumerics
 		allowed.insert(charactersIn: "-_.~")
 		var url = "slyed://open?path=" + (path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path)
@@ -99,7 +99,7 @@ extension Tools {
 	}
 
 	static func server(_ args: [String]) -> Int32 {
-		guard let path = args.first else { return Base.fail("usage: slybar server <path> [install]", 2) }
+		guard let path = args.first else { return Base.fail("usage: slyed server <path> [install]", 2) }
 		let name = (path as NSString).lastPathComponent.lowercased()
 		let ext = name.contains(".") ? (name as NSString).pathExtension : name
 		let own = (try? JSONSerialization.jsonObject(with: Data(Base.read(NSHomeDirectory() + "/.slycbar/servers.json").utf8))) as? [Json] ?? []
@@ -117,105 +117,6 @@ extension Tools {
 		}
 		Base.say(Base.text(["server": entry["name"] ?? NSNull(), "installed": Base.shell(check) == 0, "install": install] as Json, pretty: true))
 		return 0
-	}
-
-	static func version() -> String {
-		var text = ""
-		for skill in ((try? FileManager.default.contentsOfDirectory(atPath: Base.here + "/skills")) ?? []).sorted() {
-			for file in ((try? FileManager.default.subpathsOfDirectory(atPath: Base.here + "/skills/" + skill)) ?? []).sorted() {
-				text += Base.read(Base.here + "/skills/" + skill + "/" + file)
-			}
-		}
-		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + "hooks: guard on SessionStart, SubagentStop, PreToolUse of writes, runs with the gate before git push and the declared pull request shape, Grep, SubagentHandback and ExitPlanMode, PostToolUse of writes with the project formatter, runs, Read and WebFetch, PostToolUseFailure of the same call three times in a row; memory on SessionStart, UserPromptSubmit, Stop, AskUserQuestion; mcp: review_open, review_status, review_wait, plan, run, ask, answer; initiator: guard --init on SessionStart, UserPromptSubmit, Stop, PostToolUse of Agent and Task").out
-		return "v1.0-" + sum.prefix(12)
-	}
-
-	static let hosts = ["claude", "codex", "gemini", "opencode", "desktop", "chatgpt", "antigravity", "cursor"]
-	static let about = "Statusline, tray, widget, code editor and machine resources for Claude Code"
-	static let full = "slycbar@slycbar"
-	static let initiator = "slycbar-init@slycbar"
-	static let asks = "Asks once whether slycbar is used in a folder and says when to clear the context; the slybar cli answers"
-
-	static func skills(_ dir: String) {
-		let fm = FileManager.default
-		for skill in (try? fm.contentsOfDirectory(atPath: Base.here + "/skills")) ?? [] {
-			try? fm.removeItem(atPath: dir + "/skills/" + skill)
-			try? fm.createDirectory(atPath: dir + "/skills", withIntermediateDirectories: true)
-			try? fm.copyItem(atPath: Base.here + "/skills/" + skill, toPath: dir + "/skills/" + skill)
-		}
-	}
-
-	static func hooks(_ host: String, initiator: Bool = false) -> Json {
-		if initiator {
-			let hook: Json = ["type": "command", "command": Base.bin, "args": ["guard", "--init"], "timeout": 10]
-			return ["SessionStart": [["hooks": [hook]]], "UserPromptSubmit": [["hooks": [hook]]], "Stop": [["hooks": [hook]]],
-				"PostToolUse": [["matcher": "Agent|Task", "hooks": [hook]]]]
-		}
-		if host == "claude" {
-			let hook: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 5]
-			let memory: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 10]
-			let gated: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 900]
-			let edit: Json = ["type": "command", "command": Base.bin, "args": ["guard"], "timeout": 30]
-			return ["SessionStart": [["hooks": [hook]]], "UserPromptSubmit": [["hooks": [memory]]], "Stop": [["hooks": [memory]]],
-				"SubagentStop": [["hooks": [hook]]],
-				"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [hook]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [gated]], ["matcher": "Grep|SubagentHandback", "hooks": [hook]], ["matcher": "ExitPlanMode", "hooks": [hook]], ["matcher": "AskUserQuestion", "hooks": [memory]]],
-				"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [edit]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [hook]], ["matcher": "Read|WebFetch", "hooks": [hook]]],
-				"PostToolUseFailure": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task|Grep", "hooks": [hook]]]]
-		}
-		let gemini = host == "gemini"
-		let hook: Json = ["type": "command", "command": Base.bin + " guard", "timeout": gemini ? 5000 : 5]
-		let gated: Json = ["type": "command", "command": Base.bin + " guard", "timeout": gemini ? 900000 : 900]
-		let edit: Json = ["type": "command", "command": Base.bin + " guard", "timeout": gemini ? 30000 : 30]
-		let write = gemini ? "write_file|replace" : "Edit|Write|apply_patch"
-		let run = gemini ? "run_shell_command|mcp_.*" : "Bash|mcp__.*|Agent"
-		return ["SessionStart": [["hooks": [hook]]],
-			(gemini ? "BeforeTool" : "PreToolUse"): [["matcher": write, "hooks": [hook]], ["matcher": run, "hooks": [gated]]],
-			(gemini ? "AfterTool" : "PostToolUse"): [["matcher": write, "hooks": [edit]], ["matcher": run, "hooks": [hook]]]]
-	}
-
-	static func found(_ host: String) -> Bool {
-		let fm = FileManager.default
-		switch host {
-		case "desktop": return fm.fileExists(atPath: Base.home + "/Library/Application Support/Claude")
-		case "chatgpt": return fm.fileExists(atPath: "/Applications/ChatGPT.app") || fm.fileExists(atPath: Base.home + "/Applications/ChatGPT.app")
-		case "antigravity": return Base.shell("command -v agy") == 0 || fm.fileExists(atPath: Base.home + "/.gemini/config")
-		case "cursor": return Base.shell("command -v cursor") == 0 || fm.fileExists(atPath: Base.home + "/.cursor")
-		default: return Base.shell("command -v " + host) == 0
-		}
-	}
-
-	static func table(_ path: String) {
-		var kept: [String] = []
-		var skip = false
-		for line in Base.read(path).split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-			let trimmed = line.trimmingCharacters(in: .whitespaces)
-			if trimmed.hasPrefix("[") {
-				skip = trimmed == "[mcp_servers.slycbar]" || trimmed.hasPrefix("[mcp_servers.slycbar.")
-			}
-			if !skip {
-				kept.append(line)
-			}
-		}
-		var body = kept.joined(separator: "\n").trimmingCharacters(in: .newlines)
-		if !body.isEmpty {
-			body += "\n\n"
-		}
-		body += "[mcp_servers.slycbar]\ncommand = " + Base.text([Base.bin]).dropFirst().dropLast() + "\nargs = [\"mcp\"]\n"
-		try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-		Base.write(path, body)
-	}
-
-	static func merge(_ path: String, _ change: (inout Json) -> Void) -> Bool {
-		let text = Base.read(path)
-		var all: Json = [:]
-		if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-			guard let read = Base.parse(text) else { return false }
-			all = read
-		}
-		change(&all)
-		try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-		Base.write(path, Base.text(all, pretty: true) + "\n")
-		return true
 	}
 
 	static func take(_ store: Store, _ roots: [String]) {
@@ -449,201 +350,4 @@ extension Tools {
 		}
 	}
 
-	static func plugins(_ dir: String, _ carried: String) {
-		let fm = FileManager.default
-		let server: Json = ["command": Base.bin, "args": ["mcp"]]
-		try? fm.createDirectory(atPath: dir + "/.claude-plugin", withIntermediateDirectories: true)
-		try? fm.removeItem(atPath: dir + "/skills")
-		skills(dir)
-		try? fm.createDirectory(atPath: dir + "/hooks", withIntermediateDirectories: true)
-		Base.write(dir + "/hooks/hooks.json", Base.text(["hooks": hooks("claude")] as Json, pretty: true))
-		Base.write(dir + "/.mcp.json", Base.text(["mcpServers": ["slycbar": server]] as Json, pretty: true))
-		Base.write(dir + "/.claude-plugin/plugin.json", Base.text(["name": "slycbar", "version": carried, "description": about, "author": ["name": "Slytech"], "skills": "./skills/"] as Json, pretty: true))
-		try? fm.createDirectory(atPath: dir + "/init/.claude-plugin", withIntermediateDirectories: true)
-		try? fm.createDirectory(atPath: dir + "/init/hooks", withIntermediateDirectories: true)
-		Base.write(dir + "/init/hooks/hooks.json", Base.text(["hooks": hooks("claude", initiator: true)] as Json, pretty: true))
-		Base.write(dir + "/init/.claude-plugin/plugin.json", Base.text(["name": "slycbar-init", "version": carried, "description": asks, "author": ["name": "Slytech"]] as Json, pretty: true))
-		Base.write(dir + "/.claude-plugin/marketplace.json", Base.text(["name": "slycbar", "description": "The slycbar plugins this checkout carries.", "owner": ["name": "Slytech"],
-			"plugins": [["name": "slycbar", "description": about, "source": "./", "version": carried], ["name": "slycbar-init", "description": asks, "source": "./init", "version": carried]]] as Json, pretty: true))
-	}
-
-	static func claude(_ step: [String]) -> String? {
-		let ran = Base.run("/bin/sh", ["-c", "claude plugin \"$@\" 2>&1", "claude"] + step)
-		guard ran.code != 0 else { return nil }
-		let said = ran.out.split(separator: "\n").last.map(String.init) ?? ""
-		return "plugin: claude plugin \(step.joined(separator: " ")) exited \(ran.code)" + (said.isEmpty ? "" : ", " + said)
-	}
-
-	static func switched(_ plugin: String, _ file: String) -> Bool? {
-		(Base.json(file)["enabledPlugins"] as? Json)?[plugin] as? Bool
-	}
-
-	static func enabled(_ plugin: String, _ root: String) -> Bool {
-		switched(plugin, root + "/.claude/settings.local.json") ?? switched(plugin, root + "/.claude/settings.json") ?? switched(plugin, Base.claude + "/settings.json") ?? false
-	}
-
-	static func installed(_ plugin: String, _ root: String) -> String? {
-		let entries = (Base.json(Base.claude + "/plugins/installed_plugins.json")["plugins"] as? Json)?[plugin] as? [Json] ?? []
-		return (entries.first { $0["projectPath"] as? String == root } ?? entries.first { $0["scope"] as? String == "user" })?["version"] as? String
-	}
-
-	static func generated(_ plugin: String) -> String? {
-		Base.json(Base.plugin + (plugin == initiator ? "/init" : "") + "/.claude-plugin/plugin.json")["version"] as? String
-	}
-
-	static func drift(_ plugin: String, _ root: String, _ carried: String) -> String? {
-		let held = installed(plugin, root), made = generated(plugin)
-		guard held != carried || made != carried else { return nil }
-		return "\(plugin) is installed as \(held ?? "nothing") and generated as \(made ?? "nothing") while this checkout carries \(carried)"
-	}
-
-	static func scratch(_ env: [String: String], _ home: String, _ own: String) -> Bool {
-		env["SLYCBAR_DB"] != nil && home == own
-	}
-
-	static func install(_ host: String, _ carried: String) -> Int32 {
-		let fm = FileManager.default
-		let server: Json = ["command": Base.bin, "args": ["mcp"]]
-		switch host {
-		case "claude":
-			guard Base.run("claude", ["--version"]).code == 0 else { return Base.fail("claude is missing") }
-			plugins(Base.plugin, carried)
-			var steps = [["marketplace", "add", Base.plugin], ["marketplace", "update", "slycbar"]]
-			for plugin in [full, initiator] {
-				steps += [["install", plugin, "--scope", "user"], ["update", plugin, "--scope", "user"]]
-			}
-			for step in steps {
-				if let failed = claude(step) { return Base.fail(failed) }
-			}
-			let user = Base.claude + "/settings.json"
-			if switched(full, user) != false, let failed = claude(["disable", full, "--scope", "user"]) { return Base.fail(failed) }
-			if switched(initiator, user) != true, let failed = claude(["enable", initiator, "--scope", "user"]) { return Base.fail(failed) }
-			if let stale = [full, initiator].compactMap({ drift($0, "", carried) }).first { return Base.fail("plugin: claude ran every step and \(stale)") }
-			Base.say("installed \(full) and \(initiator) \(carried) from \(Base.plugin): \(initiator) is on at user level, \(full) is off there and is switched on in a folder by slybar project on")
-			return 0
-		case "codex", "chatgpt":
-			skills(Base.home + "/.agents")
-			table(Base.home + "/.codex/config.toml")
-			let path = Base.home + "/.codex/hooks.json"
-			let merged = merge(path) { all in
-				var events = all["hooks"] as? Json ?? [:]
-				for (event, groups) in hooks(host) {
-					let kept = (events[event] as? [Json] ?? []).filter { group in
-						!(group["hooks"] as? [Json] ?? []).contains { ($0["command"] as? String ?? "").hasPrefix(Base.bin + " ") }
-					}
-					events[event] = kept + (groups as? [Json] ?? [])
-				}
-				all["hooks"] = events
-			}
-			guard merged else { return Base.fail("\(path) is not json and is left as it is") }
-		case "gemini":
-			guard Base.shell("command -v gemini") == 0 else { return Base.fail("gemini is missing") }
-			let dir = Base.home + "/.slycbar/gemini"
-			try? fm.createDirectory(atPath: dir + "/hooks", withIntermediateDirectories: true)
-			skills(dir)
-			Base.write(dir + "/hooks/hooks.json", Base.text(["hooks": hooks(host)] as Json, pretty: true))
-			Base.write(dir + "/gemini-extension.json", Base.text(["name": "slycbar", "version": String(carried.dropFirst()), "description": about, "mcpServers": ["slycbar": server]] as Json, pretty: true))
-			Base.run("gemini", ["extensions", "uninstall", "slycbar"])
-			guard Base.run("gemini", ["extensions", "install", dir, "--consent"]).code == 0 else { return Base.fail("gemini extensions install \(dir) failed") }
-		case "opencode":
-			let dir = Base.home + "/.config/opencode"
-			skills(dir)
-			let path = dir + (fm.fileExists(atPath: dir + "/opencode.json") || !fm.fileExists(atPath: dir + "/opencode.jsonc") ? "/opencode.json" : "/opencode.jsonc")
-			let merged = merge(path) { all in
-				var mcp = all["mcp"] as? Json ?? [:]
-				var servers = mcp["servers"] as? Json ?? [:]
-				servers["slycbar"] = ["type": "local", "command": [Base.bin, "mcp"]] as Json
-				mcp["servers"] = servers
-				all["mcp"] = mcp
-			}
-			guard merged else { return Base.fail("\(path) is not plain json and is left as it is, add mcp.servers.slycbar there by hand") }
-		case "desktop":
-			let path = Base.home + "/Library/Application Support/Claude/claude_desktop_config.json"
-			let merged = merge(path) { all in
-				var servers = all["mcpServers"] as? Json ?? [:]
-				servers["slycbar"] = server
-				all["mcpServers"] = servers
-			}
-			guard merged else { return Base.fail("\(path) is not json and is left as it is") }
-		case "antigravity":
-			let dir = Base.home + "/.gemini/config"
-			skills(dir)
-			let path = dir + "/mcp_config.json"
-			let merged = merge(path) { all in
-				var servers = all["mcpServers"] as? Json ?? [:]
-				servers["slycbar"] = server
-				all["mcpServers"] = servers
-			}
-			guard merged else { return Base.fail("\(path) is not json and is left as it is") }
-		case "cursor":
-			let dir = Base.home + "/.cursor/plugins/local/slycbar"
-			try? fm.removeItem(atPath: dir + "/skills")
-			try? fm.createDirectory(atPath: dir + "/.cursor-plugin", withIntermediateDirectories: true)
-			skills(dir)
-			Base.write(dir + "/.cursor-plugin/plugin.json", Base.text(["name": "slycbar", "displayName": "slycbar", "version": String(carried.dropFirst()), "description": about, "author": ["name": "Slytech"]] as Json, pretty: true))
-			Base.write(dir + "/mcp.json", Base.text(["mcpServers": ["slycbar": server]] as Json, pretty: true))
-		default:
-			return Base.fail("no host is \(host)", 2)
-		}
-		guard Index.open()?.exec("INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET version = excluded.version, at = excluded.at", [host, carried, Tasks.stamp()]) == true else { return Base.fail("plugin: no store at \(Index.database)") }
-		Base.say("installed slycbar \(carried) for \(host)")
-		return 0
-	}
-
-	static func plugin(_ args: [String]) -> Int32 {
-		let carried = version()
-		let usage = "usage: slybar plugin install [" + hosts.map { "--" + $0 }.joined(separator: "] [") + "]|status"
-		switch args.first ?? "status" {
-		case "install":
-			var picked = args.dropFirst().map { String($0.dropFirst(2)) }
-			guard args.dropFirst().allSatisfy({ $0.hasPrefix("--") }), picked.allSatisfy(hosts.contains) else { return Base.fail(usage, 2) }
-			if picked.isEmpty {
-				let found = hosts.filter(Tools.found)
-				let flags = "pass " + hosts.map { "--" + $0 }.joined(separator: ", ") + " to pick"
-				guard !found.isEmpty else { return Base.fail("none of \(hosts.joined(separator: ", ")) is found on this machine, \(flags)") }
-				picked = found
-				if found.count > 1 {
-					guard isatty(0) != 0, isatty(2) != 0 else { return Base.fail("\(found.joined(separator: ", ")) are installed, \(flags)", 2) }
-					for (at, host) in found.enumerated() {
-						FileHandle.standardError.write(Data("\(at + 1)  \(host)\n".utf8))
-					}
-					FileHandle.standardError.write(Data("install for which, numbers separated by spaces, or all: ".utf8))
-					let words = (readLine() ?? "").replacingOccurrences(of: ",", with: " ").split(separator: " ").map(String.init)
-					if !words.contains("all") {
-						picked = words.compactMap { Int($0) }.filter { $0 >= 1 && $0 <= found.count }.map { found[$0 - 1] }
-						guard !picked.isEmpty, picked.count == words.count else { return Base.fail("no host was picked, \(flags)", 2) }
-					}
-				}
-			}
-			for host in picked {
-				let code = install(host, carried)
-				if code != 0 { return code }
-			}
-			return 0
-		case "status":
-			guard let store = Index.open() else { return Base.fail("plugin: no store at \(Index.database)") }
-			let installed = Dictionary(uniqueKeysWithValues: store.rows("SELECT host, version FROM hosts").map { ($0.text(0), $0.text(1)) })
-			let root = Consent.root(FileManager.default.currentDirectoryPath) ?? FileManager.default.currentDirectoryPath
-			let known = [full, initiator].contains { generated($0) != nil || Tools.installed($0, root) != nil }
-			guard !installed.isEmpty || known else { return Base.fail("the slycbar plugin is not installed, run slybar plugin install") }
-			if known {
-				func word(_ held: Bool?) -> String { held.map { $0 ? "on" : "off" } ?? "unset" }
-				for plugin in [full, initiator] {
-					let here = switched(plugin, root + "/.claude/settings.local.json") ?? switched(plugin, root + "/.claude/settings.json")
-					Base.say("\(plugin)  installed \(Tools.installed(plugin, root) ?? "nothing")  generated \(generated(plugin) ?? "nothing")  user \(word(switched(plugin, Base.claude + "/settings.json")))  project \(word(here)) in \(root)")
-				}
-				let stale = [full, initiator].compactMap { drift($0, root, carried) }
-				guard stale.isEmpty else { return Base.fail(stale.joined(separator: "\n") + "\nrun slybar plugin install --claude") }
-				Base.say("the slycbar plugin \(carried) is current for claude")
-			}
-			for host in hosts where host != "claude" {
-				guard let version = installed[host] else { continue }
-				guard version == carried else { return Base.fail("the plugin installed for \(host) is \(version), this checkout carries \(carried), run slybar plugin install --\(host)") }
-				Base.say("the slycbar plugin \(carried) is current for \(host)")
-			}
-			return 0
-		default:
-			return Base.fail(usage, 2)
-		}
-	}
 }

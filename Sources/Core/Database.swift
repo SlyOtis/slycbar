@@ -3,7 +3,7 @@ import Kit
 import Store
 
 enum Database {
-	static let usage = "usage: slybar store start|stop|status [--json]|migrate|import [--dry]|cutover; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
+	static let usage = "usage: slyed store start|stop|status [--json]|migrate|import [--dry]|cutover; the graph store is the PostgreSQL 18 cluster under ~/.slycbar/pg, SLYCBAR_PG moves it"
 
 	static func status(_ home: String) -> Json {
 		let cluster = Cluster(home)
@@ -52,7 +52,7 @@ enum Database {
 	static func cutover() -> Int32 {
 		let path = Index.database
 		let fm = FileManager.default
-		guard Store.live(path), Store.installed else { return Base.fail("store: only the installed slybar moves the live store, just install does that", 2) }
+		guard Store.live(path), Store.installed else { return Base.fail("store: only the installed slyed moves the live store, just install does that", 2) }
 		guard let home = GraphStore.home(path) else { return Base.fail("store: the graph store of \(path) is not kept, SLYCBAR_PG names its folder", 2) }
 		if Store.cluster(path) != nil {
 			Base.say("store: \(path) is kept in PostgreSQL at \(home) already")
@@ -64,7 +64,7 @@ enum Database {
 			Base.say("store: \(path) does not exist, the store is PostgreSQL at \(home)")
 			return 0
 		}
-		guard let source = Store(reading: path, postgres: false), source.version == Store.migrations.count else { return Base.fail("store: \(path) is not at step \(Store.migrations.count), slybar store migrate moves it first, SQLite stays the store") }
+		guard let source = Store(reading: path, postgres: false), source.version == Store.migrations.count else { return Base.fail("store: \(path) is not at step \(Store.migrations.count), slyed store migrate moves it first, SQLite stays the store") }
 		guard Cluster(home).start(), let target = Store(path, into: home) else { return Base.fail("store: the cluster at \(home) did not start or the store did not open, SQLite stays the store, see \(Cluster(home).log)") }
 		_ = target.absorb(source, dry: false) { Base.say($0) }
 		Base.say("store: writes to \(path) are held from here until the store is marked PostgreSQL")

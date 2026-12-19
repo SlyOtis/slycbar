@@ -1,5 +1,6 @@
 import AppKit
 import Core
+import Store
 import SwiftUI
 import Combine
 import SQLite3
@@ -39,7 +40,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	var answers: [NSMenuItem] = []
 	var staged = false
 	let scroller = NSScrollView()
-	let bar = tray.Host(script: Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? "", dir: (cache as NSString).deletingLastPathComponent + "/tray", show: CommandLine.arguments.contains("show"), database: database)
+	let feeds = Store(database, wait: 2000)
+	lazy var graph = GraphStore.home(database).map { GraphStore.Owner($0, links: feeds) }
+	var looping: Process?
+	var pulling: Process?
+	var ticks = 0
 	var quiet = false
 	var ending = false
 	var seeking = false
@@ -552,13 +557,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					self.model.status = "no repository is open, its board holds the questions"
 					return
 				}
-				let cli = NSHomeDirectory() + "/.local/bin/slybar"
+				let cli = NSHomeDirectory() + "/.local/bin/slyed"
 				DispatchQueue.global().async {
 					let ran = call(cli, ["tasks", "questions"], dir: repo)
 					let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 					DispatchQueue.main.async {
 						if ran.code != 0 {
-							self.model.status = said.isEmpty ? "slybar tasks questions failed on " + (repo as NSString).lastPathComponent : said
+							self.model.status = said.isEmpty ? "slyed tasks questions failed on " + (repo as NSString).lastPathComponent : said
 						}
 					}
 				}
@@ -618,7 +623,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			model.status = "write the answer to " + asked.label + " first"
 			return
 		}
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		let folder = model.folder
 		let given = status == "deleted" ? ["--deleted"] : asked.todo ? [status == "dismissed" ? "--dismissed" : "--done"] : text.isEmpty ? ["--done"] : [text]
 		DispatchQueue.global().async {
@@ -626,7 +631,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let said = String(decoding: ran.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 			DispatchQueue.main.async {
 				guard ran.code == 0, self.model.questions.indices.contains(at), self.model.questions[at].label == asked.label else {
-					self.model.status = said.isEmpty ? "slybar tasks answer failed for " + asked.label : said
+					self.model.status = said.isEmpty ? "slyed tasks answer failed for " + asked.label : said
 					return
 				}
 				self.model.questions[at].status = status == "deleted" ? "deleted" : "answered"
@@ -786,7 +791,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			}
 			message += "\nAnswer about this selection only, from the code and its history, and change no file." + planned
 			DispatchQueue.main.async {
-				slyed.copy(message)
+				slyedapp.copy(message)
 				guard let agent, !agent.socket.isEmpty else {
 					self.model.status = "no Claude Code session on this file, the question is copied"
 					return
@@ -854,7 +859,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 
 	func resume() {
 		guard !model.plan.isEmpty else {
-			model.status = "no review is open, an agent opens one with slybar review"
+			model.status = "no review is open, an agent opens one with slyed review"
 			return
 		}
 		seek(model.hunk >= 0 ? model.hunk : order.first { model.hunks[$0].on && model.hunks[$0].status == "pending" } ?? order.first { model.hunks[$0].on } ?? 0)
@@ -936,7 +941,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				$0["state"] = "sent"
 				$0["sent"] = ISO8601DateFormatter().string(from: Date())
 			}
-			slyed.copy(message)
+			slyedapp.copy(message)
 			note("comments.log", "review rereview " + plan)
 			self.leave()
 			guard let agent = self.model.tick.agents.first(where: { $0.sid == sid }), !agent.socket.isEmpty else {
@@ -1017,7 +1022,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			lines.append("Redo only the rejected spots.")
 		}
 		let message = lines.joined(separator: "\n")
-		slyed.copy(message)
+		slyedapp.copy(message)
 		if let holder = model.tick.agents.first(where: { $0.sid == sid }), !rejected.isEmpty {
 			let body = lines.filter { $0.hasPrefix("rejected ") }.map { "- " + $0 }.joined(separator: "\n")
 			DispatchQueue.global().async { self.minute(self.held(holder), "Review", body) }
@@ -1109,11 +1114,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func aim(_ repo: String, _ domain: String) {
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		DispatchQueue.global().async {
 			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks focus \"$3\"", "focus", repo, cli, domain])
 			DispatchQueue.main.async {
-				self.model.status = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "slybar tasks did not run"
+				self.model.status = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "slyed tasks did not run"
 				self.stream()
 			}
 		}
@@ -1140,14 +1145,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		about += extra.flatMap { ["--about", $0] }
 		planning = text
 		announce()
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		DispatchQueue.global().async {
 			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks plan \"$3\" \"${@:4}\" 2>&1", "plan", dir, cli, text] + about)
 			let lines = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").map(String.init)
 			DispatchQueue.main.async {
 				self.planning = ""
 				self.announce()
-				self.model.status = ran.code == 0 ? lines.first ?? "slybar tasks plan printed nothing" : lines.last ?? "slybar tasks plan did not run"
+				self.model.status = ran.code == 0 ? lines.first ?? "slyed tasks plan printed nothing" : lines.last ?? "slyed tasks plan did not run"
 				done?(ran.code, lines)
 			}
 		}
@@ -1165,7 +1170,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			driven.append(Driven(dir: dir, plan: plan, pids: [], busy: true))
 		}
 		announce()
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		DispatchQueue.global().async {
 			let ran = call("/bin/bash", ["-c", "cd \"$1\" && \"$2\" tasks run \"$3\" 2>&1", "run", dir, cli, String(plan)])
 			let lines = String(decoding: ran.out, as: UTF8.self).split(separator: "\n").map(String.init)
@@ -1180,7 +1185,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					self.driven[at].busy = false
 				}
 				self.announce()
-				self.model.status = ran.code != 0 ? lines.last ?? "slybar tasks run did not run" : alive.isEmpty ? "plan \(plan): " + (lines.last ?? "nothing left to start") : "plan \(plan): \(alive.count) running"
+				self.model.status = ran.code != 0 ? lines.last ?? "slyed tasks run did not run" : alive.isEmpty ? "plan \(plan): " + (lines.last ?? "nothing left to start") : "plan \(plan): \(alive.count) running"
 			}
 		}
 	}
@@ -1200,7 +1205,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 
 	func minute(_ held: (main: String, ids: [String]), _ heading: String, _ body: String) {
 		guard !body.isEmpty else { return }
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		for id in held.ids {
 			_ = call("/bin/bash", ["-c", "cd \"$1\" && printf '%s\\n' \"$4\" | \"$2\" tasks section \"$3\" \"$5\"", "section", held.main, cli, id, body, heading])
 		}
@@ -1231,7 +1236,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func slybar(_ args: [String], in dir: String? = nil, input: Data? = nil, _ done: @escaping (Int32, String) -> Void) {
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		DispatchQueue.global().async {
 			let ran = call(cli, args, dir: dir, input: input)
 			let text = String(decoding: ran.out, as: UTF8.self)
@@ -1272,7 +1277,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				return ["text": String((title + (sentence.isEmpty ? "" : ": " + sentence)).prefix(240)), "route": "", "task": task]
 			}
 			if !fresh.isEmpty, let version = found?["version"] as? String, !version.isEmpty, let given = try? JSONSerialization.data(withJSONObject: fresh),
-				call(NSHomeDirectory() + "/.local/bin/slybar", ["changelog", "propose", version], dir: dir, input: given).code == 0 {
+				call(NSHomeDirectory() + "/.local/bin/slyed", ["changelog", "propose", version], dir: dir, input: given).code == 0 {
 				found = library().flatMap { Changelog.read(dir, version, $0) }
 			}
 			let commit = { (one: [String: Any]) -> LogCommit in
@@ -1293,7 +1298,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			DispatchQueue.main.async {
 				chronicle.busy = ""
 				guard let found else {
-					self.model.status = "slybar changelog could not read the range of " + self.model.short(dir)
+					self.model.status = "slyed changelog could not read the range of " + self.model.short(dir)
 					return
 				}
 				chronicle.version = found["version"] as? String ?? ""
@@ -1321,7 +1326,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let line = chronicle.lines[at]
 		slybar(["changelog", "line", String(line.id), "--text", line.text, "--route", line.route, "--status", line.status, "--comment", line.comment], in: top.isEmpty ? model.root : top) { code, _ in
 			if code != 0 {
-				self.model.status = "slybar changelog refused the change to line \(at + 1)"
+				self.model.status = "slyed changelog refused the change to line \(at + 1)"
 			}
 		}
 	}
@@ -1359,7 +1364,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.pulse.draft = ""
 		slybar(["changelog", "add", chronicle.version, "--text", text], in: top.isEmpty ? model.root : top) { code, _ in
 			guard code == 0 else {
-				self.model.status = "slybar changelog refused the line"
+				self.model.status = "slyed changelog refused the line"
 				return
 			}
 			chronicle.at = chronicle.lines.count
@@ -1370,7 +1375,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func describeChangelog() {
 		let chronicle = model.chronicle
 		slybar(["changelog", "entry", chronicle.version, "--description", chronicle.summary], in: top.isEmpty ? model.root : top) { code, _ in
-			self.model.status = code == 0 ? "the description of " + chronicle.version + " is kept" : "slybar changelog refused the description"
+			self.model.status = code == 0 ? "the description of " + chronicle.version + " is kept" : "slyed changelog refused the description"
 		}
 	}
 
@@ -1380,7 +1385,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		chronicle.items[at].included = on
 		slybar(["changelog", "include", chronicle.version, String(task), on ? "on" : "off"], in: top.isEmpty ? model.root : top) { code, _ in
 			if code != 0 {
-				self.model.status = "slybar changelog refused to change #\(task)"
+				self.model.status = "slyed changelog refused to change #\(task)"
 			}
 		}
 	}
@@ -1395,7 +1400,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		panel.message = "The folder the changelog files of " + model.short(dir) + " live in"
 		guard panel.runModal() == .OK, let picked = panel.url?.path else { return }
 		slybar(["changelog", "folder", picked], in: dir) { code, out in
-			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar changelog refused the folder"
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slyed changelog refused the folder"
 			self.loadChangelog()
 		}
 	}
@@ -1419,7 +1424,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			return
 		}
 		slybar(["changelog", "write", chronicle.version], in: top.isEmpty ? model.root : top) { code, out in
-			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar changelog did not write " + chronicle.version
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slyed changelog did not write " + chronicle.version
 			self.loadChangelog()
 			self.refresh()
 		}
@@ -1434,12 +1439,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			return
 		}
 		let tasks = picked.map { item in "#\(item.id) \(item.kind) \(item.domain): \(item.title)" + (item.result.isEmpty ? "" : ". Result: " + String(item.result.replacingOccurrences(of: "\n", with: " ").prefix(400))) }
-		var message = "Draft the changelog lines of \(chronicle.version) for \(repo), range \(chronicle.range), from the done tasks below. One capability per line, in the present tense, naming what a person using the app now does or sees; leave out what nobody can see and never invent a benefit. Give a line the router path of its page where it has one, read from the routes of slybar changelog --json, and the number of the task it comes from. Change no file. Hand the lines back by piping a JSON array of {\"text\", \"route\", \"task\"} into: slybar changelog propose \(chronicle.version), run in \(repo). They come back in Slyed to be accepted or rejected."
+		var message = "Draft the changelog lines of \(chronicle.version) for \(repo), range \(chronicle.range), from the done tasks below. One capability per line, in the present tense, naming what a person using the app now does or sees; leave out what nobody can see and never invent a benefit. Give a line the router path of its page where it has one, read from the routes of slyed changelog --json, and the number of the task it comes from. Change no file. Hand the lines back by piping a JSON array of {\"text\", \"route\", \"task\"} into: slyed changelog propose \(chronicle.version), run in \(repo). They come back in Slyed to be accepted or rejected."
 		message += "\nTasks:\n" + tasks.joined(separator: "\n")
 		if !chronicle.loose.isEmpty {
 			message += "\nCommits no task holds:\n" + chronicle.loose.prefix(20).map { String($0.id.prefix(9)) + " " + $0.subject }.joined(separator: "\n")
 		}
-		slyed.copy(message)
+		slyedapp.copy(message)
 		let agent = model.tick.agents.first { !$0.socket.isEmpty && !$0.dir.isEmpty && (repo == $0.dir || repo.hasPrefix($0.dir + "/") || $0.dir.hasPrefix(repo + "/")) }
 		guard let agent else {
 			model.status = "no Claude Code session in " + model.short(repo) + ", the draft request is copied"
@@ -1464,7 +1469,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		slybar(["changelog", "draft", target, "--json"] + (chronicle.version.isEmpty ? [] : ["--version", chronicle.version]), in: dir) { code, text in
 			chronicle.busy = ""
 			guard code == 0, let found = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
-				self.model.status = "slybar changelog could not draft from " + target
+				self.model.status = "slyed changelog could not draft from " + target
 				return
 			}
 			let lines = found["lines"] as? [[String: Any]] ?? []
@@ -1503,7 +1508,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func allowSystem(_ system: String, _ on: Bool) {
 		let dir = model.standing.root.isEmpty ? (top.isEmpty ? model.root : top) : model.standing.root
 		slybar(["project", on ? "on" : "off"] + (system.isEmpty ? [] : [system]), in: dir) { code, _ in
-			self.model.status = code == 0 ? (system.isEmpty ? "slycbar " : system + " ") + (on ? "on" : "off") + " for " + (dir as NSString).lastPathComponent : "slybar project refused the change"
+			self.model.status = code == 0 ? (system.isEmpty ? "slycbar " : system + " ") + (on ? "on" : "off") + " for " + (dir as NSString).lastPathComponent : "slyed project refused the change"
 			self.loadStanding()
 			self.loadLoops()
 		}
@@ -1522,14 +1527,14 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			return
 		}
 		slybar(args, in: dir) { code, out in
-			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar project refused the rule"
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slyed project refused the rule"
 			self.loadStanding()
 		}
 	}
 
 	func unrule(_ id: Int) {
 		slybar(["project", "rule", "drop", String(id)], in: model.standing.root) { code, out in
-			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar project refused to drop the rule"
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slyed project refused to drop the rule"
 			self.loadStanding()
 		}
 	}
@@ -1562,7 +1567,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func readLoop(_ kind: String, _ id: String, _ done: @escaping (String) -> Void) {
 		slybar(["loop", kind, "show", id], in: model.loops.root) { code, out in
 			guard code == 0 else {
-				self.model.status = "slybar loop has no " + kind + " " + id
+				self.model.status = "slyed loop has no " + kind + " " + id
 				return
 			}
 			done(out)
@@ -1619,7 +1624,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func dropWorktrees(_ paths: [String]) {
 		slybar(["project", "worktrees", "drop"] + paths) { code, out in
 			let said = out.split(separator: "\n").joined(separator: "; ")
-			self.model.status = said.isEmpty ? (code == 0 ? "no worktree removed" : "slybar project refused to drop the worktree") : said
+			self.model.status = said.isEmpty ? (code == 0 ? "no worktree removed" : "slyed project refused to drop the worktree") : said
 			self.loadWorktrees()
 		}
 	}
@@ -1729,7 +1734,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		lookout.items[index].mark = next == "none" ? "" : next
 		slybar(["scout", "mark", String(item.id), next]) { code, _ in
 			if code != 0 {
-				self.model.status = "slybar scout refused the mark"
+				self.model.status = "slyed scout refused the mark"
 			}
 		}
 		stepScout(0, 1)
@@ -1769,7 +1774,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.lookout.busy = "analysing " + item.title
 		slybar(["scout", "analyse", String(item.id)]) { code, out in
 			self.model.lookout.busy = ""
-			self.model.status = code == 0 ? "analysed " + item.title : "slybar scout analyse did not finish " + item.title
+			self.model.status = code == 0 ? "analysed " + item.title : "slyed scout analyse did not finish " + item.title
 			self.loadScout()
 		}
 	}
@@ -1842,7 +1847,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 						}
 						remote.filed[one.id] = files
 					} else {
-						self.model.status = "slybar pulls could not read the files of " + one.label
+						self.model.status = "slyed pulls could not read the files of " + one.label
 					}
 					remote.noted[one.id] = self.pullNotes(read)
 					if code == 0 {
@@ -1887,7 +1892,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func sendPull(_ one: Pull, _ args: [String], _ text: String) {
 		model.status = "sending to GitHub"
 		slybar(args, input: Data(text.utf8)) { code, _ in
-			self.model.status = code == 0 ? "sent to " + one.label : "slybar pulls: GitHub refused it, nothing was sent"
+			self.model.status = code == 0 ? "sent to " + one.label : "slyed pulls: GitHub refused it, nothing was sent"
 			if code == 0 {
 				self.model.remote.cancel()
 				self.refreshPull(one)
@@ -1899,7 +1904,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		func run(_ args: [String]) {
 			model.status = "sending to GitHub"
 			slybar(args) { code, _ in
-				self.model.status = code == 0 ? verb + " done on " + one.label : "slybar pulls: GitHub refused the " + verb + ", nothing changed"
+				self.model.status = code == 0 ? verb + " done on " + one.label : "slyed pulls: GitHub refused the " + verb + ", nothing changed"
 				if code == 0 {
 					self.refreshPull(one)
 				}
@@ -1978,7 +1983,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 		model.status = "sending to GitHub"
 		slybar(args, input: Data(text.utf8)) { code, _ in
-			self.model.status = code == 0 ? (verb == "comment" ? "comment" : verb.replacingOccurrences(of: "-", with: " ")) + " sent to " + one.label : "slybar pulls: GitHub refused it, nothing was sent"
+			self.model.status = code == 0 ? (verb == "comment" ? "comment" : verb.replacingOccurrences(of: "-", with: " ")) + " sent to " + one.label : "slyed pulls: GitHub refused it, nothing was sent"
 			guard code == 0 else { return }
 			self.model.pulse.draft = ""
 			self.refreshPull(one)
@@ -2147,7 +2152,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.status = "reading " + file.path + " from GitHub"
 		slybar(["pulls", "file", String(file.id)]) { code, out in
 			guard code == 0, let sides = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any] else {
-				self.model.status = "slybar pulls could not read " + file.path
+				self.model.status = "slyed pulls could not read " + file.path
 				return
 			}
 			let notes = (self.model.remote.noted[one.id] ?? []).filter { $0.kind == "review_comment" && $0.path == file.path && $0.line > 0 }.map { (side: $0.side == "LEFT" ? "base" : "proposed", line: $0.line, text: $0.author + ": " + $0.body) }
@@ -2265,9 +2270,9 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let root = insight.project
 		let text = Data(insight.draft.utf8)
 		DispatchQueue.global().async {
-			let ran = call(NSHomeDirectory() + "/.local/bin/slybar", ["box", "put"] + Insight.args(box.kind, box.number), dir: root, input: text)
+			let ran = call(NSHomeDirectory() + "/.local/bin/slyed", ["box", "put"] + Insight.args(box.kind, box.number), dir: root, input: text)
 			DispatchQueue.main.async {
-				self.model.status = ran.code == 0 ? String(decoding: ran.out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "slybar box put printed nothing" : "slybar box put did not take " + box.name
+				self.model.status = ran.code == 0 ? String(decoding: ran.out, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? "slyed box put printed nothing" : "slyed box put did not take " + box.name
 				self.loadInsight()
 				self.loadRevisions(box)
 			}
@@ -2281,7 +2286,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			return
 		}
 		slybar(["box", "diff"] + Insight.args(box.kind, box.number) + insight.picked.sorted().map(String.init), in: insight.project) { code, out in
-			insight.diffed = code == 0 ? out : "slybar box diff did not answer"
+			insight.diffed = code == 0 ? out : "slyed box diff did not answer"
 		}
 	}
 
@@ -2298,7 +2303,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		}
 		model.pulse.draft = ""
 		slybar(["box", "new", "plan", title], in: insight.project) { code, _ in
-			self.model.status = code == 0 ? "plan made: " + title : "slybar box new plan did not make the plan"
+			self.model.status = code == 0 ? "plan made: " + title : "slyed box new plan did not make the plan"
 			self.loadInsight()
 		}
 	}
@@ -2306,21 +2311,21 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func reviewPass() {
 		guard let pass = model.insight.pass else { return }
 		slybar(pass.review > 0 ? ["review", String(pass.review)] : ["improve", "--plan"], in: pass.root) { code, out in
-			self.model.status = code == 0 ? (pass.review > 0 ? "review \(pass.review) opened" : out.split(separator: "\n").last.map(String.init) ?? "slybar improve printed nothing") : pass.review > 0 ? "slybar review did not open review \(pass.review)" : "slybar improve --plan did not run"
+			self.model.status = code == 0 ? (pass.review > 0 ? "review \(pass.review) opened" : out.split(separator: "\n").last.map(String.init) ?? "slyed improve printed nothing") : pass.review > 0 ? "slyed review did not open review \(pass.review)" : "slyed improve --plan did not run"
 			self.loadInsight()
 		}
 	}
 
 	func settleProposal(_ appraisal: Insight.Appraisal, _ proposal: Insight.Proposal, _ accept: Bool) {
 		slybar(["review", "process", accept ? "--accept" : "--reject", proposal.id], in: appraisal.root) { code, out in
-			self.model.status = code == 0 ? out.split(separator: "\n").last.map(String.init) ?? "slybar review process printed nothing" : "slybar review process did not " + (accept ? "accept " : "reject ") + proposal.id
+			self.model.status = code == 0 ? out.split(separator: "\n").last.map(String.init) ?? "slyed review process printed nothing" : "slyed review process did not " + (accept ? "accept " : "reject ") + proposal.id
 			self.loadInsight()
 		}
 	}
 
 	func takeFinding(_ finding: Insight.Finding) {
 		guard let pass = model.insight.pass else { return }
-		if plan("Take in the " + finding.proposal + " that slybar improve proposed for the " + finding.kind + " finding \"" + finding.title + "\": " + finding.name + " at " + finding.path + ". Proposed text:\n" + finding.code, in: pass.root) {
+		if plan("Take in the " + finding.proposal + " that slyed improve proposed for the " + finding.kind + " finding \"" + finding.title + "\": " + finding.name + " at " + finding.path + ". Proposed text:\n" + finding.code, in: pass.root) {
 			model.insight.taken.insert(finding.id)
 		}
 	}
@@ -2476,7 +2481,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	func design(_ args: [String], _ done: @escaping (Bool) -> Void = { _ in }) {
 		slybar(["design"] + args, in: top.isEmpty ? model.root : top) { code, out in
 			if code != 0 {
-				self.model.status = "slybar design " + (args.first ?? "") + " refused"
+				self.model.status = "slyed design " + (args.first ?? "") + " refused"
 			} else if let said = out.split(separator: "\n").last {
 				self.model.status = String(said)
 			}
@@ -2488,7 +2493,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let studio = model.studio
 		let dir = top.isEmpty ? model.root : top
 		studio.busy = "reading the boards"
-		let cli = NSHomeDirectory() + "/.local/bin/slybar"
+		let cli = NSHomeDirectory() + "/.local/bin/slyed"
 		DispatchQueue.global().async {
 			let found = (try? JSONSerialization.jsonObject(with: call(cli, ["design", "--json"], dir: dir).out)) as? [String: Any]
 			let boards = (found?["boards"] as? [[String: Any]] ?? []).map { Mood(id: $0["id"] as? Int ?? 0, name: $0["name"] as? String ?? "", kind: $0["kind"] as? String ?? "", round: $0["round"] as? Int ?? 1, images: $0["images"] as? Int ?? 0) }
@@ -2512,7 +2517,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			DispatchQueue.main.async {
 				studio.busy = ""
 				guard let found else {
-					self.model.status = "slybar design could not read the boards of " + self.model.short(dir)
+					self.model.status = "slyed design could not read the boards of " + self.model.short(dir)
 					return
 				}
 				studio.store = found["store"] as? String ?? ""
@@ -2657,12 +2662,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let shot = studio.part == "grid" && studio.at >= 0 && studio.at < studio.shown.count ? studio.shown[studio.at] : nil
 		var message = "Message from Slyed on the design board \"" + (studio.mood?.name ?? "") + "\" of " + model.root + ", " + studio.part + ". " + asked
 		if let shot {
-			message += "\nImage in focus: \(shot.id) " + shot.name + ", read with slybar design show."
+			message += "\nImage in focus: \(shot.id) " + shot.name + ", read with slyed design show."
 		}
 		if let current = studio.current {
 			message += "\nConcept in focus: " + current.name
 		}
-		slyed.copy(message)
+		slyedapp.copy(message)
 		guard let agent = model.tick.agents.first(where: { !$0.dir.isEmpty && (model.root + "/").hasPrefix($0.dir + "/") }), !agent.socket.isEmpty else {
 			model.status = "no Claude Code session on this project, the message is copied"
 			return
@@ -2679,7 +2684,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			return
 		}
 		let message = "Message from Slyed on the project graph of " + model.base + ". " + asked
-		slyed.copy(message)
+		slyedapp.copy(message)
 		guard let agent = model.tick.agents.first(where: { !$0.dir.isEmpty && (model.base + "/").hasPrefix($0.dir + "/") }), !agent.socket.isEmpty else {
 			model.status = "no Claude Code session on this project, the message is copied"
 			return
@@ -2827,7 +2832,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	static func challenges(_ roots: [String]) -> [String: Recall.Challenged] {
 		var found: [String: Recall.Challenged] = [:]
 		for root in Set(roots) {
-			let out = String(decoding: call(NSHomeDirectory() + "/.local/bin/slybar", ["memory", "challenged", "--json"], dir: root).out, as: UTF8.self)
+			let out = String(decoding: call(NSHomeDirectory() + "/.local/bin/slyed", ["memory", "challenged", "--json"], dir: root).out, as: UTF8.self)
 			for line in out.split(separator: "\n") {
 				guard let one = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
 				var by: [String] = []
@@ -2954,7 +2959,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let store = recall.store
 			slybar(["memory", "store", "--store", store, "--q", q, "--a", a, "--k", recall.k] + (recall.c.isEmpty ? [] : ["--c", recall.c])) { code, out in
 				let said = out.split(separator: "\n").first.map(String.init) ?? ""
-				self.model.status = code == 0 ? said : "slybar memory store refused the record"
+				self.model.status = code == 0 ? said : "slyed memory store refused the record"
 				guard code == 0 else { return }
 				if let ref = said.split(separator: " ").dropFirst().first, said.hasPrefix("Recorded: ") {
 					recall.picked = store + "#" + ref.dropFirst()
@@ -2967,7 +2972,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		guard let memo = recall.memo else { return }
 		slybar(["memory", "update", memo.n, "--store", memo.store, "--q", q, "--a", a, "--c", recall.c, "--k", recall.k]) { code, out in
 			let said = out.split(separator: "\n").first.map(String.init) ?? ""
-			self.model.status = code == 0 ? said : "slybar memory update refused the change"
+			self.model.status = code == 0 ? said : "slyed memory update refused the change"
 			guard code == 0 else { return }
 			let words = said.split(separator: " ")
 			if words.count > 3 {
@@ -2981,7 +2986,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		let recall = model.recall
 		guard let memo = recall.memo else { return }
 		slybar(["memory", "drop", memo.n, "--store", memo.store, "--why", "dropped in Slyed"]) { code, out in
-			self.model.status = code == 0 ? (out.split(separator: "\n").first.map(String.init) ?? "") : "slybar memory drop refused"
+			self.model.status = code == 0 ? (out.split(separator: "\n").first.map(String.init) ?? "") : "slyed memory drop refused"
 			guard code == 0 else { return }
 			recall.picked = ""
 			self.loadMemory()
@@ -3001,7 +3006,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		recall.busy = "extracting from the session logs"
 		slybar(["memory", "harvest"] + dirs) { code, out in
 			recall.busy = ""
-			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory harvest did not finish"
+			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slyed memory harvest did not finish"
 			self.loadMemory()
 		}
 	}
@@ -3021,7 +3026,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		recall.busy = "aligning " + recall.short(store.label)
 		slybar(["memory", "review", store.id]) { code, out in
 			recall.busy = ""
-			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory review did not finish"
+			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slyed memory review did not finish"
 			self.loadMemory()
 		}
 	}
@@ -3041,7 +3046,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			args += ["--q", recall.q.trimmingCharacters(in: .whitespacesAndNewlines), "--a", recall.a.trimmingCharacters(in: .whitespacesAndNewlines), "--c", recall.c, "--k", recall.k]
 		}
 		slybar(args) { code, out in
-			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory " + verb + " refused d\(one.n)"
+			self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slyed memory " + verb + " refused d\(one.n)"
 			guard code == 0 else { return }
 			guard again else {
 				self.loadMemory()
@@ -3049,7 +3054,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			}
 			self.model.status = "d\(one.n) is accepted, the judge runs over every row of " + recall.short(one.store)
 			self.slybar(["memory", "review", one.store]) { code, out in
-				self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slybar memory review did not finish"
+				self.model.status = code == 0 ? (out.split(separator: "\n").last.map(String.init) ?? "") : "slyed memory review did not finish"
 				self.loadMemory()
 			}
 		}
@@ -3088,7 +3093,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			return
 		}
 		slybar(["memory", "auto", on ? "on" : "off", "--store", store.id]) { code, out in
-			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slybar memory auto refused"
+			self.model.status = code == 0 ? out.trimmingCharacters(in: .whitespacesAndNewlines) : "slyed memory auto refused"
 			self.loadMemory()
 		}
 	}
@@ -4207,7 +4212,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let found = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any]
 			DispatchQueue.main.async {
 				guard let found else {
-					self.model.status = key.isEmpty ? "slybar settings did not answer" : key + " was not stored, slybar settings refused " + value
+					self.model.status = key.isEmpty ? "slyed settings did not answer" : key + " was not stored, slyed settings refused " + value
 					return
 				}
 				self.model.set = found
@@ -4248,7 +4253,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			} catch {
 				DispatchQueue.main.async {
 					self.model.vectoring = ""
-					self.model.status = "slybar memory vectorize did not start"
+					self.model.status = "slyed memory vectorize did not start"
 				}
 				return
 			}
@@ -4266,7 +4271,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let ended = last
 			DispatchQueue.main.async {
 				self.model.vectoring = ""
-				self.model.status = ended.isEmpty ? "slybar memory vectorize ended with nothing to say" : ended
+				self.model.status = ended.isEmpty ? "slyed memory vectorize ended with nothing to say" : ended
 			}
 		}
 	}
@@ -4484,8 +4489,8 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	@objc func cutText(_ sender: Any?) { NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil) }
 	@objc func copyText(_ sender: Any?) { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil) }
 	@objc func pasteText(_ sender: Any?) { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) }
-	@objc func copyPath(_ sender: Any?) { slyed.copy(model.file) }
-	@objc func copyRelative(_ sender: Any?) { slyed.copy(model.relative(model.file)) }
+	@objc func copyPath(_ sender: Any?) { slyedapp.copy(model.file) }
+	@objc func copyRelative(_ sender: Any?) { slyedapp.copy(model.relative(model.file)) }
 	@objc func reveal(_ sender: Any?) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.file)]) }
 
 	@objc func copySpot(_ sender: Any?) {
@@ -4494,7 +4499,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			let spot = self.pad.spot()
 			let from = spot.line
 			let to = spot.end
-			slyed.copy(path + ":\(from)" + (to > from ? "-\(to)" : ""))
+			slyedapp.copy(path + ":\(from)" + (to > from ? "-\(to)" : ""))
 			self.model.status = "path and line copied"
 		}
 	}
@@ -4653,7 +4658,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	func hand(_ path: String, _ message: String, _ spot: String) {
-		slyed.copy(message)
+		slyedapp.copy(message)
 		let agent = model.tick.agents.first { $0.files.contains(path) } ?? model.tick.agents.first { !$0.dir.isEmpty && path.hasPrefix($0.dir + "/") }
 		guard let agent, !agent.socket.isEmpty else {
 			model.status = "no agent on this file, comment copied"
@@ -5421,7 +5426,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			if url.host == "reload" {
 				WidgetCenter.shared.reloadAllTimelines()
 			} else {
-				bar.reveal()
+				tell("tray\tshow")
 			}
 		}
 		guard urls.contains(where: { $0.scheme != "slycbar" }) else { return }
@@ -5599,7 +5604,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	@objc func helpPage(_ sender: Any?) {
 		let path = NSHomeDirectory() + "/.slycbar/plugin/skills/slycbar/SKILL.md"
 		guard FileManager.default.fileExists(atPath: path) else {
-			model.status = "the slycbar plugin is not installed, run slybar install"
+			model.status = "the slycbar plugin is not installed, run slyed install"
 			return
 		}
 		show(path)
@@ -5638,13 +5643,13 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	}
 
 	@objc func reportPage(_ sender: Any?) {
-		model.status = "reading slybar status"
+		model.status = "reading slyed status"
 		slybar(["status"]) { code, out in
 			guard code == 0, !out.isEmpty else {
-				self.model.status = "slybar status did not answer"
+				self.model.status = "slyed status did not answer"
 				return
 			}
-			self.page("slybar-status.md", "# slybar status\n\n```\n" + out.trimmingCharacters(in: .whitespacesAndNewlines) + "\n```\n")
+			self.page("slybar-status.md", "# slyed status\n\n```\n" + out.trimmingCharacters(in: .whitespacesAndNewlines) + "\n```\n")
 		}
 	}
 
@@ -5808,13 +5813,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.warp = { [unowned self] in
 			let pid = pid_t(library()?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0) ?? "") ?? 0
 			guard pid > 0, kill(pid, 0) == 0 else {
-				self.model.status = "the tray is not running"
-				return
-			}
-			guard CGPreflightScreenCaptureAccess() else {
-				CGRequestScreenCaptureAccess()
-				NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-				self.model.status = "warp waits for Screen Recording to be allowed for Slyed in System Settings"
+				self.model.status = "slycbar is not running, slycbar install starts it"
 				return
 			}
 			let target = self.model.file.isEmpty ? self.model.root : self.model.file
@@ -5829,21 +5828,15 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 					return
 				}
 			}
-			self.bar.warp("", changes: target)
+			tell("tray\tchanges\t" + target)
 		}
 		model.impact = { [unowned self] in
 			let pid = pid_t(library()?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0) ?? "") ?? 0
 			guard pid > 0, kill(pid, 0) == 0 else {
-				self.model.status = "the tray is not running"
+				self.model.status = "slycbar is not running, slycbar install starts it"
 				return
 			}
-			guard CGPreflightScreenCaptureAccess() else {
-				CGRequestScreenCaptureAccess()
-				NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-				self.model.status = "impact waits for Screen Recording to be allowed for Slyed in System Settings"
-				return
-			}
-			self.bar.impact()
+			tell("tray\timpact")
 		}
 		model.depot.compare = { [unowned self] ref in
 			self.model.depot.base = ref
@@ -6184,11 +6177,11 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.gate = { [unowned self] in self.gateItem($0, $1, $2, $3) }
 		model.allow = { [unowned self] in self.allowSystem($0, $1) }
 		model.unrule = { [unowned self] in self.unrule($0) }
-		model.turnLoop = { [unowned self] in self.changeLoop([$0 ? "on" : "off"], refused: "slybar loop refused the switch") }
-		model.holdLoop = { [unowned self] in self.changeLoop([$0, $2 ? "on" : "off", $1], refused: "slybar loop refused the switch") }
+		model.turnLoop = { [unowned self] in self.changeLoop([$0 ? "on" : "off"], refused: "slyed loop refused the switch") }
+		model.holdLoop = { [unowned self] in self.changeLoop([$0, $2 ? "on" : "off", $1], refused: "slyed loop refused the switch") }
 		model.readLoop = { [unowned self] in self.readLoop($0, $1, $2) }
-		model.putLoop = { [unowned self] in self.changeLoop([$0, "put", $1], input: Data($2.utf8), refused: "slybar loop did not take the text") }
-		model.acceptLoop = { [unowned self] in self.changeLoop([$0, "accept", $1], refused: "slybar loop has no proposed revision to accept") }
+		model.putLoop = { [unowned self] in self.changeLoop([$0, "put", $1], input: Data($2.utf8), refused: "slyed loop did not take the text") }
+		model.acceptLoop = { [unowned self] in self.changeLoop([$0, "accept", $1], refused: "slyed loop has no proposed revision to accept") }
 		model.untree = { [unowned self] in self.dropWorktrees($0) }
 		model.tidy = { [unowned self] in self.tidyAgents() }
 		model.stepScout = { [unowned self] in self.stepScout($0, $1) }
@@ -6468,13 +6461,10 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		if win.frame.origin == .zero {
 			win.center()
 		}
-		bar.edit = { [unowned self] in
-			self.surface()
-			self.seeking = true
-			self.watch()
-		}
-		bar.start()
-		if !CommandLine.arguments.contains("tray") {
+		graph?.start()
+		NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [unowned self] _ in self.graph?.stop() }
+		Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [unowned self] _ in self.beat() }
+		if !CommandLine.arguments.contains("background"), !CommandLine.arguments.contains("tray") {
 			DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
 				if !self.quiet {
 					self.surface()
@@ -6484,4 +6474,33 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		first += CommandLine.arguments.dropFirst().filter { $0.hasPrefix("/") }
 		DispatchQueue.main.async { self.begin() }
 	}
+}
+
+extension Host {
+	func beat() {
+		ticks += 1
+		graph?.tick()
+		let cli = Bundle.main.object(forInfoDictionaryKey: "SlyedCli") as? String ?? Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? ""
+		guard !cli.isEmpty else { return }
+		func spawn(_ args: [String]) -> Process? {
+			let task = Process()
+			task.executableURL = URL(fileURLWithPath: cli)
+			task.arguments = args
+			task.standardOutput = FileHandle.nullDevice
+			task.standardError = FileHandle.nullDevice
+			return (try? task.run()) == nil ? nil : task
+		}
+		if ticks % 3 == 0, looping?.isRunning != true {
+			looping = spawn(["loop", "tick"])
+		}
+		let held = feeds?.rows("SELECT body FROM feeds WHERE name = 'pulls'").first?.text(0) ?? ""
+		let next = ((try? JSONSerialization.jsonObject(with: Data(held.utf8))) as? [String: Any])?["next"] as? Double ?? 0
+		if pulling?.isRunning != true, Date().timeIntervalSince1970 >= next {
+			pulling = spawn(["pulls", "fetch"])
+		}
+	}
+}
+
+func tell(_ message: String) {
+	DistributedNotificationCenter.default().postNotificationName(Notification.Name("slycbar.changed"), object: message, userInfo: nil, deliverImmediately: true)
 }

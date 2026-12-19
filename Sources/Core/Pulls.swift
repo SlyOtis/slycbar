@@ -3,7 +3,7 @@ import Kit
 import Store
 
 public enum Pulls {
-	static let usage = "usage: slybar pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]|refresh <id|owner/repo#number>|comment <id>|reply <id> <comment>|line <id> <path> <line> LEFT|RIGHT|review <id> approve|request-changes|comment|merge <id> --method m|methods <id>|close <id>|reopen <id>|ready <id>|ask <id> [<path> <line> LEFT|RIGHT [<end>]]|diff <id|owner/repo#number> [--json]|file <file id> [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub, comment, reply, line, review, merge, close, reopen and ready write one thing as that login and read the text from stdin, ask has Claude write a review of the pull request or the given lines from the question on stdin and writes nothing to GitHub; json in a pipe"
+	static let usage = "usage: slyed pulls [--json] [--limit n]|fetch [--force]|show <id|owner/repo#number> [--json]|seen [<id|owner/repo#number>...]|status [--json]|refresh <id|owner/repo#number>|comment <id>|reply <id> <comment>|line <id> <path> <line> LEFT|RIGHT|review <id> approve|request-changes|comment|merge <id> --method m|methods <id>|close <id>|reopen <id>|ready <id>|ask <id> [<path> <line> LEFT|RIGHT [<end>]]|diff <id|owner/repo#number> [--json]|file <file id> [--json]; fetch reads the pull requests of the gh login through its notifications and writes nothing to GitHub, comment, reply, line, review, merge, close, reopen and ready write one thing as that login and read the text from stdin, ask has Claude write a review of the pull request or the given lines from the question on stdin and writes nothing to GitHub; json in a pipe"
 	static let feed = "pulls"
 	static let lock = "pulls.lock"
 	static let patience = 60.0
@@ -166,7 +166,7 @@ public enum Pulls {
 		let started = Date()
 		let now = Base.now
 		guard force || now >= (held["next"] as? NSNumber)?.doubleValue ?? 0 else {
-			Base.say("pulls: the next poll is in \(Int(((held["next"] as? NSNumber)?.doubleValue ?? 0) - now)) s, slybar pulls fetch --force polls now")
+			Base.say("pulls: the next poll is in \(Int(((held["next"] as? NSNumber)?.doubleValue ?? 0) - now)) s, slyed pulls fetch --force polls now")
 			return 0
 		}
 		func park(_ seconds: Double) {
@@ -532,7 +532,7 @@ public enum Pulls {
 			case "close", "reopen", "ready":
 				return act(store, id, [args[0]])
 			case "merge":
-				guard let method = named["method"], methods(store, id).contains(method) else { return Base.fail("pulls: the repository does not allow that merge method, slybar pulls methods \(word) lists them", 2) }
+				guard let method = named["method"], methods(store, id).contains(method) else { return Base.fail("pulls: the repository does not allow that merge method, slyed pulls methods \(word) lists them", 2) }
 				return act(store, id, ["merge", "--" + method])
 			default:
 				break

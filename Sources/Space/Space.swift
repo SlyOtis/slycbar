@@ -59,14 +59,14 @@ public enum Space {
 
 	static func usage() -> Halt {
 		err("""
-		slybar space all                 disk, then memory and cpu, one pass
-		slybar space disk                free space, home, library, the usual suspects, docker, models, simulators, trash, installers
-		slybar space build [days]        build artifacts under ~/Projects, largest first, stale when the project is untouched for days (60)
-		slybar space mem                 swap, pressure, load, the heaviest processes, dev servers, orphans, claude sessions with their tree
-		slybar space candidates [days] [--json]   one tab separated row per thing that can go: kind (orphan, stale, cache, redundant, data), kb, action, target, why, group; pipe it to slybar space free, or with --json one array of objects with those keys
-		slybar space running             what runs now, read without a disk walk and without starting orbstack: idle and rogue claude sessions, listening servers, lost processes, what closed sessions left by the space_guard log, duplicates, processes over 150M, headless browsers, open applications, containers, orbstack; pipe it to slybar space free
-		slybar space pause               stop every claude session and its process tree except the one asking, with kill -STOP
-		slybar space resume              continue what pause stopped
+		slycbar space all                 disk, then memory and cpu, one pass
+		slycbar space disk                free space, home, library, the usual suspects, docker, models, simulators, trash, installers
+		slycbar space build [days]        build artifacts under ~/Projects, largest first, stale when the project is untouched for days (60)
+		slycbar space mem                 swap, pressure, load, the heaviest processes, dev servers, orphans, claude sessions with their tree
+		slycbar space candidates [days] [--json]   one tab separated row per thing that can go: kind (orphan, stale, cache, redundant, data), kb, action, target, why, group; pipe it to slycbar space free, or with --json one array of objects with those keys
+		slycbar space running             what runs now, read without a disk walk and without starting orbstack: idle and rogue claude sessions, listening servers, lost processes, what closed sessions left by the space_guard log, duplicates, processes over 150M, headless browsers, open applications, containers, orbstack; pipe it to slycbar space free
+		slycbar space pause               stop every claude session and its process tree except the one asking, with kill -STOP
+		slycbar space resume              continue what pause stopped
 
 		""")
 		return Halt(code: 2)

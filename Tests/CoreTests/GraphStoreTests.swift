@@ -62,7 +62,7 @@ func clusterDiscard(_ home: String) {
 
 private func slybar(_ args: [String], _ home: String) -> (code: Int32, out: String) {
 	let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-	return Base.run(products + "/slybar", args, env: Base.tools().merging(["SLYCBAR_PG": home, "SLYCBAR_DB": home + "-db/slycbar.db", "HOME": home + "-home"]) { $1 })
+	return Base.run(products + "/slyed", args, env: Base.tools().merging(["SLYCBAR_PG": home, "SLYCBAR_DB": home + "-db/slycbar.db", "HOME": home + "-home"]) { $1 })
 }
 
 private func awaited(_ what: () -> Bool) -> Bool {
@@ -336,7 +336,7 @@ extension GraphStoreTests {
 		let store = try #require(Index.open())
 		let project = try #require(Index.project(store, root, create: true))
 		#expect(store.exec("UPDATE projects SET state = 'on' WHERE id = ?", [project]))
-		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slybar"
+		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slyed"
 		let env = Base.tools().merging(["SLYCBAR_PG": home, "SLYCBAR_DB": Index.database, "HOME": home + "-home"]) { $1 }
 		func cli(_ args: [String]) -> (code: Int32, out: Data, err: String) {
 			captured(products, args, env, root)

@@ -534,7 +534,7 @@ struct QuestionsPanel: View {
 	func answering(_ asked: Question) -> some View {
 		VStack(spacing: 4) {
 			if !asked.todo {
-				Draft(pulse: pulse, hint: asked.item == "draft" ? "Why \(asked.label) is rejected, kept with the rejection" : "Answer \(asked.label), it is written with slybar tasks answer", deep: 0)
+				Draft(pulse: pulse, hint: asked.item == "draft" ? "Why \(asked.label) is rejected, kept with the rejection" : "Answer \(asked.label), it is written with slyed tasks answer", deep: 0)
 			}
 			HStack(spacing: 2) {
 				Icon(name: "chevron.up", tip: asked.item == "draft" ? "Previous draft" : "Previous question, ⌥↑") { walk(false) }

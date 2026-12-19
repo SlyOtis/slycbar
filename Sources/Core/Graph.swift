@@ -3,7 +3,7 @@ import Kit
 import Store
 
 enum Graph {
-	static let usage = "usage: slybar graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|work [--top n]|project|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>|path <a> <b> [--depth n]|explain <node>|affected <node> [--depth n] [--limit n]; a node is a file path, a symbol name, task:<id>, a commit sha prefix or kind:id; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
+	static let usage = "usage: slyed graph find <terms|/regexp/> [--file path] [--symbol name] [--task id] [--top n] [--store repo|global|--all]|box <file|dir|symbol>|repo|work [--top n]|project|external|all|plan new <title> [--task id]|plan node <plan> <name> [--kind k] [--note text] [--file path|--symbol name|--dependency name|--task id] [--state planned|built]|plan edge <plan> <from name> <to name> [--rel label]|plan drop <plan>|plan list|plan <id>|path <a> <b> [--depth n]|explain <node>|affected <node> [--depth n] [--limit n]; a node is a file path, a symbol name, task:<id>, a commit sha prefix or kind:id; every graph command takes [--json|--d2|--mermaid] [--out path] [--render] [--limit n] [--depth n]; --render needs --d2 and --out and runs d2; json in a pipe"
 	static let clouds = ["dependency", "external"]
 	static let cylinders = ["store", "database", "table"]
 	static let order = ["project", "plan", "dir", "file", "symbol", "dependency", "external", "task", "record"]
@@ -1164,7 +1164,7 @@ enum Graph {
 		let here = FileManager.default.currentDirectoryPath
 		let root = Index.root(here)
 		let writes = command == "plan" && ["new", "node", "edge"].contains(rest.first ?? "")
-		guard let project = Index.project(store, root, create: writes) else { return Base.fail("graph: no index of \(root) in \(Index.database), run slybar index") }
+		guard let project = Index.project(store, root, create: writes) else { return Base.fail("graph: no index of \(root) in \(Index.database), run slyed index") }
 		if GraphQuery.commands.contains(command) {
 			return GraphQuery.run(store, project, root, command, rest, named, given)
 		}

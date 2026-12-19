@@ -175,7 +175,7 @@ import Testing
 		}
 		let told = Base.read(heard)
 		#expect(told.contains("The user changed the spec 1 box in revision \(changed): 2 lines added, 1 removed"))
-		#expect(told.contains("Each file is named in the plan and holds one line.") && told.contains("slybar box show spec 1"))
+		#expect(told.contains("Each file is named in the plan and holds one line.") && told.contains("slyed box show spec 1"))
 		#expect(stale() == ["plan:1 spec:1 \(before)", "task:1 spec:1 \(changed)"])
 
 		let session = x.slybar(["box", "put", "spec", "1", "--who", "agent-b"], input: "Add the five files so that each one stands alone.\nEach file is named in the plan and holds one line.\nNothing else is added.\nThe tests name every file.\n")

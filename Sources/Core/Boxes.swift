@@ -3,11 +3,11 @@ import Kit
 import Store
 
 enum Boxes {
-	static let usage = "usage: slybar box list|show <kind> [<id>] [--at <revision>]|put <kind> [<id>] [--who <who>]|revisions <kind> [<id>]|diff <kind> [<id>] <from> <to>|new plan \"<title>\"; kind is architecture, design, plan or spec, plan and spec take the plan id, put reads the text from stdin, list, show and revisions take --json"
+	static let usage = "usage: slyed box list|show <kind> [<id>] [--at <revision>]|put <kind> [<id>] [--who <who>]|revisions <kind> [<id>]|diff <kind> [<id>] <from> <to>|new plan \"<title>\"; kind is architecture, design, plan or spec, plan and spec take the plan id, put reads the text from stdin, list, show and revisions take --json"
 	static let kinds = ["architecture", "design", "plan", "spec"]
 	static let whole = ["architecture", "design"]
 	static let only = "1"
-	static let purpose = "The architecture of the project as a whole: the choices every plan, spec and task works within. A change to it by the user stops the sessions doing tasks under it, slybar box put architecture."
+	static let purpose = "The architecture of the project as a whole: the choices every plan, spec and task works within. A change to it by the user stops the sessions doing tasks under it, slyed box put architecture."
 	static let stamp = "to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 
 	struct Written {
@@ -18,7 +18,7 @@ enum Boxes {
 	}
 
 	static func specLine(_ plan: String) -> String {
-		"The spec of plan \(plan): what is to be built and why, the contract it must not break and the mechanism it reuses, slybar box put spec \(plan)."
+		"The spec of plan \(plan): what is to be built and why, the contract it must not break and the mechanism it reuses, slyed box put spec \(plan)."
 	}
 
 	static func name(_ kind: String, _ id: String) -> String {
@@ -174,7 +174,7 @@ enum Boxes {
 		let lines = diff.components(separatedBy: "\n")
 		let sample = lines.filter { $0.hasPrefix("+") || $0.hasPrefix("-") }.prefix(4).map { String($0.prefix(120)) }.joined(separator: " | ")
 		let shown = name(kind, id)
-		return "The user changed the \(shown) box in revision \(rev): \(lines.filter { $0.hasPrefix("+") }.count) lines added, \(lines.filter { $0.hasPrefix("-") }.count) removed (\(sample)). Stop what you are doing, re-read it with slybar box show \(shown) and work from the latest text; slybar tasks brief names the change."
+		return "The user changed the \(shown) box in revision \(rev): \(lines.filter { $0.hasPrefix("+") }.count) lines added, \(lines.filter { $0.hasPrefix("-") }.count) removed (\(sample)). Stop what you are doing, re-read it with slyed box show \(shown) and work from the latest text; slyed tasks brief names the change."
 	}
 
 	static func nudge(_ graph: GraphStore, _ store: Store, _ project: Int, _ kind: String, _ id: String, _ made: Written, who: String, commit: String) -> [String] {
@@ -215,11 +215,11 @@ enum Boxes {
 		func shown(_ kind: String, _ id: String) {
 			guard let body = text(graph, project, kind, id), let made = latest(graph, project, kind, id) else { return }
 			let held = name(kind, id)
-			out.append("\(held)\trevision \(made.rev) by \(made.who) \(made.at), slybar box show \(held)")
+			out.append("\(held)\trevision \(made.rev) by \(made.who) \(made.at), slyed box show \(held)")
 			var size = 0
 			for line in body.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
 				guard size + line.utf8.count + 3 <= room else {
-					out.append("  cut here, slybar box show \(held) holds the rest")
+					out.append("  cut here, slyed box show \(held) holds the rest")
 					return
 				}
 				out.append("  " + line)
@@ -239,7 +239,7 @@ enum Boxes {
 			for held in store.rows("SELECT at, agent, key, from_value, to_value FROM task_revisions WHERE project_id = ? AND task_id = ? AND id >= ? ORDER BY id", [project, task, Int(edge.text(2)) ?? 0]) {
 				let line = "  \(held.text(0)) \(held.text(1)) \(held.text(2)): " + (held.has(3) ? String(held.text(3).prefix(160)) : "-") + " -> " + (held.has(4) ? String(held.text(4).prefix(160)) : "-")
 				guard size + line.utf8.count + 1 <= room else {
-					out.append("  cut here, slybar tasks activity \(task) holds the rest")
+					out.append("  cut here, slyed tasks activity \(task) holds the rest")
 					break
 				}
 				out.append(line)
@@ -256,7 +256,7 @@ enum Boxes {
 				out.append("  commit \(put.text(0).prefix(9))")
 				for line in diff(held(put.text(1)), held(put.text(2))).components(separatedBy: "\n") {
 					guard size + line.utf8.count + 5 <= room else {
-						out.append("    cut here, slybar index revisions \(edge.text(1)) holds the rest")
+						out.append("    cut here, slyed index revisions \(edge.text(1)) holds the rest")
 						break
 					}
 					out.append("    " + line)
@@ -271,7 +271,7 @@ enum Boxes {
 				out.append("  revision \(put.int(0)) by \(put.text(1))")
 				for line in put.text(2).components(separatedBy: "\n") {
 					guard size + line.utf8.count + 5 <= room else {
-						out.append("    cut here, slybar box revisions \(name(edge.text(0), edge.text(1))) holds the rest")
+						out.append("    cut here, slyed box revisions \(name(edge.text(0), edge.text(1))) holds the rest")
 						break
 					}
 					out.append("    " + line)
@@ -340,7 +340,7 @@ enum Boxes {
 		guard !Tasks.main.isEmpty else { return Base.fail("box: not inside a git repository", 2) }
 		let (named, words) = Memory.options(args)
 		guard let verb = words.first, ["list", "show", "put", "revisions", "diff", "new"].contains(verb) else { return Base.fail(usage, 2) }
-		guard let store = Tasks.store(["put", "new"].contains(verb)) else { return Base.fail("box: no project for \(Tasks.main) in \(Index.database), slybar box put creates it", 1) }
+		guard let store = Tasks.store(["put", "new"].contains(verb)) else { return Base.fail("box: no project for \(Tasks.main) in \(Index.database), slyed box put creates it", 1) }
 		guard let graph = opened(store) else { return Base.fail("box: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
 		let project = Tasks.project
 		let json = named["json"] != nil
@@ -400,7 +400,7 @@ enum Boxes {
 		guard isatty(0) == 0 else { return Base.fail("box: the text is read from stdin", 2) }
 		let body = Tasks.piped()
 		guard !body.isEmpty else { return Base.fail("box: the text is read from stdin and it is empty", 2) }
-		if kind == "plan" || kind == "spec", graph.rows("SELECT 1 FROM nodes WHERE project = $1::int AND kind = 'plan' AND id = $2::text AND attrs ->> 'text' IS NOT NULL", [project, id]).isEmpty { return Base.fail("box: no plan \(id), slybar box new plan makes one", 1) }
+		if kind == "plan" || kind == "spec", graph.rows("SELECT 1 FROM nodes WHERE project = $1::int AND kind = 'plan' AND id = $2::text AND attrs ->> 'text' IS NOT NULL", [project, id]).isEmpty { return Base.fail("box: no plan \(id), slyed box new plan makes one", 1) }
 		let by = who(named)
 		guard let made = put(graph, project, kind, id, body, who: by, commit: commit) else { return Base.fail("box: the graph store did not take \(name(kind, id)): " + graph.error, 1) }
 		guard made.changed else {

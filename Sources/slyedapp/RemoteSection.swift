@@ -132,7 +132,7 @@ struct RemoteSection: View {
 		ScrollView {
 			LazyVStack(alignment: .leading, spacing: 4) {
 				if shown.isEmpty {
-					Text(remote.items.isEmpty ? "No pull request read yet. slybar pulls fetch reads the pull requests of the gh login, Slyed runs it on the interval GitHub asks for." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+					Text(remote.items.isEmpty ? "No pull request read yet. slyed pulls fetch reads the pull requests of the gh login, Slyed runs it on the interval GitHub asks for." : "Nothing matches.").font(.system(size: 12)).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
 				}
 				ForEach(shown) { row($0) }
 			}

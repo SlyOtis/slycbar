@@ -28,7 +28,7 @@ private struct Scratch {
 	}
 
 	var slybar: String {
-		(Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slybar"
+		(Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slyed"
 	}
 
 	func said(_ args: [String], input: String? = nil) -> (code: Int32, out: String) {
@@ -96,9 +96,9 @@ private struct Scratch {
 	Base.write(log, Base.text(row) + "\n")
 	let input = Base.text(["hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": x.root, "transcript_path": log, "prompt": "go on"] as Json)
 	#expect(x.said(["project", "on", "--root", x.root]).code == 0)
-	#expect(!x.said(["guard"], input: input).out.contains("compact now"))
+	#expect(!Base.run((x.slybar as NSString).deletingLastPathComponent + "/slycbar", ["guard"], input: input, dir: x.root, env: x.env).out.contains("compact now"))
 	#expect(x.said(["settings", "context.compact", "1000"]).code == 0)
-	#expect(x.said(["guard"], input: input).out.contains("compact now"))
+	#expect(Base.run((x.slybar as NSString).deletingLastPathComponent + "/slycbar", ["guard"], input: input, dir: x.root, env: x.env).out.contains("compact now"))
 }
 
 @Test func theImpactTalliesAreWrittenOnlyForAChangedStamp() throws {

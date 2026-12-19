@@ -104,7 +104,7 @@ func trailTexts(_ source: String, _ language: String) -> [String] {
 		call("2026-12-03T09:00:00.000Z", "Grep", "{\"pattern\":\"early\"}"),
 		call("2026-12-03T11:00:00.000Z", "Read", "{\"file_path\":\"\(root)/trail/ctx.go\"}"),
 		call("2026-12-03T11:01:00.000Z", "Grep", "{\"pattern\":\"Idle\",\"path\":\"trail\"}"),
-		call("2026-12-03T11:02:00.000Z", "Bash", "{\"command\":\"slybar memory search idle 2>&1 | head\"}"),
+		call("2026-12-03T11:02:00.000Z", "Bash", "{\"command\":\"slyed memory search idle 2>&1 | head\"}"),
 		call("2026-12-03T11:03:00.000Z", "Bash", "{\"command\":\"ls -la\"}"),
 		call("2026-12-03T11:04:00.000Z", "Skill", "{\"skill\":\"slycbar\"}"),
 		call("2026-12-03T11:05:00.000Z", "WebFetch", "{\"url\":\"https://example.com/a\"}"),
@@ -126,7 +126,7 @@ func trailTexts(_ source: String, _ language: String) -> [String] {
 	#expect(first.tools == ["Read": 2, "Grep": 1, "Bash": 2, "Skill": 1, "WebFetch": 1, "WebSearch": 1, "Glob": 1, "Edit": 1])
 	let held = store.rows("SELECT tool, target, transcript, start, length FROM task_contexts WHERE project_id = ? AND task_id = 7 ORDER BY id", [project])
 	#expect(held.map { $0.text(0) } == ["Read", "Grep", "Bash", "Skill", "WebFetch", "WebSearch", "Glob", "Read"])
-	#expect(held.map { $0.text(1) }[1...4] == ["Idle", "slybar memory search idle 2>&1 | head", "slycbar", "https://example.com/a"])
+	#expect(held.map { $0.text(1) }[1...4] == ["Idle", "slyed memory search idle 2>&1 | head", "slycbar", "https://example.com/a"])
 	let bytes = Array(try Data(contentsOf: URL(fileURLWithPath: log)))
 	for (row, line) in zip(held, [lines[2], lines[3], lines[4], lines[6], lines[7], lines[8], lines[9], lines[11]]) {
 		#expect(row.text(2) == log)

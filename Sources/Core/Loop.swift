@@ -3,7 +3,7 @@ import Kit
 import Store
 
 enum Loop {
-	static let usage = "usage: slybar loop on|off|status [--here [--json]]|runs [--here] [--plan n] [--task n] [--json]|step|tick|agent|rule list|show <id> [--at <revision>]|put <id> [--who <who>]|accept <id>|on <id>|off <id>"
+	static let usage = "usage: slyed loop on|off|status [--here [--json]]|runs [--here] [--plan n] [--task n] [--json]|step|tick|agent|rule list|show <id> [--at <revision>]|put <id> [--who <who>]|accept <id>|on <id>|off <id>"
 
 	static let fetching = 60.0
 	static var pushing: Bool { Tasks.facts["push"] as? Bool == true }
@@ -74,7 +74,7 @@ enum Loop {
 		case "runs": return runs(rest)
 		case "on", "off", "step", "agent", "rule":
 			guard !Tasks.main.isEmpty else { return Base.fail("loop: not inside a git repository", 2) }
-			guard Consent.allows(Tasks.main, "tasks") else { return Base.fail("loop: tasks are off for \(Tasks.main); slybar project on tasks turns them on", 3) }
+			guard Consent.allows(Tasks.main, "tasks") else { return Base.fail("loop: tasks are off for \(Tasks.main); slyed project on tasks turns them on", 3) }
 			switch args[0] {
 			case "on": return switched(true)
 			case "off": return switched(false)
@@ -90,7 +90,7 @@ enum Loop {
 		guard !on || Roles.open(graph, Tasks.project, Tasks.main) else { return Base.fail("loop: the agent definitions were not stored: " + graph.error, 4) }
 		Tasks.keep("loop", on ? "on" : "off")
 		Base.say("loop: \(on ? "on" : "off") for \(Tasks.name)")
-		if on, !Consent.allows(Tasks.main, "improve") { Base.say("loop: improve is off for \(Tasks.name), so a closed plan gets no process review; slybar project on improve turns it on") }
+		if on, !Consent.allows(Tasks.main, "improve") { Base.say("loop: improve is off for \(Tasks.name), so a closed plan gets no process review; slyed project on improve turns it on") }
 		return 0
 	}
 
@@ -115,7 +115,7 @@ enum Loop {
 			guard !body.isEmpty else { return Base.fail("loop: the text is read from stdin and it is empty", 2) }
 			let by = Boxes.who(named)
 			guard let made = Roles.change(graph, project, words[1], body, who: by, commit: Boxes.head(Tasks.main), kind: kind) else { return Base.fail("loop: the graph store did not take \(words[1]): " + graph.error, 1) }
-			Base.say(made.proposed ? "\(words[1]): proposed, waits behind revision \(made.rev), slybar loop \(kind) accept \(words[1])" : "\(words[1]): revision \(made.rev) by \(by)")
+			Base.say(made.proposed ? "\(words[1]): proposed, waits behind revision \(made.rev), slyed loop \(kind) accept \(words[1])" : "\(words[1]): revision \(made.rev) by \(by)")
 			return 0
 		case "accept":
 			guard words.count == 2 else { return Base.fail(usage, 2) }
@@ -487,7 +487,7 @@ enum Loop {
 		let id = UUID().uuidString.lowercased()
 		let folder = Tasks.runs + "/" + id
 		guard Roles.on(graph, project, "agent", role) else {
-			Base.say("waits: \(role) is switched off in the store, slybar loop agent on \(role)")
+			Base.say("waits: \(role) is switched off in the store, slyed loop agent on \(role)")
 			return nil
 		}
 		guard let definition = Roles.written(graph, project, role, folder) else { return nil }
@@ -516,7 +516,7 @@ enum Loop {
 		Base.run(exe, ["tasks", "brief", id], dir: Tasks.main).out
 	}
 
-	static var finding: String { Consent.allows(Tasks.main, "index") ? "\n\nslybar index find <name> says where a symbol is defined and used." : "\n\nThe code index is off for this project: find symbols with Read and Grep, and name no slybar index command in a look." }
+	static var finding: String { Consent.allows(Tasks.main, "index") ? "\n\nslyed index find <name> says where a symbol is defined and used." : "\n\nThe code index is off for this project: find symbols with Read and Grep, and name no slyed index command in a look." }
 
 	static func boxes(_ graph: GraphStore, _ plan: Int) -> String {
 		let project = Tasks.project
@@ -810,7 +810,7 @@ enum Loop {
 		for run in held.suffix(10).reversed() {
 			Base.say("  \(run.start.prefix(19))\t\(run.role)\t\(run.model)\t\(run.task.isEmpty ? "plan " + run.plan : "task " + run.task)\t\(run.open ? "running" : run.outcome)\t\(run.reason)\(run.escalated ? "\ta rung up" : "")")
 		}
-		if held.count > 10 { Base.say("  \(held.count - 10) more, slybar loop runs --here lists them") }
+		if held.count > 10 { Base.say("  \(held.count - 10) more, slyed loop runs --here lists them") }
 		Base.say("statistics, role model runs ok escalated in out seconds")
 		for line in Roles.statistics(held) {
 			Base.say("  \(line.role)\t\(line.model)\t\(line.runs)\t\(line.passed)\t\(line.escalated)\t\(line.tokensIn)\t\(line.tokensOut)\t\(line.seconds)")

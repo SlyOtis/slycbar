@@ -3,7 +3,7 @@ import Kit
 import Store
 
 public enum Changelog {
-	static let usage = "usage: slybar changelog [<range>] [--version v] [--json]|folder <path>|entry <version> [--description text] [--not-before YYYY-MM-DD[THH:MM]|none]|include <version> <task> on|off|add <version> --text <line> [--route /path] [--task id]|line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]|draft <commit|range|#task> [--version v] [--path dir]... [--json]|propose <version> with [{\"text\",\"route\",\"task\"}] on stdin, or --changes <folder> of files with bump: patch|minor|major and the line as body|write <version>; json in a pipe; .claude/changelog.json {parsers:[{message|body, group|skip}], order, kinds} replaces the built in groups"
+	static let usage = "usage: slyed changelog [<range>] [--version v] [--json]|folder <path>|entry <version> [--description text] [--not-before YYYY-MM-DD[THH:MM]|none]|include <version> <task> on|off|add <version> --text <line> [--route /path] [--task id]|line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]|draft <commit|range|#task> [--version v] [--path dir]... [--json]|propose <version> with [{\"text\",\"route\",\"task\"}] on stdin, or --changes <folder> of files with bump: patch|minor|major and the line as body|write <version>; json in a pipe; .claude/changelog.json {parsers:[{message|body, group|skip}], order, kinds} replaces the built in groups"
 	static let statuses = ["pending", "accepted", "rejected"]
 	static let bumps = ["patch", "minor", "major"]
 
@@ -113,7 +113,7 @@ public enum Changelog {
 		}
 		let items = found["items"] as? [Json] ?? []
 		let loose = found["loose"] as? [Json] ?? []
-		Base.say("changelog \(found["version"] as? String ?? "")  range \(found["range"] as? String ?? "")  folder \((found["folder"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "not picked, slybar changelog folder <path>")")
+		Base.say("changelog \(found["version"] as? String ?? "")  range \(found["range"] as? String ?? "")  folder \((found["folder"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "not picked, slyed changelog folder <path>")")
 		if let held = (found["entry"] as? Json)?["not_before"] as? String, !held.isEmpty {
 			Base.say("not written before \(held)")
 		}
@@ -132,7 +132,7 @@ public enum Changelog {
 
 	static func line(_ args: [String], _ store: Store) -> Int32 {
 		let (named, rest) = Memory.options(args)
-		guard let id = rest.first.flatMap({ Int($0) }), store.rows("SELECT 1 FROM changelog_lines l JOIN changelog_entries e ON e.id = l.entry_id WHERE e.project_id = ? AND l.id = ?", [Tasks.project, id]).first != nil else { return Base.fail("usage: slybar changelog line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]", 2) }
+		guard let id = rest.first.flatMap({ Int($0) }), store.rows("SELECT 1 FROM changelog_lines l JOIN changelog_entries e ON e.id = l.entry_id WHERE e.project_id = ? AND l.id = ?", [Tasks.project, id]).first != nil else { return Base.fail("usage: slyed changelog line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]", 2) }
 		if let status = named["status"], !statuses.contains(status) { return Base.fail("changelog: the status is one of " + statuses.joined(separator: ", "), 2) }
 		for key in ["text", "route", "status", "comment"] {
 			if let value = named[key] { store.exec("UPDATE changelog_lines SET \(key) = ?, at = ? WHERE id = ? AND entry_id IN (SELECT id FROM changelog_entries WHERE project_id = ?)", [value, Tasks.stamp(), id, Tasks.project]) }
@@ -510,9 +510,9 @@ public enum Changelog {
 
 	static func write(_ version: String, _ store: Store) -> Int32 {
 		let target = folder(store, Tasks.project)
-		guard !target.isEmpty else { return Base.fail("changelog: no folder picked, slybar changelog folder <path>", 2) }
+		guard !target.isEmpty else { return Base.fail("changelog: no folder picked, slyed changelog folder <path>", 2) }
 		guard let id = entry(store, Tasks.project, version, create: false), let row = store.rows("SELECT description, not_before FROM changelog_entries WHERE project_id = ? AND id = ?", [Tasks.project, id]).first else { return Base.fail("changelog: nothing written for \(version) yet", 2) }
-		guard !early(row.text(1), Date()) else { return Base.fail("changelog: \(version) is not written before \(row.text(1)), slybar changelog entry \(version) --not-before none lifts it", 3) }
+		guard !early(row.text(1), Date()) else { return Base.fail("changelog: \(version) is not written before \(row.text(1)), slyed changelog entry \(version) --not-before none lifts it", 3) }
 		let lines = store.rows("SELECT text, route FROM changelog_lines WHERE entry_id = ? AND status = 'accepted' ORDER BY n, id", [id])
 		guard !lines.isEmpty else { return Base.fail("changelog: \(version) has no accepted line", 2) }
 		let found = example(target, Tasks.main)
@@ -538,7 +538,7 @@ public enum Changelog {
 
 	static func run(_ args: [String]) -> Int32 {
 		guard !Tasks.main.isEmpty else { return Base.fail("changelog: not inside a git repository", 2) }
-		guard Consent.allows(Tasks.main, "changelog") else { return Base.fail("changelog: the changelog is off for \(Tasks.main); slybar project on changelog turns it on", 3) }
+		guard Consent.allows(Tasks.main, "changelog") else { return Base.fail("changelog: the changelog is off for \(Tasks.main); slyed project on changelog turns it on", 3) }
 		guard let store = Tasks.store(true) else { return Base.fail("changelog: no store at \(Index.database)") }
 		let changing = ["folder", "entry", "include", "add", "line", "draft", "propose", "write"].contains(args.first ?? "")
 		defer { if changing { Base.notify("changelog", Tasks.main) } }

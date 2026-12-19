@@ -53,11 +53,11 @@ enum Guard {
 		if failed {
 			guard run.prefix(while: { $0.hasSuffix("!") }).count == 3 else { return (nil, nil) }
 			let given = ["command", "file_path", "notebook_path", "pattern", "path", "description", "prompt"].compactMap { fields[$0] as? String }.first ?? ""
-			return (nil, "slybar guard: \(tool)\(given.isEmpty ? "" : " " + String(given.prefix(120))) has failed 3 times in a row with the same input. Stop repeating it and change the approach.")
+			return (nil, "slyed guard: \(tool)\(given.isEmpty ? "" : " " + String(given.prefix(120))) has failed 3 times in a row with the same input. Stop repeating it and change the approach.")
 		}
 		let same = run.count
-		if same >= 5 { return ("slybar guard: \(tool) has run \(same) times in a row with the same input and the loop is stuck. Change the approach, or hand back with partial: and what remains.", nil) }
-		if same >= 3 { return (nil, "slybar guard: \(tool) has run \(same) times in a row with the same input; the same call gives the same answer.") }
+		if same >= 5 { return ("slyed guard: \(tool) has run \(same) times in a row with the same input and the loop is stuck. Change the approach, or hand back with partial: and what remains.", nil) }
+		if same >= 3 { return (nil, "slyed guard: \(tool) has run \(same) times in a row with the same input; the same call gives the same answer.") }
 		return (nil, nil)
 	}
 
@@ -71,7 +71,7 @@ enum Guard {
 		let seconds: [Double] = found.compactMap { one in Range(one.range(at: 1), in: bare).flatMap { Double(String(bare[$0])) } }
 		let long = seconds.contains { $0 >= 5 }
 		guard long || Compress.hit(loops, bare) else { return nil }
-		return "slybar guard: this command polls. A wait is the command itself with run_in_background, whose notification arrives when it ends, or slybar agents wait <agent> <working|blocked|idle> for a session; a sleep or a loop around one burns the window doing nothing."
+		return "slyed guard: this command polls. A wait is the command itself with run_in_background, whose notification arrives when it ends, or slycbar agents wait <agent> <working|blocked|idle> for a session; a sleep or a loop around one burns the window doing nothing."
 	}
 
 	static func fence(_ path: String) -> String? {
@@ -96,7 +96,7 @@ enum Guard {
 		let full = real(dir) + "/" + (path as NSString).lastPathComponent
 		let rel = full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : path
 		guard !rel.hasPrefix(".claude/"), !rel.hasPrefix("test/"), !Tasks.owned(scope, rel) else { return nil }
-		return "slybar guard: \(rel) is outside the scope of the tasks on \(branch): \(scope.joined(separator: ", ")). It is not written here; hand it back as a needs: line in your report."
+		return "slyed guard: \(rel) is outside the scope of the tasks on \(branch): \(scope.joined(separator: ", ")). It is not written here; hand it back as a needs: line in your report."
 	}
 
 	static func budget(_ input: Json) -> String? {
@@ -125,19 +125,19 @@ enum Guard {
 		let defs = store.rows("SELECT f.path, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.project_id = ? AND s.name = ? ORDER BY f.path, s.line LIMIT 6", [project, name])
 		guard !defs.isEmpty else { return nil }
 		let refs = store.rows("SELECT count(*) FROM refs r JOIN files f ON f.id = r.file_id WHERE f.project_id = ? AND r.name = ?", [project, name]).first?.int(0) ?? 0
-		return "slybar index already knows \(name): defined at " + defs.map { "\($0.text(0)):\($0.int(1))" }.joined(separator: ", ") + "; \(refs) references. slybar index find \(name) lists every definition and reference with what encloses it; slybar index uses \(name) what reaches it."
+		return "slyed index already knows \(name): defined at " + defs.map { "\($0.text(0)):\($0.int(1))" }.joined(separator: ", ") + "; \(refs) references. slyed index find \(name) lists every definition and reference with what encloses it; slyed index uses \(name) what reaches it."
 	}
 
-	static let reportLine = Compress.re(#"^\s*#\d+\s+\S+.*\(slybar tasks report[^)]*\)"#, [.anchorsMatchLines])
+	static let reportLine = Compress.re(#"^\s*#\d+\s+\S+.*\(slyed tasks report[^)]*\)"#, [.anchorsMatchLines])
 	static let notLooked = Compress.re(#"^\s*not looked:"#, [.anchorsMatchLines, .caseInsensitive])
 
 	static func handback(_ text: String) -> String? {
 		let words = text.split(whereSeparator: { $0.isWhitespace }).count
 		var missing: [String] = []
-		if words > 80, !Compress.hit(reportLine, text) { missing.append("the `#<id> <state> … (slybar tasks report …)` line") }
+		if words > 80, !Compress.hit(reportLine, text) { missing.append("the `#<id> <state> … (slyed tasks report …)` line") }
 		if !Compress.hit(notLooked, text) { missing.append("a `not looked:` line") }
 		guard !missing.isEmpty else { return nil }
-		return "slybar guard: the report is \(words) words and lacks " + missing.joined(separator: " and ") + ". Hand back short: the `#<id> <state> <sentence> (slybar tasks report <id> put …)` line, `not looked:` with what was not read, and nothing the diff, the report and the transcript already carry."
+		return "slyed guard: the report is \(words) words and lacks " + missing.joined(separator: " and ") + ". Hand back short: the `#<id> <state> <sentence> (slyed tasks report <id> put …)` line, `not looked:` with what was not read, and nothing the diff, the report and the transcript already carry."
 	}
 
 	static func unheld(_ reply: String) -> String? {
@@ -162,7 +162,7 @@ enum Guard {
 		let waits = #/(?i)waits on|waiting on|blocked|your (?:review|decision|verdict|answer|word)|Q\d+/#
 		let loose = points.filter { !named.contains($0.number) && $0.text.firstMatch(of: waits) == nil }
 		guard !loose.isEmpty else { return nil }
-		return "slybar guard: the reply stops with **Not done** points that nothing blocks: " + loose.map { "\($0.number). \($0.text)" }.joined(separator: "; ") + ". Carry on with these now, in parallel where they are independent. A point that truly cannot move is restated with what it waits on and the `Q<n>` of a question about it, put through the mcp tool `ask` and not written in the reply."
+		return "slyed guard: the reply stops with **Not done** points that nothing blocks: " + loose.map { "\($0.number). \($0.text)" }.joined(separator: "; ") + ". Carry on with these now, in parallel where they are independent. A point that truly cannot move is restated with what it waits on and the `Q<n>` of a question about it, put through the mcp tool `ask` and not written in the reply."
 	}
 
 	static func working(_ input: Json) -> Bool {
@@ -237,7 +237,7 @@ enum Guard {
 	static func docs(_ tool: String, _ fields: Json, _ path: String, _ cwd: String, _ log: String) -> (ask: Bool, reason: String)? {
 		if tool == "Bash" {
 			guard let command = fields["command"] as? String, let target = shelled(command, cwd) else { return nil }
-			return (false, "slybar guard: this command writes \(target), a markdown or documentation file, from the shell. A .md file is written only with the Write or Edit tool and exactly the contents accepted in a Slyed review: put the full proposed contents up with review_open or `slybar review -`, wait with review_wait, and write once the change is accepted. The md-review agent does this for a batch of files.")
+			return (false, "slyed guard: this command writes \(target), a markdown or documentation file, from the shell. A .md file is written only with the Write or Edit tool and exactly the contents accepted in a Slyed review: put the full proposed contents up with review_open or `slyed review -`, wait with review_wait, and write once the change is accepted. The md-review agent does this for a batch of files.")
 		}
 		if path.isEmpty || ["/.claude/state/", "/.claude/projects/"].contains(where: { path.contains($0) }) || path.hasSuffix("/.claude/md_open") { return nil }
 		let settings = path.range(of: "/.claude/settings").map { path.hasSuffix(".json") && path.distance(from: $0.upperBound, to: path.endIndex) >= 5 } ?? false
@@ -245,11 +245,11 @@ enum Guard {
 			var folder: ObjCBool = false
 			if FileManager.default.fileExists(atPath: log, isDirectory: &folder), !folder.boolValue {
 				let loaded = (try? Data(contentsOf: URL(fileURLWithPath: log), options: .mappedIfSafe)).map { $0.range(of: Data(#""name":"Skill","input":{"skill":"agent-markdown""#.utf8)) != nil } ?? false
-				if !loaded { return (false, "slybar guard: \(path) is an instruction file. Load the agent-markdown skill with the Skill tool first, then write the change the way it says.") }
+				if !loaded { return (false, "slyed guard: \(path) is an instruction file. Load the agent-markdown skill with the Skill tool first, then write the change the way it says.") }
 			}
 		}
 		guard path.hasSuffix(".md") || path.contains("/.nimpress/") else {
-			return path.contains("/.claude/") ? (true, "slybar guard: \(path) is an instruction file. Allow this edit?") : nil
+			return path.contains("/.claude/") ? (true, "slyed guard: \(path) is an instruction file. Allow this edit?") : nil
 		}
 		func swap(_ text: String, _ edit: Json) -> String {
 			let old = edit["old_string"] as? String ?? ""
@@ -271,10 +271,10 @@ enum Guard {
 		for held in Index.open()?.rows("SELECT c.proposed FROM review_changes c JOIN reviews r ON r.id = c.review_id WHERE c.path = ? AND (c.status = 'accepted' OR r.state = 'approved')", [path]) ?? [] where sha(bare(held.text(0))) == want {
 			return nil
 		}
-		return (false, "slybar guard: \(path) is a markdown or documentation file and nothing accepted in Slyed matches what this call would write. Put the full proposed contents of every such file up for review first, with review_open or `slybar review -`, wait with review_wait, revise on what comes back, and write a file only once its change is accepted, with exactly the accepted contents. The md-review agent does this for a batch of files.")
+		return (false, "slyed guard: \(path) is a markdown or documentation file and nothing accepted in Slyed matches what this call would write. Put the full proposed contents of every such file up for review first, with review_open or `slyed review -`, wait with review_wait, revise on what comes back, and write a file only once its change is accepted, with exactly the accepted contents. The md-review agent does this for a batch of files.")
 	}
 
-	static let usage = "usage: slybar guard [sizes|registry|pr <body-file> [--title text]] [--root path]; with no command it is the hook and reads its event on stdin, and --init says the slycbar-init plugin is the caller; .claude/guard.json declares sizes {path: bytes}, registry {file, items, shape, unique} and pr {title: {pattern, max}, body: {max, sections: [{name, max}], match, forbid, boxes}}; .claude/slyed.json gate runs before a git push and format {extension: command} after an edit"
+	static let usage = "usage: slyed guard [sizes|registry|pr <body-file> [--title text]] [--root path]; with no command it is the hook and reads its event on stdin, and --init says the slycbar-init plugin is the caller; .claude/guard.json declares sizes {path: bytes}, registry {file, items, shape, unique} and pr {title: {pattern, max}, body: {max, sections: [{name, max}], match, forbid, boxes}}; .claude/slyed.json gate runs before a git push and format {extension: command} after an edit"
 
 	static func project(_ dir: String) -> (top: String, root: String)? {
 		guard FileManager.default.fileExists(atPath: dir) else { return nil }
@@ -492,7 +492,7 @@ enum Guard {
 				if rules["title"] != nil, title == nil { problems.append("the title is not given with --title") }
 				if rules["body"] != nil, body == nil { problems.append("the body is not given with --body or --body-file, a body from stdin or --fill cannot be checked") }
 			}
-			if !problems.isEmpty { return "slybar guard: this pull request breaks the shape the project declares in .claude/guard.json: " + problems.joined(separator: "; ") + "." }
+			if !problems.isEmpty { return "slyed guard: this pull request breaks the shape the project declares in .claude/guard.json: " + problems.joined(separator: "; ") + "." }
 		}
 		return nil
 	}
@@ -509,7 +509,7 @@ enum Guard {
 				Base.write(mark, state)
 				continue
 			}
-			return "slybar guard: the gate of this project, `\(gate)`, exited \(ran.code), so nothing is pushed. Fix what it names and push again. Its last lines:\n" + ran.out.split(separator: "\n").suffix(30).joined(separator: "\n")
+			return "slyed guard: the gate of this project, `\(gate)`, exited \(ran.code), so nothing is pushed. Fix what it names and push again. Its last lines:\n" + ran.out.split(separator: "\n").suffix(30).joined(separator: "\n")
 		}
 		return nil
 	}
@@ -518,7 +518,7 @@ enum Guard {
 		guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path), let found = project((path as NSString).deletingLastPathComponent),
 			let command = (Tasks.facts(of: found.root)["format"] as? Json)?[(path as NSString).pathExtension] as? String, !command.isEmpty else { return nil }
 		let ran = Base.run("/bin/sh", ["-c", command + " \"$0\" 2>&1", path], dir: found.top)
-		return ran.code == 0 ? nil : "slybar guard: `\(command)` exited \(ran.code) on \(path):\n" + ran.out.split(separator: "\n").suffix(20).joined(separator: "\n")
+		return ran.code == 0 ? nil : "slyed guard: `\(command)` exited \(ran.code) on \(path):\n" + ran.out.split(separator: "\n").suffix(20).joined(separator: "\n")
 	}
 
 	static func run(_ args: [String]) -> Int32 {
@@ -580,8 +580,8 @@ enum Guard {
 				Base.write(mark + ".told", "")
 			}
 		}
-		if let out = Context.hook(event, tool, input, said, compacts: held == "on") {
-			Base.say(out)
+		if let said {
+			Base.say(said)
 		}
 		return 0
 	}
@@ -604,6 +604,7 @@ enum Guard {
 		let cwd = input["cwd"] as? String ?? ""
 		let here = cwd.isEmpty ? FileManager.default.currentDirectoryPath : cwd
 		let mark = sid.isEmpty ? "" : loads + "/" + sid
+		guard !Side.silent(.slyed, sid) else { return 0 }
 		if initiator { return initiate(event, tool, input, here, mark) }
 		if !mark.isEmpty, ["SessionStart", "UserPromptSubmit", "Stop"].contains(event), !FileManager.default.fileExists(atPath: mark) {
 			try? FileManager.default.createDirectory(atPath: loads, withIntermediateDirectories: true)
@@ -619,9 +620,6 @@ enum Guard {
 		let fields = input["tool_input"] as? Json ?? [:]
 		let path = fields["file_path"] as? String ?? fields["notebook_path"] as? String ?? ""
 		let wrote = !path.isEmpty && tool != "Read"
-		var texts = [fields["content"], fields["new_string"], fields["new_source"]].compactMap { $0 as? String }
-		texts += (fields["edits"] as? [Json] ?? []).compactMap { $0["new_string"] as? String }
-		let bytes = texts.reduce(0) { $0 + $1.utf8.count }
 		if event == "SubagentStop" {
 			guard input["stop_hook_active"] as? Bool != true, working(input) else { return 0 }
 			let said = input["last_assistant_message"] as? String ?? last(input["agent_transcript_path"] as? String ?? "")
@@ -649,7 +647,7 @@ enum Guard {
 				Base.say(Base.text(["decision": "block", "reason": loose] as Json))
 				return 0
 			}
-			if let said = extras ? Context.hook(event, tool, input, recalled) : recalled {
+			if let said = recalled {
 				Base.say(said)
 			}
 			guard event == "SessionStart" else { return 0 }
@@ -657,9 +655,6 @@ enum Guard {
 		if event == "PostToolUseFailure" {
 			if Consent.allows(here, "tasks") {
 				Tasks.gated(tool, fields, input["error"] as? String ?? "", sid)
-			}
-			if extras, let hint = repeated(sid, input["agent_id"] as? String ?? "", tool, fields, true).warn {
-				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUseFailure", "additionalContext": hint]] as Json))
 			}
 			return 0
 		}
@@ -677,17 +672,7 @@ enum Guard {
 				return 0
 			}
 			var notes: [String] = []
-			let again = repeated(sid, input["agent_id"] as? String ?? "", tool, fields, false)
-			if let reason = again.deny {
-				Base.say(deny(reason))
-				return 0
-			}
-			if extras, let warn = again.warn { notes.append(warn) }
 			if writes.contains(tool), !path.isEmpty, let reason = deadline(left(), nil as String?, { fence(path) }) {
-				Base.say(deny(reason))
-				return 0
-			}
-			if tool == "Bash", let reason = polls(fields) {
 				Base.say(deny(reason))
 				return 0
 			}
@@ -702,23 +687,6 @@ enum Guard {
 			if tool == "SubagentHandback", working(input), let reason = handback(fields["message"] as? String ?? "") {
 				Base.say(deny(reason))
 				return 0
-			}
-			if let checks = deadline(left(), nil as [Space.Check]?, { Space.check(path: path.isEmpty ? Base.home : path, bytes: bytes) }) {
-				let over = checks.filter { $0.over }.map { c in
-					c.name == "disk" ? "disk \(c.value)M free (limit \(c.limit)M)" : "\(c.name) \(c.value)% used (limit \(c.limit)%)"
-				}.joined(separator: ", ")
-				if !over.isEmpty {
-					if wrote, checks.contains(where: { $0.name == "disk" && $0.over }) {
-						Base.say(deny("slybar guard: writing \(path) is refused, \(over). Nothing is written until space is freed: run slybar space candidates | slybar space free and hand its groups to the user."))
-						return 0
-					}
-					let told = (Base.env["TMPDIR"] ?? "/tmp") + "/space-n-resources.told." + (sid.isEmpty ? "none" : sid)
-					let minutes = Double(Base.env["SPACE_TOLD_MIN"] ?? "") ?? 10
-					if extras, Base.now - Base.modified(told) > minutes * 60 {
-						Base.write(told, "")
-						notes.append("slybar guard: the machine is over its limit, \(over). Before starting more work run slybar space running | slybar space free for what can be killed and slybar space candidates | slybar space free for what frees storage, and hand the groups to the user as the space-n-resources skill says.")
-					}
-				}
 			}
 			var special: Json = ["hookEventName": named]
 			if !notes.isEmpty { special["additionalContext"] = notes.joined(separator: "\n\n") }
@@ -737,9 +705,6 @@ enum Guard {
 		if extras, event == "PostToolUse", tool == "Bash", let cut = Compress.cut(fields, input["tool_response"]) {
 			Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "updatedToolOutput": cut]] as Json))
 		}
-		if extras, event == "PostToolUse", let said = Context.hook(event, tool, input, nil) {
-			Base.say(said)
-		}
 		if event == "PostToolUse", wrote {
 			if extras, let failed = format(path) {
 				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "additionalContext": failed]] as Json))
@@ -747,8 +712,6 @@ enum Guard {
 			Review.snap(sid, path, Review.why(input["transcript_path"] as? String ?? "", input["tool_use_id"] as? String ?? "", path))
 			return 0
 		}
-		guard !sid.isEmpty else { return 0 }
-		_ = Space.run(["log", event, tool.isEmpty ? "session" : tool, sid, cwd])
 		return 0
 	}
 }

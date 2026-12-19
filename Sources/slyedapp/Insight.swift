@@ -325,7 +325,7 @@ final class Insight: ObservableObject {
 	static let sections = ["used", "process", "boxes", "running", "history", "review", "measures"]
 	static let initial: Set<String> = ["used", "running"]
 	static let window = 6_000_000
-	static let verbs: Set<String> = ["just", "slybar", "git", "pnpm", "gh", "swift", "docker", "go"]
+	static let verbs: Set<String> = ["just", "slybar", "slyed", "slycbar", "git", "pnpm", "gh", "swift", "docker", "go"]
 	static let stamp: ISO8601DateFormatter = {
 		let made = ISO8601DateFormatter()
 		made.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -632,10 +632,10 @@ final class Insight: ObservableObject {
 			if line.contains("--session-id"), let hit = line.firstMatch(of: #/^\s*(\d+)\s.*--session-id\s+([0-9a-fA-F-]{36})/#), let pid = Int(hit.1) {
 				alive[String(hit.2).lowercased()] = pid
 			}
-			if line.contains("slybar improve"), line.contains(#/slybar improve(?: --|\s*$)/#) {
+			if line.contains("slyed improve"), line.contains(#/slyed improve(?: --|\s*$)/#) {
 				lit.insert("review")
 			}
-			if line.contains("slybar tasks plan") {
+			if line.contains("slyed tasks plan") {
 				lit.insert("plan")
 			}
 		}
@@ -931,7 +931,7 @@ final class Insight: ObservableObject {
 			let counts = held.counts()
 			return [Line(label: "cluster", value: "running"), Line(label: "owner", value: held.remote ? "yes" : "no"), Line(label: "version", value: held.version), Line(label: "nodes", value: "\(counts.nodes)"), Line(label: "edges", value: "\(counts.edges)"), Line(label: "revisions", value: "\(counts.revisions)"), Line(label: "blobs", value: "\(counts.blobs)"),
 				Line(label: "file revisions", value: "\(counts.files)"), Line(label: "blob bytes", value: ByteCountFormatter.string(fromByteCount: Int64(counts.bytes), countStyle: .file)), Line(label: "vectors", value: held.vectors ? "yes" : "no"), Line(label: "socket", value: held.cluster.socket), Line(label: "home", value: held.cluster.home)]
-		} ?? [Line(label: "graph store", value: "did not answer, slybar store status says why")]
+		} ?? [Line(label: "graph store", value: "did not answer, slyed store status says why")]
 		let last = store.rows("SELECT r.started_at, r.seconds, r.files, p.root FROM index_runs r JOIN projects p ON p.id = r.project_id WHERE " + outside + " ORDER BY r.id DESC LIMIT 1", [project]).first
 		let waiting = number("SELECT count(*) FROM memory_candidates c JOIN projects p ON p.id = c.project_id WHERE c.status = 'waiting' AND c.reason != '' AND " + outside, [project])
 		let vectors = store.rows("SELECT model, count(*) FROM vectors GROUP BY model ORDER BY 2 DESC")

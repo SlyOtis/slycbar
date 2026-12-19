@@ -5,7 +5,7 @@ import Kit
 import Store
 
 public enum Memory {
-	static let usage = "usage: slybar memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|judge --drafts [--store repo|--all]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|vectorize|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|challenged [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
+	static let usage = "usage: slyed memory search [<terms|/regexp/>] [--file path] [--symbol name] [--c domain] [--top 8] [--depth 1|2] [--min 0] [--strong] [--json] [--store repo|global|--all]|link [--all]|show <ref|n|fragment>|list [n] [--c domain]|domains|brief|stores [--json]|sessions [--json] [--all]|store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--session id]|store --term <word> --a <meaning> [--k tag,tag] [--sem syn,syn]|update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn]|glossary [<terms>] [--json]|private [on|off]|verify [<rule> --what text --check command --covers path,path [--model name]]|drop <ref>... [--why text]|judge [transcript|session] [session]|judge --drafts [--store repo|--all]|review [store]|classify [store]|harvest [--grep regexp] <transcript|dir>...|vectorize|restore [<repo root>...] [--dry]|open [store]|candidates [--status waiting|auto|accepted|rejected|superseded] [--all] [--json]|challenged [--json]|accept <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref>|auto [on|off]; show, list, domains, sessions, store, update and drop take --store <repo root|global>"
 	static let domains = ["access", "api", "database", "ui", "workflow", "code", "naming", "git", "deploy", "testing", "tooling", "infra", "docs", "product", "glossary"]
 	static let graphs = ["knowledge", "decision", "architecture", "design"]
 	static let decisions = ["product", "design", "code", "architecture"]
@@ -805,7 +805,7 @@ public enum Memory {
 		guard asked || path != nil || symbol != nil else { return Base.fail(usage, 2) }
 		var hits: [Hit] = []
 		if path != nil || symbol != nil {
-			guard let top = root(dir), let project = Index.project(store, top) else { return Base.fail("memory: no index for \(dir), run slybar index") }
+			guard let top = root(dir), let project = Index.project(store, top) else { return Base.fail("memory: no index for \(dir), run slyed index") }
 			let local = path.map { given in
 				let full = absolute(given)
 				return full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : given
@@ -834,7 +834,7 @@ public enum Memory {
 
 	static func show(_ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard let wanted = rest.first, !wanted.isEmpty else { return Base.fail("usage: slybar memory show <ref | n | fragment>", 2) }
+		guard let wanted = rest.first, !wanted.isEmpty else { return Base.fail("usage: slyed memory show <ref | n | fragment>", 2) }
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		for bank in scope(store, named, dir) {
 			for row in rows(store, bank, replaced: true) where row.ref == wanted || row.n == wanted || row.q.lowercased().contains(wanted.lowercased()) {
@@ -890,12 +890,12 @@ public enum Memory {
 		let body = (stores + ["""
 		Memory holds the user's answers and rulings. A record may be outdated: fresh evidence from the code wins over it. One that still holds is followed and named by its ref.
 		Before deciding a name, a shape, a tool or a workflow, and before asking the user anything, search:
-		  slybar memory search <terms|/regexp/> [--c domain]
+		  slyed memory search <terms|/regexp/> [--c domain]
 		A question memory already answers is never put to the user.
 		When the user says store, remember or keep something he ruled, stated or confirmed, or a fact learned in this session he asks to keep, write it at once as one record and name the ref it prints:
-		  slybar memory store --c <domain> --k <tag,tag> --sem <syn,syn,syn> --q '<question a later session would ask>?' --a '<the answer, whole and plain>'
+		  slyed memory store --c <domain> --k <tag,tag> --sem <syn,syn,syn> --q '<question a later session would ask>?' --a '<the answer, whole and plain>'
 		The domain is one of \(domains.joined(separator: ", ")). Nothing else is stored on the session's own judgment; the Stop hook judges every other turn.
-		The project's own words and what they mean are listed by slybar memory glossary; things are named by them.
+		The project's own words and what they mean are listed by slyed memory glossary; things are named by them.
 		"""]).joined(separator: "\n")
 		if let project {
 			store.exec("INSERT INTO packs (project_id, kind, commit_sha, body, at) VALUES (?, 'brief', ?, ?, ?) ON CONFLICT (project_id, kind) DO UPDATE SET commit_sha = excluded.commit_sha, body = excluded.body, at = excluded.at", [project, head, body, now()])
@@ -991,7 +991,7 @@ public enum Memory {
 	static func store(_ args: [String], _ dir: String) -> Int32 {
 		let (named, _) = options(args)
 		let word = named["term"] ?? ""
-		guard let q = word.isEmpty ? named["q"] : "What does " + word + " mean in this project?", !q.isEmpty, let a = named["a"], !a.isEmpty else { return Base.fail("usage: slybar memory store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global] [--session id]|--term <word> --a <meaning>", 2) }
+		guard let q = word.isEmpty ? named["q"] : "What does " + word + " mean in this project?", !q.isEmpty, let a = named["a"], !a.isEmpty else { return Base.fail("usage: slyed memory store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global] [--session id]|--term <word> --a <meaning>", 2) }
 		let c = named["c"] ?? (word.isEmpty ? "" : "glossary")
 		guard c.isEmpty || domains.contains(c) else { return Base.fail("memory: the domain is one of " + domains.joined(separator: ", ")) }
 		let graph = named["graph"] ?? "knowledge"
@@ -999,7 +999,7 @@ public enum Memory {
 		let decision = named["decision"] ?? ""
 		guard decision.isEmpty || decisions.contains(decision) else { return Base.fail("memory: the decision is one of " + decisions.joined(separator: ", ")) }
 		guard let top = target(named, dir) else { return Base.fail("memory: not in a git repo, nothing written; pass --store <repo root|global>") }
-		guard top == "global" || Consent.allows(top, "memory") else { return Base.fail("memory: memory is off for \(top), nothing written; slybar project on memory turns it on") }
+		guard top == "global" || Consent.allows(top, "memory") else { return Base.fail("memory: memory is off for \(top), nothing written; slyed project on memory turns it on") }
 		guard let store = Index.open(), let at = bank(store, top, create: true) else { return Base.fail("memory: cannot open \(Index.database)") }
 		let session = named["session"] ?? Review.session()["sessionId"] as? String
 		var record: Json = ["q": q, "a": a, "k": tags(named["k"]), "sem": tags(named["sem"], seeds), "graph": graph, "decision": decision]
@@ -1017,7 +1017,7 @@ public enum Memory {
 
 	static func update(_ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard let ref = rest.first else { return Base.fail("usage: slybar memory update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global]", 2) }
+		guard let ref = rest.first else { return Base.fail("usage: slyed memory update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global]", 2) }
 		if let c = named["c"], !c.isEmpty, !domains.contains(c) {
 			return Base.fail("memory: the domain is one of " + domains.joined(separator: ", "))
 		}
@@ -1070,7 +1070,7 @@ public enum Memory {
 
 	static func drop(_ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard !rest.isEmpty else { return Base.fail("usage: slybar memory drop <ref>... [--why text] [--store repo|global]", 2) }
+		guard !rest.isEmpty else { return Base.fail("usage: slyed memory drop <ref>... [--why text] [--store repo|global]", 2) }
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		let banks = scope(store, named, dir)
 		var picked: [Row] = []
@@ -1389,7 +1389,7 @@ public enum Memory {
 
 	static func decide(_ verb: String, _ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard let id = rest.first.flatMap({ Int($0.hasPrefix("d") ? String($0.dropFirst()) : $0) }), let found = pending(named, dir), let held = found.store.rows("SELECT q, a, c, k, session, status, ref, graph, decision, turn, transcript FROM memory_candidates WHERE project_id = ? AND id = ?", [found.project, id]).first else { return Base.fail("usage: slybar memory accept|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref> [--store repo]", 2) }
+		guard let id = rest.first.flatMap({ Int($0.hasPrefix("d") ? String($0.dropFirst()) : $0) }), let found = pending(named, dir), let held = found.store.rows("SELECT q, a, c, k, session, status, ref, graph, decision, turn, transcript FROM memory_candidates WHERE project_id = ? AND id = ?", [found.project, id]).first else { return Base.fail("usage: slyed memory accept|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref> [--store repo]", 2) }
 		if let c = named["c"], !c.isEmpty, !domains.contains(c) { return Base.fail("memory: the domain is one of " + domains.joined(separator: ", ")) }
 		if let graph = named["graph"], !graphs.contains(graph) { return Base.fail("memory: the graph is one of " + graphs.joined(separator: ", ")) }
 		if let decision = named["decision"], !decision.isEmpty, !decisions.contains(decision) { return Base.fail("memory: the decision is one of " + decisions.joined(separator: ", ")) }
@@ -1478,7 +1478,7 @@ public enum Memory {
 		guard let found = pending(named, dir) else { return Base.fail("memory: not in a git repo; pass --store <repo root>") }
 		let (top, store, project) = found
 		if let wanted = rest.first {
-			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slybar memory auto [on|off] [--store repo]", 2) }
+			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slyed memory auto [on|off] [--store repo]", 2) }
 			store.exec("INSERT INTO memory_modes (project_id, auto, at) VALUES (?, ?, ?) ON CONFLICT (project_id) DO UPDATE SET auto = excluded.auto, at = excluded.at", [project, wanted == "on", now()])
 		}
 		Base.say("memory: auto " + (automatic(store, project) ? "on" : "off") + " for " + repo(top) + (automatic(store, project) ? ", a lesson the judge is certain of is written at once and kept for review" : ", a lesson the cheapest model is not certain of waits for accept or reject"))
@@ -1623,7 +1623,7 @@ public enum Memory {
 
 	static func harvest(_ args: [String], _ dir: String) -> Int32 {
 		let (named, rest) = options(args)
-		guard !rest.isEmpty else { return Base.fail("usage: slybar memory harvest [--grep regexp] <transcript.jsonl|dir>...", 2) }
+		guard !rest.isEmpty else { return Base.fail("usage: slyed memory harvest [--grep regexp] <transcript.jsonl|dir>...", 2) }
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		let fm = FileManager.default
 		try? fm.createDirectory(atPath: state, withIntermediateDirectories: true)
@@ -1703,7 +1703,7 @@ public enum Memory {
 				continue
 			}
 			guard Consent.allows(top, "memory") else {
-				Base.say("restore: memory is off for \(label), skipped; slybar project on memory turns it on")
+				Base.say("restore: memory is off for \(label), skipped; slyed project on memory turns it on")
 				continue
 			}
 			let commit = Base.run("/usr/bin/git", ["-C", top, "log", "--all", "--diff-filter=AM", "--format=%H", "-n", "1", "--", file]).out.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1995,7 +1995,7 @@ public enum Memory {
 		let (named, rest) = options(args)
 		guard let top = target(named, dir), let store = Index.open(), let at = bank(store, top, create: true) else { return Base.fail("memory: not in a git repo; pass --store <repo root|global>") }
 		if let wanted = rest.first {
-			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slybar memory private [on|off] [--store repo|global]", 2) }
+			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slyed memory private [on|off] [--store repo|global]", 2) }
 			if wanted == "on" {
 				store.exec("INSERT INTO memory_private (store, at) VALUES (?, ?) ON CONFLICT (store) DO UPDATE SET at = excluded.at", [place(store, at.project), now()])
 				let cut = store.rows("SELECT DISTINCT l.project_id, l.source_id FROM links l JOIN memory_records r ON r.id = l.source_id WHERE l.source_kind = 'record' AND r.project_id IS NOT l.project_id AND (r.project_id IS NOT DISTINCT FROM ?1 OR l.project_id IS NOT DISTINCT FROM ?1)", [at.project])
@@ -2077,9 +2077,9 @@ public enum Memory {
 			let full = absolute(path)
 			return full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : path
 		}
-		guard let what = named["what"], !what.isEmpty, let check = named["check"], !check.isEmpty, !paths.isEmpty else { return Base.fail("usage: slybar memory verify <rule> --what <text> --check <command> --covers <path,path> [--model name] [--store repo]", 2) }
+		guard let what = named["what"], !what.isEmpty, let check = named["check"], !check.isEmpty, !paths.isEmpty else { return Base.fail("usage: slyed memory verify <rule> --what <text> --check <command> --covers <path,path> [--model name] [--store repo]", 2) }
 		if let gone = paths.first(where: { !exists(top + "/" + $0) }) { return Base.fail("memory: the covered path \(gone) does not exist in \(top)") }
-		guard Consent.allows(top, "memory") else { return Base.fail("memory: memory is off for \(top), nothing written; slybar project on memory turns it on") }
+		guard Consent.allows(top, "memory") else { return Base.fail("memory: memory is off for \(top), nothing written; slyed project on memory turns it on") }
 		let model = named["model"] ?? ""
 		let q = "What verifies " + rule + "?"
 		let a = what + " Verified by " + (model.isEmpty ? "" : model + ", ") + "running `" + check + "`. It covers " + paths.joined(separator: ", ") + "."
@@ -2100,7 +2100,7 @@ public enum Memory {
 	}
 
 	static func open(_ args: [String]) -> Int32 {
-		guard exists(Base.editApp) else { return Base.fail("Slyed is not installed, run slybar install") }
+		guard exists(Base.editApp) else { return Base.fail("Slyed is not installed, run slyed install") }
 		var allowed = CharacterSet.alphanumerics
 		allowed.insert(charactersIn: "-_.~")
 		let url = "slyed://memory" + (args.first.map { given in
@@ -2145,7 +2145,7 @@ public enum Memory {
 		case "verify": return verify(rest, dir)
 		case "link":
 			guard let top = root(dir) else { return Base.fail("memory: not in a git repo") }
-			guard let store = Index.open(), let project = Index.project(store, top) else { return Base.fail("memory: no index at \(Index.database), run slybar index") }
+			guard let store = Index.open(), let project = Index.project(store, top) else { return Base.fail("memory: no index at \(Index.database), run slyed index") }
 			Base.say(linking(link(top, store, project, all: options(rest).named["all"] != nil)))
 			return 0
 		default: return Base.fail(usage, 2)
@@ -2207,7 +2207,7 @@ public enum Memory {
 			Base.write(since, now() + "\n")
 		}
 		if storing(prompt) {
-			parts.append("memory: if this prompt asks to store, remember or keep something, write each ruling, preference or fact it names as one record before anything else, rewritten as a self contained question and answer in clear technical English, and name the ref it prints:\n  slybar memory store --c <domain> --k <tag,tag> --sem <syn,syn,syn> --q '<question>?' --a '<answer>'\nThe domain is one of \(domains.joined(separator: ", ")). A prompt that only mentions a store asks nothing of this.")
+			parts.append("memory: if this prompt asks to store, remember or keep something, write each ruling, preference or fact it names as one record before anything else, rewritten as a self contained question and answer in clear technical English, and name the ref it prints:\n  slyed memory store --c <domain> --k <tag,tag> --sem <syn,syn,syn> --q '<question>?' --a '<answer>'\nThe domain is one of \(domains.joined(separator: ", ")). A prompt that only mentions a store asks nothing of this.")
 		}
 		if let store, !prompt.hasPrefix("/"), prompt.count >= 12 {
 			let seenFile = state + "/" + sid + ".seen"

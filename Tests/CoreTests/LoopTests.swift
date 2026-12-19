@@ -19,7 +19,7 @@ private func failing(_ id: String, _ cause: String) -> Json {
 }
 
 private func task(_ slug: String, _ number: Int) -> Json {
-	["title": "Make " + slug, "slug": slug, "kind": "feature", "domain": "backend", "size": "s", "words": "Add task-\(number).txt", "scope": ["task-\(number).txt"], "trace": "Sources/Core/Tasks.swift:456 holds take", "look": "slybar index find take, Sources/Core/Tasks.swift", "depends": []]
+	["title": "Make " + slug, "slug": slug, "kind": "feature", "domain": "backend", "size": "s", "words": "Add task-\(number).txt", "scope": ["task-\(number).txt"], "trace": "Sources/Core/Tasks.swift:456 holds take", "look": "slyed index find take, Sources/Core/Tasks.swift", "depends": []]
 }
 
 private func replied(_ x: Served, _ name: String, _ object: Json) {
@@ -87,14 +87,14 @@ private func stubbed(_ x: Served) throws {
 			while [ -e "$ROOT/hold" ]; do sleep 0.2; done
 			if [ -e "$ROOT/empty-$id" ]; then
 				echo built > "task-$id.txt"
-				echo "git has no identity here" | '\(products)/slybar' tasks report "$id" put worker partial none "nothing committed, git has no identity here" > /dev/null
+				echo "git has no identity here" | '\(products)/slyed' tasks report "$id" put worker partial none "nothing committed, git has no identity here" > /dev/null
 				cat "$ROOT/reply-lead-revise"; rm -f "$ROOT/in-$$"; exit 0
 			fi
 			echo built > "task-$id.txt"
 			[ -e "$ROOT/stray-$id" ] && { echo x > "stray-$id.txt"; git add "stray-$id.txt"; }
 			git add "task-$id.txt" && git commit -q -m "task $id"
 			git update-ref "refs/slyed/$sid" HEAD
-			echo "what changed" | '\(products)/slybar' tasks report "$id" put worker "$([ -e "$ROOT/partial-$id" ] && echo partial || echo done)" "$(git rev-parse HEAD)" "built task $id" > /dev/null
+			echo "what changed" | '\(products)/slyed' tasks report "$id" put worker "$([ -e "$ROOT/partial-$id" ] && echo partial || echo done)" "$(git rev-parse HEAD)" "built task $id" > /dev/null
 			cat "$ROOT/reply-lead-revise" ;;
 		reviewer)
 			n=$(cat "$ROOT/seen-$id" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$ROOT/seen-$id"
@@ -293,7 +293,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(status.contains("/app\ton\tworkers 3") && status.contains("plan 1\tTwo files\tclosed\tdone 2"))
 		#expect(status.contains("worker\tsonnet\ttask 1\tok\thanded back with a note\ta rung up") && status.contains("reviewer\thaiku\ttask 1\tfail\tC2 model"))
 		#expect(status.contains("  worker\thaiku\t2\t2\t0\t60\t10\t") && status.contains("  worker\tsonnet\t1\t1\t1\t30\t5\t"))
-		#expect(!status.contains("more, slybar loop runs"))
+		#expect(!status.contains("more, slyed loop runs"))
 		let listed = x.slybar(["loop", "runs", "--here"]).out.components(separatedBy: "\n").filter { !$0.isEmpty }
 		#expect(listed.first == "project\trole\ttask\tmodel\trung\tstart\tend\toutcome\treason\ttokens in\ttokens out\tcache write\tcache read\ttool calls\tturns" && listed.count == runs.count + 1)
 		#expect(listed.contains { $0.hasPrefix("app\tworker\ttask 1\tsonnet\t1\t") && $0.hasSuffix("\tok\thanded back with a note\t30\t5\t0\t20\t1\t3") })
@@ -729,7 +729,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(kept.contains("C1 run: test -f task-1.txt") && !kept.contains("C2"), "\(kept)")
 		#expect(shown.contains("## Criteria dropped\tloop") && shown.contains("C2 failed twice with the cause criteria and is dropped, not rewritten again: still names no file"))
 		#expect(said.contains("task 2: C2 failed twice with the cause criteria, dropped and noted on the task") && !said.contains("went back to the lead"))
-		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("  1 more, slybar loop runs --here lists them"))
+		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("  1 more, slyed loop runs --here lists them"))
 		let words = Roles.defaults("tester") + Loop.testing
 		#expect(["git status", "git diff HEAD", "fixed line number", "literal input", "exact number of tests", "diff of the task's commits against its base"].allSatisfy { words.contains($0) })
 	}
@@ -758,7 +758,7 @@ private func stubbed(_ x: Served) throws {
 		var sheet = Review.read(store, review)
 		sheet["changes"] = (sheet["changes"] as? [Json] ?? []).map { $0.merging(["status": "accepted"]) { $1 } }
 		Review.write(store, review, sheet)
-		replied(x, "lead-check", ["tasks": [["task": 1, "look": "slybar index find take, a.txt and b.txt belong together"] as Json, ["task": 3, "look": "slybar index find take, Sources/Core/Tasks.swift", "scope": ["c.txt", "c-more.txt"]] as Json], "add": [task("d", 4)], "merge": [["into": 1, "from": 2] as Json], "note": "b is folded into a, c keeps a wider scope and d is split off c"] as Json)
+		replied(x, "lead-check", ["tasks": [["task": 1, "look": "slyed index find take, a.txt and b.txt belong together"] as Json, ["task": 3, "look": "slyed index find take, Sources/Core/Tasks.swift", "scope": ["c.txt", "c-more.txt"]] as Json], "add": [task("d", 4)], "merge": [["into": 1, "from": 2] as Json], "note": "b is folded into a, c keeps a wider scope and d is split off c"] as Json)
 		func every() -> [Run] { GraphStore(home, remote: false).map { Roles.runs($0) } ?? [] }
 		#expect(x.slybar(["loop", "on"]).code == 0)
 		driven(x, 6) { every().contains { $0.role == "lead" && $0.outcome == "ok" } && every().contains { $0.role == "tester" } }

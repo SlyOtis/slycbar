@@ -5,7 +5,7 @@ import Store
 // The source behind a selector on a running page, as lcp's `code selector get` found it: the words of the selector
 // counted in each file, here the files the index holds for the project in a language that renders markup.
 enum Code {
-	static let usage = "usage: slybar code selector <selector>"
+	static let usage = "usage: slyed code selector <selector>"
 	static let rendering: Set<String> = ["ts", "js", "vue", "svelte", "swift", "go", "rust"]
 
 	static func run(_ args: [String]) -> Int32 {
@@ -95,7 +95,7 @@ enum Code {
 		guard let (store, project) = Index.opened(top) else { return 1 }
 		let found = located(store, project, top, given)
 		guard !found.isEmpty else {
-			Base.say("code: no indexed file holds a word of \(given); slybar index takes in files added since")
+			Base.say("code: no indexed file holds a word of \(given); slyed index takes in files added since")
 			return 1
 		}
 		let count = tokens(given).count

@@ -300,10 +300,10 @@ struct InsightSection: View {
 					Icon(name: "line.3.horizontal.decrease.circle", on: true, tip: "The page shows only the stage " + (Insight.stages.first { $0.id == insight.stage }?.title ?? "") + ", show every part") { insight.stage = "" }
 				}
 				Spacer(minLength: 6)
-				Icon(name: "plus.rectangle.on.rectangle", tip: "New plan: slybar box new plan with the title in the field, in " + (insight.project.isEmpty ? "the project you pick" : name)) { insight.plan() }
+				Icon(name: "plus.rectangle.on.rectangle", tip: "New plan: slyed box new plan with the title in the field, in " + (insight.project.isEmpty ? "the project you pick" : name)) { insight.plan() }
 					.padding(.trailing, insight.opened.isEmpty ? 0 : 6)
 				if !insight.opened.isEmpty {
-					Verdict(accept: true, on: false, tip: "Save the box open above as you: slybar box put, the sessions working under it are told it changed") { insight.save() }
+					Verdict(accept: true, on: false, tip: "Save the box open above as you: slyed box put, the sessions working under it are told it changed") { insight.save() }
 				}
 			}
 		}

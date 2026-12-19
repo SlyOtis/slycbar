@@ -77,7 +77,7 @@ private func said(_ args: [String], in dir: String, store: String, claude: Strin
 	if !claude.isEmpty {
 		scratch["SLYCBAR_CLAUDE"] = claude
 	}
-	return Base.run(products + "/slybar", ["memory"] + args, dir: dir, env: Base.tools().merging(scratch) { $1 })
+	return Base.run(products + "/slyed", ["memory"] + args, dir: dir, env: Base.tools().merging(scratch) { $1 })
 }
 
 @Test func memorySynonymsJoinTheKeywordsAndFindTheRecord() throws {

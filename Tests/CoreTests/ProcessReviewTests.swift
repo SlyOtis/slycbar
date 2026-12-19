@@ -18,9 +18,9 @@ private func stubbed(_ x: Served) throws {
 	set -- $(pick "missing file: Read"); [ -n "$1" ] && add wrong "{\"run\":\"$2\",\"line\":$1,\"what\":\"read a path that does not exist before it looked for it\"}"
 	[ -n "$1" ] && add wrong "{\"run\":\"s1\",\"line\":9999,\"what\":\"cites nothing\"}"
 	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"fact\",\"name\":\"where first.txt belongs\",\"words\":\"\",\"q\":\"Where does first.txt live in this repo\",\"a\":\"In Sources, not in the repo root.\"}"
-	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"tool\",\"name\":\"slybar index find\",\"words\":\"index symbols code search\",\"q\":\"\",\"a\":\"\"}"
+	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"tool\",\"name\":\"slyed index find\",\"words\":\"index symbols code search\",\"q\":\"\",\"a\":\"\"}"
 	set -- $(pick "build error: just build"); [ -n "$1" ] && add missing "{\"run\":\"$2\",\"line\":$1,\"kind\":\"tool\",\"name\":\"a tool nobody lacked\",\"words\":\"\",\"q\":\"\",\"a\":\"\"}"
-	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add weak "{\"run\":\"$2\",\"line\":$1,\"target\":\"definition\",\"role\":\"worker\",\"was\":\"\#(worker)\",\"add\":\"\#(worker), and find a symbol with slybar index find, never by guessing its path\"}"
+	set -- $(pick "criterion C1 failed"); [ -n "$1" ] && add weak "{\"run\":\"$2\",\"line\":$1,\"target\":\"definition\",\"role\":\"worker\",\"was\":\"\#(worker)\",\"add\":\"\#(worker), and find a symbol with slyed index find, never by guessing its path\"}"
 	[ -n "$1" ] && add weak "{\"run\":\"$2\",\"line\":$1,\"target\":\"definition\",\"role\":\"worker\",\"was\":\"a passage that is not there\",\"add\":\"x\"}"
 	body="{\"wrong\": [$wrong], \"missing\": [$missing], \"weak\": [$weak]}"
 	escaped=$(printf '%s' "$body" | sed 's/\\/\\\\/g; s/"/\\"/g')
@@ -123,7 +123,7 @@ private func memory(_ x: Served) -> [(String, String)] {
 
 		#expect(memory(x).map(\.0) == ["Where does first.txt live in this repo?"] && memory(x).map(\.1) == ["waiting"])
 		let found = seeded.rows("SELECT kind, key, extra, proposal_kind, proposal_name FROM improve_findings ORDER BY id")
-		let tool = try #require(found.first { $0.text(1) == "missing tool slybar index find" })
+		let tool = try #require(found.first { $0.text(1) == "missing tool slyed index find" })
 		let cited = try #require(Base.parse(tool.text(2)))
 		#expect(tool.text(0) == "missing" && (cited["inspired"] as? String)?.contains("inspiration for \"index symbols code search\"") == true && tool.text(2).contains("a/indexer") && tool.text(2).contains("https://github.com/a/indexer"))
 		#expect((cited["failed_run"] as? Json)?["run"] as? String == "r2" && (cited["failed_run"] as? Json)?["id"] as? String == "run-r" && ((cited["failed_run"] as? Json)?["text"] as? String)?.contains("criterion C1 failed") == true)
@@ -139,7 +139,7 @@ private func memory(_ x: Served) -> [(String, String)] {
 		#expect(x.slybar(["loop", "agent", "show", "worker"]).out == was && after.contains("worker\t\(definition)\t") && after.contains("slycbar\t1 proposed") && before.contains("slycbar\t0 proposed"))
 		#expect(Roles.proposals(graph, project, "worker") == ["worker~1"])
 		let proposal = try #require(Boxes.text(graph, project, "agent", "worker~1"))
-		#expect(proposal.contains(worker + ", and find a symbol with slybar index find") && proposal != was)
+		#expect(proposal.contains(worker + ", and find a symbol with slyed index find") && proposal != was)
 		let ties = Set(graph.rows("SELECT source_kind || ':' || source || ' ' || rel || ' ' || target_kind || ':' || target || ' ' || path FROM edges WHERE source_kind IN ('process review', 'agent')").map { $0.text(0) })
 		#expect(ties.contains("process review:task 1#1 of task:1 ") && ties.contains("process review:task 1#1 proposed agent:worker~1 ") && ties.contains("agent:worker proposed agent:worker~1 \(definition)"))
 		#expect(ties.contains { $0.hasPrefix("agent:worker~1 derived from finding:") } && ties.filter { $0.hasPrefix("process review:task 1#1 found finding:") }.count == found.count)
@@ -150,7 +150,7 @@ private func memory(_ x: Served) -> [(String, String)] {
 		#expect(listed.code == 0 && line["review"] as? String == "task 1#1" && line["proposals"] as? Int == 1 && line["open"] as? Int == 1 && line["findings"] as? Int == found.count && line["drafts"] as? Int == 1)
 
 		let detail = x.slybar(["review", "process", "--list", "task", "1"])
-		#expect(detail.code == 0 && detail.out.contains("task 1#1\t") && detail.out.contains("read a path that does not exist before it looked for it") && detail.out.contains("missing tool: slybar index find") && detail.out.contains("proposal worker~1: " + worker + ", and find a symbol with slybar index find") && detail.out.contains("proposals: worker~1") && detail.out.contains("missing file: Read /nowhere/Missing.swift"), "\(detail)")
+		#expect(detail.code == 0 && detail.out.contains("task 1#1\t") && detail.out.contains("read a path that does not exist before it looked for it") && detail.out.contains("missing tool: slyed index find") && detail.out.contains("proposal worker~1: " + worker + ", and find a symbol with slyed index find") && detail.out.contains("proposals: worker~1") && detail.out.contains("missing file: Read /nowhere/Missing.swift"), "\(detail)")
 		let whole = try #require(Base.parse(x.slybar(["review", "process", "--list", "task", "1", "--json"]).out.trimmingCharacters(in: .whitespacesAndNewlines)))
 		#expect((whole["wrong"] as? [Json])?.first?["what"] as? String == "read a path that does not exist before it looked for it" && (whole["findings"] as? [Json])?.count == found.count && (whole["findings"] as? [Json])?.contains { $0["proposal"] as? String == "worker~1" } == true && whole["proposals"] as? [String] == ["worker~1"] && (whole["trail"] as? [String])?.isEmpty == false)
 		#expect(x.slybar(["review", "process", "--list", "plan", "9"]).code == 1 && x.slybar(["review", "process", "--list", "task"]).code == 2)
@@ -180,9 +180,9 @@ private func memory(_ x: Served) -> [(String, String)] {
 	}
 
 	@Test func aProposedChangeThatLosesASlybarCommandOfTheTextItReplacesIsDropped() {
-		let text = "Build it. Hand back with slybar tasks report <id> put worker done.\n"
-		#expect(ProcessReview.revised(text, was: "Hand back with slybar tasks report <id> put worker done.", add: "Report partial, not done.") == nil)
-		#expect(ProcessReview.revised(text, was: "Hand back with slybar tasks report <id> put worker done.", add: "Hand back with slybar tasks report <id> put worker done or partial.") == "Build it. Hand back with slybar tasks report <id> put worker done or partial.\n")
+		let text = "Build it. Hand back with slyed tasks report <id> put worker done.\n"
+		#expect(ProcessReview.revised(text, was: "Hand back with slyed tasks report <id> put worker done.", add: "Report partial, not done.") == nil)
+		#expect(ProcessReview.revised(text, was: "Hand back with slyed tasks report <id> put worker done.", add: "Hand back with slyed tasks report <id> put worker done or partial.") == "Build it. Hand back with slyed tasks report <id> put worker done or partial.\n")
 		#expect(ProcessReview.revised(text, was: "", add: "Read first.") == text + "Read first.\n")
 	}
 

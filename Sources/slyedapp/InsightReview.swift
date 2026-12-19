@@ -32,7 +32,7 @@ struct InsightReview: View {
 								if model.lookout.taken.contains(item.ticket(point)) {
 									Label("Taken", systemImage: "checkmark").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.good).fixedSize().tip("Handed to slycbar as an order; its plan was made and its review opens in Slyed")
 								} else {
-									Pill(title: "Take in", on: false) { model.lookout.take(item, point) }.fixedSize().tip("Hand this point to slycbar as an order: slybar tasks plan makes the plan from the point, the repo and its url, and the review opens here")
+									Pill(title: "Take in", on: false) { model.lookout.take(item, point) }.fixedSize().tip("Hand this point to slycbar as an order: slyed tasks plan makes the plan from the point, the repo and its url, and the review opens here")
 								}
 							}
 							.padding(.leading, 12)
@@ -58,7 +58,7 @@ struct InsightReview: View {
 				if insight.taken.contains(finding.id) {
 					Label("Taken", systemImage: "checkmark").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.good).fixedSize().tip("Handed to slycbar as an order; its plan was made and its review opens in Slyed")
 				} else {
-					Pill(title: "Take in", on: false) { insight.take(finding) }.fixedSize().tip("Hand the proposal to slycbar as an order: slybar tasks plan makes the plan from it and the review opens here")
+					Pill(title: "Take in", on: false) { insight.take(finding) }.fixedSize().tip("Hand the proposal to slycbar as an order: slyed tasks plan makes the plan from it and the review opens here")
 				}
 			}
 		}
@@ -104,8 +104,8 @@ struct InsightReview: View {
 				.tip("The proposed revision of the " + one.role + " definition, kept beside the one in use until you accept or reject it")
 			Text(one.code.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(2).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading).tip(one.code)
 			if one.open {
-				Verdict(accept: false, on: false, tip: "Reject " + one.id + ": slybar review process --reject, the " + one.role + " definition stays as it is") { insight.settle(appraisal, one, false) }
-				Verdict(accept: true, on: false, tip: "Accept " + one.id + ": slybar review process --accept puts it as the next revision of the " + one.role + " definition") { insight.settle(appraisal, one, true) }
+				Verdict(accept: false, on: false, tip: "Reject " + one.id + ": slyed review process --reject, the " + one.role + " definition stays as it is") { insight.settle(appraisal, one, false) }
+				Verdict(accept: true, on: false, tip: "Accept " + one.id + ": slyed review process --accept puts it as the next revision of the " + one.role + " definition") { insight.settle(appraisal, one, true) }
 			} else {
 				Text("settled").font(.system(size: 10)).foregroundStyle(Ink.dim).fixedSize().tip(one.id + " is accepted or rejected already")
 			}
@@ -153,14 +153,14 @@ struct InsightReview: View {
 					Text("Run \(pass.id) of " + (pass.root as NSString).lastPathComponent + ", " + String(pass.at.prefix(16)).replacingOccurrences(of: "T", with: " ") + " · \(pass.transcripts) transcripts · \(pass.calls) tool calls").font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
 					Spacer(minLength: 6)
 					Pill(title: pass.review > 0 ? "Open as a review" : "Make a review", on: false) { insight.review() }.fixedSize()
-						.tip(pass.review > 0 ? "Open review \(pass.review), the proposals of this run, in Slyed" : "slybar improve --plan: reads the transcripts again, stores a new run and opens its proposals as a review")
+						.tip(pass.review > 0 ? "Open review \(pass.review), the proposals of this run, in Slyed" : "slyed improve --plan: reads the transcripts again, stores a new run and opens its proposals as a review")
 				}
 				.padding(.horizontal, 4)
 				group("Repeated sequences", pass.findings.filter { InsightReview.repeated.contains($0.kind) })
 				ForEach(kinds, id: \.key) { group($0.key, $0.value) }
 			}
 		} else if insight.appraisals.isEmpty {
-			Text("No improve run or process review is recorded" + (insight.project.isEmpty ? "." : " for this project.") + " slybar improve reads the transcripts, once a day when the project turns it on, and slybar review process reviews a closed task or plan.").font(.system(size: 12)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 2)
+			Text("No improve run or process review is recorded" + (insight.project.isEmpty ? "." : " for this project.") + " slyed improve reads the transcripts, once a day when the project turns it on, and slyed review process reviews a closed task or plan.").font(.system(size: 12)).foregroundStyle(Ink.dim).padding(.horizontal, 4).padding(.vertical, 2)
 		}
 	}
 }

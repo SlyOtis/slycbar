@@ -533,10 +533,10 @@ extension Host {
 			}
 		}
 		inspector.target = { dir, args, done in
-			let cli = NSHomeDirectory() + "/.local/bin/slybar"
+			let cli = NSHomeDirectory() + "/.local/bin/slyed"
 			DispatchQueue.global().async {
 				let ran = call(cli, args, dir: dir)
-				let said = String(decoding: ran.err.isEmpty ? ran.out : ran.err, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? "slybar tasks target did not run"
+				let said = String(decoding: ran.err.isEmpty ? ran.out : ran.err, as: UTF8.self).split(separator: "\n").last.map(String.init) ?? "slyed tasks target did not run"
 				DispatchQueue.main.async { done(ran.code, said) }
 			}
 		}

@@ -3,7 +3,7 @@ import Kit
 import Store
 
 enum Retrieve {
-	static let usage = "usage: slybar ask \"<question>\" [--kind k,k] [--top n] [--json]"
+	static let usage = "usage: slyed ask \"<question>\" [--kind k,k] [--top n] [--json]"
 	static let spine: [String] = ["contains", "has", "parent", "merges", "changes", "from", "stale since", "challenged by", "pending embedding"]
 	static let hidden: Set<String> = ["session", "turn", "model", "project"]
 	static let teleport = 0.25
@@ -385,7 +385,7 @@ enum Retrieve {
 		let question = rest.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !question.isEmpty else { return Base.fail(usage, 2) }
 		let dir = FileManager.default.currentDirectoryPath
-		guard let top = Memory.root(dir), let store = Index.open(), let project = Index.project(store, top) else { return Base.fail("ask: no index for \(dir), run slybar index", 1) }
+		guard let top = Memory.root(dir), let store = Index.open(), let project = Index.project(store, top) else { return Base.fail("ask: no index for \(dir), run slyed index", 1) }
 		guard let graph = Index.graph() else { return Base.fail("ask: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
 		Memory.imported(store, graph)
 		index(store, graph, project)

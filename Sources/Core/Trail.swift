@@ -382,7 +382,7 @@ enum Trail {
 		case "Skill": return input["skill"] as? String
 		case "Bash":
 			let command = input["command"] as? String ?? ""
-			return command.range(of: "(^|[\\s;&|(])slybar\\s+(index|memory|graph)\\b", options: .regularExpression) == nil ? nil : String(command.prefix(500))
+			return command.range(of: "(^|[\\s;&|(])(slybar|slyed)\\s+(index|memory|graph)\\b", options: .regularExpression) == nil ? nil : String(command.prefix(500))
 		default: return nil
 		}
 	}
@@ -449,12 +449,12 @@ enum Trail {
 	static func lookups(_ args: [String]) -> Int32 {
 		let (named, rest) = Memory.options(args)
 		let shown = named["show"].map { Int($0) ?? 0 }
-		guard rest.count == 1, shown == nil || shown ?? 0 >= 1 else { return Base.fail("usage: slybar tasks context <id> [--json] [--show <n>]", 2) }
+		guard rest.count == 1, shown == nil || shown ?? 0 >= 1 else { return Base.fail("usage: slyed tasks context <id> [--json] [--show <n>]", 2) }
 		guard let file = Tasks.find(rest[0]), let store = Tasks.store() else { return Tasks.missing(rest[0]) }
 		let task = Tasks.row(file)
 		let project = Tasks.project
 		if let shown {
-			guard let held = store.rows("SELECT transcript, start, length FROM task_contexts WHERE project_id = ? AND task_id = ? ORDER BY id LIMIT 1 OFFSET ?", [project, task, shown - 1]).first else { return Base.fail("context: task \(rest[0]) holds no lookup \(shown), slybar tasks context \(rest[0]) lists them", 1) }
+			guard let held = store.rows("SELECT transcript, start, length FROM task_contexts WHERE project_id = ? AND task_id = ? ORDER BY id LIMIT 1 OFFSET ?", [project, task, shown - 1]).first else { return Base.fail("context: task \(rest[0]) holds no lookup \(shown), slyed tasks context \(rest[0]) lists them", 1) }
 			guard let handle = FileHandle(forReadingAtPath: held.text(0)) else { return Base.fail("context: \(held.text(0)) is gone", 1) }
 			defer { try? handle.close() }
 			handle.seek(toFileOffset: UInt64(held.int(1)))
@@ -483,7 +483,7 @@ enum Trail {
 
 	static func chain(_ args: [String]) -> Int32 {
 		let (named, rest) = Memory.options(args)
-		guard rest.count == 1 else { return Base.fail("usage: slybar tasks solution <id> [--json]", 2) }
+		guard rest.count == 1 else { return Base.fail("usage: slyed tasks solution <id> [--json]", 2) }
 		guard let file = Tasks.find(rest[0]), let store = Tasks.store() else { return Tasks.missing(rest[0]) }
 		let task = Tasks.row(file)
 		let project = Tasks.project
