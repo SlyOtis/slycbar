@@ -1,6 +1,5 @@
 .build/
 .build-*/
-celery.*
 .env
 .claude/
 CLAUDE.md

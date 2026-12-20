@@ -100,7 +100,7 @@ struct Reading: Decodable {
 }
 
 enum Ask {
-	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), celery, login, refresh, fit
+	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), login, refresh, fit
 }
 
 struct Tip: Equatable {
@@ -1009,9 +1009,6 @@ struct Top: View {
 				}
 				Spacer(minLength: 0)
 				Round(tint: Ink.ok, tip: "Storage doctor: what takes up space and what can go", action: { model.send(.doctor) }) { Image(systemName: "internaldrive").font(.system(size: 11)) }
-				if let video = ProcessInfo.processInfo.environment["SLYCBAR_CELERY"], FileManager.default.fileExists(atPath: video), ["celery.html", "celery.m4a"].allSatisfy({ FileManager.default.fileExists(atPath: (Bundle.main.resourcePath ?? "") + "/" + $0) }) {
-					Round(tint: Ink.ok, tip: "Celery Man", action: { model.send(.celery) }) { Image(systemName: "leaf").font(.system(size: 11)) }
-				}
 			}
 			.lineLimit(1)
 			.minimumScaleFactor(0.8)
@@ -1429,7 +1426,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		file.closeFile()
 	}
 
-	func overlay(_ screen: NSRect, _ page: String, _ query: String, _ clear: Bool, feed: String = "") {
+	func overlay(_ screen: NSRect, _ page: String, feed: String = "") {
 		fading?.invalidate()
 		fading = nil
 		if warpWin == nil {
@@ -1451,15 +1448,15 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			warpWeb = web
 		}
 		guard let warpWin, let warpWeb else { return }
-		warpWin.isOpaque = !clear
-		warpWin.backgroundColor = clear ? .clear : .black
+		warpWin.isOpaque = true
+		warpWin.backgroundColor = .black
 		warpWin.setFrame(screen, display: true)
 		warpWeb.configuration.userContentController.removeAllUserScripts()
 		if !feed.isEmpty {
 			warpWeb.configuration.userContentController.addUserScript(WKUserScript(source: "window.feed = " + feed + ";", injectionTime: .atDocumentStart, forMainFrameOnly: true))
 		}
 		let file = URL(fileURLWithPath: Bundle.main.resourcePath ?? "").appendingPathComponent(page)
-		if let url = URL(string: file.absoluteString + "?t=\(Int(Date().timeIntervalSince1970 * 1000))" + (query.isEmpty ? "" : "&" + query)) {
+		if let url = URL(string: file.absoluteString + "?t=\(Int(Date().timeIntervalSince1970 * 1000))") {
 			warpWeb.loadFileURL(url, allowingReadAccessTo: URL(fileURLWithPath: "/"))
 		}
 		NSApp.activate(ignoringOtherApps: true)
@@ -1481,7 +1478,7 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 				return
 			}
 			self.feed("warp", text)
-			self.overlay(at.screen.frame, "warp.html", "", false, feed: text)
+			self.overlay(at.screen.frame, "warp.html", feed: text)
 		}
 	}
 
@@ -1546,10 +1543,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			shell(["forget", email]) { _ in self.load() }
 		case .warp(let email):
 			warp(email)
-		case .celery:
-			var plain = CharacterSet.alphanumerics
-			plain.insert(charactersIn: "-_.!~*'()")
-			overlay(screenAt().screen.frame, "celery.html", "video=" + ((ProcessInfo.processInfo.environment["SLYCBAR_CELERY"] ?? "").addingPercentEncoding(withAllowedCharacters: plain) ?? ""), true)
 		case .login:
 			shell(["login"])
 		case .refresh:

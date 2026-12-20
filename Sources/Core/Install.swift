@@ -79,7 +79,7 @@ enum Install {
 			("CFBundleURLTypes", "<array><dict><key>CFBundleURLName</key><string>slycbar</string><key>CFBundleURLSchemes</key><array><string>slycbar</string></array></dict></array>"),
 			("NSHighResolutionCapable", "<true/>"), ("CFBundleIconFile", "icon")]))
 		try? fm.createDirectory(atPath: app + "/Contents/Resources", withIntermediateDirectories: true)
-		for name in ["warp.html", "celery.html", "celery.m4a", "assets/slycbar/icon.png", "assets/slycbar/tray.svg"] {
+		for name in ["warp.html", "assets/slycbar/icon.png", "assets/slycbar/tray.svg"] {
 			try? fm.copyItem(atPath: Base.here + "/" + name, toPath: app + "/Contents/Resources/" + (name as NSString).lastPathComponent)
 		}
 		icon(Base.here + "/assets/slycbar/icon.png", app + "/Contents/Resources/icon.icns")
@@ -146,7 +146,7 @@ enum Install {
 			("NSMicrophoneUsageDescription", "<string>Slyed records your voice for the desktop inspector, and the note is written out as text on this machine.</string>")]))
 
 		try? fm.createDirectory(atPath: Base.editApp + "/Contents/Resources", withIntermediateDirectories: true)
-		for name in ["warp.html", "celery.html", "celery.m4a", "editor/icon.png", "editor/tray.svg"] {
+		for name in ["warp.html", "editor/icon.png", "editor/tray.svg"] {
 			try? fm.copyItem(atPath: Base.here + "/" + name, toPath: Base.editApp + "/Contents/Resources/" + (name as NSString).lastPathComponent)
 		}
 
