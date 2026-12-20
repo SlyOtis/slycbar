@@ -5,7 +5,7 @@ import Store
 
 public enum Core {
 	static let usages: [Side: String] = [
-		.slycbar: "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json]|resources|scan|diagnose|free <target>...|warp [email] [display]|impact [display|live|fill]|widget|agents <command>|settings [key [value]]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|guard|statusline|space <command>",
+		.slycbar: "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json]|resources|scan|diagnose|free <target>...|warp [email] [display]|widget|agents <command>|settings [key [value]]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|guard|statusline|space <command>",
 		.slyed: "usage: slyed edit <path> [line] [end]|changes <path> [display]|review <id|-> [status|wait [seconds]|verify|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|memory <command>|ask <question> [--kind k,k] [--top n] [--json]|changelog [<range>|<command>]|design [<command>]|scout [<command>]|pulls [<command>]|project [<command>]|index <command>|code selector <selector>|graph <command>|box <command>|loop <command>|store start|stop|status [--json]|migrate|evaluate [<command>]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|install [--cutover]|guard [sizes|registry|pr <body-file> [--title text]]|improve [--since <days>] [--plan]|improve history [<run>]|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]",
 	]
 
@@ -35,7 +35,6 @@ public enum Core {
 		case "diagnose": State.diagnose()
 		case "free": State.free(rest)
 		case "warp": Warp.warp(rest.first ?? "", rest.count > 1 ? rest[1] : "1")
-		case "impact": Warp.impact(rest.first ?? "1")
 		case "changes": rest.isEmpty ? Base.fail(usage, 2) : Warp.changes(rest[0], rest.count > 1 ? rest[1] : "1")
 		case "widget": Tools.widget()
 		case "agents": Agents.run(rest)

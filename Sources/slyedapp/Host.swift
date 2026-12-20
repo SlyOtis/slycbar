@@ -5554,7 +5554,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	@objc func graphPanel(_ sender: Any?) { model.graph(model.home(model.file.isEmpty ? model.root : model.file)) }
 	@objc func inspectPanel(_ sender: Any?) { model.inspect(model.file) }
 	@objc func warpPage(_ sender: Any?) { model.warp() }
-	@objc func impactPage(_ sender: Any?) { model.impact() }
 	@objc func closeSide(_ sender: Any?) { unbeside() }
 
 	@objc func sideBySide(_ sender: Any?) {
@@ -5783,7 +5782,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 			("Inline Diff", #selector(flip(_:)), "d", [.command, .shift]), ("Side by Side Diff", #selector(flipSides(_:)), "d", [.command, .control, .shift]), ("Next Change", #selector(nextStep(_:)), "]", [.command, .control]), ("Previous Change", #selector(previousStep(_:)), "[", [.command, .control]), ("-", nil, "", []),
 			("Open Side by Side…", #selector(sideBySide(_:)), "b", [.command, .option]), ("Close Side by Side", #selector(closeSide(_:)), "b", [.command, .option, .control]), ("-", nil, "", []),
 			("Zoom In", #selector(zoomIn(_:)), "+", .command), ("Zoom In", #selector(zoomIn(_:)), "=", .command), ("Zoom Out", #selector(zoomOut(_:)), "-", .command), ("Actual Size", #selector(zoomReset(_:)), "0", .command), ("Increase Font Size", #selector(zoomIn(_:)), ".", [.control, .shift]), ("Decrease Font Size", #selector(zoomOut(_:)), ",", [.control, .shift]), ("Reset Font Size", #selector(zoomReset(_:)), "0", [.control, .shift]), ("-", nil, "", []),
-			("Warp Through History", #selector(warpPage(_:)), "", []), ("Token Impact", #selector(impactPage(_:)), "", [])])
+			("Warp Through History", #selector(warpPage(_:)), "", [])])
 		let window = add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", .command), ("Zoom", #selector(NSWindow.performZoom(_:)), "", []), ("-", nil, "", []), ("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), "", [])])
 		window.delegate = self
 		NSApp.windowsMenu = window
@@ -5830,14 +5829,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				}
 			}
 			tell("tray\tchanges\t" + target)
-		}
-		model.impact = { [unowned self] in
-			let pid = pid_t(library()?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0) ?? "") ?? 0
-			guard pid > 0, kill(pid, 0) == 0 else {
-				self.model.status = "slycbar is not running, slycbar install starts it"
-				return
-			}
-			tell("tray\timpact")
 		}
 		model.depot.compare = { [unowned self] ref in
 			self.model.depot.base = ref

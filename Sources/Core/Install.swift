@@ -79,13 +79,8 @@ enum Install {
 			("CFBundleURLTypes", "<array><dict><key>CFBundleURLName</key><string>slycbar</string><key>CFBundleURLSchemes</key><array><string>slycbar</string></array></dict></array>"),
 			("NSHighResolutionCapable", "<true/>"), ("CFBundleIconFile", "icon")]))
 		try? fm.createDirectory(atPath: app + "/Contents/Resources", withIntermediateDirectories: true)
-		for name in ["warp.html", "impact.html", "forest.mp4", "hands.js", "celery.html", "celery.m4a", "assets/slycbar/icon.png", "assets/slycbar/tray.svg"] {
+		for name in ["warp.html", "celery.html", "celery.m4a", "assets/slycbar/icon.png", "assets/slycbar/tray.svg"] {
 			try? fm.copyItem(atPath: Base.here + "/" + name, toPath: app + "/Contents/Resources/" + (name as NSString).lastPathComponent)
-		}
-		if let build = packages() {
-			try? fm.copyItem(atPath: build + "/node_modules/three/build/three.min.js", toPath: app + "/Contents/Resources/three.min.js")
-		} else {
-			Base.say("install: the editor packages did not install, warp and impact show without three.min.js until they do")
 		}
 		icon(Base.here + "/assets/slycbar/icon.png", app + "/Contents/Resources/icon.icns")
 		let rights = Base.cache + "/widget.entitlements"
@@ -128,7 +123,7 @@ enum Install {
 			Thread.sleep(forTimeInterval: 0.2)
 		}
 		Base.run("/bin/launchctl", ["bootstrap", domain, Base.plist])
-		Base.say("installed \(app), \(Side.slycbar.bin) and \(Base.plist); the widget is added again from the widget gallery under slycbar, and screen recording is allowed once more for slycbar when warp or impact asks")
+		Base.say("installed \(app), \(Side.slycbar.bin) and \(Base.plist); the widget is added again from the widget gallery under slycbar, and screen recording is allowed once more for slycbar when warp asks")
 		return 0
 	}
 
@@ -151,7 +146,7 @@ enum Install {
 			("NSMicrophoneUsageDescription", "<string>Slyed records your voice for the desktop inspector, and the note is written out as text on this machine.</string>")]))
 
 		try? fm.createDirectory(atPath: Base.editApp + "/Contents/Resources", withIntermediateDirectories: true)
-		for name in ["warp.html", "impact.html", "forest.mp4", "hands.js", "celery.html", "celery.m4a", "editor/icon.png", "editor/tray.svg"] {
+		for name in ["warp.html", "celery.html", "celery.m4a", "editor/icon.png", "editor/tray.svg"] {
 			try? fm.copyItem(atPath: Base.here + "/" + name, toPath: Base.editApp + "/Contents/Resources/" + (name as NSString).lastPathComponent)
 		}
 
