@@ -37,7 +37,7 @@ var w, h, desk, nebula, layer, particles = [], twinklers = [], phase = 'wait';
 var born = 0, crawlAt = 0, seconds = 60, distance = 0, done = false, ended = false;
 
 function post(body) {
-	window.webkit.messageHandlers.tray.postMessage(body);
+	window.webkit.messageHandlers.warp.postMessage(body);
 }
 
 function log(line) {

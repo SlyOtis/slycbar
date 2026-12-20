@@ -1,7 +1,6 @@
 import AppKit
 import Store
 import SwiftUI
-import WebKit
 
 struct Reading: Decodable {
 	struct Slot: Decodable {
@@ -100,7 +99,7 @@ struct Reading: Decodable {
 }
 
 enum Ask {
-	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), login, refresh, fit
+	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), login, refresh, fit
 }
 
 struct Tip: Equatable {
@@ -1186,13 +1185,6 @@ struct Face: View {
 			}
 			HStack(spacing: 12) {
 				Text(session).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-				Hover { over in
-					Button(action: { model.send(.warp((model.reading.accounts ?? []).first { $0.active }?.email ?? "")) }) {
-						Text("WARP").font(.custom("Impact", size: 11)).tracking(1.5).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
-					}
-					.buttonStyle(.plain).focusable(false)
-				}
-				.help("Warp")
 			}
 			.padding(.horizontal, 2)
 		}
@@ -1228,7 +1220,7 @@ final class Keyed: NSPanel {
 	override var canBecomeKey: Bool { true }
 }
 
-public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
+public final class Host: NSObject, NSWindowDelegate {
 	let script: String
 	let dir: String
 	let show: Bool
@@ -1239,9 +1231,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	var listed = ""
 	var hiddenAt = Date.distantPast
 	var shownAt = Date.distantPast
-	var warpWin: Keyed?
-	var warpWeb: WKWebView?
-	var fading: Timer?
 	var probing: Process?
 	var scanning: Process?
 	var diagnosing: Process?
@@ -1426,82 +1415,8 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		file.closeFile()
 	}
 
-	func overlay(_ screen: NSRect, _ page: String, feed: String = "") {
-		fading?.invalidate()
-		fading = nil
-		if warpWin == nil {
-			let config = WKWebViewConfiguration()
-			config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-			config.mediaTypesRequiringUserActionForPlayback = []
-			config.userContentController.add(self, name: "tray")
-			let window = Keyed(contentRect: screen, styleMask: .borderless, backing: .buffered, defer: false)
-			window.hidesOnDeactivate = false
-			window.isReleasedWhenClosed = false
-			window.hasShadow = false
-			window.level = .screenSaver
-			window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-			let web = WKWebView(frame: NSRect(origin: .zero, size: screen.size), configuration: config)
-			web.setValue(false, forKey: "drawsBackground")
-			web.autoresizingMask = [.width, .height]
-			window.contentView = web
-			warpWin = window
-			warpWeb = web
-		}
-		guard let warpWin, let warpWeb else { return }
-		warpWin.isOpaque = true
-		warpWin.backgroundColor = .black
-		warpWin.setFrame(screen, display: true)
-		warpWeb.configuration.userContentController.removeAllUserScripts()
-		if !feed.isEmpty {
-			warpWeb.configuration.userContentController.addUserScript(WKUserScript(source: "window.feed = " + feed + ";", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-		}
-		let file = URL(fileURLWithPath: Bundle.main.resourcePath ?? "").appendingPathComponent(page)
-		if let url = URL(string: file.absoluteString + "?t=\(Int(Date().timeIntervalSince1970 * 1000))") {
-			warpWeb.loadFileURL(url, allowingReadAccessTo: URL(fileURLWithPath: "/"))
-		}
-		NSApp.activate(ignoringOtherApps: true)
-		warpWin.alphaValue = 0
-		warpWin.makeKeyAndOrderFront(nil)
-	}
-
-	public func warp(_ email: String, changes: String = "") {
-		guard CGPreflightScreenCaptureAccess() else {
-			CGRequestScreenCaptureAccess()
-			NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-			log("warp not started, screen recording is not allowed")
-			return
-		}
-		let at = screenAt()
-		shell(changes.isEmpty ? ["warp", email, String(at.display)] : ["changes", changes, String(at.display)]) { text in
-			guard !text.isEmpty else {
-				self.log("warp not started, nothing to show" + (changes.isEmpty ? "" : " for " + changes))
-				return
-			}
-			self.feed("warp", text)
-			self.overlay(at.screen.frame, "warp.html", feed: text)
-		}
-	}
-
-	func unwarp() {
-		guard let warpWin, warpWin.isVisible, fading == nil else { return }
-		fading = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { timer in
-			warpWin.alphaValue = max(0, warpWin.alphaValue - 1.0 / 90)
-			if warpWin.alphaValue > 0 {
-				return
-			}
-			timer.invalidate()
-			self.fading = nil
-			self.warpWeb?.loadHTMLString("", baseURL: nil)
-			warpWin.orderOut(nil)
-			if self.win.isVisible {
-				self.win.makeKeyAndOrderFront(nil)
-			}
-			self.log("warp closed")
-		}
-	}
-
 	func dismiss() {
-		if !win.isVisible || warpWin?.isVisible == true || Date().timeIntervalSince(shownAt) < 1 {
+		if !win.isVisible || Date().timeIntervalSince(shownAt) < 1 {
 			return
 		}
 		hiddenAt = Date()
@@ -1541,8 +1456,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			}
 		case .forget(let email):
 			shell(["forget", email]) { _ in self.load() }
-		case .warp(let email):
-			warp(email)
 		case .login:
 			shell(["login"])
 		case .refresh:
@@ -1592,18 +1505,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 		shell(["refresh", email]) { _ in
 			self.load { self.model.refreshing.remove(email) }
 			self.refresh(Array(emails.dropFirst()))
-		}
-	}
-
-	public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-		guard let body = message.body as? [String: Any] else { return }
-		if body["ready"] != nil {
-			warpWin?.alphaValue = 1
-			log("warp shown")
-		} else if body["close"] != nil {
-			unwarp()
-		} else if let line = body["log"] as? String {
-			log(line)
 		}
 	}
 
@@ -1692,7 +1593,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			guard parts.first == "tray" else { return }
 			switch parts.count > 1 ? parts[1] : "" {
 			case "show": self.reveal()
-			case "changes" where parts.count > 2: self.warp("", changes: parts[2])
 			default: break
 			}
 		}

@@ -79,7 +79,7 @@ enum Install {
 			("CFBundleURLTypes", "<array><dict><key>CFBundleURLName</key><string>slycbar</string><key>CFBundleURLSchemes</key><array><string>slycbar</string></array></dict></array>"),
 			("NSHighResolutionCapable", "<true/>"), ("CFBundleIconFile", "icon")]))
 		try? fm.createDirectory(atPath: app + "/Contents/Resources", withIntermediateDirectories: true)
-		for name in ["warp.html", "assets/slycbar/icon.png", "assets/slycbar/tray.svg"] {
+		for name in ["assets/slycbar/icon.png", "assets/slycbar/tray.svg"] {
 			try? fm.copyItem(atPath: Base.here + "/" + name, toPath: app + "/Contents/Resources/" + (name as NSString).lastPathComponent)
 		}
 		icon(Base.here + "/assets/slycbar/icon.png", app + "/Contents/Resources/icon.icns")
@@ -123,7 +123,7 @@ enum Install {
 			Thread.sleep(forTimeInterval: 0.2)
 		}
 		Base.run("/bin/launchctl", ["bootstrap", domain, Base.plist])
-		Base.say("installed \(app), \(Side.slycbar.bin) and \(Base.plist); the widget is added again from the widget gallery under slycbar, and screen recording is allowed once more for slycbar when warp asks")
+		Base.say("installed \(app), \(Side.slycbar.bin) and \(Base.plist); the widget is added again from the widget gallery under slycbar")
 		return 0
 	}
 
@@ -206,7 +206,7 @@ enum Install {
 			Base.say("store: \(Index.database) stays SQLite, slyed install --cutover or slyed store cutover moves it to PostgreSQL")
 		}
 		Base.run("/bin/launchctl", ["bootstrap", domain, Base.edPlist])
-		Base.say("installed \(Base.editApp), \(Base.bin) and \(Base.edPlist)")
+		Base.say("installed \(Base.editApp), \(Base.bin) and \(Base.edPlist); screen recording is allowed once more for Slyed when warp asks")
 		return 0
 	}
 }
