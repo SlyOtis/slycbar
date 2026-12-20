@@ -100,7 +100,7 @@ struct Reading: Decodable {
 }
 
 enum Ask {
-	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), impact, celery, login, refresh, fit
+	case free([String]), space, doctor, diagnose, sweep, use(String), forget(String), warp(String), celery, login, refresh, fit
 }
 
 struct Tip: Equatable {
@@ -1190,13 +1190,6 @@ struct Face: View {
 			HStack(spacing: 12) {
 				Text(session).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
 				Hover { over in
-					Button(action: { model.send(.impact) }) {
-						Text("☢").font(.system(size: 13)).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
-					}
-					.buttonStyle(.plain).focusable(false)
-				}
-				.help("What your total token usage costs the planet in energy and water")
-				Hover { over in
 					Button(action: { model.send(.warp((model.reading.accounts ?? []).first { $0.active }?.email ?? "")) }) {
 						Text("WARP").font(.custom("Impact", size: 11)).tracking(1.5).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
 					}
@@ -1245,8 +1238,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	let model = Model()
 	var item: NSStatusItem!
 	var win: Keyed!
-	var living: Timer?
-	var reading = false
 	var last = ""
 	var listed = ""
 	var hiddenAt = Date.distantPast
@@ -1439,7 +1430,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 	}
 
 	func overlay(_ screen: NSRect, _ page: String, _ query: String, _ clear: Bool, feed: String = "") {
-		living?.invalidate()
 		fading?.invalidate()
 		fading = nil
 		if warpWin == nil {
@@ -1492,39 +1482,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			}
 			self.feed("warp", text)
 			self.overlay(at.screen.frame, "warp.html", "", false, feed: text)
-		}
-	}
-
-	public func impact() {
-		guard CGPreflightScreenCaptureAccess() else {
-			CGRequestScreenCaptureAccess()
-			NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-			log("impact not started, screen recording is not allowed")
-			return
-		}
-		let at = screenAt()
-		shell(["impact", String(at.display)]) { text in
-			guard !text.isEmpty else {
-				self.log("impact not started, slycbar impact gave nothing")
-				return
-			}
-			self.feed("impact", text)
-			self.overlay(at.screen.frame, "impact.html", "", false, feed: text)
-			self.living = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { timer in
-				guard self.warpWin?.isVisible == true else {
-					timer.invalidate()
-					return
-				}
-				guard !self.reading else { return }
-				self.reading = true
-				self.shell(["impact", "live"]) { found in
-					self.reading = false
-					if !found.isEmpty {
-						self.feed("impact", found)
-						self.warpWeb?.evaluateJavaScript("window.feed = " + found)
-					}
-				}
-			}
 		}
 	}
 
@@ -1587,8 +1544,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			}
 		case .forget(let email):
 			shell(["forget", email]) { _ in self.load() }
-		case .impact:
-			impact()
 		case .warp(let email):
 			warp(email)
 		case .celery:
@@ -1744,7 +1699,6 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 			guard parts.first == "tray" else { return }
 			switch parts.count > 1 ? parts[1] : "" {
 			case "show": self.reveal()
-			case "impact": self.impact()
 			case "changes" where parts.count > 2: self.warp("", changes: parts[2])
 			default: break
 			}

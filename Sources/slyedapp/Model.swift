@@ -335,7 +335,6 @@ final class Model: ObservableObject {
 		changed()
 	}
 	var warp: () -> Void = {}
-	var impact: () -> Void = {}
 	@Published var tracked = false
 	@Published var incoming: Int?
 	@Published var status = "" {

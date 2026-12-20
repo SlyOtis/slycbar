@@ -101,33 +101,6 @@ private struct Scratch {
 	#expect(Base.run((x.slybar as NSString).deletingLastPathComponent + "/slycbar", ["guard"], input: input, dir: x.root, env: x.env).out.contains("compact now"))
 }
 
-@Test func theImpactTalliesAreWrittenOnlyForAChangedStamp() throws {
-	let x = Scratch()
-	defer { x.remove() }
-	let first = x.claude + "/projects/p/a.jsonl"
-	let second = x.claude + "/projects/p/b.jsonl"
-	func turn(_ id: String, _ input: Int) -> String {
-		"{\"type\":\"assistant\",\"message\":{\"id\":\"msg_\(id)\",\"usage\":{\"input_tokens\":\(input),\"cache_creation_input_tokens\":20,\"cache_read_input_tokens\":30,\"output_tokens\":5}}}\n"
-	}
-	Base.write(first, turn("1", 10))
-	Base.write(second, turn("2", 100))
-	#expect(x.said(["impact", "fill"]).code == 0)
-	let store = try x.store()
-	let sums = { store.rows("SELECT path, input, cache_write, cache_read, output FROM transcript_tallies ORDER BY path").map { [$0.text(0), String($0.real(1)), String($0.real(2)), String($0.real(3)), String($0.real(4))] } }
-	#expect(sums() == [[first, "10.0", "20.0", "30.0", "5.0"], [second, "100.0", "20.0", "30.0", "5.0"]])
-	#expect(store.exec("UPDATE transcript_tallies SET input = 7777 WHERE path = ?", [first]))
-	#expect(x.said(["impact", "fill"]).code == 0)
-	#expect(sums()[0][1] == "7777.0")
-	Base.write(first, turn("1", 10) + turn("3", 40))
-	#expect(x.said(["impact", "fill"]).code == 0)
-	#expect(sums()[0][1] == "50.0")
-	#expect(sums()[1][1] == "100.0")
-	try FileManager.default.removeItem(atPath: second)
-	#expect(x.said(["impact", "fill"]).code == 0)
-	#expect(sums().map { $0[0] } == [first])
-}
-
-
 private func legacy(_ x: Scratch) -> (hosts: String, settings: String, impact: String) {
 	let hosts = x.root + "/store/hosts.json"
 	let settings = x.root + "/store/settings.json"

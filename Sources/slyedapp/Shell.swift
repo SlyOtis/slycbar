@@ -777,13 +777,6 @@ struct Shell: View {
 						Readout(pulse: model.pulse, cursor: true)
 						Icon(name: "wand.and.stars", tip: "Format the file", action: model.format)
 						Hover { over in
-							Button(action: model.impact) {
-								Text("☢").font(.system(size: 17)).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
-							}
-							.buttonStyle(.plain).cursor(.pointingHand).focusable(false)
-						}
-						.tip("What your total token usage costs the planet in energy and water")
-						Hover { over in
 							Button(action: model.warp) {
 								Text("WARP").font(.custom("Impact", size: 11)).tracking(1.5).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
 							}
