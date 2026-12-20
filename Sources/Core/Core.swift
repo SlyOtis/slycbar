@@ -6,7 +6,7 @@ import Store
 public enum Core {
 	static let usages: [Side: String] = [
 		.slycbar: "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json]|resources|scan|diagnose|free <target>...|warp [email] [display]|impact [display|live|fill]|widget|agents <command>|settings [key [value]]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|guard|statusline|space <command>",
-		.slyed: "usage: slyed edit <path> [line] [end]|changes <path> [display]|review <id|-> [status|wait [seconds]|verify|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|memory <command>|ask <question> [--kind k,k] [--top n] [--json]|changelog [<range>|<command>]|design [<command>]|scout [<command>]|pulls [<command>]|project [<command>]|index <command>|code selector <selector>|graph <command>|box <command>|loop <command>|store start|stop|status [--json]|migrate|evaluate [<command>]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|install [--cutover]|guard [sizes|registry|pr <body-file> [--title text]]|improve [--since <days>] [--plan]|improve history [<run>]|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]",
+		.slyed: "usage: slyed edit <path> [line] [end]|changes <path> [display]|review <id|-> [status|wait [seconds]|verify|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|continue|memory <command>|ask <question> [--kind k,k] [--top n] [--json]|changelog [<range>|<command>]|design [<command>]|scout [<command>]|pulls [<command>]|project [<command>]|index <command>|graphs [<terms>]|code selector <selector>|graph <command>|box <command>|loop <command>|store start|stop|status [--json]|migrate|evaluate [<command>]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|install [--cutover]|guard [sizes|registry|pr <body-file> [--title text]]|improve [--since <days>] [--plan]|improve history [<run>]|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]",
 	]
 
 	public static func reading(_ store: Store) {
@@ -47,6 +47,7 @@ public enum Core {
 		case "settings": Tools.settings(rest)
 		case "plugin": Tools.plugin(rest, side)
 		case "tasks": Tasks.run(rest)
+		case "continue": Tasks.resume(rest)
 		case "memory": Memory.run(rest)
 		case "ask": Retrieve.run(rest)
 		case "changelog": Changelog.run(rest)
@@ -57,6 +58,7 @@ public enum Core {
 		case "index": Index.run(rest)
 		case "code": Code.run(rest)
 		case "graph": Graph.run(rest)
+		case "graphs": Graphs.run(rest)
 		case "box": Boxes.run(rest)
 		case "loop": Loop.run(rest)
 		case "store": Database.run(rest)
