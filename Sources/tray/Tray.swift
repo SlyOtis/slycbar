@@ -888,8 +888,12 @@ struct Doctor: View {
 			HStack(spacing: 8) {
 				Text("Storage doctor").font(.system(size: 15, weight: .semibold))
 				Spacer(minLength: 0)
-				Pill(title: space?.scanning == true ? "scanning…" : "scan") { model.send(.space) }.help("Walk the disk for what can go, by the known patterns")
-				Pill(title: space?.asking == true ? "claude is looking…" : "ask claude") { model.send(.diagnose) }.help("Claude looks deeper than the patterns and lists what it finds, as json")
+				Round(tint: Ink.fg, tip: "Walk the disk for what can go, by the known patterns", action: { model.send(.space) }) {
+					if space?.scanning == true { ProgressView().controlSize(.small).scaleEffect(0.6) } else { Image(systemName: "magnifyingglass").font(.system(size: 11)) }
+				}
+				Round(tint: Ink.fg, tip: "Claude looks deeper than the patterns and lists what it finds, as json", action: { model.send(.diagnose) }) {
+					if space?.asking == true { ProgressView().controlSize(.small).scaleEffect(0.6) } else { Image(systemName: "sparkles").font(.system(size: 11)) }
+				}
 			}
 			VStack(alignment: .leading, spacing: 4) {
 				HStack {
@@ -902,7 +906,7 @@ struct Doctor: View {
 				Track(part: total > 0 ? can * 1024 / total : 0, color: Ink.warn)
 			}
 			if rows.isEmpty {
-				Text(space?.scanning == true ? "Scanning the disk…" : "No scan yet").foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(20)
+				Text(space?.scanning == true ? "Scanning the disk…" : "No scan yet").foregroundStyle(Ink.dim).frame(maxWidth: .infinity, maxHeight: .infinity).padding(20)
 			} else {
 				ScrollView {
 					VStack(alignment: .leading, spacing: 4) {
@@ -919,7 +923,7 @@ struct Doctor: View {
 		.foregroundStyle(Ink.fg)
 		.monospacedDigit()
 		.coordinateSpace(name: "tray")
-		.frame(minWidth: 520, minHeight: 420)
+		.frame(minWidth: 520, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity, alignment: .top)
 	}
 }
 
