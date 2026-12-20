@@ -530,7 +530,7 @@ private func stored(_ x: Served) -> Store? {
 	#expect(asked.first?["task"] as? String == "1")
 }
 
-@Test func theSessionStartTextCarriesThePlanAndQuestionsLinesOnlyWhenTasksIsOn() throws {
+@Test func theSessionStartTextPointsAtTheTasksSkillOnlyWhenTasksIsOnAndATaskIsOpen() throws {
 	let x = Served()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	try #require(x.prepare("{}"))
@@ -538,22 +538,21 @@ private func stored(_ x: Served) -> Store? {
 		let said = Base.parse(x.hook(["hook_event_name": "SessionStart", "session_id": "s1", "cwd": x.checkout]).out)
 		return (said?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String ?? ""
 	}
+	#expect(!told().contains("open on the board"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
 	let on = told()
-	#expect(on.contains("mcp tool plan"))
-	#expect(on.contains("mcp tool run"))
-	#expect(on.contains("A question to the user is never written in the reply"))
-	#expect(on.contains("mcp tool ask, with its Q<n> label"))
-	#expect(!on.contains("**Questions**"))
-	#expect(on.contains("mcp tool answer, with the id s1"))
+	#expect(on.contains("1 open on the board"))
+	#expect(on.contains("slyed continue"))
+	#expect(on.contains("the mcp tool ask, with the id s1"))
+	#expect(!on.contains("mcp tool plan"))
 	#expect(on.contains("Memory holds the user's answers"))
 	try #require(x.must(["project", "off", "tasks"]) != nil)
-	let off = told()
-	#expect(!off.contains("mcp tool plan"))
-	#expect(off.contains("Memory holds the user's answers"))
+	#expect(!told().contains("open on the board"))
+	#expect(told().contains("Memory holds the user's answers"))
 	try #require(x.must(["project", "on", "tasks"]) != nil)
 	try #require(x.must(["project", "off", "memory"]) != nil)
 	let alone = told()
-	#expect(alone.contains("mcp tool plan"))
+	#expect(alone.contains("open on the board"))
 	#expect(!alone.contains("Memory holds the user's answers"))
 }
 
@@ -566,8 +565,8 @@ private func stored(_ x: Served) -> Store? {
 	let said = Base.parse(x.hook(["hook_event_name": "SessionStart", "session_id": "s1", "cwd": x.checkout]).out)
 	let text = (said?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String ?? ""
 	#expect(text.contains("Put one question to the user with the AskUserQuestion tool"))
-	#expect(text.contains("Is Slyed on or off in " + x.checkout))
-	#expect(text.contains("slyed project on --root " + x.checkout))
+	#expect(text.contains("Which parts of Slyed are on in " + x.checkout))
+	#expect(text.contains("slyed project on --parts <the parts picked, lowercase, separated by commas> --root " + x.checkout))
 	#expect(text.contains("slyed project off --root " + x.checkout))
 	#expect(text.contains("never edit .claude/settings.local.json yourself"))
 	#expect(text.contains("takes effect when the session is restarted"))
@@ -1324,8 +1323,8 @@ private func mcp(_ x: Served, _ tool: String, in dir: String? = nil) -> String? 
 	for event in ["SessionStart", "UserPromptSubmit"] {
 		let text = told(event)
 		#expect(text.contains("Put one question to the user with the AskUserQuestion tool"))
-		#expect(text.contains("Is Slyed on or off in " + plain))
-		#expect(text.contains("slyed project on --root " + plain))
+		#expect(text.contains("Which parts of Slyed are on in " + plain))
+		#expect(text.contains("slyed project on --parts <the parts picked, lowercase, separated by commas> --root " + plain))
 		#expect(text.contains("slyed project off --root " + plain))
 	}
 	#expect(call("PreToolUse", polling).out.isEmpty)
@@ -1693,4 +1692,67 @@ private func transcribed(_ x: Served, _ session: String, _ lines: [String]) thro
 	#expect(Tasks.object("Done.\n{\"tasks\": [{\"title\": \"a } b\"}]}\"}]}")?["tasks"] as? [Json] != nil)
 	#expect(Tasks.object("see {this} then {\"note\": \"x\"}")?["note"] as? String == "x")
 	#expect(Tasks.object("no object here") == nil)
+}
+
+@Test func theDefaultBranchOfARepoIsWhatTheRemoteHeadNamesElseTheCheckedOutBranch() {
+	let root = NSTemporaryDirectory() + "slycbar-refs-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	defer { try? FileManager.default.removeItem(atPath: root) }
+	try? FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+	let identity = ["GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
+	@discardableResult func git(_ dir: String, _ args: [String]) -> String {
+		Base.run("/usr/bin/git", ["-C", dir] + args, env: Base.tools().merging(identity) { $1 }).out.trimmingCharacters(in: .whitespacesAndNewlines)
+	}
+	git(root, ["init", "-q", "--bare", "-b", "trunk", "origin"])
+	git(root, ["init", "-q", "-b", "master", "app"])
+	Base.write(root + "/app/a.txt", "a\n")
+	git(root + "/app", ["add", "-A"])
+	git(root + "/app", ["commit", "-q", "-m", "a"])
+	#expect(Tasks.defaultBranch(of: root + "/app") == "master")
+	git(root + "/app", ["remote", "add", "origin", root + "/origin"])
+	git(root + "/app", ["push", "-q", "origin", "master:trunk"])
+	git(root + "/app", ["fetch", "-q", "origin"])
+	git(root + "/app", ["remote", "set-head", "origin", "trunk"])
+	#expect(Tasks.defaultBranch(of: root + "/app") == "trunk")
+}
+
+@Test func aTaskOfAnUnknownDomainIsTakenInWithAWarningAndQueuesLast() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let ran = x.slybar(["tasks", "take", "Add the icons", "icons", "feature", "design"])
+	#expect(ran.code == 0)
+	#expect(ran.out.contains("domain: design is none of frontend data access backend documentation, taken in all the same and queued last"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "documentation"]) != nil)
+	let board = x.slybar(["tasks", "next"]).out
+	#expect(board.range(of: "documentation")!.lowerBound < board.range(of: "design")!.lowerBound)
+}
+
+@Test func aSizeSTaskIsCutWithoutAScopeOrATraceAndTakesTheLightPathOnTheWorkingBranch() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{\"gate\": \"true\"}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend", "--size", "s"]) != nil)
+	x.commit(x.app, "first.txt")
+	let light = x.slybar(["tasks", "light", "1"])
+	#expect(light.code == 0)
+	#expect(light.out.contains("gate: passed"))
+	#expect(light.out.contains("no tree and no serve"))
+	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "done")
+	try #require(x.must(["tasks", "take", "Add the second file", "second-file", "feature", "backend", "--size", "m"]) != nil)
+	let refused = x.slybar(["tasks", "light", "2"])
+	#expect(refused.code == 3)
+	#expect(x.slybar(["tasks", "tree", "2"]).out.contains("declares no scope"))
+}
+
+@Test func continueTakesBackATaskOfAGoneSessionAndNamesWhatIsReadyForAnAgent() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	try #require(x.must(["tasks", "take", "Add the first file", "first-file", "feature", "backend"]) != nil)
+	try #require(x.must(["tasks", "put", "1", "status", "doing"]) != nil)
+	try #require(x.must(["tasks", "put", "1", "session", "gone-session"]) != nil)
+	let said = try #require(x.must(["continue"]))
+	#expect(said.contains("continue: app, 1 open, 1 taken back from a session that is gone (1)"))
+	#expect(said.contains("hand to the task agent: 1"))
+	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "draft")
 }

@@ -2160,7 +2160,7 @@ public enum Memory {
 		matches(prompt, "(^|[^a-z])(store|remember|memori[sz]e)([^a-z]|$)") || matches(prompt, "(add|put|save|write|keep) (this|that|it) (in|to|into) (the )?mem+[a-z]{0,3}r[a-z]?y")
 	}
 
-	static func hook(_ event: String, _ input: Json) -> String? {
+	static func hook(_ event: String, _ input: Json, hard: @autoclosure () -> Bool = true) -> String? {
 		guard Base.env["MEMORY_JUDGE"] == nil else { return nil }
 		let sid = input["session_id"] as? String ?? ""
 		let dir = (input["cwd"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
@@ -2176,11 +2176,11 @@ public enum Memory {
 			Tasks.heard(turn.reply, sid, turn.uuid)
 			guard input["stop_hook_active"] as? Bool != true else { return nil }
 			let lines = turn.reply.split(separator: "\n").map(String.init).filter { $0.range(of: "^\\**Q[0-9]+[,:. ]", options: .regularExpression) != nil }
-			return asked(event, lines, sid.isEmpty ? "none" : sid, dir)
+			return asked(event, lines, sid.isEmpty ? "none" : sid, dir, hard: hard())
 		case "PreToolUse":
 			let questions = (input["tool_input"] as? Json)?["questions"] as? [Json] ?? []
 			let lines = questions.flatMap { [($0["question"] as? String) ?? ""] + (($0["options"] as? [Json]) ?? []).map { $0["label"] as? String ?? "" } }.filter { !$0.isEmpty }
-			return asked(event, lines, sid.isEmpty ? "none" : sid, dir)
+			return asked(event, lines, sid.isEmpty ? "none" : sid, dir, hard: hard())
 		default:
 			return nil
 		}
@@ -2221,7 +2221,7 @@ public enum Memory {
 		return context("UserPromptSubmit", parts.joined(separator: "\n\n"))
 	}
 
-	static func asked(_ event: String, _ lines: [String], _ sid: String, _ dir: String) -> String? {
+	static func asked(_ event: String, _ lines: [String], _ sid: String, _ dir: String, hard: Bool = true) -> String? {
 		guard !lines.isEmpty else { return nil }
 		try? FileManager.default.createDirectory(atPath: state, withIntermediateDirectories: true)
 		let seenFile = state + "/" + sid + ".asked"
@@ -2241,6 +2241,9 @@ public enum Memory {
 		let hits = rank(store, scope(store, [:], dir), fresh.joined(separator: "\n"), top: 2, min: 14, strong: true).filter { !Consent.ruled(dir, "record", $0.ref, "memory") }
 		guard !hits.isEmpty else { return nil }
 		let reason = "memory holds records near what is about to be asked. Read them. A record may be outdated and fresh evidence from the code wins over it; one that still answers a question is followed, named by its ref, and that question is not asked. What none of them answers is asked again unchanged and goes through.\n\n" + hits.map { String("\($0.ref)  \($0.row.q)  \($0.row.a)".prefix(240)) }.joined(separator: "\n")
+		guard hard else {
+			return event == "PreToolUse" ? context(event, reason) : nil
+		}
 		if event == "PreToolUse" {
 			return Base.text(["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason]] as Json)
 		}

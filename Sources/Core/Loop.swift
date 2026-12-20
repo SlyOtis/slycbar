@@ -694,20 +694,20 @@ enum Loop {
 						if !fetched {
 							fetched = true
 							if Date().timeIntervalSince(Roles.moment(Tasks.kept("fetched")) ?? .distantPast) >= fetching {
-								Tasks.git(["fetch", "-q", "origin", "main"])
+								Tasks.sync()
 								Tasks.keep("fetched", Roles.now())
 							}
 						}
-						if Tasks.git(["merge-base", "--is-ancestor", work, "origin/main"]).code != 0 {
-							let heads = Tasks.git(["rev-parse", "main", "origin/main"]).out
-							guard pushing, Tasks.dev == "main", Tasks.git(["merge-base", "--is-ancestor", work, "main"]).code == 0, Tasks.kept("pushed") != heads else { continue }
-							let pushed = Tasks.git(["push", "-q", "origin", "main"])
+						if Tasks.git(["merge-base", "--is-ancestor", work, Tasks.trunk]).code != 0 {
+							let heads = Tasks.git(["rev-parse", Tasks.baseBranch, Tasks.trunk]).out
+							guard pushing, !Tasks.remote.isEmpty, Tasks.dev == Tasks.baseBranch, Tasks.git(["merge-base", "--is-ancestor", work, Tasks.baseBranch]).code == 0, Tasks.kept("pushed") != heads else { continue }
+							let pushed = Tasks.git(["push", "-q", Tasks.remote, Tasks.baseBranch])
 							if pushed.code != 0 { Tasks.keep("pushed", heads) }
-							Base.say("task \(id): " + (pushed.code == 0 ? "main pushed to origin" : "push of main to origin refused, " + (pushed.out.split(separator: "\n").first.map(String.init) ?? "")))
+							Base.say("task \(id): " + (pushed.code == 0 ? "\(Tasks.baseBranch) pushed to \(Tasks.remote)" : "push of \(Tasks.baseBranch) to \(Tasks.remote) refused, " + (pushed.out.split(separator: "\n").first.map(String.init) ?? "")))
 							guard pushed.code == 0 else { continue }
 						}
-						let origin = Tasks.git(["rev-parse", "origin/main"]).out
-						guard Tasks.git(["merge-base", "--is-ancestor", work, "origin/main"]).code == 0, Tasks.kept("landing " + id) != origin else { continue }
+						let origin = Tasks.git(["rev-parse", Tasks.trunk]).out
+						guard Tasks.git(["merge-base", "--is-ancestor", work, Tasks.trunk]).code == 0, Tasks.kept("landing " + id) != origin else { continue }
 						if Tasks.land([id]) != 0 { Tasks.keep("landing " + id, origin) }
 					default: continue
 					}
@@ -752,12 +752,12 @@ enum Loop {
 				case "serve" where refused.count == 3: lines.append("task \(id): serve refused \(refused[0]) time, \(refused[2]), tried again at the next step")
 				case "land":
 					let tried = Tasks.kept("landing " + id)
-					if Tasks.git(["merge-base", "--is-ancestor", Tasks.get(file, "tree"), "origin/main"]).code == 0 {
-						lines.append(tried.isEmpty ? "task \(id): \(Tasks.get(file, "tree")) is on origin/main, it is landed at the next step" : "task \(id): land refused at origin/main \(tried.prefix(9)), waits for origin/main to move, the loop lands it when it does")
-					} else if pushing, Tasks.dev == "main" {
-						lines.append(Tasks.kept("pushed") == Tasks.git(["rev-parse", "main", "origin/main"]).out ? "task \(id) is served, the push of main to origin was refused, waits for main to change" : "task \(id) is served, the loop pushes main to origin at the next step")
+					if Tasks.git(["merge-base", "--is-ancestor", Tasks.get(file, "tree"), Tasks.trunk]).code == 0 {
+						lines.append(tried.isEmpty ? "task \(id): \(Tasks.get(file, "tree")) is on \(Tasks.trunk), it is landed at the next step" : "task \(id): land refused at \(Tasks.trunk) \(tried.prefix(9)), waits for \(Tasks.trunk) to move, the loop lands it when it does")
+					} else if pushing, Tasks.dev == Tasks.baseBranch {
+						lines.append(Tasks.kept("pushed") == Tasks.git(["rev-parse", Tasks.baseBranch, Tasks.trunk]).out ? "task \(id) is served, the push of \(Tasks.baseBranch) to \(Tasks.remote) was refused, waits for \(Tasks.baseBranch) to change" : "task \(id) is served, the loop pushes \(Tasks.baseBranch) to \(Tasks.remote) at the next step")
 					} else {
-						lines.append("task \(id) is served and waits for a push of \(Tasks.dev) to origin/main by the user: the loop does not push" + (pushing ? ", the push setting is on but the loop pushes only main" : ""))
+						lines.append("task \(id) is served and waits for a push of \(Tasks.dev) to \(Tasks.trunk) by the user: the loop does not push" + (pushing ? ", the push setting is on but the loop pushes only \(Tasks.baseBranch)" : ""))
 					}
 				default: break
 				}

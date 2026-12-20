@@ -6,7 +6,7 @@ extension Tasks {
 	static let domains = ["frontend", "data", "access", "backend", "documentation"]
 	static let kinds = ["feature", "bug", "check"]
 	static let askable = ["frontend": ["name", "component"], "data": ["name", "drop"], "access": ["holder", "level"], "backend": ["contract"]]
-	static let usage = "usage: slyed tasks board|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|events [--since <id>] [--json]|rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]|target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]|where <id> [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
+	static let usage = "usage: slyed tasks board [--open]|next [n]|show <id>|section <id> <heading>|focus [<domain>|none]|take \"<title>\" <slug> <feature|bug|check> <domain> [words] [--size s|m|l|xl] [--anyway]|plan \"<the order in words>\"|run [<plan id>]|scope <id> [path|glob ...]|steps <id>|align <id>|label <id> <feature|bug|check> <domain> [s|m|l|xl]|stop <id>|tree <id> [id ...]|serve [id ...]|pass [--at <iso>|--in <n>m|h|d] [--every <n>m|h|d]|pass --list|pass --cancel|accept <id> <who> \"<reason of at least 6 words>\"|ask <id|session> <Q<n>> <words> --why \"<at least 6 words>\" [--about <topic>] [--shape text|yes-no|choice] [--choices \"a|b\"] --option <answer> --option <answer> --option <answer> --summary \"<one line>\" [--unchecked \"<line>\" ...] [--anyway]|ask <id|session> <T<n>> <what the step does> --shape todo [--command \"<exact command>\"] [--link <url>]|ask <id|session> <D<n>> <what was decided> --shape decision|answer <id|session> <Q<n>|T<n>|D<n>> <words> [--withdrawn|--done|--dismissed|--deleted]|questions [status|wait [seconds]]|points|links|report <id> [n]|report <id> put <agent> <state> <commit|-> \"<sentence>\"|reports [id ...]|ready|light <id>|land <id>|close [stop|remove|keep] [--apply]|get <id> <key>|put <id> <key> [value]|path <id>|rebranch <id> <number>|audit|upgrade|backfill|brief <id> [--for <agent>]|gate <id> [--cause code|env|data|scope] [--all|--claims]|cost [id]|agents|wait [id|status|all] [seconds, 1 to 3600]|regrade [days]|fanout <id> <n>|fanout waves [limit]|mutate <id> [most]|context <id> [--json] [--show <n>]|solution <id> [--json]|activity <id> [n] [--json]|events [--since <id>] [--json]|rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]|target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]|where <id> [--json]|ledger [<id>]|ledger drift|ledger <id> add <name> \"<what it keeps, at least 6 words>\" <path ...>|ledger <id> sync <name>|ledger <id> retire <name>"
 
 	static var board: String { main + "/.claude/tasks" }
 	static var name: String { (main as NSString).lastPathComponent }
@@ -83,7 +83,7 @@ extension Tasks {
 			}
 		}
 	}
-	static func branch(_ facts: Json) -> String { (facts["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "main" }
+	static func branch(_ facts: Json, of root: String = main) -> String { (facts["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? defaultBranch(of: root) }
 	static var dev: String { branch(facts) }
 	static var serving: String { (facts["dev"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "just dev" }
 	static var local: Bool { facts["local"] as? Bool == true }
@@ -353,7 +353,7 @@ extension Tasks {
 		let domain = get(file, "domain")
 		if !domain.isEmpty, domain == focus ?? kept("focus") { return 0 }
 		if domain == "documentation" { return 7 }
-		return (domains.firstIndex(of: domain) ?? 5) + 1
+		return (domains.firstIndex(of: domain) ?? domains.count + 2) + 1
 	}
 
 	static func queue(_ focus: String? = nil) -> [(at: Int, file: String)] {
@@ -367,8 +367,12 @@ extension Tasks {
 
 	static func named(_ kind: String, _ domain: String) -> String? {
 		guard kinds.contains(kind) else { return "kind: \(kind) is none of " + kinds.joined(separator: " ") }
-		guard domains.contains(domain) else { return "domain: \(domain) is none of " + domains.joined(separator: " ") }
 		return nil
+	}
+
+	/// A domain the queue does not know is taken in all the same and queues last.
+	static func unknown(_ domain: String) -> String? {
+		domains.contains(domain) ? nil : "domain: \(domain) is none of " + domains.joined(separator: " ") + ", taken in all the same and queued last"
 	}
 
 	static func run(_ args: [String]) -> Int32 {
@@ -382,7 +386,7 @@ extension Tasks {
 		if let store = store() { imports(graph, store) }
 		let rest = Array(args.dropFirst())
 		switch args.first ?? "" {
-		case "board": return showBoard()
+		case "board": return rest.contains("--open") ? openBoard() : showBoard()
 		case "next": return next(max(Int(rest.first ?? "") ?? 1, 1))
 		case "focus": return focus(rest.first ?? "")
 		case "take": return take(rest)
@@ -419,6 +423,7 @@ extension Tasks {
 		case "reports": return Reports.index(rest)
 		case "ready": return ready()
 		case "land": return land(rest)
+		case "light": return light(rest)
 		case "close": return close(rest)
 		case "get":
 			guard rest.count == 2 else { return Base.fail(usage, 2) }
@@ -655,7 +660,7 @@ extension Tasks {
 		case "documentation":
 			return Base.fail("focus: documentation runs last and is never the focus", 2)
 		default:
-			guard domains.contains(domain) else { return Base.fail("usage: slyed tasks focus [" + domains.dropLast().joined(separator: "|") + "|none]", 2) }
+			if let warning = unknown(domain) { Base.say(warning.replacingOccurrences(of: "taken in all the same and queued last", with: "focused all the same")) }
 			keep("focus", domain)
 			return next()
 		}
@@ -672,6 +677,7 @@ extension Tasks {
 		guard args.count >= 4 else { return Base.fail("usage: slyed tasks take \"<title>\" <slug> <feature|bug|check> <" + domains.joined(separator: "|") + "> [words] [--size s|m|l|xl] [--anyway]", 2) }
 		let (title, slug, kind, domain) = (args[0], args[1], args[2], args[3])
 		if let why = named(kind, domain) { return Base.fail(why, 2) }
+		if let warning = unknown(domain) { Base.say(warning) }
 		if !size.isEmpty, sized(size) == nil { return Base.fail("size: \(size) is none of " + sizes.joined(separator: " "), 2) }
 		guard let store = store(true) else { return Base.fail("tasks: the store at \(Index.database) does not open", 4) }
 		guard let made = create(store, title, slug, kind, domain, size, args.dropFirst(4).joined(separator: " "), anyway: anyway) else { return 3 }
@@ -933,6 +939,7 @@ extension Tasks {
 	static func label(_ args: [String]) -> Int32 {
 		guard args.count == 3 || args.count == 4 else { return Base.fail("usage: slyed tasks label <id> <feature|bug|check> <" + domains.joined(separator: "|") + "> [" + sizes.joined(separator: "|") + "]", 2) }
 		if let why = named(args[1], args[2]) { return Base.fail(why, 2) }
+		if let warning = unknown(args[2]) { Base.say(warning) }
 		if args.count == 4, sized(args[3]) == nil { return Base.fail("size: \(args[3]) is none of " + sizes.joined(separator: " "), 2) }
 		guard let file = find(args[0]) else { return missing(args[0]) }
 		put(file, "type", args[1])
@@ -1099,19 +1106,16 @@ extension Tasks {
 		if existed {
 			Base.say("tree: \(tree) exists on \(branch)")
 		} else {
-			git(["fetch", "-q", "origin", "main"])
-			if !exists(dev) {
-				git(["branch", "-q", dev, "origin/main"])
-				Base.say("branch: \(dev) cut from origin/main")
-			}
+			sync()
+			guard cut(dev) else { return Base.fail("branch: \(dev) was not cut from \(trunk)", 4) }
 			let scopes = ([id] + others).compactMap(find).flatMap { items($0, "scope") }
 			let sparse = facts["sparse"] as? Bool == true
 			let add = ["worktree", "add", "-q"] + (sparse ? ["--no-checkout"] : [])
 			let added: Int32
 			if exists(branch) {
 				added = git(add + [tree, branch]).code
-			} else if git(["ls-remote", "--exit-code", "--heads", "origin", branch]).code == 0 {
-				added = git(add + ["--track", "-b", branch, tree, "origin/" + branch]).code
+			} else if onRemote(branch) {
+				added = git(add + ["--track", "-b", branch, tree, remote + "/" + branch]).code
 			} else {
 				added = git(add + ["-b", branch, tree, dev]).code
 			}
@@ -1153,6 +1157,7 @@ extension Tasks {
 	static func unready(_ ids: [String]) -> Int32? {
 		for one in ids {
 			guard let held = find(one) else { return missing(one) }
+			if get(held, "size") == "s" { continue }
 			if items(held, "scope").isEmpty {
 				Base.say("task \(one): declares no scope; slyed tasks scope \(one) <path ...> lists the paths it owns, the authority serve, next and brief read")
 				return 3
@@ -1185,11 +1190,8 @@ extension Tasks {
 			return 3
 		}
 		if let code = unready([id]) { return code }
-		git(["fetch", "-q", "origin", "main"])
-		if !exists(dev) {
-			git(["branch", "-q", dev, "origin/main"])
-			Base.say("branch: \(dev) cut from origin/main")
-		}
+		sync()
+		guard cut(dev) else { return Base.fail("fanout: \(dev) was not cut from \(trunk)", 4) }
 		let tail = branch.split(separator: "/", maxSplits: 1).last.map(String.init) ?? branch
 		let stem = (main as NSString).deletingLastPathComponent + "/" + name + "-" + String(tail.drop { $0.isNumber }.drop { $0 == "-" })
 		var made: [String] = []
@@ -1435,7 +1437,7 @@ extension Tasks {
 	}
 
 	static func graded(_ id: String) -> Int32? {
-		guard facts["grade"] as? Bool == true, let file = find(id), ["l", "xl"].contains(get(file, "size")), let store = store() else { return nil }
+		guard facts["grade"] as? Bool == true, let file = find(id), ["m", "l", "xl"].contains(get(file, "size")), let store = store() else { return nil }
 		let branch = get(file, "tree")
 		let held = !branch.isEmpty && exists(branch)
 		var changed: Set<String> = []
@@ -1493,20 +1495,20 @@ extension Tasks {
 				return 3
 			}
 		}
-		git(["fetch", "-q", "origin", "main"])
+		sync()
 		if exists(dev) {
 			guard git(["checkout", "-q", dev]).code == 0 else { return Base.fail("branch: \(dev) does not check out on the primary checkout", 4) }
 		} else {
-			git(["checkout", "-q", "-b", dev, "origin/main"])
-			Base.say("branch: \(dev) cut from origin/main")
+			guard git(["checkout", "-q", "-b", dev, trunk]).code == 0 else { return Base.fail("branch: \(dev) was not cut from \(trunk)", 4) }
+			Base.say("branch: \(dev) cut from \(trunk)")
 		}
 		let before = git(["rev-parse", "HEAD"]).out
-		if git(["merge", "-q", "--no-edit", "origin/main"]).code != 0 {
+		if git(["merge", "-q", "--no-edit", trunk]).code != 0 {
 			git(["merge", "--abort"])
-			Base.say("branch: origin/main does not merge into \(dev), still at \(git(["rev-parse", "--short", "HEAD"]).out)")
+			Base.say("branch: \(trunk) does not merge into \(dev), still at \(git(["rev-parse", "--short", "HEAD"]).out)")
 			return 4
 		}
-		Base.say("base: \(dev) with \(git(["log", "--oneline", "-1", "origin/main"]).out)")
+		Base.say("base: \(dev) with \(git(["log", "--oneline", "-1", trunk]).out)")
 		for id in ids {
 			guard let file = find(id) else { continue }
 			let work = get(file, "tree")
@@ -1537,7 +1539,7 @@ extension Tasks {
 			guard let file = find(id) else { continue }
 			let work = get(file, "tree")
 			let base = get(file, "base")
-			let made = changes(file, [(base.isEmpty ? "origin/main" : base) + ".." + work], work)
+			let made = changes(file, [(base.isEmpty ? trunk : base) + ".." + work], work)
 			graph(file, head)
 			landed(file, ids)
 			Base.say("task \(id): \(made) changed files recorded, graph at \(head.prefix(9))")
@@ -1749,7 +1751,7 @@ extension Tasks {
 	static func prior(_ store: Store, _ text: String) -> [(ref: String, q: String, a: String, score: Double, id: Int?)] {
 		let answered = store.rows("SELECT task_id, label, text, answer, id FROM questions WHERE project_id = ? AND task_id IS NOT NULL AND answer IS NOT NULL AND shape NOT IN ('todo', 'decision') AND outcome IS NULL", [project]).map { (ref: "#\($0.int(0)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2)), id: $0.int(4) as Int?) }.filter { $0.score >= 0.5 }
 		let spoken = store.rows("SELECT session, label, text, answer, id FROM questions WHERE project_id = ? AND task_id IS NULL AND answer IS NOT NULL AND shape NOT IN ('todo', 'decision') AND outcome IS NULL", [project]).map { (ref: "session \($0.text(0).prefix(8)) \($0.text(1))", q: $0.text(2), a: $0.text(3), score: alike(text, $0.text(2)), id: $0.int(4) as Int?) }.filter { $0.score >= 0.5 }
-		let held = Memory.rank(store, Memory.scope(store, [:], main), text, top: 3, strong: true).map { (ref: $0.ref, q: $0.row.q, a: $0.row.a, score: alike(text, $0.row.q), id: nil as Int?) }
+		let held = (Consent.allows(main, "memory") ? Memory.rank(store, Memory.scope(store, [:], main), text, top: 3, strong: true) : []).map { (ref: $0.ref, q: $0.row.q, a: $0.row.a, score: alike(text, $0.row.q), id: nil as Int?) }
 		return (answered + spoken + held).sorted { $0.score > $1.score }
 	}
 
@@ -2054,11 +2056,11 @@ extension Tasks {
 		}
 	}
 
-	static func flowing(_ session: String) -> String {
-		"""
-		Work moves through the slycbar mcp. An order for new work goes to the mcp tool plan: slycbar runs plan mode and puts the plan before the user in Slyed, and the approved plan is run by the mcp tool run. take, tree and serve are not driven by hand for new work.
-		A question to the user is never written in the reply. Every question goes through the mcp tool ask, with its Q<n> label, a sentence that stands on its own, why it is asked in one line, three options, a one-line summary and what was not checked. The sentence says what the question is about, with the names, values or files it concerns, so someone who has not read the reply can answer it, and never names its task: the task is the id the question is asked on, and Slyed shows it from there. slycbar puts it before the user in Slyed; the reply names only the label and that the question is in Slyed. When the user says you decide, record what you decided with the mcp tool answer, with the id \(session.isEmpty ? "of this session" : session), the Q<n> label and the decision. A question you asked that later work settled is closed with the mcp tool answer and outcome withdrawn, never left open. A step the user has to do by hand, because a hook or the permission check refused it, is recorded with the mcp tool ask, shape todo, a T<n> label, the exact command or the link, and what the step does in a few words; the user ticks it off in Slyed, or you close it with the mcp tool answer and outcome done. A choice you made on the user's you decide is recorded as a decision with the mcp tool ask, shape decision, a D<n> label and what you decided; it does not block you, and the user sees it in Slyed and may correct it.
-		"""
+	/// What SessionStart says about the board: nothing when it holds no open task, otherwise one pointer to the tasks skill.
+	static func flowing(_ session: String) -> String? {
+		let open = unfinished().count
+		guard open > 0 else { return nil }
+		return "slyed tasks: \(open) open on the board, `slyed tasks board` lists them and `slyed continue` picks the work back up. The tasks skill says how a question, a step by hand and a decision are recorded (the mcp tool ask, with the id \(session.isEmpty ? "of this session" : session))."
 	}
 
 	static func listed(_ store: Store, _ root: String) -> [Json] {
@@ -2105,7 +2107,7 @@ extension Tasks {
 	}
 
 	static func ready() -> Int32 {
-		git(["fetch", "-q", "origin", "main"])
+		sync()
 		guard exists(dev) else {
 			Base.say("branch: \(dev) does not exist, nothing is merged into it")
 			return 2
@@ -2147,7 +2149,7 @@ extension Tasks {
 				lacking = true
 			}
 			let base = get(file, "base")
-			if !shown.isEmpty, items(file, "images").isEmpty, !git(["diff", "--name-only", base.isEmpty ? "origin/main" : base, work, "--"] + shown).out.isEmpty {
+			if !shown.isEmpty, items(file, "images").isEmpty, !git(["diff", "--name-only", base.isEmpty ? trunk : base, work, "--"] + shown).out.isEmpty {
 				Base.say("task \(id): touches \(shown.joined(separator: " ")) and holds no image, slyed design add <file> --board screens, then slyed tasks put \(id) images [<image id>]")
 				lacking = true
 			}
@@ -2174,7 +2176,7 @@ extension Tasks {
 			Base.say("not ready")
 			return 3
 		}
-		Base.say("ready: \(dev)" + (local ? ", every done task merged" : ", \(git(["rev-list", "--count", "origin/main.." + dev]).out) commits over origin/main"))
+		Base.say("ready: \(dev)" + (local ? ", every done task merged" : ", \(git(["rev-list", "--count", trunk + ".." + dev]).out) commits over \(trunk)"))
 		closes.forEach(Base.say)
 		return 0
 	}
@@ -2184,23 +2186,23 @@ extension Tasks {
 		guard let file = find(id) else { return missing(id) }
 		let branch = get(file, "tree")
 		let tree = branch.isEmpty ? "" : checkout(branch)
-		git(["fetch", "-q", "origin", "main"])
+		sync()
 		if !tree.isEmpty, !dirty(tree).isEmpty {
 			Base.say("tree: \(tree) has uncommitted changes")
 			return 3
 		}
-		if !branch.isEmpty, exists(branch), git(["rev-list", "--count", "origin/main.." + branch]).out != "0" {
-			Base.say("task \(id): \(branch) has commits that are not on origin/main, push main first")
+		if !branch.isEmpty, exists(branch), git(["rev-list", "--count", trunk + ".." + branch]).out != "0" {
+			Base.say("task \(id): \(branch) has commits that are not on \(trunk), push \(dev) first")
 			return 4
 		}
 		let waiting = Loop.stage(file, Index.graph().map { Roles.runs($0, project) } ?? []).name == "land"
-		let stale = Ledger.stale(row(file), "origin/main")
+		let stale = Ledger.stale(row(file), trunk)
 		if !stale.isEmpty {
 			stale.forEach { Base.say("task \(id): " + $0) }
 			Base.say("task \(id): not landed, covered code changed without a recheck")
 			return 3
 		}
-		let said = suite(git(["rev-parse", "origin/main"]).out)
+		let said = suite(git(["rev-parse", trunk]).out)
 		if !said.isEmpty {
 			Base.say("task \(id): not landed, \(said)")
 			return 4
@@ -2213,7 +2215,7 @@ extension Tasks {
 			if exists(branch) {
 				git(["branch", "-q", "-D", branch])
 			}
-			git(["push", "-q", "origin", "--delete", branch])
+			if !remote.isEmpty { git(["push", "-q", remote, "--delete", branch]) }
 		}
 		landed(file, [id])
 		put(file, "tree", "")
@@ -2221,7 +2223,7 @@ extension Tasks {
 		put(file, "status", "done")
 		if waiting { ProcessReview.closed(file, landing: true) }
 		Base.say("task \(id): done and landed, \(branch.isEmpty ? "no branch" : branch) removed")
-		Base.say("main: " + git(["log", "--oneline", "-1", "origin/main"]).out)
+		Base.say("main: " + git(["log", "--oneline", "-1", trunk]).out)
 		return 0
 	}
 
@@ -2285,7 +2287,7 @@ extension Tasks {
 		let old = get(file, "tree")
 		let fresh = (old.split(separator: "/").first.map(String.init) ?? "feat") + "/" + args[1] + "-" + slug(file)
 		guard old != fresh else { return 0 }
-		if git(["ls-remote", "--exit-code", "--heads", "origin", old]).code == 0 {
+		if onRemote(old) {
 			Base.say("task \(get(file, "id")): \(old) is on origin and keeps its name")
 			return 0
 		}
@@ -2325,8 +2327,8 @@ extension Tasks {
 		Base.say("served")
 		let head = git(["rev-parse", "--abbrev-ref", "HEAD"]).out
 		if head == dev {
-			Base.say("  on \(head), \(git(["rev-list", "--count", "origin/main..HEAD"]).out) commits over origin/main")
-			let merges = git(["log", "--merges", "--format=  %s", "origin/main..HEAD"]).out
+			Base.say("  on \(head), \(git(["rev-list", "--count", trunk + "..HEAD"]).out) commits over \(trunk)")
+			let merges = git(["log", "--merges", "--format=  %s", trunk + "..HEAD"]).out
 			if !merges.isEmpty {
 				Base.say("  " + merges)
 			}
@@ -2335,7 +2337,7 @@ extension Tasks {
 		}
 		Base.say("  \(serving) is \(stack().isEmpty ? "not running" : "running") in \(name)")
 		Base.say("main")
-		git(["fetch", "-q", "origin", "main"])
+		sync()
 		Base.say("  " + git(["log", "--oneline", "-1", dev]).out)
 		return 0
 	}
@@ -2483,7 +2485,8 @@ extension Tasks {
 		var code: [(line: String, path: String)] = []
 		store.rows("SELECT path FROM task_changes WHERE project_id = ? AND task_id = ? GROUP BY path ORDER BY count(*) DESC LIMIT 12", [project, task]).forEach { add($0.text(0)) }
 		let graph = Boxes.opened(store)
-		if let graph {
+		// The brief reads the graphs the repo has on: the code index for files and symbols, memory for records.
+		if let graph, Consent.allows(main, "index") {
 			Retrieve.index(store, graph, project)
 			for hit in Retrieve.ask(graph, project, String(text.prefix(2000)), kinds: ["file", "symbol"], top: 16, seeds: ["task:\(task)"]) {
 				guard let at = Retrieve.place(store, project, hit) else { continue }
@@ -2625,7 +2628,7 @@ extension Tasks {
 				}
 			}
 		}
-		let recalled = graph.map { Retrieve.ask($0, project, String(text.prefix(2000)), kinds: ["record"], top: 8, seeds: ["task:\(task)"] + cut.map { "file:" + $0 }) } ?? []
+		let recalled = graph.flatMap { Consent.allows(main, "memory") ? $0 : nil }.map { Retrieve.ask($0, project, String(text.prefix(2000)), kinds: ["record"], top: 8, seeds: ["task:\(task)"] + cut.map { "file:" + $0 }) } ?? []
 		let held = Memory.fetch(store, recalled.compactMap { Int($0.id) })
 		let hits = recalled.compactMap { hit in Int(hit.id).flatMap { held[$0] }.flatMap { $0.replaced == nil && ($0.project == nil || $0.project == project) && !Consent.ruled(main, "record", $0.ref, "memory") ? (row: $0, hit: hit) : nil } }
 		if !hits.isEmpty {
@@ -2838,7 +2841,7 @@ extension Tasks {
 			let window = "--since=" + ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(since)))
 			var shas: [String] = []
 			if !branch.isEmpty {
-				for ref in ["refs/heads/" + branch, "refs/remotes/origin/" + branch] where git(["rev-parse", "--verify", "-q", ref]).code == 0 {
+				for ref in ["refs/heads/" + branch, "refs/remotes/\(remote)/" + branch] where git(["rev-parse", "--verify", "-q", ref]).code == 0 {
 					shas += git(["rev-list", "--no-merges", "--first-parent", window, (base.isEmpty ? dev : base) + ".." + ref]).out.split(separator: "\n").map(String.init)
 				}
 				for (left, right) in merges[branch] ?? [] {
@@ -2870,7 +2873,7 @@ extension Tasks {
 
 	static func audit() -> Int32 {
 		let fm = FileManager.default
-		git(["fetch", "-q", "origin", "main"])
+		sync()
 		Base.say("old system")
 		let old = main + "/.claude/skills/tasks"
 		Base.say("  .claude/skills/tasks: " + (fm.fileExists(atPath: old) ? "still here, the plugin replaces it" : "gone"))
@@ -2894,7 +2897,7 @@ extension Tasks {
 			let state = get(file, "status")
 			let branch = get(file, "tree")
 			guard state != "done" || !branch.isEmpty else { continue }
-			if state == "done", checkout(branch).isEmpty, !branches.contains(branch) || git(["rev-list", "--count", "origin/main.." + branch]).out == "0" {
+			if state == "done", checkout(branch).isEmpty, !branches.contains(branch) || git(["rev-list", "--count", trunk + ".." + branch]).out == "0" {
 				landable.append(get(file, "id"))
 				continue
 			}
@@ -2905,14 +2908,14 @@ extension Tasks {
 			if branch.isEmpty {
 				found.append("no branch")
 			} else if !branches.contains(branch) {
-				found.append(git(["ls-remote", "--exit-code", "--heads", "origin", branch]).code == 0 ? "branch only on origin" : "branch never cut or gone")
+				found.append(onRemote(branch) ? "branch only on origin" : "branch never cut or gone")
 			} else {
 				let base = get(file, "base")
 				let made = git(["rev-list", "--count", (base.isEmpty ? dev : base) + ".." + branch]).out
 				let ahead = git(["rev-list", "--count", dev + ".." + branch]).out
-				let landed = git(["rev-list", "--count", "origin/main.." + branch]).out
+				let landed = git(["rev-list", "--count", trunk + ".." + branch]).out
 				found.append("\(made) commits")
-				found.append(ahead == "0" ? (landed == "0" ? "all on origin/main" : "all on \(dev), not pushed") : "\(ahead) not on \(dev)")
+				found.append(ahead == "0" ? (landed == "0" ? "all on \(trunk)" : "all on \(dev), not pushed") : "\(ahead) not on \(dev)")
 				found.append("last " + git(["log", "-1", "--format=%cs", branch]).out)
 			}
 			if !(store()?.rows("SELECT 1 FROM task_sections WHERE project_id = ? AND task_id = ? AND heading = 'Result'", [project, row(file)]) ?? []).isEmpty { found.append("has a result") }
@@ -2924,7 +2927,7 @@ extension Tasks {
 			Base.say("  none open")
 		}
 		if !landable.isEmpty {
-			Base.say("done with a branch line, no worktree, nothing off origin/main: \(landable.count), each takes slyed tasks land <id>")
+			Base.say("done with a branch line, no worktree, nothing off \(trunk): \(landable.count), each takes slyed tasks land <id>")
 			Base.say("  " + landable.joined(separator: " "))
 		}
 		Base.say("worktrees")

@@ -74,7 +74,8 @@ enum Guard {
 		return "slyed guard: this command polls. A wait is the command itself with run_in_background, whose notification arrives when it ends, or slycbar agents wait <agent> <working|blocked|idle> for a session; a sleep or a loop around one burns the window doing nothing."
 	}
 
-	static func fence(_ path: String) -> String? {
+	/// The linked worktree a path sits in: its folder, top, the primary checkout and the branch, nil outside one.
+	static func linked(_ path: String) -> (dir: String, top: String, primary: String, branch: String)? {
 		let fm = FileManager.default
 		var dir = (path as NSString).deletingLastPathComponent
 		while dir.count > 1, !fm.fileExists(atPath: dir) {
@@ -87,9 +88,21 @@ enum Guard {
 		let top = real(said[0])
 		let common = real(said[1].hasPrefix("/") ? said[1] : dir + "/" + said[1])
 		let primary = (common as NSString).deletingLastPathComponent
-		let branch = said[2]
-		guard common.hasSuffix("/.git"), primary != top, branch != "HEAD" else { return nil }
-		guard let store = Index.open(), let project = Index.project(store, primary) else { return nil }
+		guard common.hasSuffix("/.git"), primary != top, said[2] != "HEAD" else { return nil }
+		return (dir, top, primary, said[2])
+	}
+
+	/// True in a task agent, or in the worktree of a task: the place the hand-back, plan and fence rules hold.
+	static func tasked(_ input: Json, _ dir: String) -> Bool {
+		if working(input) { return true }
+		guard let tree = linked(dir + "/x"), let store = Index.open(), let project = Index.project(store, tree.primary) else { return false }
+		return !store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND tree = ? LIMIT 1", [project, tree.branch]).isEmpty
+	}
+
+	static func fence(_ path: String) -> String? {
+		func real(_ at: String) -> String { URL(fileURLWithPath: at).resolvingSymlinksInPath().path }
+		guard let tree = linked(path), let store = Index.open(), let project = Index.project(store, tree.primary) else { return nil }
+		let (dir, top, branch) = (tree.dir, tree.top, tree.branch)
 		let scope = store.rows("SELECT scope FROM tasks WHERE project_id = ? AND tree = ?", [project, branch])
 			.flatMap { $0.text(0).filter { !"[]\"' ".contains($0) }.split(separator: ",").map(String.init) }
 		guard !scope.isEmpty else { return nil }
@@ -97,6 +110,12 @@ enum Guard {
 		let rel = full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : path
 		guard !rel.hasPrefix(".claude/"), !rel.hasPrefix("test/"), !Tasks.owned(scope, rel) else { return nil }
 		return "slyed guard: \(rel) is outside the scope of the tasks on \(branch): \(scope.joined(separator: ", ")). It is not written here; hand it back as a needs: line in your report."
+	}
+
+	/// The review of every markdown file is opt-in: the project fact `docs` set to true.
+	static func reviewing(_ dir: String) -> Bool {
+		guard let found = project(dir) else { return false }
+		return Tasks.facts(of: found.root)["docs"] as? Bool == true
 	}
 
 	static func budget(_ input: Json) -> String? {
@@ -525,7 +544,7 @@ enum Guard {
 		let (named, rest) = Memory.options(args)
 		let dir = named["root"] ?? FileManager.default.currentDirectoryPath
 		let verb = rest.first ?? ""
-		if verb.isEmpty { return hook(initiator: named["init"] != nil) }
+		if verb.isEmpty { return hook(initiator: named["init"] != nil, part: named["part"] ?? "") }
 		guard ["sizes", "registry", "pr"].contains(verb) else { return Base.fail(usage, 2) }
 		guard let found = project(dir) else { return Base.fail("guard: \(dir) is not inside a git repository", 2) }
 		let rules = Base.json(found.root + "/.claude/guard.json")
@@ -554,39 +573,31 @@ enum Guard {
 		let held = Consent.state(here)
 		guard held != "off" else { return 0 }
 		let opens = event == "SessionStart" || event == "UserPromptSubmit"
-		if !mark.isEmpty, Tools.enabled(Tools.full, root) {
+		if !mark.isEmpty, Tools.parts.contains(where: { Tools.enabled(Tools.part($0), root) }) {
 			for _ in 0..<10 where !fm.fileExists(atPath: mark) {
 				Thread.sleep(forTimeInterval: 0.1)
 			}
 		}
 		let loaded = !mark.isEmpty && fm.fileExists(atPath: mark)
 		if held == "on", loaded { return 0 }
+		// Said once: the marker is the session's, or the folder's when the event carries no session id, and always lives under the cache.
+		let once = mark.isEmpty ? loads + "/folder-" + Compress.fnv(root) : mark
+		func say(_ kind: String, _ text: String) {
+			try? fm.createDirectory(atPath: loads, withIntermediateDirectories: true)
+			Base.write(once + kind, "")
+			Base.say(text)
+		}
 		if held.isEmpty, opens {
-			let asked = mark + ".asked"
-			if !loaded, mark.isEmpty || !fm.fileExists(atPath: asked), let ask = Memory.context(event, Consent.question(here)) {
-				if !mark.isEmpty {
-					try? fm.createDirectory(atPath: loads, withIntermediateDirectories: true)
-					Base.write(asked, "")
-				}
-				Base.say(ask)
-			}
+			if !loaded, !fm.fileExists(atPath: once + ".asked"), let ask = Memory.context(event, Consent.question(here)) { say(".asked", ask) }
 			return 0
 		}
-		var said: String?
-		if held == "on", opens, !fm.fileExists(atPath: mark + ".told") {
-			said = Memory.context(event, Consent.reload(here))
-			if !mark.isEmpty {
-				try? fm.createDirectory(atPath: loads, withIntermediateDirectories: true)
-				Base.write(mark + ".told", "")
-			}
-		}
-		if let said {
-			Base.say(said)
+		if held == "on", opens, !fm.fileExists(atPath: once + ".told"), let said = Memory.context(event, Consent.reload(here)) {
+			say(".told", said)
 		}
 		return 0
 	}
 
-	static func hook(initiator: Bool = false) -> Int32 {
+	static func hook(initiator: Bool = false, part: String = "") -> Int32 {
 		let started = Base.now
 		let input = Base.parse(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)) ?? [:]
 		let named = input["hook_event_name"] as? String ?? ""
@@ -610,9 +621,11 @@ enum Guard {
 			try? FileManager.default.createDirectory(atPath: loads, withIntermediateDirectories: true)
 			Base.write(mark, "")
 		}
+		let mine = { (name: String) in part.isEmpty || part == name }
+		let tasksOn = mine("tasks") && Consent.allows(here, "tasks"), memoryOn = mine("memory"), graphsOn = mine("graphs")
 		let held = Consent.state(here)
 		if held != "on" {
-			if held.isEmpty, event == "SessionStart" || event == "UserPromptSubmit", let ask = Memory.context(event, Consent.question(here)) {
+			if part.isEmpty, held.isEmpty, event == "SessionStart" || event == "UserPromptSubmit", let ask = Memory.context(event, Consent.question(here)) {
 				Base.say(ask)
 			}
 			return 0
@@ -621,7 +634,7 @@ enum Guard {
 		let path = fields["file_path"] as? String ?? fields["notebook_path"] as? String ?? ""
 		let wrote = !path.isEmpty && tool != "Read"
 		if event == "SubagentStop" {
-			guard input["stop_hook_active"] as? Bool != true, working(input) else { return 0 }
+			guard tasksOn, input["stop_hook_active"] as? Bool != true, working(input) else { return 0 }
 			let said = input["last_assistant_message"] as? String ?? last(input["agent_transcript_path"] as? String ?? "")
 			if !said.isEmpty, let reason = handback(said) {
 				Base.say(Base.text(["decision": "block", "reason": reason] as Json))
@@ -629,21 +642,23 @@ enum Guard {
 			return 0
 		}
 		let extras = Consent.allows(here, "guard")
-		if !gemini, event == "SessionStart" || event == "UserPromptSubmit" || event == "Stop" || (event == "PreToolUse" && tool == "AskUserQuestion") {
+		let asking = event == "PreToolUse" && tool == "AskUserQuestion"
+		if !gemini, event == "SessionStart" || event == "UserPromptSubmit" || event == "Stop" || asking {
+			guard !asking || memoryOn else { return 0 }
 			let remembers = Consent.allows(here, "memory")
-			if !remembers, event == "UserPromptSubmit" {
+			if tasksOn, !remembers, event == "UserPromptSubmit" {
 				Tasks.told(input["prompt"] as? String ?? "", sid)
 			}
-			let ended = event == "Stop" && input["stop_hook_active"] as? Bool != true ? (input["transcript_path"] as? String).flatMap { Memory.turn($0) } : nil
+			let ended = tasksOn && event == "Stop" && input["stop_hook_active"] as? Bool != true ? (input["transcript_path"] as? String).flatMap { Memory.turn($0) } : nil
 			if !remembers, let ended {
 				Tasks.heard(ended.reply, sid, ended.uuid)
 			}
-			var recalled = remembers ? deadline(patience, nil as String?) { Memory.hook(event, input) } : nil
-			if event == "SessionStart", Consent.root(here) != nil, Consent.allows(here, "tasks") {
+			var recalled = remembers && memoryOn ? deadline(patience, nil as String?) { Memory.hook(event, input, hard: tasked(input, here)) } : nil
+			if tasksOn, event == "SessionStart", Consent.root(here) != nil, let pointer = Tasks.flowing(sid) {
 				let held = ((recalled.flatMap { Base.parse($0) })?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String
-				recalled = Memory.context(event, [held, Tasks.flowing(sid)].compactMap { $0 }.joined(separator: "\n"))
+				recalled = Memory.context(event, [held, pointer].compactMap { $0 }.joined(separator: "\n"))
 			}
-			if let ended, let loose = unheld(ended.reply) {
+			if let ended, tasked(input, here), let loose = unheld(ended.reply) {
 				Base.say(Base.text(["decision": "block", "reason": loose] as Json))
 				return 0
 			}
@@ -653,49 +668,50 @@ enum Guard {
 			guard event == "SessionStart" else { return 0 }
 		}
 		if event == "PostToolUseFailure" {
-			if Consent.allows(here, "tasks") {
+			if tasksOn {
 				Tasks.gated(tool, fields, input["error"] as? String ?? "", sid)
 			}
 			return 0
 		}
-		if event == "PreToolUse", tool == "ExitPlanMode", let store = Index.open(), let reason = Review.gate(store, sid) {
+		if event == "PreToolUse", tool == "ExitPlanMode", tasksOn, tasked(input, here), let store = Index.open(), let reason = Review.gate(store, sid) {
 			Base.say(deny(reason))
 			return 0
 		}
 		if event == "PreToolUse" {
-			if tool == "Bash" || writes.contains(tool), let found = docs(tool, fields, path, cwd, input["transcript_path"] as? String ?? "") {
+			if tasksOn, tool == "Bash" || writes.contains(tool), let found = docs(tool, fields, path, cwd, input["transcript_path"] as? String ?? ""), reviewing(here) {
 				Base.say(found.ask ? ask(found.reason) : deny(found.reason))
 				return 0
 			}
-			if tool == "Bash", extras, let command = fields["command"] as? String, let reason = pulled(command, here) ?? pushed(command, here) {
+			if tasksOn, tool == "Bash", extras, let command = fields["command"] as? String, let reason = pulled(command, here) ?? pushed(command, here) {
 				Base.say(deny(reason))
 				return 0
 			}
 			var notes: [String] = []
-			if writes.contains(tool), !path.isEmpty, let reason = deadline(left(), nil as String?, { fence(path) }) {
+			if tasksOn, writes.contains(tool), !path.isEmpty, let reason = deadline(left(), nil as String?, { fence(path) }) {
 				Base.say(deny(reason))
 				return 0
 			}
-			if extras, tool == "Agent" || tool == "Task", let said = budget(input) { notes.append(said) }
-			if extras, tool == "Grep", Consent.allows(here, "index"), !Consent.ruled(here, "path", Consent.root(here).map { (fields["path"] as? String ?? "").replacingOccurrences(of: $0 + "/", with: "") } ?? "", "index"), let said = deadline(left(), nil as String?, { orient(fields, cwd) }) {
+			if tasksOn, extras, tool == "Agent" || tool == "Task", let said = budget(input) { notes.append(said) }
+			if graphsOn, tool == "Grep", Consent.allows(here, "index"), !Consent.ruled(here, "path", Consent.root(here).map { (fields["path"] as? String ?? "").replacingOccurrences(of: $0 + "/", with: "") } ?? "", "index"), let said = deadline(left(), nil as String?, { orient(fields, cwd) }) {
 				if Base.env["SLYCBAR_STRICT"] == "1" {
 					Base.say(deny(said))
 					return 0
 				}
 				notes.append(said)
 			}
-			if tool == "SubagentHandback", working(input), let reason = handback(fields["message"] as? String ?? "") {
+			if tasksOn, tool == "SubagentHandback", working(input), let reason = handback(fields["message"] as? String ?? "") {
 				Base.say(deny(reason))
 				return 0
 			}
 			var special: Json = ["hookEventName": named]
 			if !notes.isEmpty { special["additionalContext"] = notes.joined(separator: "\n\n") }
 			if special.count > 1 { Base.say(Base.text(["hookSpecificOutput": special] as Json)) }
-			if wrote {
+			if tasksOn, wrote {
 				Review.snap(sid, path, nil)
 				return 0
 			}
 		}
+		guard tasksOn else { return 0 }
 		if event == "PostToolUse", tool == "Read" || tool == "WebFetch" {
 			if extras, let cut = Compress.offload(tool, input["tool_response"]) {
 				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUse", "updatedToolOutput": cut]] as Json))

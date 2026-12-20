@@ -3,8 +3,10 @@ import Kit
 import Store
 
 public enum Consent {
-	static let usage = "usage: slyed project [--root path] [--json]|on [<system>...] [--plugins name@market,...] [--reply <rules>]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|facts [key [json]|-]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
+	static let usage = "usage: slyed project [--root path] [--json]|on [<system>...|--parts graphs,memory,tasks] [--plugins name@market,...] [--reply <rules>]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|facts [key [json]|-]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
 	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
+	/// The systems each part of Slyed answers to; the five that have no hook of their own go with tasks.
+	static let group = ["graphs": ["index"], "memory": ["memory"], "tasks": ["tasks", "improve", "scout", "guard", "changelog", "design"]]
 	static let kinds = ["path", "session", "task", "record", "draft", "agent", "node", "image", "board", "item", "source"]
 	private static var known: [String: (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])])] = [:]
 	private static let lock = NSLock()
@@ -37,11 +39,8 @@ public enum Consent {
 		let cached = known[root]
 		lock.unlock()
 		if !store.reading, let cached { return cached }
-		var state = store.rows("SELECT state FROM projects WHERE root = ?", [root]).first?.text(0) ?? ""
-		if state.isEmpty, store.rows("SELECT 1 FROM projects p WHERE p.root = ? AND (EXISTS (SELECT 1 FROM files WHERE project_id = p.id) OR EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id))", [root]).first != nil || !Tasks.facts(of: root).isEmpty {
-			store.exec("INSERT INTO projects (root, state, at) VALUES (?, 'on', ?) ON CONFLICT (root) DO UPDATE SET state = 'on', at = excluded.at", [root, Tasks.stamp()])
-			state = "on"
-		}
+		// A folder is on only through the answer to the init question: files or tasks in it switch nothing on.
+		let state = store.rows("SELECT state FROM projects WHERE root = ?", [root]).first?.text(0) ?? ""
 		let off = Set(store.rows("SELECT system FROM project_systems WHERE project_id = (SELECT id FROM projects WHERE root = ?) AND state = 'off'", [root]).map { $0.text(0) })
 		let rules = store.rows("SELECT kind, target, systems FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?)", [root]).map { (kind: $0.text(0), target: $0.text(1), systems: $0.text(2).split(separator: ",").map(String.init)) }
 		let found = (state, off, rules)
@@ -75,12 +74,12 @@ public enum Consent {
 
 	static func question(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		return "Slyed has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Is Slyed on or off in \(root)?\", the header \"Slyed\", and exactly two options, \"On\" (Slyed works in this folder: memory, tasks, the guard and the review of written files) and \"Off\" (Slyed stays silent in this folder). Then, when the answer is on, put a second question the same way, \"Which reply and output formatting rules does \(root) follow?\", the header \"Reply rules\", with the rules files you find under the user and the project .claude folders as options and an other option; run slyed project on --root \(root) --reply <the rules named> (leave --reply out when the user names none), which also writes the project deletion permissions into .claude/settings.local.json. Run slyed project off --root \(root) when the answer is off, never edit .claude/settings.local.json yourself. On on, pass on to the user the line it prints about loading the full plugin. On off, tell the user that Slyed is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, Slyed does nothing in this folder and creates nothing here."
+		return "Slyed has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Which parts of Slyed are on in \(root)?\", the header \"Slyed\", multiSelect true, and exactly three options, \"Graphs\" (the code index and the graph store, reached with slyed index and slyed graph), \"Memory\" (what the user ruled, recalled at session start and on each prompt) and \"Tasks\" (the board, the agents it hands work to, the review of plans and the push gate); none picked means Slyed stays silent in this folder. Then, when parts are picked, put a second question the same way, \"Which reply and output formatting rules does \(root) follow?\", the header \"Reply rules\", with the rules files you find under the user and the project .claude folders as options and an other option; run slyed project on --parts <the parts picked, lowercase, separated by commas> --root \(root) --reply <the rules named> (leave --reply out when the user names none), which also writes the project deletion permissions into .claude/settings.local.json. Run slyed project off --root \(root) when none is picked, never edit .claude/settings.local.json yourself. On on, pass on to the user the line it prints about loading the plugins. On off, tell the user that Slyed is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, Slyed does nothing in this folder and creates nothing here."
 	}
 
 	static func reload(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		let first = Tools.enabled(Tools.full, root) ? "" : "Run slyed project on --root \(root) first, it switches the plugin on for this folder. "
+		let first = Tools.parts.contains(where: { Tools.enabled(Tools.part($0), root) }) ? "" : "Run slyed project on --root \(root) first, it switches the plugin on for this folder. "
 		return "Slyed is on in \(root) and its full plugin is not loaded in this session. \(first)Tell the user in one line that the full Slyed plugin is set up for this folder and that /reload-plugins loads it into this session now, or claude --continue after a restart. Then carry on with what the user asked for."
 	}
 
@@ -90,11 +89,15 @@ public enum Consent {
 		let rules = store()?.rows("SELECT id, kind, target, systems, at FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY id", [root]) ?? []
 		if piped {
 			Base.say(Base.text(["root": root, "state": found.state.isEmpty ? "unasked" : found.state, "systems": Dictionary(uniqueKeysWithValues: systems.map { ($0, found.state == "on" && !found.off.contains($0)) }),
+				"parts": Dictionary(uniqueKeysWithValues: Tools.parts.map { ($0, found.state == "on" && !found.off.contains(Tools.systemOf[$0] ?? "")) }),
 				"reply": facts["reply"] as? String ?? "", "plugins": facts["plugins"] as? [String] ?? [], "allow": Permissions.managed(root).allow,
 				"rules": rules.map { ["id": $0.int(0), "kind": $0.text(1), "target": $0.text(2), "systems": $0.text(3).split(separator: ",").map(String.init), "at": $0.text(4)] as Json }] as Json))
 			return
 		}
 		Base.say("\(root)  " + (found.state.isEmpty ? "not asked yet, every system waits" : found.state))
+		for name in Tools.parts {
+			Base.say("  part \(name)  " + (found.state == "on" && !found.off.contains(Tools.systemOf[name] ?? "") ? "on" : "off"))
+		}
 		for system in systems {
 			Base.say("  \(system)  " + (found.state == "on" && !found.off.contains(system) ? "on" : "off"))
 		}
@@ -424,8 +427,16 @@ public enum Consent {
 			return 0
 		case "on", "off":
 			if let sid = named["session"] { return Side.session(.slyed, sid, on: args[0] == "on") }
-			let picked = words.filter { systems.contains($0) }
+			var picked = words.filter { systems.contains($0) }
 			guard picked.count == words.count else { return Base.fail("project: the systems are " + systems.joined(separator: ", "), 2) }
+			// --parts names the parts the init question was answered with: their systems go on, the systems of the others off.
+			var left: [String] = []
+			if let given = named["parts"] {
+				let chosen = given.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+				guard args[0] == "on", chosen.allSatisfy(Tools.parts.contains), !chosen.isEmpty else { return Base.fail("project: --parts goes with on and names parts of " + Tools.parts.joined(separator: ", "), 2) }
+				picked = systems.filter { system in chosen.contains { group[$0]?.contains(system) == true } }
+				left = systems.filter { !picked.contains($0) }
+			}
 			let was = held(root).state
 			let settings = root + "/.claude/settings.local.json"
 			let excluded = args[0] == "off" && picked.isEmpty
@@ -433,7 +444,7 @@ public enum Consent {
 			let set = Tools.switched(Tools.full, settings)
 			guard let chosen = Permissions.choice(root, named) else { return Base.fail("project: --plugins takes plugin names as name@marketplace, separated by commas", 2) }
 			var wrote = Permissions.managed(root)
-			let granted = included && picked.isEmpty
+			let granted = included && (picked.isEmpty || named["parts"] != nil)
 			if excluded || (included ? set != true : set == false) || (granted && Permissions.pending(settings, root, chosen.plugins)) {
 				guard Tools.merge(settings, { all in
 					var plugins = all["enabledPlugins"] as? Json ?? [:]
@@ -458,17 +469,31 @@ public enum Consent {
 				for system in picked {
 					store.exec("INSERT INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?) ON CONFLICT (project_id, system) DO UPDATE SET state = excluded.state, at = excluded.at", [root, system, args[0], stamp])
 				}
+				for system in left {
+					store.exec("INSERT INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, 'off', ?) ON CONFLICT (project_id, system) DO UPDATE SET state = excluded.state, at = excluded.at", [root, system, stamp])
+				}
 			}
 			if excluded || granted || named["plugins"] != nil || named["reply"] != nil {
 				guard Permissions.store(root, chosen.plugins, chosen.reply, wrote) else { return Base.fail("project: the plugins, the reply rules and the permissions slyed wrote were not stored, \(store.error)") }
 			}
 			known[root] = nil
+			if excluded || included || set != nil {
+				let partsOn = Tools.on(root)
+				_ = Tools.merge(settings) { all in
+					var plugins = all["enabledPlugins"] as? Json ?? [:]
+					for name in Tools.parts {
+						let key = Tools.part(name)
+						plugins[key] = partsOn.contains(name) ? true : (plugins[key] != nil || excluded ? false : nil)
+					}
+					all["enabledPlugins"] = plugins.isEmpty ? nil : plugins
+				}
+			}
 			show(root, piped)
 			if excluded {
 				Base.say("project: Slyed is switched off for \(root), \(settings) holds enabledPlugins \(Tools.full) false; it takes effect when the session is restarted")
 			} else if included, was != "on" || set != true, Tools.generated(Tools.full) != nil || Tools.installed(Tools.full, root) != nil {
 				let carried = Tools.version()
-				if let stale = Tools.drift(Tools.full, root, carried) {
+				if let stale = Tools.owned(.slyed).compactMap({ Tools.drift($0, root, carried) }).first {
 					guard !Tools.scratch(Base.env, Base.home, NSHomeDirectory()) else {
 						Base.say("project: \(settings) holds enabledPlugins \(Tools.full) true, and \(stale); run slyed plugin install --claude, then /reload-plugins in this session")
 						return 0

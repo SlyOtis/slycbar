@@ -7,10 +7,17 @@ extension Tools {
 	public static let full = "slyed@slycbar"
 	static let initiator = "slyed-init@slycbar"
 	static let retired = ["slycbar-init@slycbar"]
+	/// The parts of Slyed a folder switches on one by one: each is its own plugin and carries only its hooks.
+	public static let parts = ["graphs", "memory", "tasks"]
+	public static func part(_ name: String) -> String { "slyed-\(name)@slycbar" }
+	static var partPlugins: [String] { parts.map(part) }
 	static let machineSkills: Set = ["slycbar", "space-n-resources"]
 	static let abouts = [
 		light: "slycbar: limits of every agent account on this Mac, the machine guard, the clear guard and the resources skills",
-		full: "Slyed: memory, tasks, plan review, the index and the slyed MCP server for Claude Code",
+		full: "Slyed: the skills and the slyed MCP server for Claude Code; its hooks come with the parts a folder switches on",
+		part("graphs"): "Slyed graphs: the code index and the graph store, reached from the Grep hook",
+		part("memory"): "Slyed memory: what the user ruled, recalled at session start and on each prompt",
+		part("tasks"): "Slyed tasks: the board, the agents hand back, the review of plans and the push gate",
 		initiator: "Asks once whether Slyed is used in a folder; the slyed cli answers",
 	]
 
@@ -29,7 +36,7 @@ extension Tools {
 				text += Base.read(Base.here + "/skills/" + skill + "/" + file)
 			}
 		}
-		let hooks = [light, full, initiator].map { (try? JSONSerialization.data(withJSONObject: Tools.hooks("claude", $0), options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "" }.joined(separator: "\n")
+		let hooks = ([light, full, initiator] + partPlugins).map { (try? JSONSerialization.data(withJSONObject: Tools.hooks("claude", $0), options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "" }.joined(separator: "\n")
 		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + hooks + "mcp slyed: review_open, review_status, review_wait, plan, run, ask, answer").out
 		return "v2.0-" + sum.prefix(12)
 	}
@@ -47,6 +54,18 @@ extension Tools {
 		let side = side(plugin)
 		if host == "claude" {
 			func call(_ seconds: Int, _ args: [String] = ["guard"]) -> Json { ["type": "command", "command": side.bin, "args": args, "timeout": seconds] }
+			if plugin == full { return [:] }
+			if let name = parts.first(where: { part($0) == plugin }) {
+				func call(_ seconds: Int) -> Json { ["type": "command", "command": side.bin, "args": ["guard", "--part", name], "timeout": seconds] }
+				switch name {
+				case "graphs": return ["PreToolUse": [["matcher": "Grep", "hooks": [call(5)]]]]
+				case "memory": return ["SessionStart": [["hooks": [call(5)]]], "UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]], "PreToolUse": [["matcher": "AskUserQuestion", "hooks": [call(10)]]]]
+				default: return ["SessionStart": [["hooks": [call(5)]]], "UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]], "SubagentStop": [["hooks": [call(5)]]],
+					"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(5)]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [call(900)]], ["matcher": "SubagentHandback", "hooks": [call(5)]], ["matcher": "ExitPlanMode", "hooks": [call(5)]]],
+					"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(30)]], ["matcher": "Bash", "hooks": [call(5)]], ["matcher": "Read|WebFetch", "hooks": [call(5)]]],
+					"PostToolUseFailure": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task|Grep", "hooks": [call(5)]]]]
+				}
+			}
 			if plugin == initiator {
 				let ask = call(10, ["guard", "--init"])
 				return ["SessionStart": [["hooks": [ask]]], "UserPromptSubmit": [["hooks": [ask]]]]
@@ -58,12 +77,7 @@ extension Tools {
 					"PostToolUse": [["matcher": "Agent|Task", "hooks": [call(5)]]],
 					"PostToolUseFailure": [["matcher": tools, "hooks": [call(5)]]]]
 			}
-			let hook = call(5), memory = call(10), gated = call(900), edit = call(30)
-			return ["SessionStart": [["hooks": [hook]]], "UserPromptSubmit": [["hooks": [memory]]], "Stop": [["hooks": [memory]]],
-				"SubagentStop": [["hooks": [hook]]],
-				"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [hook]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [gated]], ["matcher": "Grep|SubagentHandback", "hooks": [hook]], ["matcher": "ExitPlanMode", "hooks": [hook]], ["matcher": "AskUserQuestion", "hooks": [memory]]],
-				"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [edit]], ["matcher": "Bash", "hooks": [hook]], ["matcher": "Read|WebFetch", "hooks": [hook]]],
-				"PostToolUseFailure": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task|Grep", "hooks": [hook]]]]
+			return [:]
 		}
 		let gemini = host == "gemini"
 		func call(_ seconds: Int) -> Json { ["type": "command", "command": side.bin + " guard", "timeout": gemini ? seconds * 1000 : seconds] }
@@ -127,13 +141,13 @@ extension Tools {
 		for old in [".claude-plugin/plugin.json", "hooks", ".mcp.json", "skills", "init"] {
 			try? fm.removeItem(atPath: dir + "/" + old)
 		}
-		for plugin in [light, full, initiator] {
+		for plugin in [light, full, initiator] + partPlugins {
 			let at = dir + "/" + folder(plugin)
 			try? fm.removeItem(atPath: at)
 			try? fm.createDirectory(atPath: at + "/.claude-plugin", withIntermediateDirectories: true)
 			try? fm.createDirectory(atPath: at + "/hooks", withIntermediateDirectories: true)
 			var manifest: Json = ["name": folder(plugin), "version": carried, "description": abouts[plugin] ?? "", "author": ["name": "Slytech"]]
-			if plugin != initiator {
+			if plugin == light || plugin == full {
 				skills(at, side(plugin))
 				manifest["skills"] = "./skills/"
 			}
@@ -145,7 +159,7 @@ extension Tools {
 		}
 		try? fm.createDirectory(atPath: dir + "/.claude-plugin", withIntermediateDirectories: true)
 		Base.write(dir + "/.claude-plugin/marketplace.json", Base.text(["name": "slycbar", "description": "The slycbar and Slyed plugins this checkout carries.", "owner": ["name": "Slytech"],
-			"plugins": [light, full, initiator].map { ["name": folder($0), "description": abouts[$0] ?? "", "source": "./" + folder($0), "version": carried] as Json }] as Json, pretty: true))
+			"plugins": ([light, full, initiator] + partPlugins).map { ["name": folder($0), "description": abouts[$0] ?? "", "source": "./" + folder($0), "version": carried] as Json }] as Json, pretty: true))
 	}
 
 	static func claude(_ step: [String]) -> String? {
@@ -153,6 +167,16 @@ extension Tools {
 		guard ran.code != 0 else { return nil }
 		let said = ran.out.split(separator: "\n").last.map(String.init) ?? ""
 		return "plugin: claude plugin \(step.joined(separator: " ")) exited \(ran.code)" + (said.isEmpty ? "" : ", " + said)
+	}
+
+	/// The folder of one part answers to one system switch: graphs to index, memory to memory, tasks to tasks.
+	public static let systemOf = ["graphs": "index", "memory": "memory", "tasks": "tasks"]
+
+	/// The parts a folder has on now: none until the folder is on, then every part whose system is not switched off.
+	public static func on(_ root: String) -> [String] {
+		guard let store = Index.open(), let found = store.rows("SELECT id, state FROM projects WHERE root = ?", [root]).first, found.text(1) == "on" else { return [] }
+		let off = Set(store.rows("SELECT system FROM project_systems WHERE project_id = ? AND state = 'off'", [found.int(0)]).map { $0.text(0) })
+		return parts.filter { !off.contains(systemOf[$0] ?? "") }
 	}
 
 	public static func switched(_ plugin: String, _ file: String) -> Bool? {
@@ -183,7 +207,7 @@ extension Tools {
 	}
 
 	public static func owned(_ side: Side) -> [String] {
-		side == .slycbar ? [light] : [full, initiator]
+		side == .slycbar ? [light] : [full, initiator] + partPlugins
 	}
 
 	static func migrate() {
@@ -200,6 +224,16 @@ extension Tools {
 					var plugins = all["enabledPlugins"] as? Json ?? [:]
 					plugins[full] = was
 					plugins[light] = nil
+					all["enabledPlugins"] = plugins
+				}
+			}
+			// A folder that had the one plugin on keeps the parts it has on now: a plugin for each, on or off as the store says.
+			for file in [root + "/.claude/settings.local.json", root + "/.claude/settings.json"] {
+				guard let was = switched(full, file) else { continue }
+				let held = on(root)
+				_ = merge(file) { all in
+					var plugins = all["enabledPlugins"] as? Json ?? [:]
+					for name in parts where plugins[part(name)] == nil { plugins[part(name)] = was && held.contains(name) }
 					all["enabledPlugins"] = plugins
 				}
 			}
@@ -226,12 +260,14 @@ extension Tools {
 				for old in retired where (Base.json(Base.claude + "/plugins/installed_plugins.json")["plugins"] as? Json)?[old] != nil {
 					_ = claude(["uninstall", old, "--scope", "user"])
 				}
-				if switched(full, user) != false, let failed = claude(["disable", full, "--scope", "user"]) { return Base.fail(failed) }
+				for off in [full] + partPlugins where switched(off, user) != false {
+					if let failed = claude(["disable", off, "--scope", "user"]) { return Base.fail(failed) }
+				}
 				if switched(initiator, user) != true, let failed = claude(["enable", initiator, "--scope", "user"]) { return Base.fail(failed) }
 			} else if switched(light, user) != true, let failed = claude(["enable", light, "--scope", "user"]) { return Base.fail(failed) }
 			if let stale = owned(side).compactMap({ drift($0, "", carried) }).first { return Base.fail("plugin: claude ran every step and \(stale)") }
 			Base.say(side == .slyed
-				? "installed \(full) and \(initiator) \(carried) from \(Base.plugin): \(initiator) is on at user level, \(full) is off there and is switched on in a folder by slyed project on"
+				? "installed \(full), \(initiator) and \(partPlugins.joined(separator: ", ")) \(carried) from \(Base.plugin): \(initiator) is on at user level, the others are off there and are switched on in a folder by slyed project on"
 				: "installed \(light) \(carried) from \(Base.plugin): it is on at user level, slycbar plugin off --root <path> or --session <id> switches it off where it is not wanted")
 			return 0
 		case "codex", "chatgpt":

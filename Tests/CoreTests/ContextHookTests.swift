@@ -37,6 +37,17 @@ private struct Hooked {
 		Base.write(log, Base.text(row) + "\n")
 	}
 
+	/// A board of one done task: the repo holds work a fresh session can continue from.
+	@discardableResult
+	func board(_ state: String = "on") -> Bool {
+		_ = Base.run("/usr/bin/git", ["init", "-q", "-b", "main"], dir: app)
+		let main = Tasks.primary(app)
+		guard !main.isEmpty, let store = Store(root + "/store/slycbar.db") else { return false }
+		if store.rows("SELECT id FROM projects WHERE root = ?", [main]).isEmpty { store.exec("INSERT INTO projects (root, state, at) VALUES (?, ?, '2026-01-01T00:00:00Z')", [main, state]) }
+		guard let project = store.rows("SELECT id FROM projects WHERE root = ?", [main]).first?.int(0) else { return false }
+		return store.exec("INSERT INTO tasks (project_id, id, slug, status, words, created_at) VALUES (?, 1, 'a', 'done', 'words', '2026-01-01T00:00:00Z')", [project])
+	}
+
 	func machine(_ args: [String], input: String? = nil) -> (code: Int32, out: String) {
 		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
 		return Base.run(products + "/slycbar", args, input: input, dir: app, env: env)
@@ -53,19 +64,18 @@ private struct Hooked {
 	}
 }
 
-@Test func theContextSignalIsSentOnAStateChangeAndThenOnlyEveryTenthPrompt() {
+@Test func theContextSignalIsSentOncePerCrossingOfAThresholdAndNeverRepeated() {
 	let x = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	x.agent()
 	x.usage(450_000)
 	#expect(x.prompt().contains("compact now"))
-	for _ in 2...Context.every { #expect(!x.prompt().contains("slyed context")) }
-	#expect(x.prompt().contains("compact now"))
-	#expect(!x.prompt().contains("slyed context"))
+	for _ in 1...25 { #expect(!x.prompt().contains("slyed context")) }
 	x.usage(1_000)
 	#expect(x.prompt().isEmpty)
 	x.usage(450_000)
 	#expect(x.prompt().contains("compact now"))
+	#expect(!x.prompt().contains("slyed context"))
 }
 
 @Test func nothingIsSentOrWrittenWhileTheSessionIsFarBelowItsLimit() {
@@ -127,15 +137,24 @@ private func context(_ said: String) -> String {
 	((Base.parse(said)?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String) ?? ""
 }
 
-@Test func clearNowIsSaidWithoutABoardAndNeverWhileAnAgentRuns() {
+@Test func clearNowIsNeverSaidWithoutABoardAndNeverWhileAnAgentRuns() {
 	let x = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
 	x.usage(200_000)
-	let said = x.prompt()
+	#expect(x.prompt().isEmpty)
+	x.usage(450_000)
+	#expect(x.prompt().contains("compact now"))
+	let held = Hooked()
+	defer { try? FileManager.default.removeItem(atPath: held.root) }
+	#expect(held.board())
+	held.usage(200_000)
+	let said = held.prompt()
 	#expect(said.contains("clear now (200k)"))
 	#expect(said.contains("Hand the user /clear alone in a code block"))
-	#expect(said.contains("No hand over is written into the reply"))
-	#expect(!x.prompt().contains("slyed context"))
+	#expect(said.contains("slyed continue"))
+	#expect(said.contains("slyed tasks board --open"))
+	#expect(!said.contains("hand over"))
+	#expect(!held.prompt().contains("slyed context"))
 	let busy = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: busy.root) }
 	busy.agent()
@@ -146,9 +165,17 @@ private func context(_ said: String) -> String {
 }
 
 @Test func theTwoPluginsRegisterTheirOwnHooksAndTheInitiatorCarriesNothingElse() throws {
-	let full = Tools.hooks("claude", Tools.full)
-	#expect(Set(full.keys) == ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop", "PreToolUse", "PostToolUse", "PostToolUseFailure"])
-	#expect(!Base.text(full).contains("--init"))
+	#expect(Tools.hooks("claude", Tools.full).isEmpty)
+	let graphs = Tools.hooks("claude", Tools.part("graphs")), memory = Tools.hooks("claude", Tools.part("memory")), tasks = Tools.hooks("claude", Tools.part("tasks"))
+	#expect(Set(graphs.keys) == ["PreToolUse"])
+	#expect(Set(memory.keys) == ["SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"])
+	#expect(Set(tasks.keys) == ["SessionStart", "UserPromptSubmit", "Stop", "SubagentStop", "PreToolUse", "PostToolUse", "PostToolUseFailure"])
+	for (name, hooks) in [("graphs", graphs), ("memory", memory), ("tasks", tasks)] {
+		#expect(!Base.text(hooks).contains("--init"))
+		#expect(Base.text(hooks).contains("\"--part\",\"\(name)\"") || Base.text(hooks).contains("\"--part\", \"\(name)\""))
+	}
+	#expect(!Base.text(graphs).contains("Edit"))
+	#expect(!Base.text(memory).contains("Bash"))
 	let machine = Tools.hooks("claude", Tools.light)
 	#expect(Set(machine.keys) == ["UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure"])
 	for (_, groups) in machine {
@@ -169,7 +196,9 @@ private func context(_ said: String) -> String {
 	let dir = NSTemporaryDirectory() + "slycbar-plugins-\(getpid())-\(UInt32.random(in: 0..<100000))"
 	defer { try? FileManager.default.removeItem(atPath: dir) }
 	Tools.plugins(dir, "v2.0-test")
-	#expect(Base.json(dir + "/slyed/hooks/hooks.json")["hooks"] as? NSDictionary == full as NSDictionary)
+	#expect(Base.json(dir + "/slyed/hooks/hooks.json")["hooks"] as? NSDictionary == [:] as NSDictionary)
+	#expect(Base.json(dir + "/slyed-tasks/hooks/hooks.json")["hooks"] as? NSDictionary == tasks as NSDictionary)
+	#expect(!FileManager.default.fileExists(atPath: dir + "/slyed-tasks/skills"))
 	#expect(Base.json(dir + "/slycbar/hooks/hooks.json")["hooks"] as? NSDictionary == machine as NSDictionary)
 	#expect(Base.json(dir + "/slyed-init/hooks/hooks.json")["hooks"] as? NSDictionary == start as NSDictionary)
 	#expect(Base.json(dir + "/slyed-init/.claude-plugin/plugin.json") as NSDictionary == ["name": "slyed-init", "version": "v2.0-test", "description": Tools.abouts[Tools.initiator] ?? "", "author": ["name": "Slytech"]] as NSDictionary)
@@ -180,14 +209,15 @@ private func context(_ said: String) -> String {
 	#expect(!FileManager.default.fileExists(atPath: dir + "/slyed/skills/space-n-resources"))
 	#expect(FileManager.default.fileExists(atPath: dir + "/slyed/skills/tasks/SKILL.md"))
 	let listed = Base.json(dir + "/.claude-plugin/marketplace.json")["plugins"] as? [Json] ?? []
-	#expect(listed.map { $0["name"] as? String } == ["slycbar", "slyed", "slyed-init"])
-	#expect(listed.map { $0["source"] as? String } == ["./slycbar", "./slyed", "./slyed-init"])
-	#expect(listed.map { $0["version"] as? String } == ["v2.0-test", "v2.0-test", "v2.0-test"])
+	#expect(listed.map { $0["name"] as? String } == ["slycbar", "slyed", "slyed-init", "slyed-graphs", "slyed-memory", "slyed-tasks"])
+	#expect(listed.map { $0["source"] as? String } == ["./slycbar", "./slyed", "./slyed-init", "./slyed-graphs", "./slyed-memory", "./slyed-tasks"])
+	#expect(Set(listed.map { $0["version"] as? String }) == ["v2.0-test"])
 }
 
 @Test func aSessionSwitchedOffIsSilentInItsPluginAndTheOtherKeepsWorking() {
 	let x = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	#expect(x.board())
 	x.usage(200_000)
 	#expect(x.machine(["plugin", "off", "--session", "s1"]).code == 0)
 	#expect(x.prompt().isEmpty)
@@ -198,6 +228,13 @@ private func context(_ said: String) -> String {
 	#expect(!FileManager.default.fileExists(atPath: x.root + "/cache/loaded/s1"))
 }
 
+private let partsOn: Json = ["slyed-graphs@slycbar": true, "slyed-memory@slycbar": true, "slyed-tasks@slycbar": true]
+private let partsOff: Json = ["slyed-graphs@slycbar": false, "slyed-memory@slycbar": false, "slyed-tasks@slycbar": false]
+
+private func plugins(_ held: Json, _ more: Json = [:]) -> NSDictionary {
+	more.merging(held) { $1 } as NSDictionary
+}
+
 @Test func pluginOffWritesTheFolderSwitchForTheSlycbarPluginOnly() {
 	let x = Hooked(state: "")
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
@@ -205,12 +242,13 @@ private func context(_ said: String) -> String {
 	#expect(x.machine(["plugin", "off", "--root", x.app]).code == 0)
 	#expect(Base.json(file) as NSDictionary == ["enabledPlugins": ["slycbar@slycbar": false]] as NSDictionary)
 	#expect(x.slybar(["project", "on", "--root", x.app]).code == 0)
-	#expect(Base.json(file) as NSDictionary == ["permissions": ["allow": Permissions.grants(x.app)] as Json, "enabledPlugins": ["slycbar@slycbar": false, "slyed@slycbar": true]] as NSDictionary)
+	#expect(Base.json(file) as NSDictionary == ["permissions": ["allow": Permissions.grants(x.app)] as Json, "enabledPlugins": plugins(partsOn, ["slycbar@slycbar": false, "slyed@slycbar": true])] as NSDictionary)
 }
 
 @Test func theInitiatorAsksAFolderNeverAskedAboutAndSaysNothingElse() {
 	let x = Hooked(state: "")
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	#expect(x.board(""))
 	x.usage(200_000)
 	#expect(context(x.hook("SessionStart", initiator: true)) == Consent.question(x.app))
 	#expect(x.hook("UserPromptSubmit", ["prompt": "go on"], initiator: true).isEmpty)
@@ -241,6 +279,7 @@ private func context(_ said: String) -> String {
 @Test func theInitiatorIsSilentInASessionTheFullPluginIsLoadedIn() {
 	let x = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	#expect(x.board())
 	x.usage(200_000)
 	_ = x.hook("SessionStart", full: true)
 	#expect(FileManager.default.fileExists(atPath: x.root + "/cache/loaded/s1"))
@@ -276,15 +315,15 @@ private func context(_ said: String) -> String {
 	let file = x.app + "/.claude/settings.local.json"
 	#expect(x.slybar(["project", "on", "--root", x.app]).code == 0)
 	let grants = Permissions.grants(x.app)
-	#expect(Base.json(file) as NSDictionary == ["permissions": ["allow": grants] as Json, "enabledPlugins": ["slyed@slycbar": true]] as NSDictionary)
+	#expect(Base.json(file) as NSDictionary == ["permissions": ["allow": grants] as Json, "enabledPlugins": plugins(partsOn, ["slyed@slycbar": true])] as NSDictionary)
 	Base.write(file, "{\"permissions\": {\"allow\": [\"Bash(ls:*)\"]}, \"enabledPlugins\": {\"other@market\": true}}")
 	let kept: Json = ["allow": ["Bash(ls:*)"]]
 	let on = x.slybar(["project", "on", "--root", x.app])
 	#expect(on.code == 0)
 	#expect(!on.out.contains("/reload-plugins"))
-	#expect(Base.json(file) as NSDictionary == ["permissions": ["allow": ["Bash(ls:*)"] + grants] as Json, "enabledPlugins": ["other@market": true, "slyed@slycbar": true]] as NSDictionary)
+	#expect(Base.json(file) as NSDictionary == ["permissions": ["allow": ["Bash(ls:*)"] + grants] as Json, "enabledPlugins": plugins(partsOn, ["other@market": true, "slyed@slycbar": true])] as NSDictionary)
 	#expect(x.slybar(["project", "off", "--root", x.app]).code == 0)
-	#expect(Base.json(file) as NSDictionary == ["permissions": kept, "enabledPlugins": ["other@market": true, "slyed@slycbar": false]] as NSDictionary)
+	#expect(Base.json(file) as NSDictionary == ["permissions": kept, "enabledPlugins": plugins(partsOff, ["other@market": true, "slyed@slycbar": false])] as NSDictionary)
 	#expect(!FileManager.default.fileExists(atPath: x.root + "/claude/settings.json"))
 }
 
@@ -294,10 +333,10 @@ private func context(_ said: String) -> String {
 	let fm = FileManager.default
 	func record(_ version: String) {
 		try? fm.createDirectory(atPath: x.root + "/claude/plugins", withIntermediateDirectories: true)
-		Base.write(x.root + "/claude/plugins/installed_plugins.json", Base.text(["version": 2, "plugins": ["slyed@slycbar": [["scope": "user", "version": version]], "slyed-init@slycbar": [["scope": "user", "version": version]]]] as Json))
+		Base.write(x.root + "/claude/plugins/installed_plugins.json", Base.text(["version": 2, "plugins": Dictionary(uniqueKeysWithValues: (["slyed@slycbar", "slyed-init@slycbar"] + Tools.parts.map { Tools.part($0) }).map { ($0, [["scope": "user", "version": version] as Json]) }) as Json] as Json))
 	}
 	func generate(_ version: String) {
-		for folder in ["/slyed", "/slyed-init"] {
+		for folder in ["/slyed", "/slyed-init", "/slyed-graphs", "/slyed-memory", "/slyed-tasks"] {
 			try? fm.createDirectory(atPath: x.root + "/home/.slycbar/plugin" + folder + "/.claude-plugin", withIntermediateDirectories: true)
 			Base.write(x.root + "/home/.slycbar/plugin" + folder + "/.claude-plugin/plugin.json", Base.text(["version": version] as Json))
 		}
@@ -348,10 +387,10 @@ private func context(_ said: String) -> String {
 	stale()
 	let on = x.slybar(["project", "on", "--root", x.app], loud: true)
 	#expect(on.code == 0)
-	#expect(on.out.contains("installed slyed@slycbar and slyed-init@slycbar v2.0-"))
+	#expect(on.out.contains("installed slyed@slycbar, slyed-init@slycbar and slyed-graphs@slycbar, slyed-memory@slycbar, slyed-tasks@slycbar v2.0-"))
 	#expect(on.out.contains("tell the user that /reload-plugins loads it into this session now"))
 	#expect(Base.json(x.root + "/home/.slycbar/plugin/slyed-init/hooks/hooks.json")["hooks"] != nil)
-	#expect(Base.json(x.root + "/claude/settings.json")["enabledPlugins"] as? NSDictionary == ["slyed@slycbar": false, "slyed-init@slycbar": true] as NSDictionary)
+	#expect(Base.json(x.root + "/claude/settings.json")["enabledPlugins"] as? NSDictionary == ["slyed@slycbar": false, "slyed-init@slycbar": true, "slyed-graphs@slycbar": false, "slyed-memory@slycbar": false, "slyed-tasks@slycbar": false] as NSDictionary)
 	#expect(x.slybar(["plugin", "status"], loud: true).code == 0)
 	x.slybar(["project", "off", "--root", x.app])
 	stale()
@@ -380,15 +419,16 @@ private func context(_ said: String) -> String {
 	let project = try #require(store.rows("SELECT id FROM projects WHERE root = ?", [main]).first?.int(0))
 	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, status, words, created_at) VALUES (?, 1, 'a', 'doing', 'words', '2026-01-01T00:00:00Z')", [project]))
 	let said = context(x.prompt())
-	#expect(said.contains("clear now"))
-	#expect(said.contains("slyed tasks close remove --apply"))
-	#expect(said.contains("slyed tasks report"))
-	#expect(said.contains("what the task is, where it stands now"))
+	#expect(said.contains("nothing needs this chat"))
+	#expect(said.contains("slyed continue"))
+	#expect(!said.contains("slyed tasks close remove"))
+	#expect(!said.contains("what the task is, where it stands now"))
 }
 
 @Test func theSizesTheGuardUsesShrinkAsThePlanUsageFills() throws {
 	let x = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	#expect(x.board())
 	x.usage(1_000)
 	#expect(x.prompt().isEmpty)
 	let store = try #require(Store(x.root + "/store/slycbar.db"))
@@ -427,7 +467,7 @@ private func context(_ said: String) -> String {
 	#expect(x.slybar(["project", "off", "--root", x.app]).code == 0)
 	let after = Base.json(file)
 	#expect((after["permissions"] as? Json) as NSDictionary? == ["allow": ["Bash(git rm:*)", "Bash(ls:*)"], "deny": ["Bash(curl:*)"]] as NSDictionary)
-	#expect((after["enabledPlugins"] as? Json) as NSDictionary? == ["slyed@slycbar": false] as NSDictionary)
+	#expect((after["enabledPlugins"] as? Json) as NSDictionary? == plugins(partsOff, ["slyed@slycbar": false]))
 	#expect(x.slybar(["project", "on", "--root", x.app]).code == 0)
 	#expect((fact(x, "managed") as? Json)?["allow"] as? [String] == Array(held.dropFirst()))
 }
@@ -439,15 +479,15 @@ private func context(_ said: String) -> String {
 	try? FileManager.default.createDirectory(atPath: x.app + "/.claude", withIntermediateDirectories: true)
 	Base.write(file, "{\"enabledPlugins\": {\"mine@market\": true, \"off@market\": false}}")
 	#expect(x.slybar(["project", "on", "--root", x.app, "--plugins", "mine@market,nimon@nimtech,off@market", "--reply", ".claude/rules/answers.md"]).code == 0)
-	let plugins = Base.json(file)["enabledPlugins"] as? Json ?? [:]
-	#expect(plugins as NSDictionary == ["mine@market": true, "off@market": false, "nimon@nimtech": true, "slyed@slycbar": true] as NSDictionary)
+	let written = Base.json(file)["enabledPlugins"] as? Json ?? [:]
+	#expect(written as NSDictionary == plugins(partsOn, ["mine@market": true, "off@market": false, "nimon@nimtech": true, "slyed@slycbar": true]))
 	let raw = x.slybar(["project", "--json", "--root", x.app]).out
 	let shown = Base.parse(raw) ?? [:]
 	#expect(shown["reply"] as? String == ".claude/rules/answers.md")
 	#expect(shown["plugins"] as? [String] == ["mine@market", "nimon@nimtech", "off@market"])
 	#expect((fact(x, "managed") as? Json)?["plugins"] as? [String] == ["nimon@nimtech"])
 	#expect(x.slybar(["project", "off", "--root", x.app]).code == 0)
-	#expect((Base.json(file)["enabledPlugins"] as? Json) as NSDictionary? == ["mine@market": true, "off@market": false, "slyed@slycbar": false] as NSDictionary)
+	#expect((Base.json(file)["enabledPlugins"] as? Json) as NSDictionary? == plugins(partsOff, ["mine@market": true, "off@market": false, "slyed@slycbar": false]))
 	#expect(x.slybar(["project", "on", "--root", x.app]).code == 0)
 	#expect((Base.json(file)["enabledPlugins"] as? Json)?["nimon@nimtech"] as? Bool == true)
 	#expect(fact(x, "reply") as? String == ".claude/rules/answers.md")

@@ -5441,6 +5441,12 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 				}
 				continue
 			}
+			if url.host == "board" {
+				let project = items.first(where: { $0.name == "project" })?.value ?? ""
+				model.projects = project.isEmpty ? [] : [project]
+				if !model.boardOpen { model.board() }
+				continue
+			}
 			if url.host == "memory" {
 				model.recall.store = items.first(where: { $0.name == "store" })?.value ?? ""
 				model.recall.session = nil
