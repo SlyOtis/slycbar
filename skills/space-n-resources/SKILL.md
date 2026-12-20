@@ -54,7 +54,7 @@ When docker is down it stays down: `running` says `docker is down, orbstack was 
 
 ## The storage doctor
 
-The tray's drive icon, beside the editor and Celery Man buttons, opens the Storage doctor dialog. It shows the disk as used and free bars, what can go as a bar, and the `candidates` rows by group, each with its share bar and the same double click × as a process, which runs `slycbar free <target>`. The trash of a group frees every row of it. Opening it with no scan starts one.
+The tray's drive icon, at the right end of the row of session counts, opens the Storage doctor dialog. It shows the disk as used and free bars, what can go as a bar, and the `candidates` rows by group, each with its share bar and the same double click × as a process, which runs `slycbar free <target>`. The trash of a group frees every row of it. Opening it with no scan starts one.
 
 1. `scan` is `slycbar scan`, which writes the candidates to the tray's `space.tsv`.
 2. `ask claude` is `slycbar diagnose`: `claude -p` with this skill and `--output-format json`, told to look deeper than the patterns and to answer one JSON array of `{kind, target, why, group}`.
