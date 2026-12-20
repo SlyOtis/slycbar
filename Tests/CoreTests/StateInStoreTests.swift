@@ -374,3 +374,31 @@ private func picture() throws -> Data {
 	#expect(store.rows("SELECT to_value FROM task_board_revisions WHERE project_id = ? AND key = 'focus' ORDER BY id DESC", [project]).first?.text(0) == "data")
 	#expect(store.rows("SELECT count(*) FROM legacy_files WHERE path = ?", [board + "/focus"]).first?.int(0) == 1)
 }
+
+@Test func onlyALoginWithAPlanIsListedAsAnAgentSubscription() throws {
+	let x = Scratch()
+	defer { x.remove() }
+	let fm = FileManager.default
+	for folder in [".codex", ".gemini", ".ollama/models", ".continue", ".pi/agent"] {
+		try fm.createDirectory(atPath: x.home + "/" + folder, withIntermediateDirectories: true)
+	}
+	Base.write(x.home + "/.codex/auth.json", Base.text(["OPENAI_API_KEY": "sk-test"] as Json))
+	Base.write(x.home + "/.gemini/oauth_creds.json", Base.text(["refresh_token": "x"] as Json))
+	Base.write(x.home + "/.continue/config.json", Base.text(["models": [["provider": "openai", "apiKey": "sk-test"] as Json]] as Json))
+	Base.write(x.home + "/.pi/agent/auth.json", Base.text(["anthropic": ["key": "x"] as Json] as Json))
+	func listed() throws -> [Json] {
+		let out = Base.run((x.slybar as NSString).deletingLastPathComponent + "/slycbar", ["subscriptions", "--json"], dir: x.root, env: x.env).out
+		return try #require(try JSONSerialization.jsonObject(with: Data(out.utf8)) as? [Json])
+	}
+	#expect(try listed().isEmpty)
+	func part(_ json: Json) -> String {
+		Data(Base.text(json).utf8).base64EncodedString().replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+	}
+	let token = [part(["alg": "none"]), part(["email": "me@acme.test", "https://api.openai.com/auth": ["chatgpt_plan_type": "plus"] as Json]), "x"].joined(separator: ".")
+	Base.write(x.home + "/.codex/auth.json", Base.text(["tokens": ["id_token": token] as Json] as Json))
+	let found = try listed()
+	#expect(found.count == 1)
+	#expect(found.first?["agent"] as? String == "Codex")
+	#expect(found.first?["plan"] as? String == "plus")
+	#expect(found.first?["account"] as? String == "me@acme.test")
+}

@@ -114,7 +114,7 @@ final class Model: ObservableObject {
 	@Published var activating = ""
 	@Published var refreshing: Set<String> = []
 	@Published var going: Set<String> = []
-	@Published var closed: [String: Bool] = ["accounts": UserDefaults.standard.bool(forKey: "closed.accounts"), "resources": UserDefaults.standard.bool(forKey: "closed.resources")]
+	@Published var closed: [String: Bool] = ["accounts": UserDefaults.standard.bool(forKey: "closed.accounts"), "resources": UserDefaults.standard.bool(forKey: "closed.resources"), "subscriptions": UserDefaults.standard.object(forKey: "closed.subscriptions") as? Bool ?? true]
 	@Published var sort = UserDefaults.standard.string(forKey: "sort.resources") ?? ""
 	@Published var tip: Tip?
 	@Published var now = Date()

@@ -2,7 +2,7 @@ import Foundation
 import Kit
 
 public enum Subscriptions {
-	static let usage = "usage: slycbar subscriptions [--json]; lists every agent this Mac is logged in to, with the account, the plan and the limits where a local source gives them"
+	static let usage = "usage: slycbar subscriptions [--json]; lists every agent this Mac is logged in to with a plan, with the account, the plan and the limits where a local source gives them"
 
 	struct Limit {
 		let label: String
@@ -38,7 +38,7 @@ public enum Subscriptions {
 	}
 
 	static func all(home: String = Base.home) -> [Found] {
-		[claude(), codex(home), gemini(home), antigravity(home), cursor(home), copilot(home), opencode(home), pi(home), continued(home), cline(home), ollama(home)].flatMap { $0 }
+		[claude(), codex(home), cursor(home)].flatMap { $0 }.filter { $0.agent == "Claude" || !$0.plan.isEmpty }
 	}
 
 	static func claude() -> [Found] {
@@ -78,9 +78,7 @@ public enum Subscriptions {
 	static func codex(_ home: String) -> [Found] {
 		let path = home + "/.codex/auth.json"
 		let auth = Base.json(path)
-		guard let tokens = auth["tokens"] as? Json else {
-			return auth["OPENAI_API_KEY"] is String ? [Found(agent: "Codex", plan: "api key", path: path, note: "billed by usage")] : []
-		}
+		guard let tokens = auth["tokens"] as? Json else { return [] }
 		let said = claims(tokens["id_token"] as? String ?? "")
 		let openai = said["https://api.openai.com/auth"] as? Json ?? [:]
 		var found = Found(agent: "Codex", account: said["email"] as? String ?? "", plan: openai["chatgpt_plan_type"] as? String ?? "", path: path)
@@ -102,22 +100,6 @@ public enum Subscriptions {
 		return [found]
 	}
 
-	static func gemini(_ home: String) -> [Found] {
-		let dir = home + "/.gemini"
-		guard FileManager.default.fileExists(atPath: dir + "/oauth_creds.json") || FileManager.default.fileExists(atPath: dir + "/google_accounts.json") else { return [] }
-		let account = Base.json(dir + "/google_accounts.json")["active"] as? String ?? ""
-		let picked = ((Base.json(dir + "/settings.json")["security"] as? Json)?["auth"] as? Json)?["selectedType"] as? String ?? ""
-		return [Found(agent: "Gemini CLI", account: account, plan: picked, path: dir, note: "no local limit source")]
-	}
-
-	static func antigravity(_ home: String) -> [Found] {
-		let fm = FileManager.default
-		let app = ["/Applications/Antigravity.app", home + "/Applications/Antigravity.app"].first(where: fm.fileExists)
-		let state = home + "/Library/Application Support/Antigravity/User/globalStorage/state.vscdb"
-		guard app != nil || fm.fileExists(atPath: state) else { return [] }
-		return [Found(agent: "Antigravity", account: vscdb(state, "%email%").first ?? "", path: app ?? state, note: "no local limit source")]
-	}
-
 	static func vscdb(_ path: String, _ like: String) -> [String] {
 		guard FileManager.default.fileExists(atPath: path) else { return [] }
 		let out = Base.run("/usr/bin/sqlite3", ["-readonly", path, "SELECT value FROM ItemTable WHERE key LIKE '\(like)' AND key NOT LIKE '%token%' AND length(value) < 200"]).out
@@ -129,49 +111,5 @@ public enum Subscriptions {
 		let email = vscdb(state, "cursorAuth/cachedEmail").first ?? ""
 		guard !email.isEmpty else { return [] }
 		return [Found(agent: "Cursor", account: email, plan: vscdb(state, "cursorAuth/stripeMembershipType").first ?? "", path: state, note: "no local limit source")]
-	}
-
-	static func copilot(_ home: String) -> [Found] {
-		for name in ["apps.json", "hosts.json"] {
-			let path = home + "/.config/github-copilot/" + name
-			let held = Base.json(path)
-			guard let entry = held.values.compactMap({ $0 as? Json }).first(where: { $0["oauth_token"] != nil }) else { continue }
-			return [Found(agent: "GitHub Copilot", account: entry["user"] as? String ?? "", path: path, note: "no local limit source")]
-		}
-		return []
-	}
-
-	static func providers(_ agent: String, _ path: String) -> [Found] {
-		let held = Base.json(path)
-		guard !held.isEmpty else { return [] }
-		return [Found(agent: agent, plan: held.keys.sorted().joined(separator: ", "), path: path, note: "providers signed in")]
-	}
-
-	static func opencode(_ home: String) -> [Found] {
-		providers("opencode", home + "/.local/share/opencode/auth.json")
-	}
-
-	static func pi(_ home: String) -> [Found] {
-		providers("pi", home + "/.pi/agent/auth.json")
-	}
-
-	static func continued(_ home: String) -> [Found] {
-		let path = home + "/.continue/config.json"
-		let models = Base.json(path)["models"] as? [Json] ?? []
-		let keyed = Set(models.filter { ($0["apiKey"] as? String)?.isEmpty == false }.compactMap { $0["provider"] as? String })
-		guard !keyed.isEmpty else { return [] }
-		return [Found(agent: "Continue", plan: keyed.sorted().joined(separator: ", "), path: path, note: "api keys, billed by usage")]
-	}
-
-	static func cline(_ home: String) -> [Found] {
-		let path = home + "/.cline/data/secrets.json"
-		let keyed = Base.json(path).filter { ($0.value as? String)?.isEmpty == false }.keys
-		guard !keyed.isEmpty else { return [] }
-		return [Found(agent: "Cline", plan: keyed.sorted().joined(separator: ", "), path: path, note: "api keys, billed by usage")]
-	}
-
-	static func ollama(_ home: String) -> [Found] {
-		guard FileManager.default.fileExists(atPath: home + "/.ollama/models") else { return [] }
-		return [Found(agent: "Ollama", plan: "local", path: home + "/.ollama", note: "local models, no limit")]
 	}
 }
