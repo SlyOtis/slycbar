@@ -96,8 +96,8 @@ public enum Context {
 			: "slyed context: \(k)k tokens, compact now. "
 				+ (tasks ? "The board and the reports hold the work, the conversation must not be relied on to distribute tasks. " : "")
 				+ "Hand the user /compact alone in a code block.")
-			+ "\nBefore it, write the hand over in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). "
-			+ (tasks ? "Put it on the task this session holds with slyed tasks section <id> \"Hand over\" (the text on stdin), or under a final **Hand over** header in the reply when it holds no task." : "Put it under a final **Hand over** header in the reply.")
+			+ (tasks ? "\nBefore it, when this session holds a task, write the hand over on it with slyed tasks section <id> \"Hand over\" (the text on stdin), in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). " : "\n")
+			+ "No hand over is written into the reply."
 		var out = said.flatMap { Base.parse($0) } ?? [:]
 		var special = out["hookSpecificOutput"] as? Json ?? ["hookEventName": event]
 		let before = special["additionalContext"] as? String ?? ""

@@ -89,7 +89,7 @@ private struct Hooked {
 	#expect(said.contains("compact now"))
 	#expect(said.contains("what the task is, where it stands now, what was found, what comes next, and what must be kept word for word"))
 	#expect(said.contains("slyed tasks section <id> \\\"Hand over\\\""))
-	#expect(said.contains("final **Hand over** header"))
+	#expect(said.contains("No hand over is written into the reply"))
 }
 
 @Test func theContextLineNamesSlyedTasksOnlyWhereTasksAreOn() {
@@ -101,7 +101,8 @@ private struct Hooked {
 	let said = x.prompt()
 	#expect(said.contains("compact now"))
 	#expect(!said.contains("slyed tasks"))
-	#expect(said.contains("final **Hand over** header"))
+	#expect(said.contains("No hand over is written into the reply"))
+	#expect(!said.contains("five parts"))
 }
 
 @Test func theSameCallFailingThreeTimesInARowIsToldOnceWithTheCallNamed() {
@@ -129,7 +130,7 @@ private func context(_ said: String) -> String {
 	let said = x.prompt()
 	#expect(said.contains("clear now (200k)"))
 	#expect(said.contains("Hand the user /clear alone in a code block"))
-	#expect(said.contains("final **Hand over** header"))
+	#expect(said.contains("No hand over is written into the reply"))
 	#expect(!x.prompt().contains("slyed context"))
 	let busy = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: busy.root) }
