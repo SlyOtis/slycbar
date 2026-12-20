@@ -13,11 +13,11 @@ extension Tools {
 	static var partPlugins: [String] { parts.map(part) }
 	static let machineSkills: Set = ["slycbar", "space-n-resources"]
 	static let abouts = [
-		light: "slycbar: limits of every agent account on this Mac, the machine guard, the clear guard and the resources skills",
+		light: "slycbar: limits of every agent account on this Mac, the disk, cpu and memory guard and the resources skills",
 		full: "Slyed: the skills and the slyed MCP server for Claude Code; its hooks come with the parts a folder switches on",
 		part("graphs"): "Slyed graphs: the code index and the graph store, reached from the Grep hook",
 		part("memory"): "Slyed memory: what the user ruled, recalled at session start and on each prompt",
-		part("tasks"): "Slyed tasks: the board, the agents hand back, the review of plans and the push gate",
+		part("tasks"): "Slyed tasks: the board, the agents hand back, the review of plans, the push gate, the clear guard, the repeated call guard and the poll note",
 		initiator: "Asks once whether Slyed is used in a folder; the slyed cli answers",
 	]
 
@@ -61,8 +61,8 @@ extension Tools {
 				case "graphs": return ["PreToolUse": [["matcher": "Grep", "hooks": [call(5)]]]]
 				case "memory": return ["SessionStart": [["hooks": [call(5)]]], "UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]], "PreToolUse": [["matcher": "AskUserQuestion", "hooks": [call(10)]]]]
 				default: return ["SessionStart": [["hooks": [call(5)]]], "UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]], "SubagentStop": [["hooks": [call(5)]]],
-					"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(5)]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [call(900)]], ["matcher": "SubagentHandback", "hooks": [call(5)]], ["matcher": "ExitPlanMode", "hooks": [call(5)]]],
-					"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(30)]], ["matcher": "Bash", "hooks": [call(5)]], ["matcher": "Read|WebFetch", "hooks": [call(5)]]],
+					"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(5)]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [call(900)]], ["matcher": "SubagentHandback", "hooks": [call(5)]], ["matcher": "ExitPlanMode", "hooks": [call(5)]], ["matcher": "Grep", "hooks": [call(5)]]],
+					"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(30)]], ["matcher": "Bash", "hooks": [call(5)]], ["matcher": "Read|WebFetch", "hooks": [call(5)]], ["matcher": "Agent|Task", "hooks": [call(5)]]],
 					"PostToolUseFailure": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task|Grep", "hooks": [call(5)]]]]
 				}
 			}
@@ -71,11 +71,9 @@ extension Tools {
 				return ["SessionStart": [["hooks": [ask]]], "UserPromptSubmit": [["hooks": [ask]]]]
 			}
 			if side == .slycbar {
-				let tools = "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task|Grep"
 				return ["UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]],
-					"PreToolUse": [["matcher": tools, "hooks": [call(5)]]],
-					"PostToolUse": [["matcher": "Agent|Task", "hooks": [call(5)]]],
-					"PostToolUseFailure": [["matcher": tools, "hooks": [call(5)]]]]
+					"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task", "hooks": [call(5)]]],
+					"PostToolUse": [["matcher": "Agent|Task", "hooks": [call(5)]]]]
 			}
 			return [:]
 		}

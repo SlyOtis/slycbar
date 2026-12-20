@@ -6,6 +6,8 @@ import Space
 
 enum Guard {
 	static let writes = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+	/// The tools the repeated call guard never held: a plan, a question and a hand back are asked once by design.
+	static let unrepeated = ["ExitPlanMode", "AskUserQuestion", "SubagentHandback"]
 	static let patience = 3.0
 
 	final class Held<T>: @unchecked Sendable {
@@ -623,6 +625,8 @@ enum Guard {
 		}
 		let mine = { (name: String) in part.isEmpty || part == name }
 		let tasksOn = mine("tasks") && Consent.allows(here, "tasks"), memoryOn = mine("memory"), graphsOn = mine("graphs")
+		// The clear guard, the repeated call guard and the poll note steer a session: they belong to the tasks part and to the call without a part.
+		let steers = mine("tasks")
 		let held = Consent.state(here)
 		if held != "on" {
 			if part.isEmpty, held.isEmpty, event == "SessionStart" || event == "UserPromptSubmit", let ask = Memory.context(event, Consent.question(here)) {
@@ -662,12 +666,18 @@ enum Guard {
 				Base.say(Base.text(["decision": "block", "reason": loose] as Json))
 				return 0
 			}
+			if steers, let said = Context.hook(event, tool, input, recalled, tasks: Consent.allows(here, "tasks")) {
+				recalled = said
+			}
 			if let said = recalled {
 				Base.say(said)
 			}
 			guard event == "SessionStart" else { return 0 }
 		}
 		if event == "PostToolUseFailure" {
+			if steers, let hint = repeated(sid, input["agent_id"] as? String ?? "", tool, fields, true).warn {
+				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUseFailure", "additionalContext": hint]] as Json))
+			}
 			if tasksOn {
 				Tasks.gated(tool, fields, input["error"] as? String ?? "", sid)
 			}
@@ -678,6 +688,18 @@ enum Guard {
 			return 0
 		}
 		if event == "PreToolUse" {
+			var notes: [String] = []
+			if steers {
+				if !unrepeated.contains(tool) {
+					let again = repeated(sid, input["agent_id"] as? String ?? "", tool, fields, false)
+					if let reason = again.deny {
+						Base.say(deny(reason))
+						return 0
+					}
+					if let warn = again.warn { notes.append(warn) }
+				}
+				if tool == "Bash", let note = polls(fields) { notes.append(note) }
+			}
 			if tasksOn, tool == "Bash" || writes.contains(tool), let found = docs(tool, fields, path, cwd, input["transcript_path"] as? String ?? ""), reviewing(here) {
 				Base.say(found.ask ? ask(found.reason) : deny(found.reason))
 				return 0
@@ -686,7 +708,6 @@ enum Guard {
 				Base.say(deny(reason))
 				return 0
 			}
-			var notes: [String] = []
 			if tasksOn, writes.contains(tool), !path.isEmpty, let reason = deadline(left(), nil as String?, { fence(path) }) {
 				Base.say(deny(reason))
 				return 0
@@ -710,6 +731,12 @@ enum Guard {
 				Review.snap(sid, path, nil)
 				return 0
 			}
+		}
+		if event == "PostToolUse", tool == "Agent" || tool == "Task" {
+			if steers, let said = Context.hook(event, tool, input, nil, tasks: Consent.allows(here, "tasks")) {
+				Base.say(said)
+			}
+			return 0
 		}
 		guard tasksOn else { return 0 }
 		if event == "PostToolUse", tool == "Read" || tool == "WebFetch" {

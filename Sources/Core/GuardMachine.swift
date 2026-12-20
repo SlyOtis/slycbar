@@ -13,9 +13,7 @@ extension Guard {
 		let event = named == "BeforeTool" ? "PreToolUse" : named == "AfterTool" ? "PostToolUse" : named
 		let tool = input["tool_name"] as? String ?? ""
 		let cwd = input["cwd"] as? String ?? ""
-		let here = cwd.isEmpty ? FileManager.default.currentDirectoryPath : cwd
 		let fields = input["tool_input"] as? Json ?? [:]
-		let agent = input["agent_id"] as? String ?? ""
 		func deny(_ reason: String) -> String {
 			Base.text((gemini ? ["decision": "deny", "reason": reason] : ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason]]) as Json)
 		}
@@ -29,13 +27,6 @@ extension Guard {
 			let path = fields["file_path"] as? String ?? fields["notebook_path"] as? String ?? ""
 			let wrote = !path.isEmpty && tool != "Read"
 			var notes: [String] = []
-			let again = repeated(sid, agent, tool, fields, false)
-			if let reason = again.deny {
-				Base.say(deny(reason))
-				return 0
-			}
-			if let warn = again.warn { notes.append(warn) }
-			if tool == "Bash", let note = polls(fields) { notes.append(note) }
 			var texts = [fields["content"], fields["new_string"], fields["new_source"]].compactMap { $0 as? String }
 			texts += (fields["edits"] as? [Json] ?? []).compactMap { $0["new_string"] as? String }
 			let bytes = texts.reduce(0) { $0 + $1.utf8.count }
@@ -58,14 +49,6 @@ extension Guard {
 			}
 			if !notes.isEmpty {
 				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": named, "additionalContext": notes.joined(separator: "\n\n")]] as Json))
-			}
-		case "PostToolUseFailure":
-			if let hint = repeated(sid, agent, tool, fields, true).warn {
-				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUseFailure", "additionalContext": hint]] as Json))
-			}
-		case "UserPromptSubmit", "Stop", "PostToolUse":
-			if let said = Context.hook(event, tool, input, nil, compacts: Consent.state(here) == "on", tasks: Consent.allows(here, "tasks")) {
-				Base.say(said)
 			}
 		default:
 			break

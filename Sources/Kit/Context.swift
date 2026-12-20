@@ -64,7 +64,7 @@ public enum Context {
 		return (decide(tokens, compact, clear, held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
 	}
 
-	public static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, compacts: Bool = true, tasks: Bool = true) -> String? {
+	public static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, tasks: Bool = true) -> String? {
 		let sid = input["session_id"] as? String ?? ""
 		guard !sid.isEmpty, let log = input["transcript_path"] as? String, !log.isEmpty else { return said }
 		guard ["UserPromptSubmit", "Stop"].contains(event) || (event == "PostToolUse" && ["Agent", "Task"].contains(tool)) else { return said }
@@ -72,8 +72,7 @@ public enum Context {
 		let held = Base.read(file).trimmingCharacters(in: .newlines).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
 		let was = held.first ?? ""
 		let told = held.count > 1 ? held[1] : ""
-		var now = signal(log, sid)
-		if !compacts, now.state == "compact" { now.state = "" }
+		let now = signal(log, sid)
 		// One signal per threshold crossing: what was told stays told until the size falls back under the threshold.
 		let speak = event == "UserPromptSubmit" && !now.state.isEmpty && told != now.state
 		let record = [now.state, speak ? now.state : now.state.isEmpty ? "" : told].joined(separator: "\t")
