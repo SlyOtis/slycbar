@@ -53,3 +53,22 @@ import Testing
 	#expect(!targets.contains(fx + "/.cargo/small"))
 	#expect(rows.allSatisfy { $0.kind == "cache" || $0.kind == "stale" })
 }
+
+@Test func groupsCarryOneCommandEach() {
+	let rows = [
+		Space.Row(kind: "cache", kb: 100, action: "rm", target: "/a/b\"c", why: "w", group: "tool caches"),
+		Space.Row(kind: "cache", kb: 50, action: "run", target: "go clean -cache", why: "w", group: "package caches"),
+		Space.Row(kind: "cache", kb: 50, action: "run", target: "go clean -cache", why: "again", group: "package caches"),
+		Space.Row(kind: "data", kb: 900, action: "run", target: "docker volume rm aa bb ", why: "w", group: "docker volumes"),
+		Space.Row(kind: "orphan", kb: 5, action: "kill", target: "12 34 ", why: "w", group: "processes"),
+		Space.Row(kind: "stale", kb: 1, action: "none", target: "x", why: "w", group: "nothing"),
+	]
+	let groups = Space.groups(rows)
+	#expect(groups.map { $0.name } == ["docker volumes", "package caches", "tool caches", "processes"])
+	#expect(groups[0].command == "docker volume rm aa bb ")
+	#expect(groups[0].cost == "the data in them is gone")
+	#expect(groups[2].command == "rm -rf \"/a/b\\\"c\"")
+	#expect(groups[1].count == 1 && groups[1].kb == 100 && groups[1].targets == ["go clean -cache"])
+	#expect(groups[3].command == "kill 12 34")
+	#expect(Space.command("none", "x") == nil)
+}

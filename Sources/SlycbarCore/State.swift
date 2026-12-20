@@ -20,6 +20,15 @@ extension State {
 		return all
 	}
 
+	static func groups(_ found: [[String]]) -> [Json] {
+		let listed = found.filter { $0.count > 5 && $0[0] == "row" }.map {
+			Space.Row(kind: $0[1], kb: Int(Double($0[2]) ?? 0), action: $0[3], target: $0[4], why: $0[5], group: $0.count > 6 ? $0[6] : nil)
+		}
+		return Space.groups(listed).map {
+			["name": $0.name, "cost": $0.cost, "kb": $0.kb, "count": $0.count, "command": $0.command, "targets": $0.targets] as Json
+		}
+	}
+
 	public static func state() -> Int32 {
 		Accounts.sync()
 		let fm = FileManager.default
@@ -88,7 +97,8 @@ extension State {
 		let all: Json = ["accounts": accounts, "subscriptions": subscriptions, "active": active, "bar": bar, "sessions": sessions,
 			"resources": ["at": Int(feed("resources").at), "check": checks, "agents": agents, "rows": res.filter { $0.first == "row" }.map(row)] as Json,
 			"space": ["at": Int(feed("space").at), "scanning": Base.alive(pid), "asking": Base.alive(Int(feed("doctor.pid").body) ?? 0),
-				"rows": (rows(feed("space").body) + rows(feed("doctor").body)).map(row)] as Json]
+				"rows": (rows(feed("space").body) + rows(feed("doctor").body)).map(row),
+				"groups": groups(rows(feed("space").body) + rows(feed("doctor").body))] as Json]
 		Base.say(Base.text(all, pretty: true))
 		return 0
 	}
@@ -133,9 +143,25 @@ extension State {
 
 	public static func space() -> Int32 {
 		put("space.pid", String(ProcessInfo.processInfo.processIdentifier))
-		let out = Space.candidates(days: nil).map { ["row", $0.kind, String($0.kb), $0.action, $0.target, $0.why, $0.group.isEmpty ? $0.kind : $0.group].joined(separator: "\t") }
-		put("space", out.isEmpty ? "" : out.joined(separator: "\n") + "\n")
-		put("space.pid", nil)
+		defer { put("space.pid", nil) }
+		setpriority(PRIO_PROCESS, 0, 10)
+		let old = rows(feed("space").body)
+		var fresh: [String] = []
+		var seen: Set<String> = []
+		var last = ""
+		func publish(_ complete: Bool) {
+			let kept = complete ? [] : old.filter { !seen.contains($0.count > 6 ? $0[6] : "") }.map { $0.joined(separator: "\t") }
+			let all = fresh + kept
+			put("space", all.isEmpty ? "" : all.joined(separator: "\n") + "\n")
+		}
+		let complete = Space.scan(days: nil) { row in
+			let group = row.group.isEmpty ? row.kind : row.group
+			if group != last, !last.isEmpty { publish(false) }
+			last = group
+			seen.insert(group)
+			fresh.append(["row", row.kind, String(row.kb), row.action, row.target, row.why, group].joined(separator: "\t"))
+		}
+		publish(complete)
 		return 0
 	}
 

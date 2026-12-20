@@ -61,10 +61,20 @@ struct Reading: Decodable {
 		let agents: Double?
 		let rows: [Row]
 	}
+	struct Group: Decodable, Identifiable {
+		let name: String
+		let cost: String
+		let kb: Double
+		let count: Int
+		let command: String
+		let targets: [String]
+		var id: String { name }
+	}
 	struct Space: Decodable {
 		let at: Double?
 		let scanning: Bool?
 		let asking: Bool?
+		let groups: [Group]?
 		let rows: [Row]
 	}
 	struct Subscription: Decodable, Identifiable {
@@ -773,6 +783,7 @@ struct Resources: View {
 						}
 						let agents = Int(r.agents ?? 0)
 						Text("\(agents) claude \(agents == 1 ? "session" : "sessions") running").font(.system(size: 10)).foregroundStyle(Ink.dim)
+						Disk(model: model, groups: space?.groups ?? [], check: r.check.first { $0.name == "disk" })
 						if model.sort != "disk" {
 							Listed(model: model, rows: r.rows, space: false, by: model.sort)
 						}
@@ -788,6 +799,77 @@ struct Resources: View {
 					}
 				}
 			}
+		}
+	}
+}
+
+struct Disk: View {
+	@ObservedObject var model: Model
+	let groups: [Reading.Group]
+	let check: Reading.Check?
+	@State private var copied = ""
+
+	var low: Bool { check?.over == true }
+
+	func confirm(_ group: Reading.Group) -> Bool {
+		let alert = NSAlert()
+		alert.messageText = "Run \(group.name), \(size(group.kb))?"
+		alert.informativeText = (group.cost.isEmpty ? "" : group.cost.prefix(1).uppercased() + group.cost.dropFirst() + ".\n\n") + String(group.command.prefix(1200))
+		alert.addButton(withTitle: "Run")
+		alert.addButton(withTitle: "Cancel")
+		return alert.runModal() == .alertFirstButtonReturn
+	}
+
+	func copy(_ group: Reading.Group) {
+		NSPasteboard.general.clearContents()
+		NSPasteboard.general.setString(group.command, forType: .string)
+	}
+
+	func line(_ group: Reading.Group) -> some View {
+		VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 8) {
+				Text(group.name.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.6)
+				Text(size(group.kb)).font(.system(size: 11, weight: .semibold))
+				if group.count > 1 {
+					Text("\(group.count) commands").font(.system(size: 10)).foregroundStyle(Ink.dim)
+				}
+				Spacer(minLength: 0)
+				Pill(title: copied == group.name ? "copied" : "copy") {
+					copy(group)
+					copied = group.name
+				}
+				.help("Copy the command, paste it in a terminal")
+				Pill(title: "run") {
+					if confirm(group) { model.free(group.targets) }
+				}
+				.help("Asks first, then runs \(group.count) \(group.count == 1 ? "command" : "commands")")
+			}
+			Text(group.command).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(2).truncationMode(.middle)
+				.textSelection(.enabled)
+		}
+		.padding(EdgeInsets(top: 4.5, leading: 9, bottom: 4.5, trailing: 6))
+		.background(Ink.hover)
+		.clipShape(RoundedRectangle(cornerRadius: 8))
+		.opacity(group.targets.allSatisfy { model.going.contains($0) } ? 0.35 : 1)
+	}
+
+	var body: some View {
+		if !groups.isEmpty {
+			let can = groups.reduce(0) { $0 + $1.kb }
+			VStack(alignment: .leading, spacing: 4) {
+				HStack {
+					Text((low ? "disk is low" : "disk").uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.6)
+						.foregroundStyle(low ? Ink.bad : Ink.dim)
+					Spacer(minLength: 0)
+					Text((check.map { "\(size($0.value * 1024)) free, limit \(size($0.limit * 1024)) · " } ?? "") + "\(size(can)) can go")
+						.font(.system(size: 10)).foregroundStyle(Ink.dim)
+				}
+				ForEach(low ? groups : Array(groups.prefix(4))) { group in
+					line(group)
+				}
+			}
+			.padding(low ? 6 : 0)
+			.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(low ? Ink.bad : Color.clear, lineWidth: 1))
 		}
 	}
 }
@@ -1587,6 +1669,11 @@ public final class Host: NSObject, NSWindowDelegate, WKScriptMessageHandler {
 
 	func tick() {
 		ticks += 1
+		let space = model.reading.space
+		let low = model.reading.resources?.check.contains { $0.name == "disk" && $0.over } == true
+		if !last.isEmpty, scanning?.isRunning != true, space?.scanning != true, Date().timeIntervalSince1970 - (space?.at ?? 0) > (low ? 600 : 3600) {
+			ask(.space)
+		}
 		if win.isVisible || ticks % 3 == 0 {
 			load()
 		}

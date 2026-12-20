@@ -85,36 +85,7 @@ extension Work {
 			}
 		}
 
-		if docker() {
-			var ids = ""
-			for l in lines(sh("docker", ["ps", "-a", "-f", "status=exited", "-f", "status=created", "--format", "{{.ID}}\\t{{.Label \"com.docker.compose.project.working_dir\"}}"]).out) {
-				let t = cut(l, by: 9, keep: false)
-				let dir = t.dropFirst().joined(separator: "\t")
-				if !dir.isEmpty, inuse(dir) { continue }
-				ids += at(t, 0) + " "
-			}
-			if !ids.isEmpty { emit(row("stale", "0", "run", "docker rm \(ids)", "stopped containers outside active projects", "docker")) }
-			for l in lines(sh("docker", ["system", "df", "--format", "{{.Type}}\\t{{.Reclaimable}}"]).out) {
-				let t = tabs(l)
-				let v = at(cut(at(t, 1), by: 32), 0)
-				let n = num(v)
-				let kb = v.contains("GB") ? Int(n * 1048576) : v.contains("MB") ? Int(n * 1024) : Int(n)
-				guard kb > 0 else { continue }
-				if at(t, 0) == "Images" { emit(row("cache", "\(kb)", "run", "docker image prune -af", "unused docker images", "docker")) }
-				if at(t, 0) == "Build Cache" { emit(row("cache", "\(kb)", "run", "docker builder prune -af", "docker build cache", "docker")) }
-			}
-			var spare: [(name: String, kb: Int)] = []
-			for v in volumes() where Double(v.links) == 0 && hit(Work.hex, v.name) {
-				var p = sh("docker", ["volume", "inspect", v.name, "--format", "{{index .Labels \"com.docker.compose.project\"}}"]).out
-				while p.hasSuffix("\n") { p.removeLast() }
-				if !p.isEmpty, let r = re("/" + p + "$"), active.contains(where: { hit(r, $0) }) { continue }
-				spare.append((v.name, v.kb))
-			}
-			if !spare.isEmpty {
-				emit(row("data", "\(spare.reduce(0) { $0 + $1.kb })", "run", "docker volume rm \(spare.map { $0.name + " " }.joined())",
-					"\(spare.count) anonymous docker volumes no container uses, named project volumes are never listed", "docker volumes"))
-			}
-		}
+		dockerRows(emit)
 
 		try tree()
 		let builds = build(days, show: false)
@@ -225,6 +196,38 @@ extension Work {
 		}
 
 		redundant(emit)
+	}
+
+	func dockerRows(_ emit: Emit) {
+		guard docker() else { return }
+		var ids = ""
+		for l in lines(sh("docker", ["ps", "-a", "-f", "status=exited", "-f", "status=created", "--format", "{{.ID}}\\t{{.Label \"com.docker.compose.project.working_dir\"}}"]).out) {
+			let t = cut(l, by: 9, keep: false)
+			let dir = t.dropFirst().joined(separator: "\t")
+			if !dir.isEmpty, inuse(dir) { continue }
+			ids += at(t, 0) + " "
+		}
+		if !ids.isEmpty { emit(row("stale", "0", "run", "docker rm \(ids)", "stopped containers outside active projects", "docker")) }
+		for l in lines(sh("docker", ["system", "df", "--format", "{{.Type}}\\t{{.Reclaimable}}"]).out) {
+			let t = tabs(l)
+			let v = at(cut(at(t, 1), by: 32), 0)
+			let n = num(v)
+			let kb = v.contains("GB") ? Int(n * 1048576) : v.contains("MB") ? Int(n * 1024) : Int(n)
+			guard kb > 0 else { continue }
+			if at(t, 0) == "Images" { emit(row("cache", "\(kb)", "run", "docker image prune -af", "unused docker images", "docker")) }
+			if at(t, 0) == "Build Cache" { emit(row("cache", "\(kb)", "run", "docker builder prune -af", "docker build cache", "docker")) }
+		}
+		var spare: [(name: String, kb: Int)] = []
+		let project = volumeProjects()
+		for v in volumes() where Double(v.links) == 0 && hit(Work.hex, v.name) {
+			let p = project[v.name] ?? ""
+			if !p.isEmpty, let r = re("/" + p + "$"), active.contains(where: { hit(r, $0) }) { continue }
+			spare.append((v.name, v.kb))
+		}
+		if !spare.isEmpty {
+			emit(row("data", "\(spare.reduce(0) { $0 + $1.kb })", "run", "docker volume rm \(spare.map { $0.name + " " }.joined())",
+				"\(spare.count) anonymous docker volumes no container uses, named project volumes are never listed", "docker volumes"))
+		}
 	}
 
 	func worktrees(_ emit: Emit) {

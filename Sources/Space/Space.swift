@@ -49,12 +49,24 @@ public enum Space {
 		return rows
 	}
 
-	public static func candidates(days: Int?) -> [Row] {
+	public static func candidates(days: Int?, each: ((Row) -> Void)? = nil) -> [Row] {
+		var rows: [Row] = []
+		_ = scan(days: days) {
+			rows.append($0)
+			each?($0)
+		}
+		return rows
+	}
+
+	public static func scan(days: Int?, _ each: (Row) -> Void) -> Bool {
 		let w = Work()
 		w.quiet = true
-		var rows: [Row] = []
-		try? w.candidates(days.map { "\($0)" } ?? "") { rows.append($0) }
-		return rows
+		do {
+			try w.candidates(days.map { "\($0)" } ?? "", each)
+			return true
+		} catch {
+			return false
+		}
 	}
 
 	static func usage() -> Halt {

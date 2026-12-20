@@ -76,36 +76,7 @@ extension Space {
 			""")
 			return 2
 		}
-		let groups = [
-			("processes", "nothing is lost, each starts again when it is needed"),
-			("servers", "the server stops, it is started again with its recipe"),
-			("containers", "the container stops, its volumes and data stay"),
-			("open applications", "the application quits, it opens again when it is asked for"),
-			("sessions", "the session ends, its transcript stays and claude --continue resumes it"),
-			("rogue sessions", "the session ends, its transcript stays and claude --continue resumes it from ghostty"),
-			("trash", "already thrown away"),
-			("temp files", "left behind by a program that is done with them"),
-			("logs", "the history in them is gone, programs write new ones"),
-			("package caches", "downloaded again on the next install or build"),
-			("browser caches", "downloaded again on the next run"),
-			("tool caches", "rebuilt by the tool on its next run"),
-			("app caches", "rebuilt by the application when it runs next, it starts slower once"),
-			("docker", "images and layers are pulled or built again"),
-			("worktrees", "the branch keeps every commit"),
-			("build folders", "built again on the next build"),
-			("toolchains and images", "downloaded again when something asks for them"),
-			("applications", "installed again from its source, settings under Library stay"),
-			("browser profiles", "the logins in them are gone"),
-			("transcripts", "the session can no longer be resumed"),
-			("projects", "cloned again from the remote"),
-			("installers", "downloaded again if the source still has them"),
-			("emulators", "the saved state is gone"),
-			("docker volumes", "the data in them is gone"),
-			("files", "gone for good"),
-			("folders", "gone for good"),
-			("unpushed projects", "work that is on no remote is gone for good"),
-			("", ""),
-		]
+		let groups = Space.costs
 		var rank: [String: Int] = [:]
 		var cost: [String: String] = [:]
 		for (n, g) in groups.enumerated() {
@@ -158,15 +129,9 @@ extension Space {
 				group = at(v, 4)
 				note = at(v, 7)
 			}
-			guard action == "kill" || action == "rm" || action == "run" else { continue }
+			guard let t = command(action, at(v, 3)) else { continue }
 			guard seen.insert(action + "\t" + at(v, 3)).inserted else { continue }
-			var t = at(v, 3)
 			let w = at(v, 6)
-			if action == "kill" {
-				while t.hasSuffix(" ") { t.removeLast() }
-				t = "kill " + t
-			}
-			if action == "rm" { t = "rm -rf \"" + t.replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
 			if count[w] == nil { order.append(w) }
 			count[w, default: 0] += 1
 			kb[w, default: 0] += num(at(v, 5))
@@ -175,5 +140,86 @@ extension Space {
 		}
 		flush()
 		return 0
+	}
+}
+
+extension Space {
+	static let costs: [(String, String)] = [
+		("processes", "nothing is lost, each starts again when it is needed"),
+		("servers", "the server stops, it is started again with its recipe"),
+		("containers", "the container stops, its volumes and data stay"),
+		("open applications", "the application quits, it opens again when it is asked for"),
+		("sessions", "the session ends, its transcript stays and claude --continue resumes it"),
+		("rogue sessions", "the session ends, its transcript stays and claude --continue resumes it from ghostty"),
+		("trash", "already thrown away"),
+		("temp files", "left behind by a program that is done with them"),
+		("logs", "the history in them is gone, programs write new ones"),
+		("package caches", "downloaded again on the next install or build"),
+		("browser caches", "downloaded again on the next run"),
+		("tool caches", "rebuilt by the tool on its next run"),
+		("app caches", "rebuilt by the application when it runs next, it starts slower once"),
+		("docker", "images and layers are pulled or built again"),
+		("worktrees", "the branch keeps every commit"),
+		("build folders", "built again on the next build"),
+		("toolchains and images", "downloaded again when something asks for them"),
+		("applications", "installed again from its source, settings under Library stay"),
+		("browser profiles", "the logins in them are gone"),
+		("transcripts", "the session can no longer be resumed"),
+		("projects", "cloned again from the remote"),
+		("installers", "downloaded again if the source still has them"),
+		("emulators", "the saved state is gone"),
+		("docker volumes", "the data in them is gone"),
+		("files", "gone for good"),
+		("folders", "gone for good"),
+		("unpushed projects", "work that is on no remote is gone for good"),
+		("", ""),
+	]
+
+	public struct Group {
+		public let name: String
+		public let cost: String
+		public let kb: Int
+		public let count: Int
+		public let command: String
+		public let targets: [String]
+	}
+
+	public static func command(_ action: String, _ target: String) -> String? {
+		switch action {
+		case "kill":
+			var t = target
+			while t.hasSuffix(" ") { t.removeLast() }
+			return "kill " + t
+		case "rm":
+			return "rm -rf \"" + target.replacingOccurrences(of: "\"", with: "\\\"") + "\""
+		case "run":
+			return target
+		default:
+			return nil
+		}
+	}
+
+	public static func groups(_ rows: [Row]) -> [Group] {
+		var order: [String] = []
+		var held: [String: [Row]] = [:]
+		for r in rows {
+			if held[r.group] == nil { order.append(r.group) }
+			held[r.group, default: []].append(r)
+		}
+		let cost = Dictionary(costs, uniquingKeysWith: { a, _ in a })
+		var out: [Group] = []
+		for name in order {
+			var seen: Set<String> = []
+			var cmds: [String] = []
+			var targets: [String] = []
+			for r in held[name] ?? [] {
+				guard let c = command(r.action, r.target), seen.insert(c).inserted else { continue }
+				cmds.append(c)
+				targets.append(r.target)
+			}
+			guard !cmds.isEmpty else { continue }
+			out.append(Group(name: name, cost: cost[name] ?? "", kb: (held[name] ?? []).reduce(0) { $0 + $1.kb }, count: cmds.count, command: cmds.joined(separator: "\n"), targets: targets))
+		}
+		return out.sorted { $0.kb != $1.kb ? $0.kb > $1.kb : before($0.name, $1.name) }
 	}
 }

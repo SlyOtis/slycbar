@@ -80,6 +80,15 @@ extension Work {
 		return r
 	}
 
+	func volumeProjects() -> [String: String] {
+		var r: [String: String] = [:]
+		for l in lines(sh("docker", ["volume", "ls", "--format", "{{.Name}}\\t{{.Label \"com.docker.compose.project\"}}"]).out) {
+			let t = tabs(l)
+			if !at(t, 1).isEmpty { r[at(t, 0)] = at(t, 1) }
+		}
+		return r
+	}
+
 	func files(_ found: String) -> [String] {
 		let paths = cut(found, by: 0, keep: false)
 		var r: [String] = []
