@@ -515,6 +515,7 @@ public final class GraphStore {
 		let queue = DispatchQueue(label: "slycbar.graph")
 		let waiting = NSCondition()
 		var free: [Connection] = []
+		var live = 0
 		var listener: Int32 = -1
 		var running = false
 
@@ -556,6 +557,7 @@ public final class GraphStore {
 			while pool.count < size, let more = Connection(cluster.info) { pool.append(more) }
 			waiting.lock()
 			free = pool
+			live = pool.count
 			waiting.broadcast()
 			waiting.unlock()
 			if let links { first.importLinks(from: links) }
@@ -592,14 +594,28 @@ public final class GraphStore {
 			waiting.lock()
 			defer { waiting.unlock() }
 			while free.isEmpty {
-				guard running, waiting.wait(until: Date().addingTimeInterval(15)) else { return nil }
+				guard running else { return nil }
+				if live < size {
+					live += 1
+					waiting.unlock()
+					let made = Connection(cluster.info)
+					waiting.lock()
+					if let made { return made }
+					live -= 1
+				}
+				guard waiting.wait(until: Date().addingTimeInterval(15)) else { return nil }
 			}
 			return free.removeLast()
 		}
 
 		func give(_ used: Connection) {
-			guard used.lib.status(used.conn) == 0 else { return }
 			waiting.lock()
+			guard used.lib.status(used.conn) == 0 else {
+				live -= 1
+				waiting.signal()
+				waiting.unlock()
+				return
+			}
 			free.append(used)
 			waiting.signal()
 			waiting.unlock()

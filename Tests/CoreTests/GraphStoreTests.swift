@@ -140,6 +140,24 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		#expect(alone.rows("SELECT count(*) FROM edges WHERE project = 7001").first?.int(0) == 2)
 	}
 
+	@Test func ownerRefillsItsPoolWhenTheServerDropsItsConnections() throws {
+		let home = clusterHome(alone: true)
+		defer { clusterDiscard(home) }
+		let owner = GraphStore.Owner(home, links: nil)
+		owner.start()
+		let cluster = Cluster(home)
+		#expect(awaited { FileManager.default.fileExists(atPath: cluster.owner) })
+		let client = try #require(GraphStore(home))
+		#expect(client.remote)
+		let direct = try #require(GraphStore(home, remote: false))
+		#expect(direct.exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = '\(cluster.database)'"))
+		let started = Date()
+		for _ in 0..<8 { _ = client.rows("SELECT 1") }
+		#expect(client.rows("SELECT 1").first?.int(0) == 1)
+		#expect(Date().timeIntervalSince(started) < 10)
+		owner.stop()
+	}
+
 	@Test func migrationsBuildTheTablesOnceAndRevisionsOnlyGrow() throws {
 		let home = clusterHome()
 		defer { clusterDiscard(home) }
