@@ -4,11 +4,11 @@
 
 <p align="center"><b>sly · cee · bar</b>, said like <i>Zanzibar</i>: /ˈslaɪ siː bɑːr/</p>
 
-<p align="center">The machine side of Claude Code on your Mac: a status line, a menu bar tray, a desktop widget, every agent account you are logged in to with its limits, and a guard that keeps the machine and the context in check.</p>
+<p align="center">The monitor for Claude Code on your Mac: a status line, a menu bar tray, a desktop widget, every agent account you are logged in to with its limits, and the resources with their cleanup.</p>
 
 ---
 
-slycbar watches. It is the owl in the menu bar that knows how much of your Claude week is left, which session is stuck, which dev server has eaten 14 GB, and when a context has grown too big to be worth keeping. It does not write code and it does not plan work; that is [Slyed](../slyed/README.md), its sibling.
+slycbar watches. It is the owl in the menu bar that knows how much of your Claude week is left, which session is stuck, which dev server has eaten 14 GB, and when the disk is too full to write. slycbar only monitors, cleans and shows the overview: the status line, the tray, the widget, the accounts and limits as they show there, the resources and the Storage doctor with their cleanup. Everything else, the editor, the plans, the tasks, memory and the guards that steer a session, is [Slyed](../slyed/README.md), its sibling.
 
 ## What it does
 
@@ -20,7 +20,7 @@ slycbar watches. It is the owl in the menu bar that knows how much of your Claud
 | Subscriptions | `slycbar subscriptions` finds every agent this Mac is logged in to: Claude, Codex, Gemini CLI, Antigravity, Cursor, GitHub Copilot, opencode, pi, Continue, Cline and Ollama, with the account, the plan and the limits where a local source gives them. No token is ever printed. |
 | Accounts | Several Claude logins kept in the keychain; a click switches Claude Code between them without a new login and without losing a session. |
 | Space | `slycbar space` finds what takes disk, memory and cpu and turns what can go into copyable commands. Nothing is removed for you. |
-| Guard | The `slycbar` plugin refuses a write when the disk is full, refuses a command that polls, names a call repeated in a loop, and says `clear now` or `compact now` when the context is no longer worth its tokens. |
+| Machine guard | `slycbar guard` refuses a write when the disk is full and tells a session once in ten minutes when cpu, memory or disk is over its limit. Today the same hook also runs the repeated call guard, the poll refusal and the clear guard; they steer a session, which is Slyed's work, and are moving to `slyed guard`. |
 
 ## Install
 
@@ -53,7 +53,7 @@ The status line, in `~/.claude/settings.json`:
 
 ## The plugin, per repo and per session
 
-`slycbar plugin install` installs `slycbar@slycbar`: the skills `slycbar` and `space-n-resources` and the machine guard, with no MCP server, so it costs a session nothing until a hook has something to say. It is on at user level, because the machine is the same in every folder.
+`slycbar plugin install` installs `slycbar@slycbar`: the skills `slycbar` and `space-n-resources` and the machine guard above, with no MCP server, so it costs a session nothing until a hook has something to say. It is on at user level, because the machine is the same in every folder.
 
 ```
 slycbar plugin off --root ~/Projects/quiet    off in one repo, in its .claude/settings.local.json
@@ -74,7 +74,8 @@ slycbar refresh [email]               read the limits of one Claude account, or 
 slycbar use <email>                   switch the signed in Claude account
 slycbar login                         add a Claude account
 slycbar forget <email>                drop an account that is not in use
-slycbar agents list|get|read|prompt|wait|explain   the running sessions and their state
+slycbar agents list|get|read|wait|explain   the running sessions and their state
+slycbar agents prompt                 a message into a session; Slyed's work, still answered here today
 slycbar open                          show the tray
 slycbar space <command>               disk, memory and cpu analysis
 slycbar statusline                    the status line, run by Claude Code

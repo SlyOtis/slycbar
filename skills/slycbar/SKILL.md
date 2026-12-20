@@ -1,12 +1,12 @@
 ---
 name: slycbar
-description: Drives slycbar, the machine side of Claude Code on this Mac, through its slycbar cli: the status line, the menu bar tray, the desktop widget, the Claude accounts with their 5h, 7d and fable limits, every other agent account the Mac is logged in to, the running sessions, cpu, memory and disk, and the machine guard. Use when asked to read the Claude accounts or their limits, to switch or refresh a Claude account, to list the agent subscriptions on this Mac, to see which running sessions are working, blocked or idle and why, to read what a session last said, send it a message or wait for it to reach a state, to open the tray, to switch the slycbar plugin off or on in a folder or a session, or to rebuild and reinstall slycbar.
+description: Drives slycbar, the monitor of Claude Code on this Mac, through its slycbar cli: the status line, the menu bar tray, the desktop widget, the Claude accounts with their 5h, 7d and fable limits, every other agent account the Mac is logged in to, the running sessions, cpu, memory and disk with their cleanup, and the disk, cpu and memory guard. Use when asked to read the Claude accounts or their limits, to switch or refresh a Claude account, to list the agent subscriptions on this Mac, to see which running sessions are working, blocked or idle and why, to read what a session last said, send it a message or wait for it to reach a state, to open the tray, to switch the slycbar plugin off or on in a folder or a session, or to rebuild and reinstall slycbar.
 allowed-tools: Bash(slycbar *)
 ---
 
 # slycbar
 
-slycbar is said "sly-cee-bar", like Zanzibar. One cli, `slycbar <command>`. It prints json in a pipe or plain lines in a terminal on stdout, and errors on stderr. The editor, the board, memory, the index and plan review are Slyed, the `slyed` skill and the `slyed` cli; a Slyed command given to `slycbar` is handed to `slyed`.
+slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and shows the overview: the status line, the tray, the widget, the accounts and limits, the resources and the Storage doctor. One cli, `slycbar <command>`. It prints json in a pipe or plain lines in a terminal on stdout, and errors on stderr. Everything else, the editor, the board, memory, the index, plan review and the guards that steer a session, is Slyed, the `slyed` skill and the `slyed` cli; a Slyed command given to `slycbar` is handed to `slyed`.
 
 ## Read state
 
@@ -46,7 +46,7 @@ slycbar agents prompt <agent> <text>              the text sent to the session a
 slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of the states; exit 3 when the seconds pass, 600 by default
 ```
 
-`<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment.
+`<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment. Watching a session is slycbar's; `agents prompt`, a message into a session, is Slyed's work and is answered here until it moves to the `slyed` cli.
 
 ## Act
 
@@ -57,9 +57,9 @@ slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of
 
 ## The plugin
 
-`slycbar plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]` installs the `slycbar@slycbar` plugin: the skills `slycbar` and `space-n-resources` and the machine guard, with no MCP server. For Claude Code it is on at user level. `slycbar plugin status` says whether it is current.
+`slycbar plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]` installs the `slycbar@slycbar` plugin: the skills `slycbar` and `space-n-resources` and the guard below, with no MCP server. For Claude Code it is on at user level. `slycbar plugin status` says whether it is current.
 
-The machine guard is `slycbar guard` on `PreToolUse`, `PostToolUse` of `Agent` and `Task`, `PostToolUseFailure`, `UserPromptSubmit` and `Stop`:
+The guard today is `slycbar guard` on `PreToolUse`, `PostToolUse` of `Agent` and `Task`, `PostToolUseFailure`, `UserPromptSubmit` and `Stop`. Item 1 is the machine guard, slycbar's own, monitoring and cleaning. Items 2 to 4 steer a session and are Slyed's work; they run here until they move to `slyed guard`.
 
 1. A write is refused while the disk is under its limit, and once in ten minutes a session is told when cpu, memory or disk is over its limit.
 2. The same call five times in a row is refused, three times is named, and the same call failing three times in a row is told once.

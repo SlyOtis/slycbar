@@ -10,8 +10,10 @@
 
 | | Said | What it is | Read |
 | --- | --- | --- | --- |
-| **slycbar** | *sly · cee · bar*, like Zanzibar | The machine side: the status line, the menu bar tray, the desktop widget, every agent account on the Mac with its limits, the resources and the machine guard. | [apps/slycbar](apps/slycbar/README.md) |
-| **Slyed** | like *sled* | The work side: the native editor, plan review hunk by hunk, the board of tasks run by agents, memory, the code index and the `slyed` MCP server. | [apps/slyed](apps/slyed/README.md) |
+| **slycbar** | *sly · cee · bar*, like Zanzibar | The monitor: the status line, the menu bar tray, the desktop widget, every agent account on the Mac with its limits, the resources and the Storage doctor with their cleanup. | [apps/slycbar](apps/slycbar/README.md) |
+| **Slyed** | like *sled* | Everything else: the native editor, plan review hunk by hunk, the board of tasks run by agents, memory, the code index, the warp and changes overlays, the guards that steer a session and the `slyed` MCP server. | [apps/slyed](apps/slyed/README.md) |
+
+The split: slycbar only monitors, cleans and shows the overview; whatever else a session or a project needs is Slyed.
 
 Each has its own app, its own cli, its own plugin and its own logo, and each is switched on or off per repo and per session. They share one store under `~/.slycbar`, and a command given to the wrong cli is handed to the right one.
 
@@ -39,14 +41,14 @@ slyed plugin install
 
 ## Coming from `slybar`
 
-The one cli `slybar` is now two. `~/.local/bin/slybar` stays as a link: a machine command runs in `slycbar`, any other in `slyed`, and each call says the new name on stderr. The old `slycbar@slycbar` plugin with everything in it becomes `slyed@slycbar`, and `slycbar@slycbar` is now the small machine plugin.
+The one cli `slybar` is now two. `~/.local/bin/slybar` stays as a link: a machine command runs in `slycbar`, any other in `slyed`, and each call says the new name on stderr. The old `slycbar@slycbar` plugin with everything in it becomes `slyed@slycbar`, and `slycbar@slycbar` is now the small monitoring plugin.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `Sources/slycbar`, `Sources/slycbarapp`, `Sources/tray`, `Sources/widget`, `Sources/Statusline`, `Sources/Space` | slycbar: the cli, the app, the tray, the widget, the status line and the resources |
-| `Sources/slyed`, `Sources/slyedapp`, `editor/` | Slyed: the cli, the app and its web assets |
+| `Sources/slyed`, `Sources/slyedapp`, `editor/` | Slyed: the cli, the app, the warp and changes overlays and its web assets |
 | `Sources/Core`, `Sources/Kit`, `Sources/Store` | what both share: the commands, the base and the store |
 | `skills/` | the skills; `slycbar` and `space-n-resources` go to the slycbar plugin, the rest to Slyed |
 | `assets/slycbar/`, `editor/icon.png` | the two logos |
