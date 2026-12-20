@@ -34,7 +34,7 @@ just install-slycbar
 slycbar plugin install
 ```
 
-`just install-slycbar` builds and places `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, and the launch agent `no.slytech.slycbar` that keeps the tray running. It also points the Claude Code status line at `slycbar statusline` when it ran the old `slybar statusline`, and leaves `~/.local/bin/slybar` as a link so old hooks and scripts keep working. After the first install, add the widget again from the widget gallery under slycbar, and allow screen recording for slycbar the first time warp or impact asks.
+`just install-slycbar` builds and places `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, and the launch agent `no.slytech.slycbar` that keeps the tray running. It also points the Claude Code status line at `slycbar statusline` when it ran the old `slybar statusline`, and leaves `~/.local/bin/slybar` as a link so old hooks and scripts keep working. After the first install, add the widget again from the widget gallery under slycbar.
 
 The status line, in `~/.claude/settings.json`:
 

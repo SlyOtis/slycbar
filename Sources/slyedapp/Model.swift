@@ -335,6 +335,11 @@ final class Model: ObservableObject {
 		changed()
 	}
 	var warp: () -> Void = {}
+	let replaying = Replay()
+
+	func replay() {
+		replaying.changes(file.isEmpty ? root : file) { self.status = $0 }
+	}
 	@Published var tracked = false
 	@Published var incoming: Int?
 	@Published var status = "" {

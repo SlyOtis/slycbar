@@ -7,7 +7,7 @@ public enum Side: String {
 	var plugin: String { self == .slycbar ? "slycbar@slycbar" : "slyed@slycbar" }
 	public var bin: String { Base.home + "/.local/bin/" + rawValue }
 
-	static let machine: Set = ["open", "state", "refresh", "use", "login", "forget", "resources", "scan", "diagnose", "free", "warp", "widget", "agents", "statusline", "space", "subscriptions"]
+	static let machine: Set = ["open", "state", "refresh", "use", "login", "forget", "resources", "scan", "diagnose", "free", "widget", "agents", "statusline", "space", "subscriptions"]
 
 	public static func of(_ command: String) -> Side? {
 		machine.contains(command) ? .slycbar : ["", "guard", "install", "plugin", "settings", "help", "--help", "-h"].contains(command) ? nil : .slyed

@@ -13,7 +13,7 @@ slycbar is said "sly-cee-bar", like Zanzibar. One cli, `slycbar <command>`. It p
 1. `slycbar state` prints one json object: `accounts` (each Claude account with `email`, `name`, `active`, `subscription`, `subscribed`, and `five`, `seven`, `fable` as `{pct, reset}`), `subscriptions` (every other agent account, as below), `sessions` (each running Claude session with `pid`, `name`, `dir`, `status`, `cpu`, `kb`), `resources.check` (`cpu`, `mem`, `disk`) and `resources.rows`.
 2. `slycbar refresh [email]` polls the usage of one Claude account, or of all.
 3. `slycbar resources` rereads cpu, memory and what can be closed; `slycbar scan` scans the disk. What can be freed is the `space-n-resources` skill.
-4. The tray keeps its state in the store: the `feeds` rows `state`, `warp`, `impact`, `resources`, `space`, `doctor`, the pid rows and `lock`, and the table `account_switches`. The one file is `~/.cache/slycbar/state.json`, the body of the `state` feed, which the widget reads.
+4. The tray keeps its state in the store: the `feeds` rows `state`, `resources`, `space`, `doctor`, the pid rows and `lock`, and the table `account_switches`. The one file is `~/.cache/slycbar/state.json`, the body of the `state` feed, which the widget reads.
 
 ## Agent subscriptions
 
@@ -53,8 +53,7 @@ slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of
 1. `slycbar open` shows the tray.
 2. `slycbar use <email>` switches the signed in Claude account. Only on the user's word.
 3. `slycbar free <target>...` kills or removes a row the tray lists. Only on the user's word for that exact target.
-4. `slycbar warp [email] [display]` and `slycbar impact [display]` feed the tray's full screen overlays.
-5. `slycbar install` builds and installs `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, the link `~/.local/bin/slybar` that hands every old call to the cli that owns it, and the launch agent `no.slytech.slycbar`. It points the Claude Code status line at `slycbar statusline` when it ran `slybar statusline`. The widget is added again from the gallery under slycbar after the first install of slycbar.app.
+4. `slycbar install` builds and installs `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, the link `~/.local/bin/slybar` that hands every old call to the cli that owns it, and the launch agent `no.slytech.slycbar`. It points the Claude Code status line at `slycbar statusline` when it ran `slybar statusline`. The widget is added again from the gallery under slycbar after the first install of slycbar.app.
 
 ## The plugin
 

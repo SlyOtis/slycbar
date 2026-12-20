@@ -777,7 +777,7 @@ struct Shell: View {
 						Readout(pulse: model.pulse, cursor: true)
 						Icon(name: "wand.and.stars", tip: "Format the file", action: model.format)
 						Hover { over in
-							Button(action: model.warp) {
+							Button(action: model.replay) {
 								Text("WARP").font(.custom("Impact", size: 11)).tracking(1.5).foregroundStyle(over ? Ink.fg : Ink.dim).contentShape(Rectangle())
 							}
 							.buttonStyle(.plain).cursor(.pointingHand).focusable(false)

@@ -20,6 +20,7 @@ Slyed is where the work happens. A plan arrives as real proposed file contents a
 | Memory | Your rulings and answers as records, searched before any question is put to you: `slyed memory`. |
 | Index and graph | Symbols, imports and uses of every file, by code and no AI, and a graph store on PostgreSQL with revisions: `slyed index`, `slyed graph`. |
 | Process | The flow of a project as stages with their numbers, the four boxes plan, spec, architecture and design, and a review of each closed task. |
+| Warp and changes | The WARP button in the status row, or the menu item Warp Through History, replays the git history of what is open, by who did what, on a full screen overlay Slyed draws itself from `slyed changes <path> [display]`. `slyed warp [email] [display]` does the same for the Claude sessions. The first run asks for screen recording. |
 | MCP | The `slyed` server: `review_open`, `review_status`, `review_wait`, `plan`, `run`, `ask` and `answer`. |
 
 ## Install
@@ -62,6 +63,8 @@ slyed review <id> [status|wait]     a plan under review
 slyed tasks <command>               the board
 slyed memory <command>              the memory
 slyed index|graph|code <command>    the code index and the graph store
+slyed changes <path> [display]      the git history of a path as the overlay's json
+slyed warp [email] [display]        the replay of the Claude sessions as the overlay's json
 slyed project [on|off]              Slyed in this folder
 slyed server <path> [install]       the language server for a file
 slyed store start|stop|status|migrate|cutover
