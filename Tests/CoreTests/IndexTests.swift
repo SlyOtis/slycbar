@@ -270,6 +270,26 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	#expect(Store(path, migrations: [], postgres: false) == nil)
 }
 
+@Test func indexOpensOneStorePerPathWhenManyAsk() throws {
+	let dir = NSTemporaryDirectory() + "slycbar-open-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
+	defer { try? FileManager.default.removeItem(atPath: dir) }
+	let path = dir + "/a/slycbar.db"
+	let other = dir + "/b/slycbar.db"
+	let lock = NSLock()
+	var opened: [Store?] = []
+	DispatchQueue.concurrentPerform(iterations: 8) { _ in
+		let store = Index.open(path)
+		lock.lock()
+		opened.append(store)
+		lock.unlock()
+	}
+	let first = try #require(opened.first ?? nil)
+	#expect(opened.count == 8 && opened.allSatisfy { $0 === first })
+	let second = try #require(Index.open(other))
+	#expect(second !== first)
+	#expect(Index.open(path) === first)
+}
+
 @Test func indexRunsFindsAndRefreshes() throws {
 	let fm = FileManager.default
 	let root = NSTemporaryDirectory() + "slycbar-index-\(getpid())-\(UInt32.random(in: 0..<100000))"

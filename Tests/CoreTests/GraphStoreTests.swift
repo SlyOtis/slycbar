@@ -24,7 +24,9 @@ private let sharedCluster: String = {
 		try? FileManager.default.removeItem(atPath: own.home)
 		try? FileManager.default.removeItem(atPath: own.socket)
 	}
-	Cluster(home).start()
+	if !Cluster(home).start() {
+		Issue.record("the shared test cluster did not start at \(home), see \(home)/postgres.log")
+	}
 	return home
 }()
 
@@ -253,11 +255,11 @@ private func awaited(_ what: () -> Bool) -> Bool {
 		#expect(graph.path(5, from: ("task", "h"), to: ("symbol", "s2")) == nil)
 		#expect(graph.path(5, from: ("task", "h"), to: ("symbol", "s2"), contained: true)?.map(\.id) == ["f", "s2"])
 
-		let database = NSTemporaryDirectory() + "slycbar-read-\(getpid())-\(UInt32.random(in: 0..<1_000_000))/slycbar.db"
-		defer { try? FileManager.default.removeItem(atPath: (database as NSString).deletingLastPathComponent) }
-		let root = (database as NSString).deletingLastPathComponent + "/app"
+		let base = NSTemporaryDirectory() + "slycbar-read-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
+		defer { try? FileManager.default.removeItem(atPath: base) }
+		let root = base + "/app"
 		try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
-		Index.database = database
+		Index.database = NSTemporaryDirectory() + "slycbar-tests-\(getpid())/slycbar.db"
 		Index.graphed = graph
 		defer { Index.graphed = nil }
 		let store = try #require(Index.open())
@@ -347,15 +349,16 @@ extension GraphStoreTests {
 		put("tools/run.sh", Data("#!/bin/sh\necho hi\n".utf8), executable: true)
 		let three = commit("delete")
 
-		Index.database = home + "-db/slycbar.db"
+		let file = home + "-db/slycbar.db"
+		try fm.createDirectory(atPath: home + "-db", withIntermediateDirectories: true)
 		let graph = try #require(GraphStore(home, remote: false))
 		Index.graphed = graph
 		defer { Index.graphed = nil }
-		let store = try #require(Index.open())
+		let store = try #require(Store(file))
 		let project = try #require(Index.project(store, root, create: true))
 		#expect(store.exec("UPDATE projects SET state = 'on' WHERE id = ?", [project]))
 		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent + "/slyed"
-		let env = Base.tools().merging(["SLYCBAR_PG": home, "SLYCBAR_DB": Index.database, "HOME": home + "-home"]) { $1 }
+		let env = Base.tools().merging(["SLYCBAR_PG": home, "SLYCBAR_DB": file, "HOME": home + "-home"]) { $1 }
 		func cli(_ args: [String]) -> (code: Int32, out: Data, err: String) {
 			captured(products, args, env, root)
 		}

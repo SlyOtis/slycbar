@@ -6,19 +6,34 @@ public enum Index {
 	public static var opened: Store?
 	public static var opening: ((Store) -> Void)?
 
+	private static let lock = NSRecursiveLock()
+	private static var kept: [String: Store] = [:]
+
 	public static func open() -> Store? {
-		if let opened, opened.path == database { return opened }
-		opened = Store(database)
-		if let opened {
-			opening?(opened)
+		open(database)
+	}
+
+	public static func open(_ path: String) -> Store? {
+		lock.lock()
+		defer { lock.unlock() }
+		if let opened, opened.path == path { return opened }
+		if let found = kept[path] {
+			opened = found
+			return found
 		}
-		return opened
+		guard let made = Store(path) else { return nil }
+		kept[path] = made
+		opened = made
+		opening?(made)
+		return made
 	}
 
 	public static var graphed: GraphStore?
 	static var attempted = ""
 
 	public static func graph() -> GraphStore? {
+		lock.lock()
+		defer { lock.unlock() }
 		if let graphed { return graphed }
 		guard let home = GraphStore.home(database), attempted != home else { return nil }
 		attempted = home
