@@ -65,7 +65,7 @@ public enum Context {
 		return (decide(tokens, compact, clear, held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
 	}
 
-	public static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, compacts: Bool = true) -> String? {
+	public static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, compacts: Bool = true, tasks: Bool = true) -> String? {
 		let sid = input["session_id"] as? String ?? ""
 		guard !sid.isEmpty, let log = input["transcript_path"] as? String, !log.isEmpty else { return said }
 		guard ["UserPromptSubmit", "Stop"].contains(event) || (event == "PostToolUse" && ["Agent", "Task"].contains(tool)) else { return said }
@@ -90,9 +90,14 @@ public enum Context {
 			return said ?? Base.text(["systemMessage": title] as Json)
 		}
 		let line = (now.state == "clear"
-			? "slyed context: \(k)k tokens, nothing needs this chat, clear now. First finish and clean up what this session started: land or close what is done, run slyed tasks close remove --apply for landed trees, stop the dev servers, debug binaries and containers nothing needs; agents still out report on the board (slyed tasks report), not here. Hand the user /clear alone in a code block."
-			: "slyed context: \(k)k tokens, compact now. The board and the reports hold the work, the conversation must not be relied on to distribute tasks. Hand the user /compact alone in a code block.")
-			+ "\nBefore it, write the hand over in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). Put it on the task this session holds with slyed tasks section <id> \"Hand over\" (the text on stdin), or under a final **Hand over** header in the reply when it holds no task."
+			? "slyed context: \(k)k tokens, nothing needs this chat, clear now. First finish and clean up what this session started: "
+				+ (tasks ? "land or close what is done, run slyed tasks close remove --apply for landed trees, stop the dev servers, debug binaries and containers nothing needs; agents still out report on the board (slyed tasks report), not here. " : "stop the dev servers, debug binaries and containers nothing needs. ")
+				+ "Hand the user /clear alone in a code block."
+			: "slyed context: \(k)k tokens, compact now. "
+				+ (tasks ? "The board and the reports hold the work, the conversation must not be relied on to distribute tasks. " : "")
+				+ "Hand the user /compact alone in a code block.")
+			+ "\nBefore it, write the hand over in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). "
+			+ (tasks ? "Put it on the task this session holds with slyed tasks section <id> \"Hand over\" (the text on stdin), or under a final **Hand over** header in the reply when it holds no task." : "Put it under a final **Hand over** header in the reply.")
 		var out = said.flatMap { Base.parse($0) } ?? [:]
 		var special = out["hookSpecificOutput"] as? Json ?? ["hookEventName": event]
 		let before = special["additionalContext"] as? String ?? ""

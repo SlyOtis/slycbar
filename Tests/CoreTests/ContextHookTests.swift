@@ -92,6 +92,18 @@ private struct Hooked {
 	#expect(said.contains("final **Hand over** header"))
 }
 
+@Test func theContextLineNamesSlyedTasksOnlyWhereTasksAreOn() {
+	let x = Hooked()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	x.agent()
+	x.slybar(["project", "off", "tasks", "--root", x.app])
+	x.usage(450_000)
+	let said = x.prompt()
+	#expect(said.contains("compact now"))
+	#expect(!said.contains("slyed tasks"))
+	#expect(said.contains("final **Hand over** header"))
+}
+
 @Test func theSameCallFailingThreeTimesInARowIsToldOnceWithTheCallNamed() {
 	let x = Hooked()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }

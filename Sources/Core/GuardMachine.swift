@@ -67,7 +67,7 @@ extension Guard {
 				Base.say(Base.text(["hookSpecificOutput": ["hookEventName": "PostToolUseFailure", "additionalContext": hint]] as Json))
 			}
 		case "UserPromptSubmit", "Stop", "PostToolUse":
-			if let said = Context.hook(event, tool, input, nil, compacts: Consent.state(here) == "on") {
+			if let said = Context.hook(event, tool, input, nil, compacts: Consent.state(here) == "on", tasks: Consent.allows(here, "tasks")) {
 				Base.say(said)
 			}
 		default:
