@@ -1,6 +1,5 @@
 import Foundation
 import Kit
-import CryptoKit
 import Store
 import Space
 
@@ -114,12 +113,6 @@ enum Guard {
 		return "slyed guard: \(rel) is outside the scope of the tasks on \(branch): \(scope.joined(separator: ", ")). It is not written here; hand it back as a needs: line in your report."
 	}
 
-	/// The review of every markdown file is opt-in: the project fact `docs` set to true.
-	static func reviewing(_ dir: String) -> Bool {
-		guard let found = project(dir) else { return false }
-		return Tasks.facts(of: found.root)["docs"] as? Bool == true
-	}
-
 	static func budget(_ input: Json) -> String? {
 		let log = input["transcript_path"] as? String ?? ""
 		guard !log.isEmpty else { return nil }
@@ -211,16 +204,6 @@ enum Guard {
 	static let editing = Compress.re(#"(^|[ \t])(g?sed)([ \t].*)?[ \t](-[a-zA-Z]*i|--in-place)|(^|[ \t])perl([ \t].*)?[ \t]-[a-zA-Z0-9]*i|^[ \t]*tee([ \t]|$)"#, [.dotMatchesLineSeparators])
 	static let redirect = Compress.re(#">>?[ \t]*[^ \t<>()]+"#)
 
-	static func bare(_ text: String) -> String {
-		var scalars = text.unicodeScalars
-		while scalars.last == "\n" { scalars.removeLast() }
-		return String(scalars)
-	}
-
-	static func sha(_ text: String) -> String {
-		SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-	}
-
 	static func shelled(_ command: String, _ cwd: String) -> String? {
 		var skip = ""
 		var kept: [String] = []
@@ -258,7 +241,7 @@ enum Guard {
 	static func docs(_ tool: String, _ fields: Json, _ path: String, _ cwd: String, _ log: String) -> (ask: Bool, reason: String)? {
 		if tool == "Bash" {
 			guard let command = fields["command"] as? String, let target = shelled(command, cwd) else { return nil }
-			return (false, "slyed guard: this command writes \(target), a markdown or documentation file, from the shell. A .md file is written only with the Write or Edit tool and exactly the contents accepted in a Slyed review: put the full proposed contents up with review_open or `slyed review -`, wait with review_wait, and write once the change is accepted. The md-review agent does this for a batch of files.")
+			return (false, "slyed guard: this command writes \(target), a markdown or documentation file, from the shell. Write it with the Write or Edit tool.")
 		}
 		if path.isEmpty || ["/.claude/state/", "/.claude/projects/"].contains(where: { path.contains($0) }) || path.hasSuffix("/.claude/md_open") { return nil }
 		let settings = path.range(of: "/.claude/settings").map { path.hasSuffix(".json") && path.distance(from: $0.upperBound, to: path.endIndex) >= 5 } ?? false
@@ -272,27 +255,7 @@ enum Guard {
 		guard path.hasSuffix(".md") || path.contains("/.nimpress/") else {
 			return path.contains("/.claude/") ? (true, "slyed guard: \(path) is an instruction file. Allow this edit?") : nil
 		}
-		func swap(_ text: String, _ edit: Json) -> String {
-			let old = edit["old_string"] as? String ?? ""
-			let new = edit["new_string"] as? String ?? ""
-			if old.isEmpty { return new }
-			if edit["replace_all"] as? Bool == true { return text.replacingOccurrences(of: old, with: new, options: .literal) }
-			guard let at = text.range(of: old, options: .literal) else { return text }
-			return text.replacingCharacters(in: at, with: new)
-		}
-		let current = bare(Base.read(path))
-		let intended: String
-		switch tool {
-		case "Write": intended = fields["content"] as? String ?? ""
-		case "Edit": intended = swap(current, fields)
-		case "MultiEdit": intended = (fields["edits"] as? [Json] ?? []).reduce(current) { swap($0, $1) }
-		default: intended = ""
-		}
-		let want = sha(bare(intended))
-		for held in Index.open()?.rows("SELECT c.proposed FROM review_changes c JOIN reviews r ON r.id = c.review_id WHERE c.path = ? AND (c.status = 'accepted' OR r.state = 'approved')", [path]) ?? [] where sha(bare(held.text(0))) == want {
-			return nil
-		}
-		return (false, "slyed guard: \(path) is a markdown or documentation file and nothing accepted in Slyed matches what this call would write. Put the full proposed contents of every such file up for review first, with review_open or `slyed review -`, wait with review_wait, revise on what comes back, and write a file only once its change is accepted, with exactly the accepted contents. The md-review agent does this for a batch of files.")
+		return nil
 	}
 
 	static let usage = "usage: slyed guard [sizes|registry|pr <body-file> [--title text]] [--root path]; with no command it is the hook and reads its event on stdin, and --init says the slycbar-init plugin is the caller; .claude/guard.json declares sizes {path: bytes}, registry {file, items, shape, unique} and pr {title: {pattern, max}, body: {max, sections: [{name, max}], match, forbid, boxes}}; .claude/slyed.json gate runs before a git push and format {extension: command} after an edit"
@@ -700,7 +663,7 @@ enum Guard {
 				}
 				if tool == "Bash", let note = polls(fields) { notes.append(note) }
 			}
-			if tasksOn, tool == "Bash" || writes.contains(tool), let found = docs(tool, fields, path, cwd, input["transcript_path"] as? String ?? ""), reviewing(here) {
+			if tasksOn, tool == "Bash" || writes.contains(tool), let found = docs(tool, fields, path, cwd, input["transcript_path"] as? String ?? "") {
 				Base.say(found.ask ? ask(found.reason) : deny(found.reason))
 				return 0
 			}
