@@ -1,6 +1,11 @@
-import { marBlockEditorDefaultCommands, marDocumentFromMarkdown, marDocumentToMarkdown, mountBlockEditor, mountBlockReader, normalize, registerBlockView } from '@nimling/marblocks/element'
 import '@nimling/marblocks/dist/element/style.css'
 import './marblocks.css'
+
+let lib = null
+let editor = null
+const marDocumentFromMarkdown = (text) => lib.requireFormat('markdown', 'read')(text)
+const marDocumentToMarkdown = (doc) => lib.requireFormat('markdown', 'write')(doc)
+const normalize = (doc) => lib.normalize(doc)
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const FRONT = /^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*\r?(?:\n|$)/
@@ -35,57 +40,59 @@ const frontOf = (text) => {
   return found.replace(/\r?\n$/, '').split(/\r?\n/).slice(1, -1).every((line) => YAML_LINE.test(line)) ? found : ''
 }
 
-registerBlockView({
-  type: 'codeBlock',
-  mount: (props) => {
-    let current = props
-    const name = h('span')
-    const tag = h('span', { class: 'np-code-lang-tag' })
-    const copy = h('button', { class: 'np-code-copy', type: 'button' }, 'Copy')
-    const area = h('textarea', { class: 'np-code-input', spellcheck: 'false', wrap: 'off' })
-    const el = h('div', { class: 'np-code' }, [h('div', { class: 'np-code-bar' }, [name, h('div', { class: 'np-code-tools' }, [tag, copy])]), area])
-    area.addEventListener('input', () => current.setText(area.value))
-    copy.addEventListener('click', () => {
-      navigator.clipboard?.writeText(area.value)
-      copy.textContent = 'Copied'
-      setTimeout(() => (copy.textContent = 'Copy'), 1200)
-    })
-    const update = (next) => {
-      current = next
-      const { node } = next
-      const code = node.textContent
-      const language = String(node.options.language ?? '')
-      const title = String(node.options.title ?? '')
-      const label = language && language !== 'plaintext' ? language : 'text'
-      el.setAttribute('data-block-id', node.id)
-      name.className = title ? 'np-code-title' : 'np-code-lang'
-      name.textContent = title || label
-      tag.textContent = label
-      tag.style.display = title ? '' : 'none'
-      if (area.value !== code) area.value = code
-      area.rows = code.split('\n').length
-      area.readOnly = !next.editable
-    }
-    update(props)
-    return { el, update }
-  },
-})
+const registerViews = (registerBlockView) => {
+  registerBlockView({
+    type: 'codeBlock',
+    mount: (props) => {
+      let current = props
+      const name = h('span')
+      const tag = h('span', { class: 'np-code-lang-tag' })
+      const copy = h('button', { class: 'np-code-copy', type: 'button' }, 'Copy')
+      const area = h('textarea', { class: 'np-code-input', spellcheck: 'false', wrap: 'off' })
+      const el = h('div', { class: 'np-code' }, [h('div', { class: 'np-code-bar' }, [name, h('div', { class: 'np-code-tools' }, [tag, copy])]), area])
+      area.addEventListener('input', () => current.setText(area.value))
+      copy.addEventListener('click', () => {
+        navigator.clipboard?.writeText(area.value)
+        copy.textContent = 'Copied'
+        setTimeout(() => (copy.textContent = 'Copy'), 1200)
+      })
+      const update = (next) => {
+        current = next
+        const { node } = next
+        const code = node.textContent
+        const language = String(node.options.language ?? '')
+        const title = String(node.options.title ?? '')
+        const label = language && language !== 'plaintext' ? language : 'text'
+        el.setAttribute('data-block-id', node.id)
+        name.className = title ? 'np-code-title' : 'np-code-lang'
+        name.textContent = title || label
+        tag.textContent = label
+        tag.style.display = title ? '' : 'none'
+        if (area.value !== code) area.value = code
+        area.rows = code.split('\n').length
+        area.readOnly = !next.editable
+      }
+      update(props)
+      return { el, update }
+    },
+  })
 
-registerBlockView({
-  type: 'orderedList',
-  mount: (props, children) => {
-    const el = h('ol', children)
-    const update = (next) => {
-      const { id, options } = next.node
-      el.setAttribute('data-block-id', id)
-      el.className = next.class
-      if (Number.isInteger(options.start) && options.start !== 1) el.setAttribute('start', options.start)
-      else el.removeAttribute('start')
-    }
-    update(props)
-    return { el, update }
-  },
-})
+  registerBlockView({
+    type: 'orderedList',
+    mount: (props, children) => {
+      const el = h('ol', children)
+      const update = (next) => {
+        const { id, options } = next.node
+        el.setAttribute('data-block-id', id)
+        el.className = next.class
+        if (Number.isInteger(options.start) && options.start !== 1) el.setAttribute('start', options.start)
+        else el.removeAttribute('start')
+      }
+      update(props)
+      return { el, update }
+    },
+  })
+}
 
 const sigOf = (doc, id) => marDocumentToMarkdown({ ...doc, root: [id], frontmatter: [] }).trim()
 
@@ -366,38 +373,51 @@ docEl.addEventListener('keydown', (event) => {
 }, true)
 document.getElementById('app').append(docEl)
 
+
 const reading = window.marblocksRead === true
 document.documentElement.classList.toggle('np-read', reading)
 
-const editor = reading
-  ? mountBlockReader(editorEl, { contentType: 'markdown' })
-  : mountBlockEditor(editorEl, {
-      contentType: 'markdown',
-      slashCommands: marBlockEditorDefaultCommands.filter((command) => SLASH.has(command.title)),
-      onChange: schedule,
-      onOpenOverlay: openOverlay,
-      onCloseOverlay: closeOverlay,
-    })
-
 const measure = () => window.webkit?.messageHandlers?.height?.postMessage(Math.ceil(editorEl.getBoundingClientRect().height))
 
-if (reading) {
-  new ResizeObserver(measure).observe(editorEl)
-  window.marblocks = (value) => {
-    editor.engine.setContent(normalize(marDocumentFromMarkdown(value.replace(/\r\n?/g, '\n'))))
-    measure()
-  }
-} else window.marblocks = (value) => {
-  const echo = pending.lastIndexOf(value)
-  if (value === shown || echo >= 0) {
-    pending = pending.slice(echo + 1)
+const apply = reading
+  ? (value) => {
+      editor.engine.setContent(normalize(marDocumentFromMarkdown(value.replace(/\r\n?/g, '\n'))))
+      measure()
+    }
+  : (value) => {
+      const echo = pending.lastIndexOf(value)
+      if (value === shown || echo >= 0) {
+        pending = pending.slice(echo + 1)
+        return
+      }
+      clearTimeout(timer)
+      pending = []
+      shown = value
+      const front = frontOf(value)
+      source = mapSource(value.slice(front.length))
+      source.front = front
+      editor.engine.setContent(source.doc)
+    }
+
+const ready = (reading ? import('@nimling/marblocks/element/reader') : import('@nimling/marblocks/element')).then(async (entry) => {
+  lib = entry
+  await entry.loadFormats([() => import('@nimling/marblocks/formats/markdown')])
+  await entry.loadBlockPlugins([() => import('@nimling/marblocks/plugins/containers')])
+  registerViews(entry.registerBlockView)
+  if (reading) {
+    editor = entry.mountBlockReader(editorEl, { contentType: 'markdown' })
+    new ResizeObserver(measure).observe(editorEl)
     return
   }
-  clearTimeout(timer)
-  pending = []
-  shown = value
-  const front = frontOf(value)
-  source = mapSource(value.slice(front.length))
-  source.front = front
-  editor.engine.setContent(source.doc)
+  editor = entry.mountBlockEditor(editorEl, {
+    contentType: 'markdown',
+    slashCommands: entry.resolveSlashCommands(undefined).filter((command) => SLASH.has(command.title)),
+    onChange: schedule,
+    onOpenOverlay: openOverlay,
+    onCloseOverlay: closeOverlay,
+  })
+})
+
+window.marblocks = (value) => {
+  ready.then(() => apply(value))
 }
