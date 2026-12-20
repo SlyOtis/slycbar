@@ -1246,6 +1246,18 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(FileManager.default.fileExists(atPath: board + "/3-old.md"))
 }
 
+@Test func upgradeReadsTheBareHeaderOfTheFirstBoard() throws {
+	let x = Served()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	try #require(x.prepare("{}"))
+	let board = x.app + "/.claude/tasks"
+	try FileManager.default.createDirectory(atPath: board, withIntermediateDirectories: true)
+	Base.write(board + "/4-bare.md", "title: Bare one\nslug: bare\nstate: review\nagent: \npoints: a b\n\nthe words of it\n")
+	try #require(x.must(["tasks", "upgrade"]) != nil)
+	let store = try #require(stored(x))
+	#expect(store.rows("SELECT id, slug, title, status, words FROM tasks").map { "\($0.int(0)) \($0.text(1)) \($0.text(2)) \($0.text(3)) \($0.text(4))" } == ["4 bare Bare one review the words of it"])
+}
+
 @Test func questionsStatusMakesTheSheetRowWhenNoneWasMadeAndKeepsItsRoundWhenOneWas() throws {
 	let x = Served()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }

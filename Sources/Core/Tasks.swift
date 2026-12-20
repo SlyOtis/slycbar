@@ -2354,6 +2354,21 @@ extension Tasks {
 		return (fields, lines[(end + 1)...].joined(separator: "\n"))
 	}
 
+	// The first board kept bare `key: value` lines up to the first blank line, with `state` for the status; the other keys of it, slug, agent and points, are not columns.
+	static func bare(_ text: String) -> (fields: [(key: String, value: String)], body: String) {
+		let lines = text.components(separatedBy: "\n")
+		guard let first = lines.first, first.range(of: "^[a-z_]+:", options: .regularExpression) != nil else { return ([], text) }
+		let end = lines.firstIndex { $0.trimmingCharacters(in: .whitespaces).isEmpty } ?? lines.count
+		var fields: [(key: String, value: String)] = []
+		for line in lines[..<end] {
+			guard let colon = line.firstIndex(of: ":") else { continue }
+			let key = String(line[..<colon])
+			let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+			if key == "state" { fields.append(("status", value)) } else if ["title", "type", "domain", "size", "created_at", "updated_at"].contains(key) { fields.append((key, value)) }
+		}
+		return (fields, lines[end...].joined(separator: "\n"))
+	}
+
 	static func sectioned(_ task: Int, _ heading: String, _ body: String, by: String) {
 		store()?.exec("INSERT INTO task_sections (project_id, task_id, heading, body, agent, at) VALUES (?, ?, ?, ?, ?, ?)", [project, task, heading, body, by, stamp()])
 		let revision = revise(task, "section", nil, heading, by: by)
@@ -2703,7 +2718,8 @@ extension Tasks {
 				held += 1
 				continue
 			}
-			let parsed = front(Base.read(path))
+			let text = Base.read(path)
+			let parsed = text.hasPrefix("---") ? front(text) : bare(text)
 			var values = parsed.fields.filter { $0.key != "questions" }
 			if let at = values.firstIndex(where: { $0.key == "type" && $0.value == "fix" }) {
 				values[at].value = "bug"
