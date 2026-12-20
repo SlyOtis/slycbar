@@ -12,6 +12,8 @@ Your brief is the output of `slyed tasks brief <id> --for {{name}}`, with the tr
 
 {{rules_files}}. Read the ones the files in the brief fall under, every time; nothing of them is restated here.
 
+{{clean_code}}
+
 ## What you own, and what you hand off
 
 - Yours: {{owns}}.
@@ -28,3 +30,5 @@ Your brief is the output of `slyed tasks brief <id> --for {{name}}`, with the tr
 ## What you return
 
 The full report on stdin of `slyed tasks report <id> put {{name}} <state> <commit|-> "<one sentence>"`: `changed:` one line per file, `created:` any new name with its file or nothing, `needs:` or `partial:` or `this is not a pattern`, and a last `not looked:` line naming what you did not read. The one line the command prints is your answer, and nothing else.
+
+{{specialist}}
