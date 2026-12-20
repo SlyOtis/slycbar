@@ -3,7 +3,7 @@ import Kit
 import Store
 
 public enum Consent {
-	static let usage = "usage: slyed project [--root path] [--json]|on [<system>...]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|facts [key [json]|-]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
+	static let usage = "usage: slyed project [--root path] [--json]|on [<system>...] [--plugins name@market,...] [--reply <rules>]|off [<system>...]|ask|rule add <kind> <target> [--systems a,b]|rule drop <id>|rules [--json]|facts [key [json]|-]|worktrees [--all] [--json]|worktrees drop <path>...|import [--all]; every command takes --root path, json in a pipe; systems: memory, index, tasks, improve, scout, guard, changelog, design; kinds: path, session, task, record, draft, agent, node, image, board, item, source"
 	static let systems = ["memory", "index", "tasks", "improve", "scout", "guard", "changelog", "design"]
 	static let kinds = ["path", "session", "task", "record", "draft", "agent", "node", "image", "board", "item", "source"]
 	private static var known: [String: (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])])] = [:]
@@ -75,7 +75,7 @@ public enum Consent {
 
 	static func question(_ dir: String) -> String {
 		let root = root(dir) ?? dir
-		return "Slyed has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Is Slyed on or off in \(root)?\", the header \"Slyed\", and exactly two options, \"On\" (Slyed works in this folder: memory, tasks, the guard and the review of written files) and \"Off\" (Slyed stays silent in this folder). Then run slyed project on --root \(root) when the answer is on, or slyed project off --root \(root) when it is off, never edit .claude/settings.local.json yourself. On on, pass on to the user the line it prints about loading the full plugin. On off, tell the user that Slyed is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, Slyed does nothing in this folder and creates nothing here."
+		return "Slyed has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Is Slyed on or off in \(root)?\", the header \"Slyed\", and exactly two options, \"On\" (Slyed works in this folder: memory, tasks, the guard and the review of written files) and \"Off\" (Slyed stays silent in this folder). Then, when the answer is on, put a second question the same way, \"Which reply and output formatting rules does \(root) follow?\", the header \"Reply rules\", with the rules files you find under the user and the project .claude folders as options and an other option; run slyed project on --root \(root) --reply <the rules named> (leave --reply out when the user names none), which also writes the project deletion permissions into .claude/settings.local.json. Run slyed project off --root \(root) when the answer is off, never edit .claude/settings.local.json yourself. On on, pass on to the user the line it prints about loading the full plugin. On off, tell the user that Slyed is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, Slyed does nothing in this folder and creates nothing here."
 	}
 
 	static func reload(_ dir: String) -> String {
@@ -86,9 +86,11 @@ public enum Consent {
 
 	static func show(_ root: String, _ piped: Bool) {
 		let found = held(root)
+		let facts = Tasks.facts(of: root)
 		let rules = store()?.rows("SELECT id, kind, target, systems, at FROM project_rules WHERE project_id = (SELECT id FROM projects WHERE root = ?) ORDER BY id", [root]) ?? []
 		if piped {
 			Base.say(Base.text(["root": root, "state": found.state.isEmpty ? "unasked" : found.state, "systems": Dictionary(uniqueKeysWithValues: systems.map { ($0, found.state == "on" && !found.off.contains($0)) }),
+				"reply": facts["reply"] as? String ?? "", "plugins": facts["plugins"] as? [String] ?? [], "allow": Permissions.managed(root).allow,
 				"rules": rules.map { ["id": $0.int(0), "kind": $0.text(1), "target": $0.text(2), "systems": $0.text(3).split(separator: ",").map(String.init), "at": $0.text(4)] as Json }] as Json))
 			return
 		}
@@ -96,6 +98,9 @@ public enum Consent {
 		for system in systems {
 			Base.say("  \(system)  " + (found.state == "on" && !found.off.contains(system) ? "on" : "off"))
 		}
+		if let reply = facts["reply"] as? String { Base.say("  reply rules  \(reply)") }
+		for plugin in facts["plugins"] as? [String] ?? [] { Base.say("  plugin  \(plugin)") }
+		for entry in Permissions.managed(root).allow { Base.say("  allow  \(entry)") }
 		for rule in rules {
 			Base.say("  rule \(rule.int(0))  \(rule.text(1)) \(rule.text(2))  left out of " + (rule.text(3).isEmpty ? "every system" : rule.text(3)))
 		}
@@ -426,11 +431,15 @@ public enum Consent {
 			let excluded = args[0] == "off" && picked.isEmpty
 			let included = args[0] == "on"
 			let set = Tools.switched(Tools.full, settings)
-			if excluded || (included ? set != true : set == false) {
+			guard let chosen = Permissions.choice(root, named) else { return Base.fail("project: --plugins takes plugin names as name@marketplace, separated by commas", 2) }
+			var wrote = Permissions.managed(root)
+			let granted = included && picked.isEmpty
+			if excluded || (included ? set != true : set == false) || (granted && Permissions.pending(settings, root, chosen.plugins)) {
 				guard Tools.merge(settings, { all in
 					var plugins = all["enabledPlugins"] as? Json ?? [:]
 					plugins[Tools.full] = excluded ? false : included ? true : nil
 					all["enabledPlugins"] = plugins.isEmpty ? nil : plugins
+					if excluded || granted { Permissions.write(&all, root, chosen.plugins, &wrote, on: granted) }
 				}) else { return Base.fail("project: \(settings) is not json and is left as it is, nothing changed", 2) }
 			}
 			store.transaction {
@@ -449,6 +458,9 @@ public enum Consent {
 				for system in picked {
 					store.exec("INSERT INTO project_systems (project_id, system, state, at) VALUES ((SELECT id FROM projects WHERE root = ?), ?, ?, ?) ON CONFLICT (project_id, system) DO UPDATE SET state = excluded.state, at = excluded.at", [root, system, args[0], stamp])
 				}
+			}
+			if excluded || granted || named["plugins"] != nil || named["reply"] != nil {
+				guard Permissions.store(root, chosen.plugins, chosen.reply, wrote) else { return Base.fail("project: the plugins, the reply rules and the permissions slyed wrote were not stored, \(store.error)") }
 			}
 			known[root] = nil
 			show(root, piped)
