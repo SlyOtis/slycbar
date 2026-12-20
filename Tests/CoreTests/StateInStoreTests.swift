@@ -96,9 +96,9 @@ private struct Scratch {
 	Base.write(log, Base.text(row) + "\n")
 	let input = Base.text(["hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": x.root, "transcript_path": log, "prompt": "go on"] as Json)
 	#expect(x.said(["project", "on", "--root", x.root]).code == 0)
-	#expect(!Base.run((x.slybar as NSString).deletingLastPathComponent + "/slycbar", ["guard"], input: input, dir: x.root, env: x.env).out.contains("compact now"))
+	#expect(!Base.run((x.slybar as NSString).deletingLastPathComponent + "/slyed", ["guard"], input: input, dir: x.root, env: x.env).out.contains("compact now"))
 	#expect(x.said(["settings", "context.compact", "1000"]).code == 0)
-	#expect(Base.run((x.slybar as NSString).deletingLastPathComponent + "/slycbar", ["guard"], input: input, dir: x.root, env: x.env).out.contains("compact now"))
+	#expect(Base.run((x.slybar as NSString).deletingLastPathComponent + "/slyed", ["guard"], input: input, dir: x.root, env: x.env).out.contains("compact now"))
 }
 
 private func legacy(_ x: Scratch) -> (hosts: String, settings: String, impact: String) {
