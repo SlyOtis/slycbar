@@ -381,7 +381,8 @@ const measure = () => window.webkit?.messageHandlers?.height?.postMessage(Math.c
 
 const apply = reading
   ? (value) => {
-      editor.engine.setContent(normalize(marDocumentFromMarkdown(value.replace(/\r\n?/g, '\n'))))
+      const { doc } = mapSource(value.replace(/\r\n?/g, '\n'))
+      editor.engine.setContent(typeof doc === 'string' ? normalize(marDocumentFromMarkdown(doc)) : doc)
       measure()
     }
   : (value) => {
