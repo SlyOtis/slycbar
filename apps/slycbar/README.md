@@ -17,7 +17,7 @@ slycbar watches. It is the owl in the menu bar that knows how much of your Claud
 | Status line | A thin table under the Claude Code prompt: where you are, and one cell per fact about the session: mode, context, tokens, cache, cost, time, limits, lines, Remote Control, shells and agents. |
 | Tray | `slycbar.app` in the menu bar: every Claude account with its 5h, 7d and fable limits, the agent subscriptions, every running session, and cpu, memory and disk with what can be closed. |
 | Widget | A desktop widget, medium or large, with every running Claude session. |
-| Subscriptions | `slycbar subscriptions` finds every agent this Mac is logged in to: Claude, Codex, Gemini CLI, Antigravity, Cursor, GitHub Copilot, opencode, pi, Continue, Cline and Ollama, with the account, the plan and the limits where a local source gives them. No token is ever printed. |
+| Subscriptions | `slycbar subscriptions` finds every agent this Mac is logged in to: Claude, Codex, Gemini CLI, Antigravity, Cursor, GitHub Copilot, opencode, pi, Continue, Cline and Ollama, with the account, the plan and the limits where a source gives them: Codex from its usage api, refreshed by `slycbar subscriptions refresh` at most every 180 s. No token is ever printed. |
 | Accounts | Several Claude logins kept in the keychain; a click switches Claude Code between them without a new login and without losing a session. |
 | Space | `slycbar space` finds what takes disk, memory and cpu and turns what can go into copyable commands. Nothing is removed for you. |
 | Machine guard | `slycbar guard` refuses a write when the disk is full and tells a session once in ten minutes when cpu, memory or disk is over its limit. The repeated call guard, the poll note and the clear guard steer a session and run in `slyed guard`. |
@@ -70,6 +70,7 @@ A folder switch takes effect in a running session with `/reload-plugins`. `--cod
 ```
 slycbar state                         accounts, subscriptions, sessions and resources as json
 slycbar subscriptions [--json]        every agent account found on this Mac
+slycbar subscriptions refresh         ask the usage api of the agents that have one, at most every 180 s
 slycbar refresh [email]               read the limits of one Claude account, or of all
 slycbar use <email>                   switch the signed in Claude account
 slycbar login                         add a Claude account
@@ -87,7 +88,9 @@ A Slyed command given to `slycbar`, such as `slycbar tasks board`, is handed to 
 
 ## Limits and accounts
 
-Every Claude login is kept in the macOS keychain under the service `slycbar` and never leaves the machine. The limits are read from the endpoints Claude Code uses, which are not documented and can change. Codex limits are read from the newest Codex session log once one exists; the other agents keep no limit on disk, so slycbar shows the account and the plan and says so.
+Every Claude login is kept in the macOS keychain under the service `slycbar` and never leaves the machine. The limits are read from the endpoints Claude Code uses, which are not documented and can change. Codex limits are read from the Codex usage api at `https://chatgpt.com/backend-api/wham/usage` with the token in `~/.codex/auth.json`, and from the newest Codex session log when that is newer; Cursor has no usage api, so slycbar shows its account and plan and says so.
+
+The tray refreshes when the panel opens, for the Claude accounts that are due and for the subscriptions, and again on the Refresh button, which reads every Claude account. An account card or a Codex row shimmers while its limits are being read. A Claude account with no 5h value says `no 5h window` when the read succeeded and `unknown` when it did not.
 
 ## License
 

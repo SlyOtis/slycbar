@@ -17,15 +17,19 @@ slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and 
 
 ## Agent subscriptions
 
-`slycbar subscriptions [--json]` lists the agents where a plan was read, one row each with `agent`, `account`, `plan`, `limits` (each `{label, pct, reset}`), `path` (where the login was found) and `note`. It reads where each login lives and never prints a token.
+`slycbar subscriptions [--json]` lists the agents where a plan was read, one row each with `agent`, `account`, `plan`, `limits` (each `{label, pct, reset}`), `path` (where the login was found), `note` and `live` (true when the agent has a usage api that `slycbar subscriptions refresh` asks). It reads where each login lives and never prints a token.
+
+`slycbar subscriptions refresh` asks the usage api of the agents that have one and stores the limits in the feed `subscriptions.usage`. It asks at most once in 180 s and prints `skipped, asked <n> s ago` inside that time. A failed reply keeps the old limits and records the error. Claude is not asked here, `slycbar refresh` does that.
 
 | Agent | Read from | Limits |
 | --- | --- | --- |
 | Claude | the keychain item `Claude Code-credentials` and the store, the plan from the store's plan and subscription | 5h, 7d and fable from the usage endpoint |
-| Codex | `~/.codex/auth.json`, the plan from the id token's `chatgpt_plan_type`; a login with only an api key is left out | 5h and 7d from the newest `~/.codex/sessions` rollout, once one exists |
-| Cursor | `cursorAuth/cachedEmail` and the membership `stripeMembershipType` in its `state.vscdb` | none local |
+| Codex | `~/.codex/auth.json`, the plan from the id token's `chatgpt_plan_type`; a login with only an api key is left out | 5h and 7d from the usage api `https://chatgpt.com/backend-api/wham/usage`, called with the access token of `~/.codex/auth.json`; the newest `~/.codex/sessions` rollout is used when it is newer than the stored reply or no reply is stored |
+| Cursor | `cursorAuth/cachedEmail` and the membership `stripeMembershipType` in its `state.vscdb` | none: Cursor has no usage api and no local source, so the row says so in `note` |
 
 An agent that is not installed is left out. The tray shows the rows after Claude under Agent subscriptions, collapsed by default (`closed.subscriptions` in UserDefaults, toggled by its header), and not at all when no agent beyond Claude is found.
+
+The tray refreshes when the panel opens: the Claude accounts that are due, one after the other, and `slycbar subscriptions refresh`. The Refresh button in the panel refreshes every Claude account and the subscriptions. While a reply is awaited the account card and each `live` subscription row show a shimmer. A Claude account without a 5h value shows `no 5h window` when its last read succeeded and `unknown` when it failed or none was made.
 
 ## Watch and drive the running sessions
 
