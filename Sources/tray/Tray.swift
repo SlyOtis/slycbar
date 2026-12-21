@@ -214,25 +214,6 @@ struct Track: View {
 	}
 }
 
-struct Pill: View {
-	let title: String
-	let action: () -> Void
-
-	var body: some View {
-		Hover { over in
-			Button(action: action) {
-				Text(title)
-					.foregroundStyle(over ? Ink.bad : Ink.dim)
-					.padding(.horizontal, 8)
-					.overlay(Capsule().strokeBorder(over ? Ink.bad : Ink.line, lineWidth: 1))
-					.contentShape(Capsule())
-			}
-			.buttonStyle(.plain).focusable(false)
-		}
-		.fixedSize()
-	}
-}
-
 struct Cross: View {
 	let ask: String?
 	let action: () -> Void
@@ -830,21 +811,19 @@ struct Disk: View {
 	func line(_ group: Reading.Group) -> some View {
 		VStack(alignment: .leading, spacing: 2) {
 			HStack(spacing: 8) {
-				Text(group.name.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.6)
-				Text(size(group.kb)).font(.system(size: 11, weight: .semibold))
+				Text(group.name).fontWeight(.semibold).lineLimit(1)
+				Text(size(group.kb)).fontWeight(.semibold)
 				if group.count > 1 {
 					Text("\(group.count) commands").font(.system(size: 10)).foregroundStyle(Ink.dim)
 				}
 				Spacer(minLength: 0)
-				Pill(title: copied == group.name ? "copied" : "copy") {
+				Round(tint: Ink.fg, tip: "Copy the command, paste it in a terminal", action: {
 					copy(group)
 					copied = group.name
-				}
-				.help("Copy the command, paste it in a terminal")
-				Pill(title: "run") {
+				}) { Image(systemName: copied == group.name ? "checkmark" : "doc.on.doc").font(.system(size: 11)) }
+				Round(tint: Ink.bad, tip: "Asks first, then runs \(group.count) \(group.count == 1 ? "command" : "commands")", action: {
 					if confirm(group) { model.free(group.targets) }
-				}
-				.help("Asks first, then runs \(group.count) \(group.count == 1 ? "command" : "commands")")
+				}) { Image(systemName: "play.fill").font(.system(size: 10)) }
 			}
 			Text(group.command).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(2).truncationMode(.middle)
 				.textSelection(.enabled)
@@ -860,7 +839,7 @@ struct Disk: View {
 			let can = groups.reduce(0) { $0 + $1.kb }
 			VStack(alignment: .leading, spacing: 4) {
 				HStack {
-					Text((low ? "disk is low" : "disk").uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.6)
+					Text((low ? "disk is low" : "disk").uppercased()).font(.system(size: 10)).tracking(0.6)
 						.foregroundStyle(low ? Ink.bad : Ink.dim)
 					Spacer(minLength: 0)
 					Text((check.map { "\(size($0.value * 1024)) free, limit \(size($0.limit * 1024)) · " } ?? "") + "\(size(can)) can go")
