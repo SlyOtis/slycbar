@@ -2680,12 +2680,12 @@ public final class Store {
 
 	static let carrying = 28
 
-	/// The steps of the sqlite file and of PostgreSQL when Slyed left this store. They create, alter and drop Slyed's tables, so slycbar runs them only on a store that has none of them yet; a live store part way through them is held read only and left to slyed.
+	/// The steps of the sqlite file and of PostgreSQL when Slyed left this store. They create, alter and drop Slyed's tables, so slycbar runs them only on a store that has none of them yet; a live store part way through them is used as it is and its remaining steps are left to slyed.
 	static let shared = (migrations: 32, tables: 7)
 
 	static func behind(_ path: String, _ at: Int, _ shared: Int) -> Bool {
 		guard live(path), at > 0, at < shared else { return false }
-		FileHandle.standardError.write(Data("store: \(path) is at step \(at) of the \(shared) steps it shares with slyed, which alter slyed's tables; slycbar leaves them to slyed and reads the store only\n".utf8))
+		FileHandle.standardError.write(Data("store: \(path) is at step \(at) of the \(shared) steps it shares with slyed, which alter slyed's tables; slycbar leaves them to slyed and uses the store as it is\n".utf8))
 		return true
 	}
 
@@ -2800,14 +2800,10 @@ public final class Store {
 			_ = run("PRAGMA query_only = ON")
 			return
 		}
-		if Store.behind(path, version, Store.shared.migrations) {
-			held = true
-			_ = run("PRAGMA query_only = ON")
-			return
-		}
 		_ = run("PRAGMA journal_mode = WAL")
 		_ = run("PRAGMA synchronous = NORMAL")
 		_ = run("PRAGMA foreign_keys = ON")
+		if Store.behind(path, version, Store.shared.migrations) { return }
 		guard migrate(migrations) else { return nil }
 	}
 
@@ -2853,10 +2849,7 @@ public final class Store {
 			held = true
 			return true
 		}
-		if Store.behind(made.cluster.home, at, Store.shared.tables) {
-			held = true
-			return true
-		}
+		if Store.behind(made.cluster.home, at, Store.shared.tables) { return true }
 		guard at < known else { return false }
 		var steps: [(sql: String, args: [Any?])] = [
 			("SELECT pg_advisory_xact_lock(hashtext('\(schema)'))", []),
