@@ -14,7 +14,9 @@ This skill is part of the full plugin `slycbar@slycbar`, which a session loads o
 ## What it writes
 
 1. The project's facts, kept in the store where `slyed tasks` reads them, read with `slyed project facts` and written with `slyed project facts -` from json on stdin:
-   - `branch`: the working branch every worktree is cut from and merged back into.
+   - `branch`: the working branch every worktree is cut from and merged back into; the default branch of the repo when it is not set.
+   - `remote`: the remote the work lands on; the first remote of the repo when it is not set, and a repo with none is local.
+   - `base`: the branch of that remote a task branch is measured against and landed on; what `git symbolic-ref refs/remotes/<remote>/HEAD` names, else the default branch.
    - `gate`: the one command that must pass before a tree is merged.
    - `dev`: the command that serves the primary checkout.
    - `links`: paths a worktree links from the primary checkout and never builds itself.

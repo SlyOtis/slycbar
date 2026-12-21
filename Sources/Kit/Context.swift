@@ -3,7 +3,6 @@ import Store
 
 public enum Context {
 	static let far = 0.5
-	static let every = 10
 	static var dir: String { Base.cache + "/context" }
 
 	static func limit(_ key: String) -> Double {
@@ -48,9 +47,9 @@ public enum Context {
 		return (one?.real(0) ?? 0, one?.real(1) ?? 0)
 	}
 
-	// Clear when nothing needs the chat: the board is idle, or every task in doing, review or testing is on the board with an agent running (agents report on the board, not in the chat).
+	// Clear only where a board holds the work: it is idle, or every task in doing, review or testing has an agent running on it (agents report on the board, not in the chat). A repo with no board has nothing to continue from, so it only compacts.
 	static func decide(_ tokens: Int, _ compact: Int, _ clear: Int, held: Bool, idle: Bool, agents: Int) -> String {
-		let handed = agents == 0 ? idle || !held : held && !idle
+		let handed = held && (agents == 0 ? idle : !idle)
 		if tokens >= clear, handed { return "clear" }
 		return tokens >= compact ? "compact" : ""
 	}
@@ -65,7 +64,7 @@ public enum Context {
 		return (decide(tokens, compact, clear, held: held, idle: held && Tasks.idle(), agents: running(log)), tokens)
 	}
 
-	public static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, compacts: Bool = true, tasks: Bool = true) -> String? {
+	public static func hook(_ event: String, _ tool: String, _ input: Json, _ said: String?, tasks: Bool = true) -> String? {
 		let sid = input["session_id"] as? String ?? ""
 		guard !sid.isEmpty, let log = input["transcript_path"] as? String, !log.isEmpty else { return said }
 		guard ["UserPromptSubmit", "Stop"].contains(event) || (event == "PostToolUse" && ["Agent", "Task"].contains(tool)) else { return said }
@@ -73,13 +72,11 @@ public enum Context {
 		let held = Base.read(file).trimmingCharacters(in: .newlines).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
 		let was = held.first ?? ""
 		let told = held.count > 1 ? held[1] : ""
-		let quiet = held.count > 2 ? Int(held[2]) ?? 0 : 0
-		var now = signal(log, sid)
-		if !compacts, now.state == "compact" { now.state = "" }
-		let speak = event == "UserPromptSubmit" && !now.state.isEmpty && (told != now.state || quiet + 1 >= every)
-		let kept = now.state.isEmpty || speak ? 0 : quiet + (event == "UserPromptSubmit" ? 1 : 0)
-		let record = [now.state, speak ? now.state : now.state.isEmpty ? "" : told, String(kept)].joined(separator: "\t")
-		if record != [was, told, String(quiet)].joined(separator: "\t") {
+		let now = signal(log, sid)
+		// One signal per threshold crossing: what was told stays told until the size falls back under the threshold.
+		let speak = event == "UserPromptSubmit" && !now.state.isEmpty && told != now.state
+		let record = [now.state, speak ? now.state : now.state.isEmpty ? "" : told].joined(separator: "\t")
+		if record != [was, told].joined(separator: "\t") {
 			try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 			Base.write(file, record)
 		}
@@ -89,15 +86,13 @@ public enum Context {
 		if event == "Stop" {
 			return said ?? Base.text(["systemMessage": title] as Json)
 		}
-		let line = (now.state == "clear"
-			? "slyed context: \(k)k tokens, nothing needs this chat, clear now. First finish and clean up what this session started: "
-				+ (tasks ? "land or close what is done, run slyed tasks close remove --apply for landed trees, stop the dev servers, debug binaries and containers nothing needs; agents still out report on the board (slyed tasks report), not here. " : "stop the dev servers, debug binaries and containers nothing needs. ")
-				+ "Hand the user /clear alone in a code block."
+		let line = now.state == "clear"
+			? "slyed context: \(k)k tokens, nothing needs this chat. Hand the user /clear alone in a code block" + (tasks ? ", and tell them they can then say `slyed continue` to pick the work back up, or run `slyed tasks board --open` to open Slyed on this project's board." : ".")
 			: "slyed context: \(k)k tokens, compact now. "
 				+ (tasks ? "The board and the reports hold the work, the conversation must not be relied on to distribute tasks. " : "")
-				+ "Hand the user /compact alone in a code block.")
-			+ (tasks ? "\nBefore it, when this session holds a task, write the hand over on it with slyed tasks section <id> \"Hand over\" (the text on stdin), in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). " : "\n")
-			+ "No hand over is written into the reply."
+				+ "Hand the user /compact alone in a code block."
+				+ (tasks ? "\nBefore it, when this session holds a task, write the hand over on it with slyed tasks section <id> \"Hand over\" (the text on stdin), in five parts: what the task is, where it stands now, what was found, what comes next, and what must be kept word for word (paths, ids, commands, absolute dates). " : "\n")
+				+ "No hand over is written into the reply."
 		var out = said.flatMap { Base.parse($0) } ?? [:]
 		var special = out["hookSpecificOutput"] as? Json ?? ["hookEventName": event]
 		let before = special["additionalContext"] as? String ?? ""

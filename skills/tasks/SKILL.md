@@ -54,8 +54,11 @@ regrade [days]                     with `regrade` on: the gate run again at the 
 fanout <id> <n>                    with `fanout` on: n trees of one task, 2 to 6, each cut from the working branch; gate runs in each, serve takes the one that passed with the fewest changed lines and prints the removal of the others
 fanout waves [limit]               the draft tasks in waves of at most limit, 3 by default or `wave` of the facts: a task after what it depends on, none beside a task whose scope it meets, those that wait on a task in no wave as blocked
 mutate <id> [most]                 with `mutate` on: the operators of up to most changed source lines flipped one at a time in a detached worktree, and each mutant the gate still passes is printed as surviving; 8 by default
+continue (slyed continue)           the work picked back up from the board in a fresh session: a task doing under a session that is gone goes back to draft, the open tasks are listed and the ones ready for an agent named
+board --open                       Slyed opened on the board, filtered to this project
 rebranch <id> <number>             the branch renamed to the issue number unless it is on origin
 backfill                           the change records of tasks that hold none, from their branch, the merges and the commit subjects naming their number
+light <id>                         the light path of a size s task: the work already committed on the working branch, the gate run once there, the commit recorded and the task done; no tree, no Trace section, no serve loop
 ready                              whether the work on the working branch may be pushed: every done task merged, with a Result section, a served: line, an issue, and an image where the facts ask for one; a task the loop marked done, whose last reviewer run passed and which holds a `landed in` commit, needs no Result section and no served: line
 land <id>                          once its branch is on origin/main: the worktree and the branch removed, the tree line emptied
 close [stop|remove|keep] [--apply]   a preview of what it would do, nothing changed; with `--apply` every clean worktree whose tasks are done removed, the dev command stopped, the repo's stop or remove commands run
@@ -98,6 +101,7 @@ An agent's own definition states how it works (reads before acting, no `.md` wri
 ## The queue
 
 1. The order is the domain in focus, then `frontend`, `data`, `access`, `backend`; inside a domain bugs before features, then the lower id. What the user sees comes first so it can be looked at while the layers behind it are built.
+1.1. A domain outside these is taken in by `take` and `label` with a warning and queues after `documentation`.
 2. The user names the focus and `slyed tasks focus` records it. It moves that domain to the front and changes nothing else.
 3. `documentation` is taken in, labelled and kept up to date like every other task, is worked by the `docs` agent, and is picked up only when no task of another domain is open, a blocked one included.
 4. A task taken in while another runs is weighed at once: `slyed tasks take` ends in `slyed tasks next`, and each `stop:` line names a running task whose domain sits behind the one that now waits. That agent is stopped, `slyed tasks stop <id>` is run, and the task in front is picked up. Which session holds which task, and whether it is working, blocked or idle, is `slycbar agents list` (the `slycbar` skill). A stopped task keeps its tree and returns to its place in the queue. A `resume:` line names a doing task whose session is no longer alive: it is taken up again with `slyed tasks tree <id>`.
@@ -150,7 +154,7 @@ An agent hands back through `slyed tasks report <id> put <agent> <state> <commit
 
 A task is named `#<id>` as a markdown link to its file. Per task: its kind, its domain, its state, its tree and what waits on the user, then every removal command that is due.
 
-The session says when it can be cleared, the way a removal command is handed over. The conversation is worth keeping only while it holds what no file does, so when all of these hold the reply ends with `/clear` alone in a code block, and with nothing of the kind while one does not:
+The session is told once, by `slyed guard`, when it can clear. The conversation is worth keeping only while it holds what no file does; the signal says `/clear` is for the user to type, and that `slyed continue` in the fresh session picks the work back up from the board, or `slyed tasks board --open` opens Slyed on the board of this project. The signal speaks once per crossing of a threshold, and only where a board holds the work. What it rests on:
 
 - `next` prints its `clear:` line.
 - No agent the session launched is still out.
@@ -158,6 +162,6 @@ The session says when it can be cleared, the way a removal command is handed ove
 - Every answer the user gave is written back with `answer`, and every question still open is on its task with `ask`.
 - Every removal command that was due has been handed over.
 
-The signal does not wait for the user to ask. `slyed guard` reads the session context from the transcript on every prompt, every stop and every agent hand back, and prints `slyed context:` into the prompt and `compact now` or `clear now` to the user; the statusline shows it as the `session` cell. `clear now` is shown when the context is over `context.clear` and `next` prints its `clear:` line; `compact now` when it is over `context.compact` and `clear now` does not hold. The session acts on it: it writes down what no file holds, then hands over `/clear` or `/compact` alone in a code block. The thresholds are `slyed settings context.clear` and `context.compact`, tokens.
+The signal does not wait for the user to ask. `slyed guard` reads the session context from the transcript on every prompt, every stop and every agent hand back, and prints `slyed context:` into the prompt and `compact now` or `clear now` to the user; the statusline shows it as the `session` cell. `clear now` is shown when the context is over `context.clear` and `next` prints its `clear:` line; `compact now` when it is over `context.compact` and `clear now` does not hold. The session hands the user `/clear` or `/compact` alone in a code block. The thresholds are `slyed settings context.clear` and `context.compact`, tokens.
 
 What the session learned and no task holds, a ruling or a way the repo works, is written where it belongs first; a clear is never offered to lose it.

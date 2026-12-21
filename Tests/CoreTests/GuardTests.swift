@@ -268,5 +268,27 @@ private func repo(_ files: [String: String], facts: Json = [:]) -> String {
 @Test func aMarkdownFileUnderTheTaskFolderIsHeldLikeAnyOtherAndTheFocusFileIsNotAMarkdownPath() {
 	#expect(Guard.shelled("echo x > .claude/tasks/1-a.md", "/app") == "/app/.claude/tasks/1-a.md")
 	#expect(Guard.docs("Bash", ["command": "echo x > .claude/tasks/1-a.md"], "", "/app", "")?.reason.contains("/app/.claude/tasks/1-a.md") == true)
+	let shelled = Guard.docs("Bash", ["command": "echo x > .claude/tasks/1-a.md"], "", "/app", "")?.reason ?? ""
+	#expect(shelled.contains("Write or Edit tool"))
+	#expect(!shelled.contains("review"))
 	#expect(Guard.shelled("echo frontend > .claude/tasks/focus", "/app") == nil)
+}
+
+@Test func aMarkdownFileIsWrittenWithoutAReviewAndAnInstructionFileNeedsTheAgentMarkdownSkill() throws {
+	let folder = NSTemporaryDirectory() + "slycbar-docs-\(getpid())-\(UInt32.random(in: 0..<100000))"
+	try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+	defer { try? FileManager.default.removeItem(atPath: folder) }
+	let bare = folder + "/bare.jsonl"
+	let loaded = folder + "/loaded.jsonl"
+	Base.write(bare, "{\"type\":\"user\",\"message\":\"hello\"}\n{\"name\":\"Skill\",\"input\":{\"skill\":\"clean-code\"}}\n")
+	Base.write(loaded, "{\"type\":\"assistant\"}\n{\"name\":\"Skill\",\"input\":{\"skill\":\"agent-markdown\"}}\n")
+	#expect(Guard.docs("Write", ["content": "# x"], "/app/README.md", "/app", bare) == nil)
+	#expect(Guard.docs("Write", ["content": "# x"], "/app/docs/page.nimpress", "/app", bare) == nil)
+	#expect(Guard.docs("Write", ["content": "# x"], "/app/.nimpress/page.md", "/app", bare) == nil)
+	let refused = Guard.docs("Write", ["content": "# x"], "/app/.claude/rules/x.md", "/app", bare)
+	#expect(refused?.ask == false)
+	#expect(refused?.reason.contains("agent-markdown") == true)
+	#expect(Guard.docs("Write", ["content": "# x"], "/app/CLAUDE.md", "/app", bare)?.reason.contains("agent-markdown") == true)
+	#expect(Guard.docs("Write", ["content": "# x"], "/app/.claude/rules/x.md", "/app", loaded) == nil)
+	#expect(Guard.docs("Edit", ["old_string": "a", "new_string": "b"], "/app/.claude/state/x.md", "/app", bare) == nil)
 }

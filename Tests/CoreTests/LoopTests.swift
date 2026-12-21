@@ -613,7 +613,7 @@ private func stubbed(_ x: Served) throws {
 		#expect(x.slybar(["loop", "status"], in: x.root).out.contains("  task 1\tdone\t"))
 	}
 
-	@Test func aProjectWithNoRemoteNeverServesSoTheLoopSendsTheTaskBackAndBlocksItWithAQuestion() throws {
+	@Test func aProjectWithNoRemoteIsLocalSoTheTaskIsServedAgainstTheWorkingBranchAndDone() throws {
 		let home = clusterHome()
 		let x = Served(pg: home)
 		defer {
@@ -626,14 +626,13 @@ private func stubbed(_ x: Served) throws {
 		try stubbed(x)
 		replied(x, "lead-divide-1", ["tasks": [task("one", 1)], "parts": [] as [Json]])
 		Base.write(x.root + "/passes", "")
-		#expect(x.slybar(["settings", "loop.sendbacks", "1"]).code == 0)
 		#expect(x.slybar(["box", "new", "plan", "One file"]).code == 0)
 		#expect(x.slybar(["loop", "on"]).code == 0)
 		#expect(x.slybar(["box", "put", "spec", "1"], input: "Add task-1.txt.\n").code == 0)
 		func field(_ key: String) -> String { x.slybar(["tasks", "get", "1", key]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
-		let said = driven(x) { field("status") == "blocked" }
-		#expect(said.contains("origin/main does not merge into main"), "\(said)")
-		#expect(field("status") == "blocked")
+		let said = driven(x) { field("status") == "done" }
+		#expect(!said.contains("does not merge into main"), "\(said)")
+		#expect(field("status") == "done")
 	}
 
 	@Test func aWorkerThatHandsBackPartialGoesToTheLeadNotTheReviewerAndTwiceIsAskedOfTheUser() throws {
