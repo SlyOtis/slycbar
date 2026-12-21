@@ -6,3 +6,5 @@ CLAUDE.md
 .impeccable/hook.cache.json
 .nimon/history/
 .nimonstrate/
+editor/node_modules/
+.nimon/
