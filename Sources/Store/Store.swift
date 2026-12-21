@@ -2680,6 +2680,15 @@ public final class Store {
 
 	static let carrying = 28
 
+	/// The steps of the sqlite file and of PostgreSQL when Slyed left this store. They create, alter and drop Slyed's tables, so slycbar runs them only on a store that has none of them yet; a live store part way through them is held read only and left to slyed.
+	static let shared = (migrations: 32, tables: 7)
+
+	static func behind(_ path: String, _ at: Int, _ shared: Int) -> Bool {
+		guard live(path), at > 0, at < shared else { return false }
+		FileHandle.standardError.write(Data("store: \(path) is at step \(at) of the \(shared) steps it shares with slyed, which alter slyed's tables; slycbar leaves them to slyed and reads the store only\n".utf8))
+		return true
+	}
+
 	static var homes: [String] {
 		Set([NSHomeDirectory(), ProcessInfo.processInfo.environment["HOME"] ?? ""].filter { !$0.isEmpty }).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
 	}
@@ -2696,14 +2705,13 @@ public final class Store {
 
 	public static var installed: Bool {
 		let running = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
-		return homes.contains { running == resolved($0 + "/.local/bin/slyed") || running == resolved($0 + "/.local/bin/slycbar") || running == resolved($0 + "/Applications/slycbar.app/Contents/MacOS/slycbar") || running == resolved($0 + "/Applications/Slyed.app/Contents/MacOS/slyed") }
+		return homes.contains { running == resolved($0 + "/.local/bin/slycbar") || running == resolved($0 + "/Applications/slycbar.app/Contents/MacOS/slycbar") }
 	}
 
 	static func mismatch(_ path: String, _ at: Int, _ knows: Int) {
-		let way = at < knows ? "only the installed slyed migrates the live store, just install does that" : "this build is older than the live store, just install brings the matching build"
+		let way = at < knows ? "only the installed slycbar migrates the live store, just install does that" : "this build is older than the live store, just install brings the matching build"
 		FileHandle.standardError.write(Data("store: \(path) is at step \(at) and this build knows \(knows); \(way)\n".utf8))
 	}
-
 
 	public static func cluster(_ path: String) -> String? {
 		if live(path) {
@@ -2792,6 +2800,11 @@ public final class Store {
 			_ = run("PRAGMA query_only = ON")
 			return
 		}
+		if Store.behind(path, version, Store.shared.migrations) {
+			held = true
+			_ = run("PRAGMA query_only = ON")
+			return
+		}
 		_ = run("PRAGMA journal_mode = WAL")
 		_ = run("PRAGMA synchronous = NORMAL")
 		_ = run("PRAGMA foreign_keys = ON")
@@ -2837,6 +2850,10 @@ public final class Store {
 		if at == known { return true }
 		if Store.live(made.cluster.home), !Store.installed {
 			Store.mismatch(made.cluster.home, at, known)
+			held = true
+			return true
+		}
+		if Store.behind(made.cluster.home, at, Store.shared.tables) {
 			held = true
 			return true
 		}

@@ -38,6 +38,19 @@ private struct Machine {
 		return Base.run("/bin/sh", ["-c", "\"$0\" \"$@\" 2>&1", products + "/slycbar"] + args, input: input, dir: app, env: env)
 	}
 
+	/// The cli as installed in this home, at ~/.local/bin/slycbar, on the live store of this home, with stderr in the output.
+	func installed(_ args: [String]) throws -> String {
+		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
+		let bin = home + "/.local/bin/slycbar"
+		if !FileManager.default.fileExists(atPath: bin) {
+			try FileManager.default.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true)
+			try FileManager.default.copyItem(atPath: products + "/slycbar", toPath: bin)
+		}
+		var live = env
+		live["SLYCBAR_DB"] = nil
+		return Base.run("/bin/sh", ["-c", "\"$0\" \"$@\" 2>&1", bin] + args, dir: app, env: live).out
+	}
+
 	func event(_ name: String, _ more: Json) -> String {
 		Base.text(["hook_event_name": name, "session_id": "s1", "cwd": app, "transcript_path": log].merging(more) { $1 } as Json)
 	}
@@ -158,4 +171,19 @@ private struct Machine {
 	#expect(found.first?["agent"] as? String == "Codex")
 	#expect(found.first?["plan"] as? String == "plus")
 	#expect(found.first?["account"] as? String == "me@acme.test")
+}
+
+@Test func theInstalledSlycbarStepsANewLiveStoreAndLeavesOnePartWayThroughSlyedsStepsAsItIs() throws {
+	let fresh = Machine()
+	defer { try? FileManager.default.removeItem(atPath: fresh.root) }
+	_ = try fresh.installed(["subscriptions", "--json"])
+	#expect(Store(reading: fresh.home + "/.slycbar/slycbar.db", postgres: false)?.version == Store.migrations.count)
+	let x = Machine()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	let db = x.home + "/.slycbar/slycbar.db"
+	let part = Store.migrations.count - 12
+	#expect(Store(db, migrations: Array(Store.migrations.prefix(part)), postgres: false)?.version == part)
+	let said = try x.installed(["subscriptions", "--json"])
+	#expect(said.contains("shares with slyed"), "\(said)")
+	#expect(Store(reading: db, postgres: false)?.version == part)
 }
