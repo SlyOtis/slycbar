@@ -2,10 +2,10 @@ import Foundation
 import Kit
 
 extension SlycbarCore {
-	/// The slycbar plugin: the skills slycbar and space-n-resources and the machine guard, with no mcp server.
+	/// The slycbar plugin: every skill of this repo's skills/ and the machine guard, with no mcp server.
 	public static let suite = Suite(side: .slycbar, plugins: [Side.slycbar.plugin],
 		abouts: [Side.slycbar.plugin: "slycbar: limits of every agent account on this Mac, the disk, cpu and memory guard and the resources skills"],
-		skills: [Side.slycbar.plugin: { ["slycbar", "space-n-resources"].contains($0) }], hooks: hooks, on: [Side.slycbar.plugin],
+		skills: [Side.slycbar.plugin: { _ in true }], hooks: hooks, on: [Side.slycbar.plugin],
 		done: { "installed \(Side.slycbar.plugin) \($0) from \(Base.plugin): it is on at user level, slycbar plugin off --root <path> or --session <id> switches it off where it is not wanted" })
 
 	private static func hooks(_ host: String, _ plugin: String) -> Json {

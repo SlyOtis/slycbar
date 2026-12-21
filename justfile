@@ -10,7 +10,7 @@ install:
     swift run -c release slycbar install
 
 test:
-    swift test
+    SLYBAR_HOME={{justfile_directory()}} swift test
 
 dev *args:
     swift run slycbar {{args}}
