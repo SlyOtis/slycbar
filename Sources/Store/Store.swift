@@ -2704,7 +2704,6 @@ public final class Store {
 		FileHandle.standardError.write(Data("store: \(path) is at step \(at) and this build knows \(knows); \(way)\n".utf8))
 	}
 
-	public static let copied = ["projects", "project_systems", "project_rules", "project_facts", "files", "symbol_keys", "symbols", "dependencies", "imports", "refs", "literals", "index_runs", "index_run_files", "index_run_uses", "symbol_uses", "file_uses", "dir_uses", "file_links", "file_pairs", "dependency_uses", "literal_uses", "commits", "blobs", "trees", "blob_symbols", "parse_cache", "recurrences", "recurrence_uses", "doc_baselines", "tasks", "task_revisions", "task_board_revisions", "task_events", "questions", "task_sections", "task_notes", "task_changes", "task_change_symbols", "task_steps", "task_gates", "task_outcomes", "task_outcome_models", "task_contexts", "plans", "plan_nodes", "solutions", "task_accepts", "task_properties", "task_property_blobs", "task_suites", "task_schedules", "reviews", "review_changes", "review_comments", "review_hunks", "review_watches", "review_focus", "review_groups", "review_group_hunks", "review_reminders", "memory_records", "memory_candidates", "memory_modes", "memory_private", "memory_proofs", "links", "search", "vectors", "packs", "evaluations", "evaluation_runs", "changelog_targets", "changelog_entries", "changelog_lines", "design_boards", "design_images", "design_pins", "design_concepts", "design_ledger", "design_rules", "scout_sources", "scout_items", "scout_scores", "scout_runs", "pulls", "pull_items", "pull_files", "improve_runs", "improve_findings", "hosts", "settings", "transcript_tallies", "legacy_files", "feeds", "accounts", "account_usage", "account_switches", "statusline_sessions", "statusline_files", "statusline_messages", "statusline_background"]
 
 	public static func cluster(_ path: String) -> String? {
 		if live(path) {
@@ -2766,10 +2765,10 @@ public final class Store {
 	private var follows: String?
 	private let lock = NSRecursiveLock()
 
-	public init?(_ path: String, wait: Int32 = 10000, migrations: [String] = Store.migrations, postgres: Bool = true, into: String? = nil) {
+	public init?(_ path: String, wait: Int32 = 10000, migrations: [String] = Store.migrations, postgres: Bool = true) {
 		self.path = path
 		self.reading = false
-		if postgres, let home = into ?? Store.cluster(path) {
+		if postgres, let home = Store.cluster(path) {
 			guard let made = GraphStore(home), attach(made) else { return nil }
 			return
 		}
@@ -3079,77 +3078,5 @@ public final class Store {
 			return false
 		}
 		return true
-	}
-
-	private func shared(_ source: Store, _ table: String) -> [(name: String, kind: String)] {
-		let kinds = Dictionary(uniqueKeysWithValues: rows("SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND is_generated = 'NEVER'", [schema, table]).map { ($0.text(0), $0.text(1)) })
-		return source.rows("SELECT name FROM pragma_table_info(?) ORDER BY cid", [table]).map { ($0.text(0), kinds[$0.text(0)] ?? "") }
-	}
-
-	private func fingerprint(_ table: String, _ columns: [(name: String, kind: String)]) -> [String?] {
-		let file = graph == nil
-		let picks = columns.compactMap { column -> String? in
-			switch column.kind {
-			case "integer", "bigint": return file ? "max(\(column.name))" : "max(\(column.name))::text"
-			case "timestamp with time zone": return file ? "max(cast(round(unixepoch(\(column.name), 'subsec') * 1000) as integer))" : "round(extract(epoch from max(\(column.name))) * 1000)::bigint::text"
-			default: return nil
-			}
-		}
-		return rows("SELECT " + ([file ? "count(*)" : "count(*)::text"] + picks).joined(separator: ", ") + " FROM \(table)").first?.map { $0.map { "\($0)" } } ?? []
-	}
-
-	public func differing(_ source: Store) -> [String] {
-		Store.copied.filter { table in
-			let columns = shared(source, table)
-			return fingerprint(table, columns) != source.fingerprint(table, columns)
-		}
-	}
-
-	public func absorb(_ source: Store, dry: Bool, _ say: (String) -> Void) -> Bool {
-		guard let graph, source.graph == nil, let made = Connection(graph.cluster.info) else { return false }
-		var good = true
-		for table in Store.copied {
-			let columns = shared(source, table)
-			let names = columns.map { $0.name }
-			let total = source.rows("SELECT count(*) FROM \(table)").first?.int(0) ?? 0
-			guard !names.isEmpty, !columns.contains(where: { $0.kind.isEmpty }) else {
-				say("\(table)  sqlite \(total)  failed: the columns of the file are not the columns of the tables")
-				good = false
-				continue
-			}
-			if fingerprint(table, columns) == source.fingerprint(table, columns) {
-				say("\(table)  sqlite \(total)  postgres \(total)  kept")
-				continue
-			}
-			let marks = names.indices.map { "$\($0 + 1)" }.joined(separator: ", ")
-			let insert = "INSERT INTO \(table) (\(names.joined(separator: ", "))) VALUES (\(marks))"
-			var problem = made.script("BEGIN").error ?? made.script("SET LOCAL search_path TO \(schema)").error ?? made.script("SET LOCAL session_replication_role = replica").error
-			if problem == nil { problem = made.script("DELETE FROM \(table)").error }
-			var at = 0
-			while problem == nil, at < total {
-				let page = source.rows("SELECT \(names.joined(separator: ", ")) FROM \(table) LIMIT 500 OFFSET \(at)")
-				if page.isEmpty { break }
-				for row in page where problem == nil {
-					problem = made.run(insert, row.map { GraphStore.text($0) }).error
-				}
-				at += page.count
-			}
-			if problem == nil, names.contains("id"), made.run("SELECT pg_get_serial_sequence('\(table)', 'id') IS NOT NULL", []).cells.first?.first == "t" {
-				problem = made.script("SELECT setval(pg_get_serial_sequence('\(table)', 'id'), coalesce(max(id), 1), max(id) IS NOT NULL) FROM \(table)").error
-			}
-			if problem == nil {
-				problem = made.run("INSERT INTO copies (name, rows) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, at = now()", [table, String(total)]).error
-			}
-			let now = problem == nil ? Int(made.run("SELECT count(*) FROM \(table)", []).cells.first?.first.flatMap { $0 } ?? "") ?? 0 : 0
-			if problem == nil, now != total { problem = "counts differ" }
-			guard problem == nil, !dry, made.script("COMMIT").error == nil else {
-				_ = made.script("ROLLBACK")
-				say("\(table)  sqlite \(total)  postgres \(now)  " + (problem.map { "failed: " + $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? "would copy"))
-				good = good && problem == nil
-				continue
-			}
-			say("\(table)  sqlite \(total)  postgres \(now)  copied")
-		}
-		return good
 	}
 }
