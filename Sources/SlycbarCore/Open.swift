@@ -23,7 +23,7 @@ extension Tools {
 	}
 
 	static func widget() -> Int32 {
-		if FileManager.default.fileExists(atPath: Base.editApp) {
+		if FileManager.default.fileExists(atPath: Base.barApp) {
 			Base.run("/usr/bin/open", ["-g", "slycbar://reload"])
 		}
 		return 0

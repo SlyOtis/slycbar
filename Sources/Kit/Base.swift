@@ -16,16 +16,12 @@ public enum Base {
 	public static let api = "https://api.anthropic.com/api/oauth"
 	public static let token = "https://platform.claude.com/v1/oauth/token"
 	public static let client = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-	public static let editApp = home + "/Applications/Slyed.app"
 	public static let plugin = home + "/.slycbar/plugin"
 	public static let agent = "no.slytech.slycbar"
 	public static let plist = home + "/Library/LaunchAgents/no.slytech.slycbar.plist"
-	public static let bin = home + "/.local/bin/slyed"
 	/// The installed slycbar.app: the bundle a packed build runs from, else the one `slycbar install` writes.
 	public static var packed: Bool { here.hasSuffix(".app/Contents/Resources") }
 	public static var barApp: String { packed ? String(here.dropLast("/Contents/Resources".count)) : home + "/Applications/slycbar.app" }
-	public static let edAgent = "no.slytech.slyed"
-	public static let edPlist = home + "/Library/LaunchAgents/no.slytech.slyed.plist"
 
 	public static let here: String = {
 		if let set = env["SLYBAR_HOME"] {
@@ -45,8 +41,7 @@ public enum Base {
 			}
 			at = (at as NSString).deletingLastPathComponent
 		}
-		let file = (real as NSString).lastPathComponent.hasPrefix("slyed") ? "/.slycbar/slyed-home" : "/.slycbar/home"
-		return (try? String(contentsOfFile: home + file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? FileManager.default.currentDirectoryPath
+		return (try? String(contentsOfFile: home + "/.slycbar/home", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? FileManager.default.currentDirectoryPath
 	}()
 
 	public static var now: Double { Date().timeIntervalSince1970 }
@@ -69,7 +64,6 @@ public enum Base {
 	}
 
 	public static func notify(_ view: String, _ root: String) {
-		guard env["SLYCBAR_FROM"] != "slyed" else { return }
 		DistributedNotificationCenter.default().postNotificationName(Notification.Name("slycbar.changed"), object: view + "\t" + root, userInfo: nil, deliverImmediately: true)
 	}
 
@@ -85,7 +79,6 @@ public enum Base {
 	public static func tools() -> [String: String] {
 		var all = env
 		all["PATH"] = ["/opt/homebrew/bin", home + "/Library/pnpm", home + "/.cargo/bin", home + "/go/bin", home + "/.local/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
-		all["S"] = cache + "/editor/servers"
 		return all
 	}
 

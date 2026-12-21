@@ -1,7 +1,7 @@
 import Foundation
 import Store
 
-/// What both installs build an app bundle with: its Info.plist, the products placed and signed, the icon, the slybar link and the .env values.
+/// What slycbar install builds slycbar.app with: its Info.plist, the products placed and signed, the icon, the slybar link and the .env values.
 public enum Bundler {
 	public static func info(_ fields: [(String, String)]) -> String {
 		var body = ""

@@ -13,7 +13,7 @@ private struct Machine {
 	var home: String { root + "/home" }
 	var log: String { root + "/log.jsonl" }
 	var env: [String: String] {
-		Base.tools().merging(["HOME": home, "SLYCBAR_FROM": "slyed", "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude"]) { $1 }
+		Base.tools().merging(["HOME": home, "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude"]) { $1 }
 	}
 
 	init() {
