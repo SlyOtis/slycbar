@@ -648,6 +648,80 @@ struct Item: View {
 	}
 }
 
+struct Head: View {
+	@ObservedObject var model: Model
+	let id: String
+	let total: String
+	let count: Int
+	let group: Reading.Group?
+	@State private var box = CGRect.zero
+
+	var tip: String { "group " + id }
+
+	func confirm(_ group: Reading.Group) -> Bool {
+		let alert = NSAlert()
+		alert.messageText = "Run \(group.name), \(size(group.kb))?"
+		alert.informativeText = (group.cost.isEmpty ? "" : group.cost.prefix(1).uppercased() + group.cost.dropFirst() + ".\n\n") + String(group.command.prefix(1200))
+		alert.addButton(withTitle: "Run")
+		alert.addButton(withTitle: "Cancel")
+		return alert.runModal() == .alertFirstButtonReturn
+	}
+
+	func shown(_ group: Reading.Group) -> String {
+		let lines = group.command.split(separator: "\n")
+		return lines.prefix(6).joined(separator: "\n") + (lines.count > 6 ? "\n… \(lines.count - 6) more" : "")
+	}
+
+	func icon(_ name: String, _ tint: Color, _ help: String, taps: Int, _ action: @escaping () -> Void) -> some View {
+		Hover { over in
+			Image(systemName: name)
+				.foregroundStyle(over ? tint : Ink.dim)
+				.padding(.horizontal, 4)
+				.contentShape(Rectangle())
+				.onTapGesture(count: taps, perform: action)
+		}
+		.fixedSize()
+		.help(help)
+	}
+
+	var body: some View {
+		let commands = (group?.count ?? 0) > 1 ? " · \(group?.count ?? 0) commands" : ""
+		HStack(spacing: 12) {
+			Text((id + (total.isEmpty ? "" : " · " + total) + commands).uppercased()).tracking(0.6).lineLimit(1)
+			Spacer(minLength: 0)
+			if let group {
+				icon("doc.on.doc", Ink.fg, "Copy the \(group.count == 1 ? "command" : "commands"), paste in a terminal", taps: 1) {
+					NSPasteboard.general.clearContents()
+					NSPasteboard.general.setString(group.command, forType: .string)
+					model.tip = Tip(id: tip, why: "Copied, paste in a terminal", cmd: shown(group), box: box)
+				}
+				icon("trash", Ink.bad, "Asks first, then runs \(group.count) \(group.count == 1 ? "command" : "commands")", taps: 1) {
+					if confirm(group) { model.free(group.targets) }
+				}
+			} else {
+				icon("trash", Ink.bad, "Double click to free all \(count)", taps: 2) {
+					let all = (model.reading.resources?.rows ?? []) + (model.reading.space?.rows ?? [])
+					model.free(all.filter { $0.group == id }.compactMap { $0.target })
+				}
+			}
+		}
+		.font(.system(size: 10))
+		.foregroundStyle(Ink.dim)
+		.padding(.horizontal, 2)
+		.padding(.top, 5)
+		.background(GeometryReader { g in Color.clear.preference(key: Box.self, value: g.frame(in: .named("tray"))) })
+		.onPreferenceChange(Box.self) { box = $0 }
+		.onHover { on in
+			guard let group else { return }
+			if on {
+				model.tip = Tip(id: tip, why: group.cost.isEmpty ? size(group.kb) + " can go" : group.cost.prefix(1).uppercased() + group.cost.dropFirst(), cmd: shown(group), box: box)
+			} else if model.tip?.id == tip {
+				model.tip = nil
+			}
+		}
+	}
+}
+
 struct Listed: View {
 	@ObservedObject var model: Model
 	let rows: [Reading.Row]
@@ -686,26 +760,7 @@ struct Listed: View {
 		let cpu = rows.reduce(0) { $0 + ($1.cpu ?? 0) }
 		let total = type == "cpu" ? "" : [space ? kb : kb.isEmpty ? "" : kb + " mem", !space && cpu != 0 ? num(cpu) + "% cpu" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
 		return VStack(spacing: 4) {
-			HStack(spacing: 12) {
-				Text((part.id + (total.isEmpty ? "" : " · " + total)).uppercased()).tracking(0.6).lineLimit(1)
-				Spacer(minLength: 0)
-				Hover { over in
-					Image(systemName: "trash")
-						.foregroundStyle(over ? Ink.bad : Ink.dim)
-						.padding(.horizontal, 4)
-						.contentShape(Rectangle())
-						.onTapGesture(count: 2) {
-							let all = (model.reading.resources?.rows ?? []) + (model.reading.space?.rows ?? [])
-							model.free(all.filter { $0.group == part.id }.compactMap { $0.target })
-						}
-				}
-				.fixedSize()
-				.help("Double click to free all \(rows.count)")
-			}
-			.font(.system(size: 10))
-			.foregroundStyle(Ink.dim)
-			.padding(.horizontal, 2)
-			.padding(.top, 5)
+			Head(model: model, id: part.id, total: total, count: rows.count, group: space ? model.reading.space?.groups?.first { $0.name == part.id } : nil)
 			ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
 				Item(model: model, row: row, type: type, space: space, share: (key(row) * 100 / most).rounded() / 100)
 			}
@@ -767,7 +822,6 @@ struct Resources: View {
 						}
 						let agents = Int(r.agents ?? 0)
 						Text("\(agents) claude \(agents == 1 ? "session" : "sessions") running").font(.system(size: 10)).foregroundStyle(Ink.dim)
-						Disk(model: model, groups: space?.groups ?? [], check: r.check.first { $0.name == "disk" })
 						if model.sort != "disk" {
 							Listed(model: model, rows: r.rows, space: false, by: model.sort)
 						}
@@ -783,75 +837,6 @@ struct Resources: View {
 					}
 				}
 			}
-		}
-	}
-}
-
-struct Disk: View {
-	@ObservedObject var model: Model
-	let groups: [Reading.Group]
-	let check: Reading.Check?
-	@State private var copied = ""
-
-	var low: Bool { check?.over == true }
-
-	func confirm(_ group: Reading.Group) -> Bool {
-		let alert = NSAlert()
-		alert.messageText = "Run \(group.name), \(size(group.kb))?"
-		alert.informativeText = (group.cost.isEmpty ? "" : group.cost.prefix(1).uppercased() + group.cost.dropFirst() + ".\n\n") + String(group.command.prefix(1200))
-		alert.addButton(withTitle: "Run")
-		alert.addButton(withTitle: "Cancel")
-		return alert.runModal() == .alertFirstButtonReturn
-	}
-
-	func copy(_ group: Reading.Group) {
-		NSPasteboard.general.clearContents()
-		NSPasteboard.general.setString(group.command, forType: .string)
-	}
-
-	func line(_ group: Reading.Group) -> some View {
-		VStack(alignment: .leading, spacing: 2) {
-			HStack(spacing: 8) {
-				Text(group.name).fontWeight(.semibold).lineLimit(1)
-				Text(size(group.kb)).fontWeight(.semibold)
-				if group.count > 1 {
-					Text("\(group.count) commands").font(.system(size: 10)).foregroundStyle(Ink.dim)
-				}
-				Spacer(minLength: 0)
-				Round(tint: Ink.fg, tip: "Copy the command, paste it in a terminal", action: {
-					copy(group)
-					copied = group.name
-				}) { Image(systemName: copied == group.name ? "checkmark" : "doc.on.doc").font(.system(size: 11)) }
-				Round(tint: Ink.bad, tip: "Asks first, then runs \(group.count) \(group.count == 1 ? "command" : "commands")", action: {
-					if confirm(group) { model.free(group.targets) }
-				}) { Image(systemName: "play.fill").font(.system(size: 10)) }
-			}
-			Text(group.command).font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.dim).lineLimit(2).truncationMode(.middle)
-				.textSelection(.enabled)
-		}
-		.padding(EdgeInsets(top: 4.5, leading: 9, bottom: 4.5, trailing: 6))
-		.background(Ink.hover)
-		.clipShape(RoundedRectangle(cornerRadius: 8))
-		.opacity(group.targets.allSatisfy { model.going.contains($0) } ? 0.35 : 1)
-	}
-
-	var body: some View {
-		if !groups.isEmpty {
-			let can = groups.reduce(0) { $0 + $1.kb }
-			VStack(alignment: .leading, spacing: 4) {
-				HStack {
-					Text((low ? "disk is low" : "disk").uppercased()).font(.system(size: 10)).tracking(0.6)
-						.foregroundStyle(low ? Ink.bad : Ink.dim)
-					Spacer(minLength: 0)
-					Text((check.map { "\(size($0.value * 1024)) free, limit \(size($0.limit * 1024)) · " } ?? "") + "\(size(can)) can go")
-						.font(.system(size: 10)).foregroundStyle(Ink.dim)
-				}
-				ForEach(low ? groups : Array(groups.prefix(4))) { group in
-					line(group)
-				}
-			}
-			.padding(low ? 6 : 0)
-			.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(low ? Ink.bad : Color.clear, lineWidth: 1))
 		}
 	}
 }
