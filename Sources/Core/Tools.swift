@@ -119,13 +119,18 @@ extension Tools {
 		return 0
 	}
 
+	/// A store that is not the home store, read without its own cache, is a scratch store: the legacy files of the real home are not read into it.
+	static func apart(_ path: String, _ env: [String: String] = Base.env, _ home: String = Base.home) -> Bool {
+		env["SLYCBAR_CACHE"] == nil && (env["SLYCBAR_DB"] != nil || path != home + "/.slycbar/slycbar.db")
+	}
+
 	static func take(_ store: Store, _ roots: [String]) {
 		guard !store.held else { return }
 		let fm = FileManager.default
 		let stamp = Tasks.stamp()
 		let keys = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
 		let folder = (store.path as NSString).deletingLastPathComponent
-		let apart = Base.env["SLYCBAR_DB"] != nil && Base.env["SLYCBAR_CACHE"] == nil
+		let apart = Tools.apart(store.path)
 		let marked = Set(store.rows("SELECT path FROM legacy_files").map { $0.text(0) })
 		var legacy: [(path: String, table: String, sql: String, rows: [[Any?]])] = []
 		let usage = "INSERT INTO account_usage (\(Accounts.usageColumns)) SELECT " + (1...17).map { "?\($0)" }.joined(separator: ", ") + " WHERE EXISTS (SELECT 1 FROM accounts WHERE email = ?1) ON CONFLICT DO NOTHING"
