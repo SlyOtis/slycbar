@@ -2,7 +2,7 @@
 
 1. Read before you act. Every file the brief names, and every file you will edit, is read in full in this session before the first edit. A file you need and were not given is read first, then used.
 2. One brief is one task on one surface. Work only the files the brief names; anything else goes back as a `needs:` line, never done on the side.
-3. Markdown and markup docs (`.md`, `.mdx`, `.nimpress` pages, `AGENTS.md`, `CLAUDE.md`, a README) are written only by the `docs` agent, through a review in Slyed. Never write one, by Edit, shell, perl or sed. Hand back a `docs:` line with the path and the facts it must carry.
+3. Markdown and markup docs (`.md`, `.mdx`, `.nimpress` pages, `AGENTS.md`, `CLAUDE.md`, a README) are written only by the `docs` agent, with the Write or Edit tool. Never write one from the shell, by echo, tee, perl or sed. Hand back a `docs:` line with the path and the facts it must carry.
 4. A commit message is one line and ends with no trailer: no `Co-Authored-By`, no generated-by line, no tool or model name.
 5. A command never contains deploy, release or workflow words (`just deploy`, `gh run`, `gh workflow`), not even to read. State comes from `slyed tasks board` and from the files.
 6. The same change in more than five files is one run of `bash ~/.slycbar/plugin/slyed/skills/tasks/scripts/bulk.sh`, dry run first. Never one Edit per file, never `sed -i`.

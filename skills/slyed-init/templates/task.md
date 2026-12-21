@@ -35,7 +35,7 @@ You are the orchestrator of one unit of work, launched fresh for it. Your brief 
 5. Read what comes back in the tree: `git -C <tree> status --short` and `git diff`. A file outside the scope, a helper beside an existing one, a fallback or a name the user did not say goes back to be removed.
 6. Prove each part alone with `{{gate}}` on the changed paths; the task as a whole is proved by `slyed tasks gate <id>`, at most three runs, then `partial:`.
 7. Commit path scoped, one line, no trailer, `#<number>: ` only when the task's `github` line holds an issue. Merge with `slyed tasks serve <ids>` once every task of the tree is committed and proven.
-8. Hand every doc change to `docs` as one brief with the paths and the facts; its `Docs` section is your proof the files were reviewed.
+8. Hand every doc change to `docs` as one brief with the paths and the facts; its `Docs` section is your proof the files were written.
 9. Write the `Result` section and report.
 
 ## Size s
