@@ -293,10 +293,10 @@ struct Limits: View {
 		Grid(alignment: .leading, horizontalSpacing: 7, verticalSpacing: 4) {
 			ForEach(rows) { row in
 				GridRow {
-					Text(row.id).foregroundStyle(Ink.dim)
-					Track(part: (row.pct ?? 0) / 100, color: tone(row.pct) ?? Ink.ok, faded: stale).frame(width: 224)
-					Text(row.pct.map { "\(Int($0.rounded()))%" } ?? "–").fontWeight(.semibold).gridColumnAlignment(.trailing)
-					Text(row.note).foregroundStyle(Ink.dim).lineLimit(1)
+					Text(row.id).foregroundStyle(Ink.dim).frame(width: 32, alignment: .leading)
+					Track(part: (row.pct ?? 0) / 100, color: tone(row.pct) ?? Ink.ok, faded: stale).frame(minWidth: 60, maxWidth: .infinity)
+					Text(row.pct.map { "\(Int($0.rounded()))%" } ?? "–").fontWeight(.semibold).frame(width: 36, alignment: .trailing)
+					Text(row.note).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.tail).frame(width: 128, alignment: .leading)
 				}
 			}
 		}
@@ -352,11 +352,11 @@ struct Card: View {
 			}
 			Limits(rows: rows, stale: age > 600)
 			HStack(spacing: 7) {
-				status.lineLimit(1)
+				status.lineLimit(2).fixedSize(horizontal: false, vertical: true)
 				Spacer(minLength: 7)
 				if let subscription = account.subscription, !subscription.isEmpty {
-					Text(paid).foregroundColor(subscription == "active" ? Ink.dim : Ink.bad).lineLimit(1)
-					Text("cancel").underline().foregroundStyle(Ink.dim).contentShape(Rectangle())
+					Text(paid).foregroundColor(subscription == "active" ? Ink.dim : Ink.bad).lineLimit(1).truncationMode(.tail)
+					Text("cancel").underline().fixedSize().foregroundStyle(Ink.dim).contentShape(Rectangle())
 						.onTapGesture { NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/billing")!) }
 						.help("Open the billing page of claude.ai, where the subscription of the account signed in there is cancelled")
 				}
@@ -1282,8 +1282,7 @@ public final class Host: NSObject, NSWindowDelegate {
 		guard let on = win.screen ?? NSScreen.main else { return }
 		let b = bounds(on)
 		let far = CGSize(width: 100000, height: 100000)
-		let wide = NSHostingController(rootView: Accounts(model: model).font(.system(size: 12)).fixedSize()).sizeThatFits(in: far).width + 20
-		let width = min(max(wide.rounded(.up), b.width), b.screen.width * 0.5)
+		let width = min(b.width, b.screen.width * 0.5)
 		let tall = NSHostingController(rootView: Face(model: model, scroll: false).frame(width: width).fixedSize(horizontal: false, vertical: true)).sizeThatFits(in: CGSize(width: width, height: far.height)).height
 		let height = min(max(tall.rounded(.up), b.least), b.most)
 		let frame = win.frame
