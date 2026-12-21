@@ -267,8 +267,8 @@ cmd_align() {
     tmp="$WORK/aligned.md"
     sed -e 's#~/\.claude/skills/clean-code/#~/.slycbar/plugin/slyed/skills/clean-code/#g' \
         -e 's#`~/\.claude/agents/clean-code\.md`#`~/.slycbar/plugin/slyed/skills/clean-code/SKILL.md`#g' "$f" > "$tmp"
-    if grep -q "^## Clean code" "$tmp"; then
-        printf 'kept\t%s\thas a Clean code section\n' "$name"
+    if grep -q "^## Clean code" "$tmp" || grep -q "clean-code/SKILL\.md" "$tmp"; then
+        printf 'kept\t%s\tpoints to the clean-code index\n' "$name"
     else
         { printf '\n'; clean_section "$lang"; } >> "$tmp"
         printf 'merged\t%s\tClean code section\n' "$name"
