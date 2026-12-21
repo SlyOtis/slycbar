@@ -106,7 +106,7 @@ private struct Machine {
 @Test func aCommandSlycbarDoesNotKnowPrintsTheUsageAndIsHandedToNoOtherCli() {
 	let x = Machine()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
-	for args in [["tasks", "board"], ["agents", "prompt", "x", "hello"], ["guard", "--root", x.app], ["mcp"]] {
+	for args in [["tasks", "board"], ["settings"], ["agents", "prompt", "x", "hello"], ["guard", "--root", x.app], ["mcp"]] {
 		let ran = x.machine(args, loud: true)
 		#expect(ran.code == 2, "\(args)")
 		#expect(ran.out.hasPrefix("usage: slycbar"), "\(args): \(ran.out)")

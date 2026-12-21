@@ -2,7 +2,7 @@ import Foundation
 import Kit
 
 public enum SlycbarCore {
-	static let usage = "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json|refresh]|resources|scan|diagnose|free <target>...|widget|agents <command>|settings [key [value]]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|uninstall|pack <dir>|guard|statusline|space <command>"
+	static let usage = "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json|refresh]|resources|scan|diagnose|free <target>...|widget|agents <command>|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|uninstall|pack <dir>|guard|statusline|space <command>"
 
 	public static func run(_ args: [String]) -> Int32 {
 		let command = args.first ?? ""
@@ -23,7 +23,6 @@ public enum SlycbarCore {
 		case "free": State.free(rest)
 		case "widget": Tools.widget()
 		case "agents": Agents.run(rest)
-		case "settings": Tools.settings(rest)
 		case "plugin": plugin(rest)
 		case "guard": rest.isEmpty ? Guard.machine() : Base.fail(usage, 2)
 		case "install": rest.isEmpty ? Install.slycbar() : Base.fail(usage, 2)
