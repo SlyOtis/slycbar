@@ -62,7 +62,7 @@ public enum Accounts {
 	static func switched(_ email: String) {
 		guard !email.isEmpty, let store = Index.open() else { return }
 		if store.rows("SELECT email FROM account_switches ORDER BY id DESC LIMIT 1").first?.text(0) != email {
-			store.exec("INSERT INTO account_switches (email, at) VALUES (?, ?)", [email, Tasks.stamp()])
+			store.exec("INSERT INTO account_switches (email, at) VALUES (?, ?)", [email, Base.stamp()])
 		}
 	}
 

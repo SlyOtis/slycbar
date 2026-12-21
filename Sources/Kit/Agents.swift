@@ -5,7 +5,6 @@ public enum Agents {
 	static let usage = "usage: slycbar agents list|get <agent>|read <agent> [lines]|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
 	static let states = ["working", "blocked", "idle"]
 	static let marker = "Idle check from Slyed"
-	public static let asking = marker + ", not from the user. This session has been idle a while. Answer in one line and nothing else, starting with waiting: and what it waits on from the user, or in use:, or done:."
 
 	public struct Check: Equatable {
 		public let asked: Double
@@ -154,16 +153,8 @@ public enum Agents {
 		return agents.first { $0.name == key } ?? agents.first { String($0.pid) == key } ?? agents.first { $0.id.hasPrefix(key) }
 	}
 
-	static func held(_ one: One) -> String {
-		let top = Base.run("/usr/bin/git", ["worktree", "list", "--porcelain"], dir: one.dir).out.split(separator: "\n").first.map(String.init) ?? ""
-		guard top.hasPrefix("worktree ") else { return "" }
-		guard let store = Index.open(), let project = Index.project(store, String(top.dropFirst(9))) else { return "" }
-		return Tasks.sessions(project, [one.name, one.id]).filter { held in !store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND id = ? AND status != 'done'", [project, held.task]).isEmpty }.map { String($0.task) }.joined(separator: " ")
-	}
-
 	static func row(_ one: One) -> String {
-		let tasks = held(one)
-		return "\(one.name)\t\(one.state)\t\(one.pid)\t\(one.dir)\t\(tasks.isEmpty ? "no task" : "tasks " + tasks)\t\(one.check?.text ?? "")"
+		"\(one.name)\t\(one.state)\t\(one.pid)\t\(one.dir)\t\(one.check?.text ?? "")"
 	}
 
 	public static func run(_ args: [String]) -> Int32 {

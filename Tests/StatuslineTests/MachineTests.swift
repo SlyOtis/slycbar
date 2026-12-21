@@ -32,17 +32,6 @@ private struct Machine {
 		Base.write(log, Base.text(row) + "\n")
 	}
 
-	/// A board of one done task: the repo holds work a fresh session can continue from.
-	@discardableResult
-	func board(_ state: String = "on") -> Bool {
-		_ = Base.run("/usr/bin/git", ["init", "-q", "-b", "main"], dir: app)
-		let main = Tasks.primary(app)
-		guard !main.isEmpty, let store = Store(root + "/store/slycbar.db") else { return false }
-		if store.rows("SELECT id FROM projects WHERE root = ?", [main]).isEmpty { store.exec("INSERT INTO projects (root, state, at) VALUES (?, ?, '2026-01-01T00:00:00Z')", [main, state]) }
-		guard let project = store.rows("SELECT id FROM projects WHERE root = ?", [main]).first?.int(0) else { return false }
-		return store.exec("INSERT INTO tasks (project_id, id, slug, status, words, created_at) VALUES (?, 1, 'a', 'done', 'words', '2026-01-01T00:00:00Z')", [project])
-	}
-
 	func machine(_ args: [String], input: String? = nil, loud: Bool = false) -> (code: Int32, out: String) {
 		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
 		guard loud else { return Base.run(products + "/slycbar", args, input: input, dir: app, env: env) }
@@ -62,7 +51,6 @@ private struct Machine {
 @Test func aSessionSwitchedOffIsSilentInTheSlycbarPluginUntilItIsOnAgain() {
 	let x = Machine()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
-	#expect(x.board())
 	x.usage(200_000)
 	#expect(x.machine(["plugin", "off", "--session", "s1"]).code == 0)
 	#expect(x.machineHook("UserPromptSubmit", ["prompt": "go on"]).isEmpty)
@@ -73,7 +61,6 @@ private struct Machine {
 @Test func slycbarGuardSaysNothingOfTheContextAndNeverRefusesARepeatedCall() {
 	let x = Machine()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
-	#expect(x.board())
 	x.agent()
 	x.usage(450_000)
 	for event in ["UserPromptSubmit", "Stop"] {
@@ -95,10 +82,9 @@ private struct Machine {
 	#expect(!x.machineHook("PreToolUse", ["tool_name": "Bash", "tool_input": ["command": "sleep 30"] as Json]).contains("polls"))
 }
 
-@Test func slycbarGuardSaysNothingAtStopWhereSlyedIsOff() {
+@Test func slycbarGuardSaysNothingAtStop() {
 	let x = Machine()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
-	#expect(x.board(""))
 	x.usage(200_000)
 	#expect(x.machineHook("Stop").isEmpty)
 }

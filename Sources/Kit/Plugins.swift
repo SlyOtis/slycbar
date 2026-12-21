@@ -188,7 +188,7 @@ extension Tools {
 		default:
 			return Base.fail("no host is \(host)", 2)
 		}
-		guard Index.open()?.exec("INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET version = excluded.version, at = excluded.at", [Side.name + ":" + host, carried, Tasks.stamp()]) == true else { return Base.fail("plugin: no store at \(Index.database)") }
+		guard Index.open()?.exec("INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET version = excluded.version, at = excluded.at", [Side.name + ":" + host, carried, Base.stamp()]) == true else { return Base.fail("plugin: no store at \(Index.database)") }
 		Base.say("installed \(Side.name) \(carried) for \(host)")
 		return 0
 	}

@@ -86,7 +86,7 @@ extension Tools {
 	public static func take(_ store: Store, facts roots: [String] = [], _ flat: (Any, [String]) -> [[Any?]] = { _, _ in [] }) {
 		guard !store.held else { return }
 		let fm = FileManager.default
-		let stamp = Tasks.stamp()
+		let stamp = Base.stamp()
 		let keys = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
 		let folder = (store.path as NSString).deletingLastPathComponent
 		let apart = Tools.apart(store.path)

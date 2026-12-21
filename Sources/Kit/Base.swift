@@ -51,6 +51,10 @@ public enum Base {
 
 	public static var now: Double { Date().timeIntervalSince1970 }
 
+	public static func stamp() -> String {
+		ISO8601DateFormatter().string(from: Date())
+	}
+
 	public static let log = env["SLYCBAR_LOG"]
 
 	public static func keep(_ text: String) {

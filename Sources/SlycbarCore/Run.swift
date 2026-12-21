@@ -32,6 +32,6 @@ public enum SlycbarCore {
 		case "help", "--help", "-h": { () -> Int32 in Base.say(usage); return 0 }()
 		default: Base.fail(usage, 2)
 		}
-		return code == 0 && (Index.opened?.refused == true || Index.graphed?.refused == true) ? 1 : code
+		return code == 0 && (Index.opened?.refused == true) ? 1 : code
 	}
 }
