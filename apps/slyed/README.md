@@ -66,6 +66,7 @@ slyed memory <command>              the memory
 slyed index|graph|code <command>    the code index and the graph store
 slyed changes <path> [display]      the git history of a path as the overlay's json
 slyed warp [email] [display]        the replay of the Claude sessions as the overlay's json
+slyed agents prompt <agent> <text>  a message into a running session
 slyed project [on|off]              Slyed in this folder
 slyed server <path> [install]       the language server for a file
 slyed store start|stop|status|migrate|cutover

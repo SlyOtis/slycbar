@@ -36,11 +36,10 @@ slycbar agents list                               every session: name, state, pi
 slycbar agents get <agent>                        one session with its log path and each open question
 slycbar agents explain <agent>                    why it is in that state
 slycbar agents read <agent> [n]                   the last n things it said, 3 by default
-slycbar agents prompt <agent> <text>              the text sent to the session as a message
 slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of the states; exit 3 when the seconds pass, 600 by default
 ```
 
-`<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment. Watching a session is slycbar's; `agents prompt`, a message into a session, is Slyed's work and is answered here until it moves to the `slyed` cli.
+`<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment. Watching a session is slycbar's; a message into a session is Slyed's, `slyed agents prompt <agent> <text>`, and `slycbar agents prompt` hands it off to `slyed`.
 
 ## Act
 
