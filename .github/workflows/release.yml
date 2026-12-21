@@ -1,0 +1,59 @@
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to build, v1.2.3
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  app:
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Pack slycbar.app
+        run: |
+          swift build -c release --product slycbar
+          .build/release/slycbar pack dist
+
+      - name: Upload the zip to the release
+        id: zip
+        run: |
+          version="${TAG#v}"
+          zip="slycbar-${version}-arm64.zip"
+          ditto -c -k --keepParent dist/slycbar.app "dist/$zip"
+          gh release upload "$TAG" "dist/$zip" --clobber
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(shasum -a 256 "dist/$zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Update the cask in SlyOtis/homebrew-slytech
+        env:
+          TAP_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$TAP_KEY" > ~/.ssh/tap
+          chmod 600 ~/.ssh/tap
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tap -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone git@github.com:SlyOtis/homebrew-slytech.git tap
+          mkdir -p tap/Casks
+          sed -e 's/^  version ".*"/  version "${{ steps.zip.outputs.version }}"/' \
+              -e 's/^  sha256 ".*"/  sha256 "${{ steps.zip.outputs.sha }}"/' \
+              packaging/homebrew/Casks/slycbar.rb > tap/Casks/slycbar.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/slycbar.rb
+          git diff --cached --quiet || git commit -m "slycbar ${{ steps.zip.outputs.version }}"
+          git push origin HEAD:main

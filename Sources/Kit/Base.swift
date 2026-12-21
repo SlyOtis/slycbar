@@ -21,7 +21,9 @@ public enum Base {
 	public static let agent = "no.slytech.slycbar"
 	public static let plist = home + "/Library/LaunchAgents/no.slytech.slycbar.plist"
 	public static let bin = home + "/.local/bin/slyed"
-	public static let barApp = home + "/Applications/slycbar.app"
+	/// The installed slycbar.app: the bundle a packed build runs from, else the one `slycbar install` writes.
+	public static var packed: Bool { here.hasSuffix(".app/Contents/Resources") }
+	public static var barApp: String { packed ? String(here.dropLast("/Contents/Resources".count)) : home + "/Applications/slycbar.app" }
 	public static let edAgent = "no.slytech.slyed"
 	public static let edPlist = home + "/Library/LaunchAgents/no.slytech.slyed.plist"
 
@@ -30,6 +32,12 @@ public enum Base {
 			return set
 		}
 		let real = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
+		if let app = real.range(of: ".app/Contents/") {
+			let resources = String(real[..<app.lowerBound]) + ".app/Contents/Resources"
+			if FileManager.default.fileExists(atPath: resources + "/skills") {
+				return resources
+			}
+		}
 		var at = (real as NSString).deletingLastPathComponent
 		while at.count > 1 {
 			if FileManager.default.fileExists(atPath: at + "/Package.swift") {
