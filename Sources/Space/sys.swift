@@ -153,10 +153,11 @@ func head(_ s: String, _ n: Int) -> String { String(String.UnicodeScalarView(s.u
 
 func starts(_ s: String, _ p: String) -> Bool { s.utf8.starts(with: p.utf8) }
 
-let collation = newlocale(LC_COLLATE_MASK, "", nil)
+let collation: Void = { _ = setlocale(LC_COLLATE, "") }()
 
 func before(_ a: String, _ b: String) -> Bool {
-	let c = strcoll_l(a, b, collation)
+	_ = collation
+	let c = strcoll(a, b)
 	return c != 0 ? c < 0 : a.utf8.lexicographicallyPrecedes(b.utf8)
 }
 
