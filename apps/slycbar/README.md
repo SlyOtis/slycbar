@@ -24,7 +24,15 @@ slycbar watches. It is the owl in the menu bar that knows how much of your Claud
 
 ## Install
 
-slycbar is the repo [SlyOtis/slycbar](https://github.com/SlyOtis/slycbar) and Slyed is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). Each is cloned and installed on its own. They share one store under `~/.slycbar` and one plugin marketplace folder, `~/.slycbar/plugin`, and a command given to the wrong cli is handed to the other, so both are installed for that to work.
+slycbar is the repo [SlyOtis/slycbar](https://github.com/SlyOtis/slycbar) and Slyed is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). Each is installed on its own. They share neither store nor marketplace and hand no command to each other: slycbar works without Slyed, and an unknown command prints the usage and exits 2.
+
+With brew:
+
+```
+brew install --cask slyotis/slytech/slycbar
+```
+
+It needs Apple silicon, macOS 14 or later and the `postgresql@18` formula; on a fresh Homebrew run `brew trust slyotis/slytech` first. From a checkout:
 
 ```
 git clone https://github.com/SlyOtis/slycbar.git
@@ -53,7 +61,7 @@ The status line, in `~/.claude/settings.json`:
 
 ## The plugin, per repo and per session
 
-`slycbar plugin install` installs `slycbar@slycbar`: every skill under the repo's `skills/`, `slycbar` and `space-n-resources`, and the machine guard above, with no MCP server, so it costs a session nothing until a hook has something to say. It writes only `slycbar@slycbar` into `~/.slycbar/plugin`, the marketplace `slycbar`, and keeps Slyed's entries there. It is on at user level, because the machine is the same in every folder.
+`slycbar plugin install` installs `slycbar@slycbar`: every skill under the repo's `skills/`, `slycbar` and `space-n-resources`, and the machine guard above, with no MCP server, so it costs a session nothing until a hook has something to say. It lists only `slycbar@slycbar` in `~/.slycbar/plugin`, the marketplace `slycbar`, and drops Slyed's entries from its `marketplace.json` without deleting their folders. It is on at user level, because the machine is the same in every folder.
 
 ```
 slycbar plugin off --root ~/Projects/quiet    off in one repo, in its .claude/settings.local.json
@@ -80,10 +88,12 @@ slycbar open                          show the tray
 slycbar space <command>               disk, memory and cpu analysis
 slycbar statusline                    the status line, run by Claude Code
 slycbar plugin install|status|on|off  the plugin, see above
-slycbar install                       build and install slycbar.app and the cli
+slycbar install                       build and install slycbar.app and the cli; from a packed app, only set up
+slycbar pack <dir>                    build a release slycbar.app into <dir>
+slycbar uninstall                     remove the launch agent and the cli link a packed install made
 ```
 
-A Slyed command given to `slycbar`, such as `slycbar tasks board` or `slycbar agents prompt`, a message into a session, is handed to `slyed`.
+`slycbar settings`, `slycbar agents prompt` and `slycbar tasks ...` do not exist; sending a message into a session goes through `slyed`.
 
 ## Limits and accounts
 

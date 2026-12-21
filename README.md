@@ -8,7 +8,7 @@
 
 slycbar is the status line, the menu bar tray, the desktop widget, the Claude accounts and every other agent subscription on the Mac with their limits, the resources and the Storage doctor with their cleanup, and the disk, cpu and memory guard. What each part does, the cli and the plugin are in [apps/slycbar](apps/slycbar/README.md).
 
-Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share one store under `~/.slycbar`, which both open at runtime, and one plugin marketplace folder, `~/.slycbar/plugin`. A Slyed command given to `slycbar` is handed to `slyed`, and a slycbar command given to `slyed` to `slycbar`, so both are installed for that to work.
+Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share no code and nothing at runtime. `~/.slycbar` holds slycbar's store and the `~/.slycbar/plugin` marketplace, which lists only `slycbar@slycbar`; Slyed is moving to its own `~/.slyed`, with its own store and marketplace. Neither cli hands a command to the other: an unknown command prints the usage and exits 2.
 
 ## Requirements
 
@@ -20,6 +20,16 @@ Slyed, the editor, plan review, the tasks, memory, the index and graphs and the 
 
 ## Install
 
+With brew:
+
+```
+brew install --cask slyotis/slytech/slycbar
+```
+
+It needs Apple silicon, macOS 14 or later and the `postgresql@18` formula, which the cask pulls in. On a fresh Homebrew, run `brew trust slyotis/slytech` first. The cask's postflight runs `slycbar install`, which from the packed app only sets up the `~/.local/bin/slycbar` link to the helper in the app, the status line command and the launch agent. `slycbar uninstall` removes the launch agent and that link.
+
+From a checkout:
+
 ```
 git clone https://github.com/SlyOtis/slycbar.git
 cd slycbar
@@ -30,13 +40,13 @@ slycbar plugin install
 
 `just install` runs `swift run -c release slycbar install`, which builds and writes `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar` and the launch agent `no.slytech.slycbar`, and records the checkout in `~/.slycbar/home`. The installed cli finds its skills through that file, so keep the clone where it is. `.env` is read at install time; every value is optional and `.env.example` lists them.
 
-`slycbar plugin install` writes only `slycbar@slycbar` into `~/.slycbar/plugin`, the marketplace `slycbar`, and keeps Slyed's entries there. The plugin carries every skill folder under `skills/`.
+`slycbar plugin install` lists only `slycbar@slycbar` in `~/.slycbar/plugin`, the marketplace `slycbar`, and drops Slyed's entries from its `marketplace.json` without deleting their folders. The plugin carries every skill folder under `skills/`.
 
 To update, `git pull` and `just install` again, then `slycbar plugin install` when `slycbar plugin status` says a host is behind.
 
 ## Coming from `slybar`
 
-`~/.local/bin/slybar` stays as a link to `slycbar`. A machine command runs in `slycbar`, any other is handed to `slyed`, and a call through the old name that is handed on says the new name on stderr.
+`~/.local/bin/slybar` stays as a link that runs `slycbar` only.
 
 ## Development
 
@@ -46,7 +56,9 @@ just test         # swift test, with SLYBAR_HOME pinned to the checkout
 just dev state    # run the slycbar cli without installing
 ```
 
-The version is in `version.json`, and `just deploy` releases it.
+`slycbar pack <dir>` builds a release `slycbar.app` into `<dir>`, with the cli at `Contents/Helpers/slycbar` and the skills and `version.json` in `Contents/Resources`, signed ad hoc.
+
+The version is in `version.json`. `just deploy` bumps it, tags and publishes a GitHub release. `.github/workflows/release.yml` then packs `slycbar.app` on a macos-15 runner, uploads `slycbar-<version>-arm64.zip` to that release, and writes `Casks/slycbar.rb` with the version and sha256 into the public tap repo [SlyOtis/homebrew-slytech](https://github.com/SlyOtis/homebrew-slytech), using the secret `TAP_DEPLOY_KEY`. The cask's source is `packaging/homebrew/Casks/slycbar.rb`, so changes go there.
 
 ## Layout
 

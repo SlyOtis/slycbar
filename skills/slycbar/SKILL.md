@@ -6,7 +6,7 @@ allowed-tools: Bash(slycbar *)
 
 # slycbar
 
-slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and shows the overview: the status line, the tray, the widget, the accounts and limits, the resources and the Storage doctor. One cli, `slycbar <command>`. It prints json in a pipe or plain lines in a terminal on stdout, and errors on stderr. Everything else, the editor, the board, memory, the index, plan review and the guards that steer a session, is Slyed, the `slyed` skill and the `slyed` cli; a Slyed command given to `slycbar` is handed to `slyed`.
+slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and shows the overview: the status line, the tray, the widget, the accounts and limits, the resources and the Storage doctor. One cli, `slycbar <command>`. It prints json in a pipe or plain lines in a terminal on stdout, and errors on stderr. Everything else, the editor, the board, memory, the index, plan review and the guards that steer a session, is Slyed, the `slyed` skill and the `slyed` cli. The two share nothing and hand no command to each other: an unknown `slycbar` command prints the usage and exits 2.
 
 ## Read state
 
@@ -36,25 +36,25 @@ The tray refreshes when the panel opens: the Claude accounts that are due, one a
 Every running Claude Code session is `working`, `blocked` or `idle`: working while it reports busy, blocked when its last turn ends in a dialog or a `Q<n>` it asked has no answer after it, idle otherwise.
 
 ```
-slycbar agents list                               every session: name, state, pid, folder, the tasks it holds
+slycbar agents list                               every session: name, state, pid, folder, the idle-check answer
 slycbar agents get <agent>                        one session with its log path and each open question
 slycbar agents explain <agent>                    why it is in that state
 slycbar agents read <agent> [n]                   the last n things it said, 3 by default
 slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of the states; exit 3 when the seconds pass, 600 by default
 ```
 
-`<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment. Watching a session is slycbar's; a message into a session is Slyed's, `slyed agents prompt <agent> <text>`, and `slycbar agents prompt` hands it off to `slyed`.
+`<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment. Watching a session is slycbar's; a message into a session goes through `slyed`, and `slycbar` has no command for it.
 
 ## Act
 
 1. `slycbar open` shows the tray.
 2. `slycbar use <email>` switches the signed in Claude account. Only on the user's word.
 3. `slycbar free <target>...` kills or removes a row the tray lists. Only on the user's word for that exact target.
-4. Rebuild and reinstall is `just install` in the slycbar repo, the checkout `~/.slycbar/home` names, which runs `slycbar install`. Slyed is its own repo and is rebuilt from there. `slycbar install` builds and installs `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, the link `~/.local/bin/slybar` that hands every old call to the cli that owns it, and the launch agent `no.slytech.slycbar`. It points the Claude Code status line at `slycbar statusline` when it ran `slybar statusline`. The widget is added again from the gallery under slycbar after the first install of slycbar.app.
+4. Rebuild and reinstall is `just install` in the slycbar repo, the checkout `~/.slycbar/home` names, which runs `slycbar install`. Slyed is its own repo and is rebuilt from there. `slycbar install` builds and installs `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, the link `~/.local/bin/slybar`, which runs `slycbar` only, and the launch agent `no.slytech.slycbar`. It points the Claude Code status line at `slycbar statusline` when it ran `slybar statusline`. The widget is added again from the gallery under slycbar after the first install of slycbar.app.
 
 ## The plugin
 
-`slycbar plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]` installs the `slycbar@slycbar` plugin: every skill folder under the repo's `skills/` and the guard below, with no MCP server. It writes only `slycbar@slycbar` into the shared marketplace folder `~/.slycbar/plugin`, the marketplace `slycbar`, and keeps Slyed's entries there. For Claude Code it is on at user level. `slycbar plugin status` says whether it is current.
+`slycbar plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]` installs the `slycbar@slycbar` plugin: every skill folder under the repo's `skills/` and the guard below, with no MCP server. It lists only `slycbar@slycbar` in the marketplace folder `~/.slycbar/plugin`, the marketplace `slycbar`, which is slycbar's alone, and drops Slyed's entries from its `marketplace.json` without deleting their folders. For Claude Code it is on at user level. `slycbar plugin status` says whether it is current.
 
 The guard is `slycbar guard` on `UserPromptSubmit`, `Stop`, `PreToolUse` of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash`, `mcp__.*`, `Agent` and `Task`, and `PostToolUse` of `Agent` and `Task`. It is the machine guard, slycbar's own, monitoring and cleaning, and holds item 1 only. The guards that steer a session are Slyed's and run in `slyed guard`, in the tasks part of Slyed, where Slyed is on in the folder; `slyed project off` silences them and `slycbar plugin off` does not.
 
