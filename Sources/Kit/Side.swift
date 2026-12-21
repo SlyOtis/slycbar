@@ -9,8 +9,9 @@ public enum Side: String {
 
 	static let machine: Set = ["open", "state", "refresh", "use", "login", "forget", "resources", "scan", "diagnose", "free", "widget", "agents", "statusline", "space", "subscriptions"]
 
-	public static func of(_ command: String) -> Side? {
-		machine.contains(command) ? .slycbar : ["", "guard", "install", "plugin", "settings", "help", "--help", "-h"].contains(command) ? nil : .slyed
+	public static func of(_ command: String, _ rest: [String] = []) -> Side? {
+		if command == "agents", rest.first == "prompt" { return .slyed }
+		return machine.contains(command) ? .slycbar : ["", "guard", "install", "plugin", "settings", "help", "--help", "-h"].contains(command) ? nil : .slyed
 	}
 
 	static func off(_ side: Side, _ sid: String) -> String {

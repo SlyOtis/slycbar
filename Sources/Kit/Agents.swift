@@ -2,7 +2,8 @@ import Foundation
 import Store
 
 public enum Agents {
-	static let usage = "usage: slycbar agents list|get <agent>|read <agent> [lines]|prompt <agent> <text>|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
+	static let usage = "usage: slycbar agents list|get <agent>|read <agent> [lines]|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
+	static let promptUsage = "usage: slyed agents prompt <agent> <text>"
 	static let states = ["working", "blocked", "idle"]
 	static let marker = "Idle check from Slyed"
 	public static let asking = marker + ", not from the user. This session has been idle a while. Answer in one line and nothing else, starting with waiting: and what it waits on from the user, or in use:, or done:."
@@ -197,7 +198,7 @@ public enum Agents {
 			}
 			return 0
 		case "get", "explain", "read", "prompt", "wait":
-			guard let key = rest.first else { return Base.fail(usage, 2) }
+			guard let key = rest.first else { return Base.fail(args[0] == "prompt" ? promptUsage : usage, 2) }
 			guard let one = find(key) else { return Base.fail("agent \(key): no running session has that name, pid or session id", 2) }
 			return act(args[0], one, Array(rest.dropFirst()))
 		default:
@@ -224,7 +225,7 @@ public enum Agents {
 			return 0
 		case "prompt":
 			let text = rest.joined(separator: " ")
-			guard !text.isEmpty else { return Base.fail(usage, 2) }
+			guard !text.isEmpty else { return Base.fail(promptUsage, 2) }
 			guard !one.socket.isEmpty, post(one.socket, text) else { return Base.fail("agent \(one.name): its session takes no message, nothing sent") }
 			Base.say("sent to \(one.name)")
 			return 0
