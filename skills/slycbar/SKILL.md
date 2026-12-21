@@ -17,21 +17,15 @@ slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and 
 
 ## Agent subscriptions
 
-`slycbar subscriptions [--json]` lists every agent this Mac is logged in to, one row each with `agent`, `account`, `plan`, `limits` (each `{label, pct, reset}`), `path` (where the login was found) and `note`. It reads where each login lives and never prints a token.
+`slycbar subscriptions [--json]` lists the agents where a plan was read, one row each with `agent`, `account`, `plan`, `limits` (each `{label, pct, reset}`), `path` (where the login was found) and `note`. It reads where each login lives and never prints a token.
 
 | Agent | Read from | Limits |
 | --- | --- | --- |
-| Claude | the keychain item `Claude Code-credentials` and the store | 5h, 7d and fable from the usage endpoint |
-| Codex | `~/.codex/auth.json`, the plan from the id token's claims | 5h and 7d from the newest `~/.codex/sessions` rollout, once one exists |
-| Gemini CLI | `~/.gemini/google_accounts.json`, `oauth_creds.json`, `settings.json` | none local |
-| Antigravity | the app and its `state.vscdb` | none local |
-| Cursor | `cursorAuth/cachedEmail` and the membership in its `state.vscdb` | none local |
-| GitHub Copilot | `~/.config/github-copilot/apps.json` or `hosts.json` | none local |
-| opencode, pi | the providers in their `auth.json` | none local |
-| Continue, Cline | the providers that hold an api key | billed by usage |
-| Ollama | `~/.ollama/models` | local models |
+| Claude | the keychain item `Claude Code-credentials` and the store, the plan from the store's plan and subscription | 5h, 7d and fable from the usage endpoint |
+| Codex | `~/.codex/auth.json`, the plan from the id token's `chatgpt_plan_type`; a login with only an api key is left out | 5h and 7d from the newest `~/.codex/sessions` rollout, once one exists |
+| Cursor | `cursorAuth/cachedEmail` and the membership `stripeMembershipType` in its `state.vscdb` | none local |
 
-An agent that is not installed is left out. The tray shows the rows after Claude under Agent subscriptions.
+An agent that is not installed is left out. The tray shows the rows after Claude under Agent subscriptions, collapsed by default (`closed.subscriptions` in UserDefaults, toggled by its header), and not at all when no agent beyond Claude is found.
 
 ## Watch and drive the running sessions
 
