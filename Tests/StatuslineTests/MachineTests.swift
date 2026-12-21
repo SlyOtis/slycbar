@@ -117,12 +117,22 @@ private struct Machine {
 	#expect(x.machine(["agents", "list"], loud: true).out.contains("no session is running"))
 }
 
+@Test func aCommandSlycbarDoesNotKnowPrintsTheUsageAndIsHandedToNoOtherCli() {
+	let x = Machine()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	for args in [["tasks", "board"], ["agents", "prompt", "x", "hello"], ["guard", "--root", x.app], ["mcp"]] {
+		let ran = x.machine(args, loud: true)
+		#expect(ran.code == 2, "\(args)")
+		#expect(ran.out.hasPrefix("usage: slycbar"), "\(args): \(ran.out)")
+	}
+}
+
 @Test func theSlycbarPluginCarriesTheMachineGuardAndItsSkillsAndNoServer() throws {
-	let machine = SlycbarCore.suite.hooks("claude", Side.slycbar.plugin)
+	let machine = SlycbarCore.suite.hooks("claude", Side.plugin)
 	#expect(Set(machine.keys) == ["UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse"])
 	for (_, groups) in machine {
 		let hook = try #require(((groups as? [Json])?.first?["hooks"] as? [Json])?.first)
-		#expect(hook["command"] as? String == Side.slycbar.bin)
+		#expect(hook["command"] as? String == Side.bin)
 		#expect(hook["args"] as? [String] == ["guard"])
 	}
 	let dir = NSTemporaryDirectory() + "slycbar-plugins-\(getpid())-\(UInt32.random(in: 0..<100000))"

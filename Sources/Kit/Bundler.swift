@@ -40,7 +40,7 @@ public enum Bundler {
 	public static func shim() {
 		let old = Base.home + "/.local/bin/slybar"
 		try? FileManager.default.removeItem(atPath: old)
-		try? FileManager.default.createSymbolicLink(atPath: old, withDestinationPath: Side.slycbar.bin)
+		try? FileManager.default.createSymbolicLink(atPath: old, withDestinationPath: Side.bin)
 	}
 
 	public static func given() -> String {

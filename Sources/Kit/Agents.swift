@@ -3,7 +3,6 @@ import Store
 
 public enum Agents {
 	static let usage = "usage: slycbar agents list|get <agent>|read <agent> [lines]|wait <agent> <working|blocked|idle>... [seconds]|explain <agent>"
-	static let promptUsage = "usage: slyed agents prompt <agent> <text>"
 	static let states = ["working", "blocked", "idle"]
 	static let marker = "Idle check from Slyed"
 	public static let asking = marker + ", not from the user. This session has been idle a while. Answer in one line and nothing else, starting with waiting: and what it waits on from the user, or in use:, or done:."
@@ -32,7 +31,6 @@ public enum Agents {
 		public let name: String
 		let dir: String
 		let status: String
-		public let socket: String
 		let log: String
 		var said: [String] = []
 		var open: [(String, String)] = []
@@ -70,8 +68,7 @@ public enum Agents {
 					break
 				}
 			}
-			var one = One(pid: pid, id: id, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle",
-				socket: manifest["messagingSocketPath"] as? String ?? "", log: log)
+			var one = One(pid: pid, id: id, name: manifest["name"] as? String ?? (dir as NSString).lastPathComponent, dir: dir, status: manifest["status"] as? String ?? "idle", log: log)
 			read(&one)
 			one.check = check(one.log)
 			found.append(one)
@@ -164,21 +161,6 @@ public enum Agents {
 		return Tasks.sessions(project, [one.name, one.id]).filter { held in !store.rows("SELECT 1 FROM tasks WHERE project_id = ? AND id = ? AND status != 'done'", [project, held.task]).isEmpty }.map { String($0.task) }.joined(separator: " ")
 	}
 
-	public static func post(_ path: String, _ text: String) -> Bool {
-		let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-		guard fd >= 0 else { return false }
-		defer { close(fd) }
-		var address = sockaddr_un()
-		address.sun_family = sa_family_t(AF_UNIX)
-		let bytes = Array(path.utf8)
-		guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return false }
-		withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
-		let joined = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-		guard joined == 0 else { return false }
-		let line = Array((text.replacingOccurrences(of: "\n", with: " ⏎ ") + "\n").utf8)
-		return write(fd, line, line.count) == line.count
-	}
-
 	static func row(_ one: One) -> String {
 		let tasks = held(one)
 		return "\(one.name)\t\(one.state)\t\(one.pid)\t\(one.dir)\t\(tasks.isEmpty ? "no task" : "tasks " + tasks)\t\(one.check?.text ?? "")"
@@ -197,8 +179,8 @@ public enum Agents {
 				Base.say(row(one))
 			}
 			return 0
-		case "get", "explain", "read", "prompt", "wait":
-			guard let key = rest.first else { return Base.fail(args[0] == "prompt" ? promptUsage : usage, 2) }
+		case "get", "explain", "read", "wait":
+			guard let key = rest.first else { return Base.fail(usage, 2) }
 			guard let one = find(key) else { return Base.fail("agent \(key): no running session has that name, pid or session id", 2) }
 			return act(args[0], one, Array(rest.dropFirst()))
 		default:
@@ -222,12 +204,6 @@ public enum Agents {
 		case "read":
 			let count = rest.first.flatMap { Int($0) } ?? 3
 			Base.say(one.said.suffix(max(1, count)).joined(separator: "\n\n"))
-			return 0
-		case "prompt":
-			let text = rest.joined(separator: " ")
-			guard !text.isEmpty else { return Base.fail(promptUsage, 2) }
-			guard !one.socket.isEmpty, post(one.socket, text) else { return Base.fail("agent \(one.name): its session takes no message, nothing sent") }
-			Base.say("sent to \(one.name)")
 			return 0
 		case "wait":
 			var wanted = rest

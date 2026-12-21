@@ -6,7 +6,7 @@ enum Guard {
 	static func machine() -> Int32 {
 		let input = Base.parse(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)) ?? [:]
 		let sid = input["session_id"] as? String ?? ""
-		guard !Side.silent(.slycbar, sid) else { return 0 }
+		guard !Side.silent(sid) else { return 0 }
 		let started = Base.now
 		let named = input["hook_event_name"] as? String ?? ""
 		let gemini = named == "BeforeTool" || named == "AfterTool"

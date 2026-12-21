@@ -7,8 +7,6 @@ public enum SlycbarCore {
 	public static func run(_ args: [String]) -> Int32 {
 		let command = args.first ?? ""
 		let rest = Array(args.dropFirst())
-		if Side.of(command, rest) == .slyed { return Side.forward(.slyed, args) }
-		if command == "guard", !rest.isEmpty { return Side.forward(.slyed, args) }
 		Index.opening = { Tools.take($0) }
 		Base.prepare()
 		let code = switch command {
@@ -27,7 +25,7 @@ public enum SlycbarCore {
 		case "agents": Agents.run(rest)
 		case "settings": Tools.settings(rest)
 		case "plugin": plugin(rest)
-		case "guard": Guard.machine()
+		case "guard": rest.isEmpty ? Guard.machine() : Base.fail(usage, 2)
 		case "install": rest.isEmpty ? Install.slycbar() : Base.fail(usage, 2)
 		case "uninstall": Install.uninstall()
 		case "pack": rest.count == 1 ? Install.pack(rest[0]) : Base.fail(usage, 2)

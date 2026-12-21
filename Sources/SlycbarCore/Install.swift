@@ -52,16 +52,16 @@ enum Install {
 		if let refused = Bundler.refused() { return refused }
 		let app = Base.barApp
 		if Base.packed {
-			try? fm.createDirectory(atPath: (Side.slycbar.bin as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-			try? fm.removeItem(atPath: Side.slycbar.bin)
-			try? fm.createSymbolicLink(atPath: Side.slycbar.bin, withDestinationPath: app + "/Contents/Helpers/slycbar")
+			try? fm.createDirectory(atPath: (Side.bin as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+			try? fm.removeItem(atPath: Side.bin)
+			try? fm.createSymbolicLink(atPath: Side.bin, withDestinationPath: app + "/Contents/Helpers/slycbar")
 		} else {
 			guard Base.run("/usr/bin/security", ["find-identity", "-p", "codesigning"]).out.contains("\"" + Bundler.sign + "\"") else { return Base.fail("no code signing identity named " + Bundler.sign + " in the keychain") }
 			guard build() else { return Base.fail("the build failed") }
-			guard assemble(app, cli: Side.slycbar.bin, given: Bundler.given(), sign: Bundler.sign) else { return Base.fail("a built product is missing under .build/release") }
-			try? fm.createDirectory(atPath: (Side.slycbar.bin as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-			try? fm.removeItem(atPath: Side.slycbar.bin)
-			try? fm.copyItem(atPath: Base.here + "/.build/release/slycbar", toPath: Side.slycbar.bin)
+			guard assemble(app, cli: Side.bin, given: Bundler.given(), sign: Bundler.sign) else { return Base.fail("a built product is missing under .build/release") }
+			try? fm.createDirectory(atPath: (Side.bin as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+			try? fm.removeItem(atPath: Side.bin)
+			try? fm.copyItem(atPath: Base.here + "/.build/release/slycbar", toPath: Side.bin)
 			try? fm.createDirectory(atPath: Base.home + "/.slycbar", withIntermediateDirectories: true)
 			Base.write(Base.home + "/.slycbar/home", Base.here + "\n")
 		}
@@ -76,10 +76,10 @@ enum Install {
 			guard let first = words.first, first == old || first.hasSuffix("/" + old), words.count > 1, words[1].hasPrefix("statusline") else { continue }
 			_ = Tools.merge(settings) { all in
 				var line = all[key] as? Json ?? [:]
-				line["command"] = Side.slycbar.bin + " " + words[1]
+				line["command"] = Side.bin + " " + words[1]
 				all[key] = line
 			}
-			Base.say("install: the Claude Code \(key) runs \(Side.slycbar.bin) \(words[1])")
+			Base.say("install: the Claude Code \(key) runs \(Side.bin) \(words[1])")
 		}
 
 		try? fm.createDirectory(atPath: (Base.plist as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -95,7 +95,7 @@ enum Install {
 			Thread.sleep(forTimeInterval: 0.2)
 		}
 		Base.run("/bin/launchctl", ["bootstrap", domain, Base.plist])
-		Base.say("installed \(app), \(Side.slycbar.bin) and \(Base.plist); the widget is added again from the widget gallery under slycbar")
+		Base.say("installed \(app), \(Side.bin) and \(Base.plist); the widget is added again from the widget gallery under slycbar")
 		return 0
 	}
 
@@ -103,8 +103,8 @@ enum Install {
 	static func uninstall() -> Int32 {
 		Base.run("/bin/launchctl", ["bootout", "gui/\(getuid())/" + Base.agent])
 		try? FileManager.default.removeItem(atPath: Base.plist)
-		if (try? FileManager.default.destinationOfSymbolicLink(atPath: Side.slycbar.bin))?.hasSuffix("/Contents/Helpers/slycbar") == true {
-			try? FileManager.default.removeItem(atPath: Side.slycbar.bin)
+		if (try? FileManager.default.destinationOfSymbolicLink(atPath: Side.bin))?.hasSuffix("/Contents/Helpers/slycbar") == true {
+			try? FileManager.default.removeItem(atPath: Side.bin)
 		}
 		Base.say("removed \(Base.plist)")
 		return 0

@@ -3,7 +3,6 @@ import Store
 
 /// The plugins one product installs: written under ~/.slycbar/plugin, listed in its marketplace and switched at user scope.
 public struct Suite {
-	public let side: Side
 	/// The plugin ids in order; the first carries the skills and the mcp server to every host but claude.
 	public let plugins: [String]
 	public let abouts: [String: String]
@@ -22,9 +21,8 @@ public struct Suite {
 	/// What the claude install says once it is done, given the carried version.
 	public let done: (String) -> String
 
-	public init(side: Side, plugins: [String], abouts: [String: String], skills: [String: (String) -> Bool], hooks: @escaping (String, String) -> Json, server: (name: String, tools: String)? = nil,
+	public init(plugins: [String], abouts: [String: String], skills: [String: (String) -> Bool], hooks: @escaping (String, String) -> Json, server: (name: String, tools: String)? = nil,
 		retired: [String] = [], on: [String] = [], off: [String] = [], before: @escaping () -> Void = {}, done: @escaping (String) -> String) {
-		self.side = side
 		self.plugins = plugins
 		self.abouts = abouts
 		self.skills = skills
@@ -131,7 +129,7 @@ extension Tools {
 				manifest["skills"] = "./skills/"
 			}
 			if plugin == suite.plugins.first, let server = suite.server {
-				Base.write(at + "/.mcp.json", Base.text(["mcpServers": [server.name: ["command": suite.side.bin, "args": ["mcp"]]]] as Json, pretty: true))
+				Base.write(at + "/.mcp.json", Base.text(["mcpServers": [server.name: ["command": Side.bin, "args": ["mcp"]]]] as Json, pretty: true))
 			}
 			Base.write(at + "/hooks/hooks.json", Base.text(["hooks": suite.hooks("claude", plugin)] as Json, pretty: true))
 			Base.write(at + "/.claude-plugin/plugin.json", Base.text(manifest, pretty: true))
@@ -188,9 +186,8 @@ extension Tools {
 
 	public static func install(_ host: String, _ carried: String, _ suite: Suite) -> Int32 {
 		let fm = FileManager.default
-		let side = suite.side
 		let main = suite.plugins[0]
-		let server: Json = ["command": side.bin, "args": ["mcp"]]
+		let server: Json = ["command": Side.bin, "args": ["mcp"]]
 		switch host {
 		case "claude":
 			guard Base.run("claude", ["--version"]).code == 0 else { return Base.fail("claude is missing") }
@@ -217,14 +214,14 @@ extension Tools {
 			Base.say(suite.done(carried))
 			return 0
 		case "codex", "chatgpt":
-			skills(Base.home + "/.agents/" + side.rawValue, suite.carried)
-			if let named = suite.server { table(Base.home + "/.codex/config.toml", named.name, side.bin) }
+			skills(Base.home + "/.agents/" + Side.name, suite.carried)
+			if let named = suite.server { table(Base.home + "/.codex/config.toml", named.name, Side.bin) }
 			let path = Base.home + "/.codex/hooks.json"
 			let merged = merge(path) { all in
 				var events = all["hooks"] as? Json ?? [:]
 				for (event, groups) in suite.hooks(host, main) {
 					let kept = (events[event] as? [Json] ?? []).filter { group in
-						!(group["hooks"] as? [Json] ?? []).contains { ($0["command"] as? String ?? "").hasPrefix(side.bin + " ") || ($0["command"] as? String ?? "").hasPrefix(Base.home + "/.local/bin/slybar ") }
+						!(group["hooks"] as? [Json] ?? []).contains { ($0["command"] as? String ?? "").hasPrefix(Side.bin + " ") || ($0["command"] as? String ?? "").hasPrefix(Base.home + "/.local/bin/slybar ") }
 					}
 					events[event] = kept + (groups as? [Json] ?? [])
 				}
@@ -233,31 +230,31 @@ extension Tools {
 			guard merged else { return Base.fail("\(path) is not json and is left as it is") }
 		case "gemini":
 			guard Base.shell("command -v gemini") == 0 else { return Base.fail("gemini is missing") }
-			let dir = Base.home + "/.slycbar/gemini-" + side.rawValue
+			let dir = Base.home + "/.slycbar/gemini-" + Side.name
 			try? fm.createDirectory(atPath: dir + "/hooks", withIntermediateDirectories: true)
 			skills(dir, suite.carried)
 			Base.write(dir + "/hooks/hooks.json", Base.text(["hooks": suite.hooks(host, main)] as Json, pretty: true))
-			var manifest: Json = ["name": side.rawValue, "version": String(carried.dropFirst()), "description": suite.abouts[main] ?? ""]
+			var manifest: Json = ["name": Side.name, "version": String(carried.dropFirst()), "description": suite.abouts[main] ?? ""]
 			if let named = suite.server { manifest["mcpServers"] = [named.name: server] }
 			Base.write(dir + "/gemini-extension.json", Base.text(manifest, pretty: true))
-			Base.run("gemini", ["extensions", "uninstall", side.rawValue])
+			Base.run("gemini", ["extensions", "uninstall", Side.name])
 			guard Base.run("gemini", ["extensions", "install", dir, "--consent"]).code == 0 else { return Base.fail("gemini extensions install \(dir) failed") }
 		case "opencode":
 			let dir = Base.home + "/.config/opencode"
-			skills(dir + "/" + side.rawValue, suite.carried)
+			skills(dir + "/" + Side.name, suite.carried)
 			guard let named = suite.server else { break }
 			let path = dir + (fm.fileExists(atPath: dir + "/opencode.json") || !fm.fileExists(atPath: dir + "/opencode.jsonc") ? "/opencode.json" : "/opencode.jsonc")
 			let merged = merge(path) { all in
 				var mcp = all["mcp"] as? Json ?? [:]
 				var servers = mcp["servers"] as? Json ?? [:]
 				servers["slycbar"] = nil
-				servers[named.name] = ["type": "local", "command": [side.bin, "mcp"]] as Json
+				servers[named.name] = ["type": "local", "command": [Side.bin, "mcp"]] as Json
 				mcp["servers"] = servers
 				all["mcp"] = mcp
 			}
 			guard merged else { return Base.fail("\(path) is not plain json and is left as it is, add mcp.servers.\(named.name) there by hand") }
 		case "desktop", "antigravity":
-			if host == "antigravity" { skills(Base.home + "/.gemini/config/" + side.rawValue, suite.carried) }
+			if host == "antigravity" { skills(Base.home + "/.gemini/config/" + Side.name, suite.carried) }
 			guard let named = suite.server else { break }
 			let path = host == "desktop" ? Base.home + "/Library/Application Support/Claude/claude_desktop_config.json" : Base.home + "/.gemini/config/mcp_config.json"
 			let merged = merge(path) { all in
@@ -268,16 +265,16 @@ extension Tools {
 			}
 			guard merged else { return Base.fail("\(path) is not json and is left as it is") }
 		case "cursor":
-			let dir = Base.home + "/.cursor/plugins/local/" + side.rawValue
+			let dir = Base.home + "/.cursor/plugins/local/" + Side.name
 			try? fm.createDirectory(atPath: dir + "/.cursor-plugin", withIntermediateDirectories: true)
 			skills(dir, suite.carried)
-			Base.write(dir + "/.cursor-plugin/plugin.json", Base.text(["name": side.rawValue, "displayName": side.rawValue, "version": String(carried.dropFirst()), "description": suite.abouts[main] ?? "", "author": ["name": "Slytech"]] as Json, pretty: true))
+			Base.write(dir + "/.cursor-plugin/plugin.json", Base.text(["name": Side.name, "displayName": Side.name, "version": String(carried.dropFirst()), "description": suite.abouts[main] ?? "", "author": ["name": "Slytech"]] as Json, pretty: true))
 			if let named = suite.server { Base.write(dir + "/mcp.json", Base.text(["mcpServers": [named.name: server]] as Json, pretty: true)) }
 		default:
 			return Base.fail("no host is \(host)", 2)
 		}
-		guard Index.open()?.exec("INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET version = excluded.version, at = excluded.at", [side.rawValue + ":" + host, carried, Tasks.stamp()]) == true else { return Base.fail("plugin: no store at \(Index.database)") }
-		Base.say("installed \(side.rawValue) \(carried) for \(host)")
+		guard Index.open()?.exec("INSERT INTO hosts (host, version, at) VALUES (?, ?, ?) ON CONFLICT (host) DO UPDATE SET version = excluded.version, at = excluded.at", [Side.name + ":" + host, carried, Tasks.stamp()]) == true else { return Base.fail("plugin: no store at \(Index.database)") }
+		Base.say("installed \(Side.name) \(carried) for \(host)")
 		return 0
 	}
 }

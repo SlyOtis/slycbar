@@ -5,7 +5,7 @@ extension Tools {
 	/// install and status over the plugins of one suite; more is what the cli adds to the usage for the commands it handles before.
 	public static func plugin(_ args: [String], _ suite: Suite, more: String = "") -> Int32 {
 		let carried = version(suite)
-		let cli = suite.side.rawValue
+		let cli = Side.name
 		let usage = "usage: \(cli) plugin install [" + hosts.map { "--" + $0 }.joined(separator: "] [") + "]|status" + more
 		switch args.first ?? "status" {
 		case "install":
