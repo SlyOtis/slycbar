@@ -108,7 +108,7 @@ Keys: ⇧⌘R open the review; ⌥↓ and ⌥↑, or ⌥⌘] and ⌥⌘[, next a
 3. `slyed project on` writes `enabledPlugins` `slyed@slycbar` `true` and the plugin of each part that is on `true` to the folder's `.claude/settings.local.json`, and `slyed project off` writes `false` for all of them; neither touches the user settings. When the installed plugin is not the one this checkout carries, `on` first runs `slyed plugin install --claude` itself, and exits 1 naming the step when one fails. It then prints how the plugin is loaded into the running session, `/reload-plugins` or a restart with `claude --continue`.
 4. `slyed project off --session <id>` makes every Slyed hook return at once for that session from its next event, and `slyed project on --session <id>` lets them run again; the folder's state is left as it is.
 
-`slyed-init@slycbar`, the initiator, is on at user level and holds no skill and no MCP server, only `slyed guard --init` on SessionStart and UserPromptSubmit: it asks the on-or-off question and says once how to load the full plugin where the folder is on and the session has not loaded it; where the folder is off it prints nothing. `slyed@slycbar` (skills and MCP server) and the three part plugins are off at user level and on only in the folders `slyed project on` switched them on in; a part carries `slyed guard --part <name>` for its own hooks and a folder carries only the hooks of the parts it has on. The machine checks, the clear guard and the disk refusal are the `slycbar` plugin's.
+`slyed-init@slycbar`, the initiator, is on at user level and holds no skill and no MCP server, only `slyed guard --init` on SessionStart and UserPromptSubmit: it asks the on-or-off question and says once how to load the full plugin where the folder is on and the session has not loaded it; where the folder is off it prints nothing. `slyed@slycbar` (skills and MCP server) and the three part plugins are off at user level and on only in the folders `slyed project on` switched them on in; a part carries `slyed guard --part <name>` for its own hooks and a folder carries only the hooks of the parts it has on. The machine checks and the disk refusal are the `slycbar` plugin's; the clear guard is Slyed's.
 
 ## Slyed
 
@@ -374,6 +374,11 @@ With no command `slyed guard` is the hook the plugin installs, and it also acts 
 1. A `git push` the session runs first runs the project's `gate` fact, once for the same HEAD and working tree, and is refused with the last lines of its output when the gate fails.
 2. A `gh pr create` or `gh pr edit` is refused when its title or body breaks the shape `pr` declares; `create` is refused too when the title or body is not given with `--title` and `--body` or `--body-file`, since a body from stdin or `--fill` cannot be checked. When `.claude/guard.json` declares no `pr`, nothing is checked.
 3. A file whose extension is a key of the `format` fact is run through that command after an edit, and a failure is told to the session.
+4. The same call five times in a row is refused, three times is named, and the same call failing three times in a row is told once.
+5. A `Bash` command that sleeps 5 seconds or more, or loops around a sleep, gets a note, not a refusal; a wait is the command itself in the background.
+6. The clear guard says `clear now` or `compact now` from the size of the session's context and the plan usage.
+
+Items 4 to 6 run in the tasks part and in the part-less `slyed guard` call that codex and gemini hooks make, only where Slyed is on in the folder; `slyed project off` silences them.
 
 ## Collect and judge a design
 

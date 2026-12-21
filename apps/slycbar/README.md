@@ -20,7 +20,7 @@ slycbar watches. It is the owl in the menu bar that knows how much of your Claud
 | Subscriptions | `slycbar subscriptions` finds every agent this Mac is logged in to: Claude, Codex, Gemini CLI, Antigravity, Cursor, GitHub Copilot, opencode, pi, Continue, Cline and Ollama, with the account, the plan and the limits where a local source gives them. No token is ever printed. |
 | Accounts | Several Claude logins kept in the keychain; a click switches Claude Code between them without a new login and without losing a session. |
 | Space | `slycbar space` finds what takes disk, memory and cpu and turns what can go into copyable commands. Nothing is removed for you. |
-| Machine guard | `slycbar guard` refuses a write when the disk is full and tells a session once in ten minutes when cpu, memory or disk is over its limit. Today the same hook also runs the repeated call guard, the poll refusal and the clear guard; they steer a session, which is Slyed's work, and are moving to `slyed guard`. |
+| Machine guard | `slycbar guard` refuses a write when the disk is full and tells a session once in ten minutes when cpu, memory or disk is over its limit. The repeated call guard, the poll note and the clear guard steer a session and run in `slyed guard`. |
 
 ## Install
 

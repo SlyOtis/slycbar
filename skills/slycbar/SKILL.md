@@ -53,12 +53,9 @@ slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of
 
 `slycbar plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]` installs the `slycbar@slycbar` plugin: the skills `slycbar` and `space-n-resources` and the guard below, with no MCP server. For Claude Code it is on at user level. `slycbar plugin status` says whether it is current.
 
-The guard today is `slycbar guard` on `PreToolUse`, `PostToolUse` of `Agent` and `Task`, `PostToolUseFailure`, `UserPromptSubmit` and `Stop`. Item 1 is the machine guard, slycbar's own, monitoring and cleaning. Items 2 to 4 steer a session and are Slyed's work; they run here until they move to `slyed guard`.
+The guard is `slycbar guard` on `UserPromptSubmit`, `Stop`, `PreToolUse` of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash`, `mcp__.*`, `Agent` and `Task`, and `PostToolUse` of `Agent` and `Task`. It is the machine guard, slycbar's own, monitoring and cleaning, and holds item 1 only. The guards that steer a session are Slyed's and run in `slyed guard`, in the tasks part of Slyed, where Slyed is on in the folder; `slyed project off` silences them and `slycbar plugin off` does not.
 
-1. A write is refused while the disk is under its limit, and once in ten minutes a session is told when cpu, memory or disk is over its limit.
-2. The same call five times in a row is refused, three times is named, and the same call failing three times in a row is told once.
-3. A `Bash` command that sleeps 5 seconds or more, or loops around a sleep, is refused; a wait is the command itself in the background.
-4. The clear guard says `clear now` or `compact now` from the size of the session's context and the plan usage.
+1. A write is refused while the disk is under its hard floor, and once in ten minutes a session is told when cpu, memory or disk is over its limit.
 
 Switch it where it is not wanted:
 

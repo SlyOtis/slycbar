@@ -21,7 +21,7 @@ Slyed is where the work happens, and it is everything that is not monitoring or 
 | Index and graph | Symbols, imports and uses of every file, by code and no AI, and a graph store on PostgreSQL with revisions: `slyed index`, `slyed graph`. |
 | Process | The flow of a project as stages with their numbers, the four boxes plan, spec, architecture and design, and a review of each closed task. |
 | Warp and changes | The WARP button in the status row, or the menu item Warp Through History, replays the git history of what is open, by who did what, on a full screen overlay Slyed draws itself from `slyed changes <path> [display]`. `slyed warp [email] [display]` does the same for the Claude sessions. The first run asks for screen recording. |
-| Guards | `slyed guard` holds the docs, the git push gate, the pull request shape, fence, budget, orient, compress, format, review snap and memory hooks, and is silent where Slyed is off. The repeated call guard, the poll refusal and the clear guard steer a session and are Slyed's; today they still run in `slycbar guard` and are moving here. |
+| Guards | `slyed guard` holds the docs, the git push gate, the pull request shape, fence, budget, orient, compress, format, review snap and memory hooks, and is silent where Slyed is off. The repeated call guard, the poll note and the clear guard steer a session and run here, in the tasks part, where Slyed is on. |
 | MCP | The `slyed` server: `review_open`, `review_status`, `review_wait`, `plan`, `run`, `ask` and `answer`. |
 
 ## Install
