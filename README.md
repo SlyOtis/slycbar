@@ -8,7 +8,7 @@
 
 slycbar is the status line, the menu bar tray, the desktop widget, the Claude accounts and every other agent subscription on the Mac with their limits, the resources and the Storage doctor with their cleanup, and the disk, cpu and memory guard. What each part does, the cli and the plugin are in [apps/slycbar](apps/slycbar/README.md).
 
-Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share one store under `~/.slycbar`, whose schema is slycore's, and one plugin marketplace folder, `~/.slycbar/plugin`. A Slyed command given to `slycbar` is handed to `slyed`, and a slycbar command given to `slyed` to `slycbar`, so both are installed for that to work.
+Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share one store under `~/.slycbar`, which both open at runtime, and one plugin marketplace folder, `~/.slycbar/plugin`. A Slyed command given to `slycbar` is handed to `slyed`, and a slycbar command given to `slyed` to `slycbar`, so both are installed for that to work.
 
 ## Requirements
 
@@ -16,7 +16,6 @@ Slyed, the editor, plan review, the tasks, memory, the index and graphs and the 
 - A Swift 6 toolchain, from Xcode or the command line tools
 - [just](https://github.com/casey/just)
 - A code signing certificate named `slyed` in the login keychain; a self signed one made in Keychain Access is enough, and it keeps the permissions macOS grants across rebuilds
-- ssh access to GitHub on the first build, which fetches [slycore](https://github.com/SlyOtis/slycore) from `git@github.com:SlyOtis/slycore.git`
 - `git`, and `claude` for adding accounts and for the Claude Code plugin
 
 ## Install
@@ -59,12 +58,13 @@ The version is in `version.json`, and `just deploy` releases it.
 | `Sources/Space` | the disk, memory and cpu analysis |
 | `Sources/tray`, `Sources/slycbarapp` | the menu bar tray and the app that runs it |
 | `Sources/widget` | the desktop widget |
-| `Tests/StatuslineTests` | the tests |
+| `Sources/Store`, `Sources/Kit`, `Sources/Chrome` | the store, the base the commands run on and the shared AppKit pieces |
+| `Tests/StatuslineTests`, `Tests/KitTests` | the tests |
 | `skills/` | the skills the plugin carries: `slycbar` and `space-n-resources` |
 | `assets/slycbar/` | the logo and the tray icon |
 | `apps/slycbar/` | what each part does, the cli and the plugin |
 
-The store, the base the commands run on and the shared AppKit pieces come from [slycore](https://github.com/SlyOtis/slycore), its products `Store`, `Kit` and `Chrome`, depended on by tag from 1.0.0 in `Package.swift` and never linked by path.
+The store, the base the commands run on and the shared AppKit pieces are this repo's own targets `Store`, `Kit` and `Chrome` under `Sources/`, declared in `Package.swift`. Slyed carries its own copy; the two share no code.
 
 ## License and credit
 
