@@ -86,7 +86,7 @@ The fields of a task, in lcp's order with `domain` after `type`: `id`, `parent`,
 | Grouping, trace, scope, split, reading a diff, the report | `task` agent | AI |
 | One surface's code (its folder, language or contract) | the specialist `slyed-init` wrote for it | AI |
 | A test that proves what was added | `tester` | AI |
-| Every `.md` and markup file, `.nimpress` page, instruction file, with its review in Slyed | `docs` agent | AI |
+| Every `.md` and markup file, `.nimpress` page, instruction file | `docs` agent | AI |
 | What is built and what the user reads | the user, in Slyed | the user |
 
 An agent's own definition states how it works (reads before acting, no `.md` writes outside `docs`, no trailer, no deploy words, one task per brief, bulk edits by script, turn budget); a hook that refuses it is a defect in the definition.

@@ -376,9 +376,9 @@ With no command `slyed guard` is the hook the plugin installs, and it also acts 
 3. A file whose extension is a key of the `format` fact is run through that command after an edit, and a failure is told to the session.
 4. The same call five times in a row is refused, three times is named, and the same call failing three times in a row is told once.
 5. A `Bash` command that sleeps 5 seconds or more, or loops around a sleep, gets a note, not a refusal; a wait is the command itself in the background.
-6. The clear guard says `clear now` or `compact now` from the size of the session's context and the plan usage.
+. A `Write` or `Edit` of a `.md` file or a `.nimpress` page is allowed. An instruction file, a path under `/.claude/` or a `CLAUDE.md` that is not a settings json, is refused until the `agent-markdown` skill has been loaded with the `Skill` tool in the session, and any other file under `/.claude/` asks. A `Bash` command that writes a markdown file from the shell is refused with "Write it with the Write or Edit tool."
 
-Items 4 to 6 run in the tasks part and in the part-less `slyed guard` call that codex and gemini hooks make, only where Slyed is on in the folder; `slyed project off` silences them.
+Items 4 to 7 run in the tasks part and in the part-less `slyed guard` call that codex and gemini hooks make, only where Slyed is on in the folder; `slyed project off` silences them.
 
 ## Collect and judge a design
 
