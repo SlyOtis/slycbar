@@ -1,5 +1,0 @@
-allowBuilds:
-  core-js: false
-  es5-ext: false
-  vue-demi: false
-  esbuild: true

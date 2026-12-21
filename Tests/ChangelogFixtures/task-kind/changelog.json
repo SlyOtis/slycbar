@@ -1,7 +1,0 @@
-{
-  "parsers": [
-    {"message": "^fix", "group": "Fixed"}
-  ],
-  "order": ["Added", "Fixed"],
-  "kinds": {"feature": "Added", "bug": "Fixed"}
-}

@@ -1,8 +1,0 @@
-{
-  "parsers": [
-    {"message": "^add", "group": "Added"},
-    {"message": "^remove", "group": "Removed"},
-    {"message": "^wip", "skip": true}
-  ],
-  "order": ["Removed", "Added"]
-}
