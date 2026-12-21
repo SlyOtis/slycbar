@@ -2,26 +2,33 @@ import Foundation
 import Testing
 @testable import Kit
 
-private func suite(_ plugins: [String], server: (name: String, tools: String)? = nil) -> Suite {
-	Suite(plugins: plugins, abouts: [:], skills: [:], hooks: { _, _ in [:] }, server: server, done: { $0 })
+private func suite(_ plugins: [String]) -> Suite {
+	Suite(plugins: plugins, abouts: [:], skills: [:], hooks: { _, _ in [:] }, done: { $0 })
 }
 
-@Test func eachSuiteWritesItsOwnPluginsAndKeepsTheOtherSuitesEntriesInTheMarketplace() {
-	let one = suite(["one@slycbar"]), two = suite(["two@slycbar", "three@slycbar"], server: ("two", "a, b"))
+@Test func theMarketplaceListsOnlyTheSuitesPluginsAndDropsSlyedsEntriesButNotTheirFolders() throws {
 	let dir = NSTemporaryDirectory() + "slycbar-suites-\(getpid())-\(UInt32.random(in: 0..<100000))"
 	defer { try? FileManager.default.removeItem(atPath: dir) }
+	let fm = FileManager.default
+	for folder in ["slyed", "slyed-init"] {
+		try fm.createDirectory(atPath: dir + "/" + folder + "/.claude-plugin", withIntermediateDirectories: true)
+		Base.write(dir + "/" + folder + "/.claude-plugin/plugin.json", Base.text(["name": folder, "version": "v2.0-slyed"] as Json))
+	}
+	try fm.createDirectory(atPath: dir + "/.claude-plugin", withIntermediateDirectories: true)
+	let theirs: [Json] = ["slyed", "slyed-init"].map { ["name": $0, "description": "", "source": "./" + $0, "version": "v2.0-slyed"] }
+	Base.write(dir + "/.claude-plugin/marketplace.json", Base.text(["name": "slycbar", "plugins": theirs] as Json))
+	let one = suite(["one@slycbar"])
 	Tools.plugins(dir, "v2.0-test", one)
-	Tools.plugins(dir, "v2.0-test", two)
 	let listed = Base.json(dir + "/.claude-plugin/marketplace.json")["plugins"] as? [Json] ?? []
-	#expect(listed.map { $0["name"] as? String } == ["one", "two", "three"])
-	#expect(listed.map { $0["source"] as? String } == ["./one", "./two", "./three"])
-	#expect(Set(listed.map { $0["version"] as? String }) == ["v2.0-test"])
-	#expect(FileManager.default.fileExists(atPath: dir + "/two/.mcp.json"))
-	#expect(!FileManager.default.fileExists(atPath: dir + "/one/.mcp.json"))
+	#expect(listed.map { $0["name"] as? String } == ["one"])
+	#expect(listed.map { $0["source"] as? String } == ["./one"])
+	#expect(listed.map { $0["version"] as? String } == ["v2.0-test"])
+	#expect(!fm.fileExists(atPath: dir + "/one/.mcp.json"))
+	for folder in ["slyed", "slyed-init"] {
+		#expect(Base.json(dir + "/" + folder + "/.claude-plugin/plugin.json")["version"] as? String == "v2.0-slyed")
+	}
 	Tools.plugins(dir, "v2.0-next", one)
 	let kept = Base.json(dir + "/.claude-plugin/marketplace.json")["plugins"] as? [Json] ?? []
-	#expect(kept.map { $0["name"] as? String } == ["one", "two", "three"])
-	#expect(kept.map { $0["version"] as? String } == ["v2.0-next", "v2.0-test", "v2.0-test"])
-	#expect(FileManager.default.fileExists(atPath: dir + "/three/.claude-plugin/plugin.json"))
-	#expect(Tools.version(one) != Tools.version(two))
+	#expect(kept.map { $0["name"] as? String } == ["one"])
+	#expect(kept.map { $0["version"] as? String } == ["v2.0-next"])
 }
