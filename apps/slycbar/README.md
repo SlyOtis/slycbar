@@ -76,7 +76,6 @@ slycbar use <email>                   switch the signed in Claude account
 slycbar login                         add a Claude account
 slycbar forget <email>                drop an account that is not in use
 slycbar agents list|get|read|wait|explain   the running sessions and their state
-slycbar agents prompt                 a message into a session; Slyed's work, still answered here today
 slycbar open                          show the tray
 slycbar space <command>               disk, memory and cpu analysis
 slycbar statusline                    the status line, run by Claude Code
@@ -84,7 +83,7 @@ slycbar plugin install|status|on|off  the plugin, see above
 slycbar install                       build and install slycbar.app and the cli
 ```
 
-A Slyed command given to `slycbar`, such as `slycbar tasks board`, is handed to `slyed`.
+A Slyed command given to `slycbar`, such as `slycbar tasks board` or `slycbar agents prompt`, a message into a session, is handed to `slyed`.
 
 ## Limits and accounts
 
