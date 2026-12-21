@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
-import tray
+import Chrome
 
 struct Shell: View {
 	static let titles = ["design": "Designer", "scout": "Inspiration", "pulls": "Pull requests", "git": "Git", "changelog": "Changelog", "insight": "Process", "settings": "Settings"]

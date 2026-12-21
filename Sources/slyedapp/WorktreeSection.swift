@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import tray
+import Chrome
 import SceneKit
 
 struct WorktreeSection: View {

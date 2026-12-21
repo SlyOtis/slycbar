@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import SceneKit
-import tray
+import Chrome
 
 struct MemoryPanel: View {
 	@ObservedObject var model: Model

@@ -13,7 +13,7 @@ import TreeSitterSwift
 import TreeSitterSvelte
 import TreeSitterTSX
 import TreeSitterTypeScript
-import tray
+import Chrome
 
 final class Pad: NSTextView, NSLayoutManagerDelegate, NSTextStorageDelegate {
 	var path = ""
