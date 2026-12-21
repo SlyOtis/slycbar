@@ -749,3 +749,18 @@ func names(_ parsed: Parsed, _ kind: String) -> [String] {
 	#expect(found(two) == [token, token + "Marked"])
 	#expect(Cache.get(store, hash, "other/b.go") == nil)
 }
+
+@Test func aStoreOutsideTheHomeDoesNotReadTheRealHome() throws {
+	#expect(Tools.apart("/tmp/x/slycbar.db", [:], "/Users/a"))
+	#expect(Tools.apart("/Users/a/.slycbar/slycbar.db", ["SLYCBAR_DB": "/tmp/x/slycbar.db"], "/Users/a"))
+	#expect(!Tools.apart("/Users/a/.slycbar/slycbar.db", [:], "/Users/a"))
+	#expect(!Tools.apart("/tmp/x/slycbar.db", ["SLYCBAR_DB": "/tmp/x/slycbar.db", "SLYCBAR_CACHE": "/tmp/x/cache"], "/Users/a"))
+
+	let dir = NSTemporaryDirectory() + "slycbar-apart-\(getpid())-\(UInt32.random(in: 0..<1_000_000))"
+	defer { try? FileManager.default.removeItem(atPath: dir) }
+	let store = try #require(Store(dir + "/slycbar.db", postgres: false))
+	Tools.take(store, [])
+	#expect(store.rows("SELECT count(*) FROM legacy_files").first?.int(0) == 0)
+	#expect(store.rows("SELECT count(*) FROM transcript_tallies").first?.int(0) == 0)
+	#expect(store.rows("SELECT count(*) FROM accounts").first?.int(0) == 0)
+}
