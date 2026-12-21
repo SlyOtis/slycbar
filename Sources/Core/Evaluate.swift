@@ -120,7 +120,7 @@ enum Evaluate {
 	static func skills(_ words: [String], _ named: [String: String], _ piped: Bool, _ root: String) -> Int32 {
 		let fm = FileManager.default
 		var folders: [String] = []
-		for given in words.isEmpty ? [root + "/skills", root + "/.claude/skills"] : words.map(Memory.absolute) {
+		for given in words.isEmpty ? [root + "/skills", root + "/.claude/skills"] : words.map(Base.absolute) {
 			if Memory.exists(given + "/SKILL.md") {
 				folders.append(given)
 			} else {
@@ -326,8 +326,8 @@ enum Evaluate {
 
 	static func audio(_ words: [String], _ piped: Bool) -> Int32 {
 		guard let given = words.first else { return Base.fail(Scout.evaluateUsage, 2) }
-		let clips = audit(Memory.absolute(given))
-		guard !clips.isEmpty else { return Base.fail("evaluate: no audio files in \(Memory.absolute(given))") }
+		let clips = audit(Base.absolute(given))
+		guard !clips.isEmpty else { return Base.fail("evaluate: no audio files in \(Base.absolute(given))") }
 		for clip in clips where piped || !clip.flags.isEmpty {
 			Base.say(piped ? Base.text(["file": clip.name, "ms": Int(clip.seconds * 1000), "peak": (Double(clip.peak) * 1000).rounded() / 1000, "flags": clip.flags] as Json) : clip.name + "  " + clip.flags.joined(separator: ", "))
 		}
@@ -341,7 +341,7 @@ enum Evaluate {
 		guard Base.run("d2", ["--version"]).code == 0 else { return Base.fail("evaluate: d2 is not installed, nothing validated") }
 		var failed = 0
 		for given in words {
-			let path = Memory.absolute(given)
+			let path = Base.absolute(given)
 			let ran = Base.run("d2", ["validate", "--json", path])
 			guard var found = Base.parse(ran.out) else { return Base.fail("evaluate: d2 gave no diagnostics for \(path)") }
 			found["path"] = path

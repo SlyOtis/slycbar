@@ -2,7 +2,7 @@ import Foundation
 import Kit
 import Space
 
-extension Guard {
+enum Guard {
 	static func machine() -> Int32 {
 		let input = Base.parse(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)) ?? [:]
 		let sid = input["session_id"] as? String ?? ""
@@ -30,7 +30,7 @@ extension Guard {
 			var texts = [fields["content"], fields["new_string"], fields["new_source"]].compactMap { $0 as? String }
 			texts += (fields["edits"] as? [Json] ?? []).compactMap { $0["new_string"] as? String }
 			let bytes = texts.reduce(0) { $0 + $1.utf8.count }
-			if let checks = deadline(patience - (Base.now - started), nil as [Space.Check]?, { Space.check(path: path.isEmpty ? Base.home : path, bytes: bytes) }) {
+			if let checks = Base.deadline(Base.patience - (Base.now - started), nil as [Space.Check]?, { Space.check(path: path.isEmpty ? Base.home : path, bytes: bytes) }) {
 				let over = checks.filter { $0.over }.map { c in
 					c.name == "disk" ? "disk \(c.value)M free (limit \(c.limit)M)" : "\(c.name) \(c.value)% used (limit \(c.limit)%)"
 				}.joined(separator: ", ")

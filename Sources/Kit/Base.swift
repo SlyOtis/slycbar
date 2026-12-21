@@ -37,7 +37,8 @@ public enum Base {
 			}
 			at = (at as NSString).deletingLastPathComponent
 		}
-		return (try? String(contentsOfFile: home + "/.slycbar/home", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? FileManager.default.currentDirectoryPath
+		let file = (real as NSString).lastPathComponent.hasPrefix("slyed") ? "/.slycbar/slyed-home" : "/.slycbar/home"
+		return (try? String(contentsOfFile: home + file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? FileManager.default.currentDirectoryPath
 	}()
 
 	public static var now: Double { Date().timeIntervalSince1970 }
@@ -190,5 +191,81 @@ public enum Base {
 		}.resume()
 		done.wait()
 		return result
+	}
+}
+
+extension Base {
+	public static let patience = 3.0
+
+	public final class Held<T>: @unchecked Sendable {
+		var value: T
+		var late = false
+		let lock = NSLock()
+		init(_ value: T) { self.value = value }
+	}
+
+	public static func deadline<T>(_ seconds: Double, _ late: T, _ work: @escaping () -> T) -> T {
+		let held = Held(late)
+		let done = DispatchSemaphore(value: 0)
+		Thread.detachNewThread {
+			let value = work()
+			held.lock.lock()
+			if !held.late { held.value = value }
+			held.lock.unlock()
+			done.signal()
+		}
+		if done.wait(timeout: .now() + max(0.05, seconds)) == .timedOut {
+			held.lock.lock()
+			held.late = true
+			held.lock.unlock()
+		}
+		held.lock.lock()
+		defer { held.lock.unlock() }
+		return held.value
+	}
+
+	public static func absolute(_ path: String) -> String {
+		path.hasPrefix("/") ? path : path.hasPrefix("~/") ? Base.home + path.dropFirst(1) : FileManager.default.currentDirectoryPath + "/" + path
+	}
+
+	public static func options(_ args: [String]) -> (named: [String: String], rest: [String]) {
+		var named: [String: String] = [:]
+		var rest: [String] = []
+		var at = 0
+		while at < args.count {
+			let word = args[at]
+			if word.hasPrefix("--"), word.count > 2 {
+				let key = String(word.dropFirst(2))
+				if ["json", "all", "strong", "choose", "drop", "build", "sync", "dry", "drafts"].contains(key) {
+					named[key] = "true"
+					at += 1
+					continue
+				}
+				named[key] = at + 1 < args.count ? args[at + 1] : ""
+				at += 2
+				continue
+			}
+			rest.append(word)
+			at += 1
+		}
+		return (named, rest)
+	}
+
+	public static func root(_ dir: String) -> String? {
+		let fm = FileManager.default
+		var at = dir
+		while at.count > 1 {
+			var folder: ObjCBool = false
+			if fm.fileExists(atPath: at + "/.git", isDirectory: &folder) {
+				guard !folder.boolValue else { return at }
+				let link = Base.read(at + "/.git").trimmingCharacters(in: .whitespacesAndNewlines)
+				if link.hasPrefix("gitdir: "), let cut = link.range(of: "/.git/worktrees/") {
+					return String(link[link.index(link.startIndex, offsetBy: 8)..<cut.lowerBound])
+				}
+				return at
+			}
+			at = (at as NSString).deletingLastPathComponent
+		}
+		return nil
 	}
 }

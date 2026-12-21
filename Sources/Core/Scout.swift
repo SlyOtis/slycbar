@@ -452,7 +452,7 @@ public enum Scout {
 		let files = Base.run("/usr/bin/git", ["-C", dir, "ls-files"]).out.split(separator: "\n").prefix(300).joined(separator: "\n")
 		let readme = ["README.md", "readme.md", "README"].lazy.map { Base.read(dir + "/" + $0) }.first { !$0.isEmpty } ?? row.text(11)
 		let skills = ((try? FileManager.default.contentsOfDirectory(atPath: Base.here + "/skills")) ?? []).sorted().joined(separator: ", ")
-		let input = "REPO: \(full)\nDESCRIPTION: \(row.text(8))\n\nFILES:\n\(files)\n\nREADME:\n\(String(readme.prefix(8000)))\n\nSLYCBAR TODAY:\nskills: \(skills)\ncli: \(Core.usages[.slycbar] ?? "")\n\(Core.usages[.slyed] ?? "")\ntasks: \(Tasks.usage)\nmemory: \(Memory.usage)\nchangelog: \(Changelog.usage)\ndesign: \(Design.usage)\n"
+		let input = "REPO: \(full)\nDESCRIPTION: \(row.text(8))\n\nFILES:\n\(files)\n\nREADME:\n\(String(readme.prefix(8000)))\n\nSLYCBAR TODAY:\nskills: \(skills)\ncli: \(Core.usage)\ntasks: \(Tasks.usage)\nmemory: \(Memory.usage)\nchangelog: \(Changelog.usage)\ndesign: \(Design.usage)\n"
 		guard let note = Memory.ask(input, reading)?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { return Base.fail("scout: claude -p did not write the note") }
 		store.exec("UPDATE scout_items SET note = ?, mark = 'analysed' WHERE id = ?", [note, id])
 		Base.say("scout: \(full) analysed, clone at \(dir)\n\n" + note)
@@ -473,7 +473,7 @@ public enum Scout {
 	static func run(_ args: [String]) -> Int32 {
 		guard let store = store() else { return Base.fail("scout: no store at \(Index.database)") }
 		let rest = Array(args.dropFirst())
-		let (named, words) = Memory.options(rest)
+		let (named, words) = Base.options(rest)
 		let piped = named["json"] != nil || isatty(1) == 0
 		switch args.first ?? "" {
 		case "fetch": return fetch(rest.contains("--force"))
@@ -536,8 +536,8 @@ public enum Scout {
 			}
 			return Base.fail(usage, 2)
 		case "", "--json", "--limit", "--sort":
-			let limit = Int(Memory.options(args).named["limit"] ?? "") ?? 400
-			let weekly = Memory.options(args).named["sort"] == "week"
+			let limit = Int(Base.options(args).named["limit"] ?? "") ?? 400
+			let weekly = Base.options(args).named["sort"] == "week"
 			let list = weekly ? entries(store) : entries(store).sorted { ($0["last_seen"] as? String ?? "", $0["score"] as? Int ?? 0) > ($1["last_seen"] as? String ?? "", $1["score"] as? Int ?? 0) }
 			say(list.prefix(limit).map { (item: $0, score: nil as Double?) }, isatty(1) == 0 || args.contains("--json"))
 			return 0
@@ -547,7 +547,7 @@ public enum Scout {
 
 	static func evaluate(_ args: [String]) -> Int32 {
 		guard let store = store() else { return Base.fail("scout: no store at \(Index.database)") }
-		let (named, words) = Memory.options(Array(args.dropFirst()))
+		let (named, words) = Base.options(Array(args.dropFirst()))
 		let piped = named["json"] != nil || isatty(1) == 0
 		let root = Index.root(FileManager.default.currentDirectoryPath)
 		switch args.first ?? "" {

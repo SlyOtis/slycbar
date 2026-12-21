@@ -79,7 +79,7 @@ enum Docs {
 	}
 
 	static func toc(_ args: [String], _ here: String) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard let given = rest.first else { return Base.fail(Index.usage, 2) }
 		guard let data = FileManager.default.contents(atPath: given.hasPrefix("/") ? given : here + "/" + given) else { return Base.fail("index: cannot read \(given)", 1) }
 		let found = headings(String(decoding: data, as: UTF8.self))
@@ -94,7 +94,7 @@ enum Docs {
 	}
 
 	static func generated(_ args: [String], _ root: String, _ here: String) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard let (store, project) = Index.opened(root) else { return 1 }
 		let given = rest.map { path -> String in
 			let absolute = path.hasPrefix("/") ? path : here + "/" + path
@@ -191,7 +191,7 @@ enum Docs {
 	}
 
 	static func drift(_ args: [String], _ root: String) -> Int32 {
-		let (named, _) = Memory.options(args)
+		let (named, _) = Base.options(args)
 		guard let (store, project) = Index.opened(root) else { return 1 }
 		let drifted = stale(store, project, root)
 		guard drifted.total > 0 else { return Base.fail("index: no baseline of \(root), run slyed index baseline", 1) }

@@ -1,92 +1,72 @@
 import Foundation
 import Store
 
+/// The plugins one product installs: written under ~/.slycbar/plugin, listed in its marketplace and switched at user scope.
+public struct Suite {
+	public let side: Side
+	/// The plugin ids in order; the first carries the skills and the mcp server to every host but claude.
+	public let plugins: [String]
+	public let abouts: [String: String]
+	/// For each plugin that carries skills, which folders of Base.here/skills go into it.
+	public let skills: [String: (String) -> Bool]
+	/// The hooks of a plugin for a host.
+	public let hooks: (_ host: String, _ plugin: String) -> Json
+	/// The mcp server the first plugin carries, run as the cli of the side with mcp, and the tools it names.
+	public let server: (name: String, tools: String)?
+	public let retired: [String]
+	/// The plugins switched on and off at user scope after install.
+	public let on: [String]
+	public let off: [String]
+	/// A step run before the claude install, as the move of a folder's old switches.
+	public let before: () -> Void
+	/// What the claude install says once it is done, given the carried version.
+	public let done: (String) -> String
+
+	public init(side: Side, plugins: [String], abouts: [String: String], skills: [String: (String) -> Bool], hooks: @escaping (String, String) -> Json, server: (name: String, tools: String)? = nil,
+		retired: [String] = [], on: [String] = [], off: [String] = [], before: @escaping () -> Void = {}, done: @escaping (String) -> String) {
+		self.side = side
+		self.plugins = plugins
+		self.abouts = abouts
+		self.skills = skills
+		self.hooks = hooks
+		self.server = server
+		self.retired = retired
+		self.on = on
+		self.off = off
+		self.before = before
+		self.done = done
+	}
+
+	/// The skills of the first plugin, which every host but claude is given.
+	var carried: (String) -> Bool { skills[plugins[0]] ?? { _ in false } }
+}
+
 extension Tools {
 	public static let hosts = ["claude", "codex", "gemini", "opencode", "desktop", "chatgpt", "antigravity", "cursor"]
-	static let light = "slycbar@slycbar"
-	public static let full = "slyed@slycbar"
-	static let initiator = "slyed-init@slycbar"
-	static let retired = ["slycbar-init@slycbar"]
-	/// The parts of Slyed a folder switches on one by one: each is its own plugin and carries only its hooks.
-	public static let parts = ["graphs", "memory", "tasks"]
-	public static func part(_ name: String) -> String { "slyed-\(name)@slycbar" }
-	static var partPlugins: [String] { parts.map(part) }
-	static let machineSkills: Set = ["slycbar", "space-n-resources"]
-	static let abouts = [
-		light: "slycbar: limits of every agent account on this Mac, the disk, cpu and memory guard and the resources skills",
-		full: "Slyed: the skills and the slyed MCP server for Claude Code; its hooks come with the parts a folder switches on",
-		part("graphs"): "Slyed graphs: the code index and the graph store, reached from the Grep hook",
-		part("memory"): "Slyed memory: what the user ruled, recalled at session start and on each prompt",
-		part("tasks"): "Slyed tasks: the board, the agents hand back, the review of plans, the push gate, the clear guard, the repeated call guard and the poll note",
-		initiator: "Asks once whether Slyed is used in a folder; the slyed cli answers",
-	]
 
 	public static func folder(_ plugin: String) -> String {
 		String(plugin.split(separator: "@").first ?? "")
 	}
 
-	static func side(_ plugin: String) -> Side {
-		plugin == light ? .slycbar : .slyed
-	}
-
-	public static func version() -> String {
+	public static func version(_ suite: Suite) -> String {
 		var text = ""
-		for skill in ((try? FileManager.default.contentsOfDirectory(atPath: Base.here + "/skills")) ?? []).sorted() {
+		for skill in ((try? FileManager.default.contentsOfDirectory(atPath: Base.here + "/skills")) ?? []).sorted() where suite.skills.values.contains(where: { $0(skill) }) {
 			for file in ((try? FileManager.default.subpathsOfDirectory(atPath: Base.here + "/skills/" + skill)) ?? []).sorted() {
 				text += Base.read(Base.here + "/skills/" + skill + "/" + file)
 			}
 		}
-		let hooks = ([light, full, initiator] + partPlugins).map { (try? JSONSerialization.data(withJSONObject: Tools.hooks("claude", $0), options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "" }.joined(separator: "\n")
-		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + hooks + "mcp slyed: review_open, review_status, review_wait, plan, run, ask, answer").out
+		let hooks = suite.plugins.map { (try? JSONSerialization.data(withJSONObject: suite.hooks("claude", $0), options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "" }.joined(separator: "\n")
+		let sum = Base.run("/usr/bin/shasum", ["-a", "256"], input: text + hooks + (suite.server.map { "mcp \($0.name): \($0.tools)" } ?? "")).out
 		return "v2.0-" + sum.prefix(12)
 	}
 
-	static func skills(_ dir: String, _ side: Side) {
+	static func skills(_ dir: String, _ carries: (String) -> Bool) {
 		let fm = FileManager.default
 		try? fm.removeItem(atPath: dir + "/skills")
 		try? fm.createDirectory(atPath: dir + "/skills", withIntermediateDirectories: true)
-		for skill in (try? fm.contentsOfDirectory(atPath: Base.here + "/skills")) ?? [] where machineSkills.contains(skill) == (side == .slycbar) {
+		for skill in (try? fm.contentsOfDirectory(atPath: Base.here + "/skills")) ?? [] where carries(skill) {
 			try? fm.copyItem(atPath: Base.here + "/skills/" + skill, toPath: dir + "/skills/" + skill)
 		}
-	}
-
-	static func hooks(_ host: String, _ plugin: String) -> Json {
-		let side = side(plugin)
-		if host == "claude" {
-			func call(_ seconds: Int, _ args: [String] = ["guard"]) -> Json { ["type": "command", "command": side.bin, "args": args, "timeout": seconds] }
-			if plugin == full { return [:] }
-			if let name = parts.first(where: { part($0) == plugin }) {
-				func call(_ seconds: Int) -> Json { ["type": "command", "command": side.bin, "args": ["guard", "--part", name], "timeout": seconds] }
-				switch name {
-				case "graphs": return ["PreToolUse": [["matcher": "Grep", "hooks": [call(5)]]]]
-				case "memory": return ["SessionStart": [["hooks": [call(5)]]], "UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]], "PreToolUse": [["matcher": "AskUserQuestion", "hooks": [call(10)]]]]
-				default: return ["SessionStart": [["hooks": [call(5)]]], "UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]], "SubagentStop": [["hooks": [call(5)]]],
-					"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(5)]], ["matcher": "Bash|mcp__.*|Agent|Task", "hooks": [call(900)]], ["matcher": "SubagentHandback", "hooks": [call(5)]], ["matcher": "ExitPlanMode", "hooks": [call(5)]], ["matcher": "Grep", "hooks": [call(5)]]],
-					"PostToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [call(30)]], ["matcher": "Bash", "hooks": [call(5)]], ["matcher": "Read|WebFetch", "hooks": [call(5)]], ["matcher": "Agent|Task", "hooks": [call(5)]]],
-					"PostToolUseFailure": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task|Grep", "hooks": [call(5)]]]]
-				}
-			}
-			if plugin == initiator {
-				let ask = call(10, ["guard", "--init"])
-				return ["SessionStart": [["hooks": [ask]]], "UserPromptSubmit": [["hooks": [ask]]]]
-			}
-			if side == .slycbar {
-				return ["UserPromptSubmit": [["hooks": [call(10)]]], "Stop": [["hooks": [call(10)]]],
-					"PreToolUse": [["matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*|Agent|Task", "hooks": [call(5)]]],
-					"PostToolUse": [["matcher": "Agent|Task", "hooks": [call(5)]]]]
-			}
-			return [:]
-		}
-		let gemini = host == "gemini"
-		func call(_ seconds: Int) -> Json { ["type": "command", "command": side.bin + " guard", "timeout": gemini ? seconds * 1000 : seconds] }
-		let write = gemini ? "write_file|replace" : "Edit|Write|apply_patch"
-		let run = gemini ? "run_shell_command|mcp_.*" : "Bash|mcp__.*|Agent"
-		if side == .slycbar {
-			return [(gemini ? "BeforeTool" : "PreToolUse"): [["matcher": write + "|" + run, "hooks": [call(5)]]]]
-		}
-		return ["SessionStart": [["hooks": [call(5)]]],
-			(gemini ? "BeforeTool" : "PreToolUse"): [["matcher": write, "hooks": [call(5)]], ["matcher": run, "hooks": [call(900)]]],
-			(gemini ? "AfterTool" : "PostToolUse"): [["matcher": write, "hooks": [call(30)]], ["matcher": run, "hooks": [call(5)]]]]
 	}
 
 	public static func found(_ host: String) -> Bool {
@@ -100,13 +80,13 @@ extension Tools {
 		}
 	}
 
-	static func table(_ path: String) {
+	static func table(_ path: String, _ server: String, _ bin: String) {
 		var kept: [String] = []
 		var skip = false
 		for line in Base.read(path).split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
 			let trimmed = line.trimmingCharacters(in: .whitespaces)
 			if trimmed.hasPrefix("[") {
-				skip = ["slycbar", "slyed"].contains { trimmed == "[mcp_servers.\($0)]" || trimmed.hasPrefix("[mcp_servers.\($0).") }
+				skip = ["slycbar", server].contains { trimmed == "[mcp_servers.\($0)]" || trimmed.hasPrefix("[mcp_servers.\($0).") }
 			}
 			if !skip {
 				kept.append(line)
@@ -116,7 +96,7 @@ extension Tools {
 		if !body.isEmpty {
 			body += "\n\n"
 		}
-		body += "[mcp_servers.slyed]\ncommand = " + Base.text([Side.slyed.bin]).dropFirst().dropLast() + "\nargs = [\"mcp\"]\n"
+		body += "[mcp_servers.\(server)]\ncommand = " + Base.text([bin]).dropFirst().dropLast() + "\nargs = [\"mcp\"]\n"
 		try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
 		Base.write(path, body)
 	}
@@ -134,30 +114,41 @@ extension Tools {
 		return true
 	}
 
-	static func plugins(_ dir: String, _ carried: String) {
+	/// Writes the plugins of one suite under dir and lists them in the marketplace, by name, keeping the entries of the other suite.
+	public static func plugins(_ dir: String, _ carried: String, _ suite: Suite) {
 		let fm = FileManager.default
 		for old in [".claude-plugin/plugin.json", "hooks", ".mcp.json", "skills", "init"] {
 			try? fm.removeItem(atPath: dir + "/" + old)
 		}
-		for plugin in [light, full, initiator] + partPlugins {
+		for plugin in suite.plugins {
 			let at = dir + "/" + folder(plugin)
 			try? fm.removeItem(atPath: at)
 			try? fm.createDirectory(atPath: at + "/.claude-plugin", withIntermediateDirectories: true)
 			try? fm.createDirectory(atPath: at + "/hooks", withIntermediateDirectories: true)
-			var manifest: Json = ["name": folder(plugin), "version": carried, "description": abouts[plugin] ?? "", "author": ["name": "Slytech"]]
-			if plugin == light || plugin == full {
-				skills(at, side(plugin))
+			var manifest: Json = ["name": folder(plugin), "version": carried, "description": suite.abouts[plugin] ?? "", "author": ["name": "Slytech"]]
+			if let carries = suite.skills[plugin] {
+				skills(at, carries)
 				manifest["skills"] = "./skills/"
 			}
-			if plugin == full {
-				Base.write(at + "/.mcp.json", Base.text(["mcpServers": ["slyed": ["command": Side.slyed.bin, "args": ["mcp"]]]] as Json, pretty: true))
+			if plugin == suite.plugins.first, let server = suite.server {
+				Base.write(at + "/.mcp.json", Base.text(["mcpServers": [server.name: ["command": suite.side.bin, "args": ["mcp"]]]] as Json, pretty: true))
 			}
-			Base.write(at + "/hooks/hooks.json", Base.text(["hooks": hooks("claude", plugin)] as Json, pretty: true))
+			Base.write(at + "/hooks/hooks.json", Base.text(["hooks": suite.hooks("claude", plugin)] as Json, pretty: true))
 			Base.write(at + "/.claude-plugin/plugin.json", Base.text(manifest, pretty: true))
 		}
+		let path = dir + "/.claude-plugin/marketplace.json"
+		let gone = Set(suite.retired.map(folder))
+		var listed = (Base.json(path)["plugins"] as? [Json] ?? []).filter { !gone.contains($0["name"] as? String ?? "") }
+		for plugin in suite.plugins {
+			let entry: Json = ["name": folder(plugin), "description": suite.abouts[plugin] ?? "", "source": "./" + folder(plugin), "version": carried]
+			if let at = listed.firstIndex(where: { $0["name"] as? String == folder(plugin) }) {
+				listed[at] = entry
+			} else {
+				listed.append(entry)
+			}
+		}
 		try? fm.createDirectory(atPath: dir + "/.claude-plugin", withIntermediateDirectories: true)
-		Base.write(dir + "/.claude-plugin/marketplace.json", Base.text(["name": "slycbar", "description": "The slycbar and Slyed plugins this checkout carries.", "owner": ["name": "Slytech"],
-			"plugins": ([light, full, initiator] + partPlugins).map { ["name": folder($0), "description": abouts[$0] ?? "", "source": "./" + folder($0), "version": carried] as Json }] as Json, pretty: true))
+		Base.write(path, Base.text(["name": "slycbar", "description": "The slycbar and Slyed plugins this checkout carries.", "owner": ["name": "Slytech"], "plugins": listed] as Json, pretty: true))
 	}
 
 	static func claude(_ step: [String]) -> String? {
@@ -165,16 +156,6 @@ extension Tools {
 		guard ran.code != 0 else { return nil }
 		let said = ran.out.split(separator: "\n").last.map(String.init) ?? ""
 		return "plugin: claude plugin \(step.joined(separator: " ")) exited \(ran.code)" + (said.isEmpty ? "" : ", " + said)
-	}
-
-	/// The folder of one part answers to one system switch: graphs to index, memory to memory, tasks to tasks.
-	public static let systemOf = ["graphs": "index", "memory": "memory", "tasks": "tasks"]
-
-	/// The parts a folder has on now: none until the folder is on, then every part whose system is not switched off.
-	public static func on(_ root: String) -> [String] {
-		guard let store = Index.open(), let found = store.rows("SELECT id, state FROM projects WHERE root = ?", [root]).first, found.text(1) == "on" else { return [] }
-		let off = Set(store.rows("SELECT system FROM project_systems WHERE project_id = ? AND state = 'off'", [found.int(0)]).map { $0.text(0) })
-		return parts.filter { !off.contains(systemOf[$0] ?? "") }
 	}
 
 	public static func switched(_ plugin: String, _ file: String) -> Bool? {
@@ -204,77 +185,44 @@ extension Tools {
 		env["SLYCBAR_DB"] != nil && home == own
 	}
 
-	public static func owned(_ side: Side) -> [String] {
-		side == .slycbar ? [light] : [full, initiator] + partPlugins
-	}
 
-	static func migrate() {
-		let entries = (Base.json(Base.claude + "/plugins/installed_plugins.json")["plugins"] as? Json)?[light] as? [Json] ?? []
-		for entry in entries where entry["scope"] as? String != "user" && (entry["version"] as? String ?? "").hasPrefix("v1.") {
-			guard let path = entry["projectPath"] as? String, FileManager.default.fileExists(atPath: path) else { continue }
-			Base.run("/bin/sh", ["-c", "claude plugin uninstall \"$0\" --scope \"$1\" 2>&1", light, entry["scope"] as? String ?? "local"], dir: path)
-		}
-		let roots = Index.open()?.rows("SELECT root FROM projects").map { $0.text(0) } ?? []
-		for root in roots {
-			for file in [root + "/.claude/settings.local.json", root + "/.claude/settings.json"] {
-				guard let was = switched(light, file), switched(full, file) == nil else { continue }
-				_ = merge(file) { all in
-					var plugins = all["enabledPlugins"] as? Json ?? [:]
-					plugins[full] = was
-					plugins[light] = nil
-					all["enabledPlugins"] = plugins
-				}
-			}
-			// A folder that had the one plugin on keeps the parts it has on now: a plugin for each, on or off as the store says.
-			for file in [root + "/.claude/settings.local.json", root + "/.claude/settings.json"] {
-				guard let was = switched(full, file) else { continue }
-				let held = on(root)
-				_ = merge(file) { all in
-					var plugins = all["enabledPlugins"] as? Json ?? [:]
-					for name in parts where plugins[part(name)] == nil { plugins[part(name)] = was && held.contains(name) }
-					all["enabledPlugins"] = plugins
-				}
-			}
-		}
-	}
-
-	public static func install(_ host: String, _ carried: String, _ side: Side) -> Int32 {
+	public static func install(_ host: String, _ carried: String, _ suite: Suite) -> Int32 {
 		let fm = FileManager.default
-		let server: Json = ["command": Side.slyed.bin, "args": ["mcp"]]
+		let side = suite.side
+		let main = suite.plugins[0]
+		let server: Json = ["command": side.bin, "args": ["mcp"]]
 		switch host {
 		case "claude":
 			guard Base.run("claude", ["--version"]).code == 0 else { return Base.fail("claude is missing") }
-			if side == .slyed { migrate() }
-			plugins(Base.plugin, carried)
+			suite.before()
+			plugins(Base.plugin, carried, suite)
 			var steps = [["marketplace", "add", Base.plugin], ["marketplace", "update", "slycbar"]]
-			for plugin in owned(side) {
+			for plugin in suite.plugins {
 				steps += [["install", plugin, "--scope", "user"], ["update", plugin, "--scope", "user"]]
 			}
 			for step in steps {
 				if let failed = claude(step) { return Base.fail(failed) }
 			}
 			let user = Base.claude + "/settings.json"
-			if side == .slyed {
-				for old in retired where (Base.json(Base.claude + "/plugins/installed_plugins.json")["plugins"] as? Json)?[old] != nil {
-					_ = claude(["uninstall", old, "--scope", "user"])
-				}
-				for off in [full] + partPlugins where switched(off, user) != false {
-					if let failed = claude(["disable", off, "--scope", "user"]) { return Base.fail(failed) }
-				}
-				if switched(initiator, user) != true, let failed = claude(["enable", initiator, "--scope", "user"]) { return Base.fail(failed) }
-			} else if switched(light, user) != true, let failed = claude(["enable", light, "--scope", "user"]) { return Base.fail(failed) }
-			if let stale = owned(side).compactMap({ drift($0, "", carried) }).first { return Base.fail("plugin: claude ran every step and \(stale)") }
-			Base.say(side == .slyed
-				? "installed \(full), \(initiator) and \(partPlugins.joined(separator: ", ")) \(carried) from \(Base.plugin): \(initiator) is on at user level, the others are off there and are switched on in a folder by slyed project on"
-				: "installed \(light) \(carried) from \(Base.plugin): it is on at user level, slycbar plugin off --root <path> or --session <id> switches it off where it is not wanted")
+			for old in suite.retired where (Base.json(Base.claude + "/plugins/installed_plugins.json")["plugins"] as? Json)?[old] != nil {
+				_ = claude(["uninstall", old, "--scope", "user"])
+			}
+			for off in suite.off where switched(off, user) != false {
+				if let failed = claude(["disable", off, "--scope", "user"]) { return Base.fail(failed) }
+			}
+			for on in suite.on where switched(on, user) != true {
+				if let failed = claude(["enable", on, "--scope", "user"]) { return Base.fail(failed) }
+			}
+			if let stale = suite.plugins.compactMap({ drift($0, "", carried) }).first { return Base.fail("plugin: claude ran every step and \(stale)") }
+			Base.say(suite.done(carried))
 			return 0
 		case "codex", "chatgpt":
-			skills(Base.home + "/.agents/" + side.rawValue, side)
-			if side == .slyed { table(Base.home + "/.codex/config.toml") }
+			skills(Base.home + "/.agents/" + side.rawValue, suite.carried)
+			if let named = suite.server { table(Base.home + "/.codex/config.toml", named.name, side.bin) }
 			let path = Base.home + "/.codex/hooks.json"
 			let merged = merge(path) { all in
 				var events = all["hooks"] as? Json ?? [:]
-				for (event, groups) in hooks(host, owned(side)[0]) {
+				for (event, groups) in suite.hooks(host, main) {
 					let kept = (events[event] as? [Json] ?? []).filter { group in
 						!(group["hooks"] as? [Json] ?? []).contains { ($0["command"] as? String ?? "").hasPrefix(side.bin + " ") || ($0["command"] as? String ?? "").hasPrefix(Base.home + "/.local/bin/slybar ") }
 					}
@@ -287,44 +235,44 @@ extension Tools {
 			guard Base.shell("command -v gemini") == 0 else { return Base.fail("gemini is missing") }
 			let dir = Base.home + "/.slycbar/gemini-" + side.rawValue
 			try? fm.createDirectory(atPath: dir + "/hooks", withIntermediateDirectories: true)
-			skills(dir, side)
-			Base.write(dir + "/hooks/hooks.json", Base.text(["hooks": hooks(host, owned(side)[0])] as Json, pretty: true))
-			var manifest: Json = ["name": side.rawValue, "version": String(carried.dropFirst()), "description": abouts[owned(side)[0]] ?? ""]
-			if side == .slyed { manifest["mcpServers"] = ["slyed": server] }
+			skills(dir, suite.carried)
+			Base.write(dir + "/hooks/hooks.json", Base.text(["hooks": suite.hooks(host, main)] as Json, pretty: true))
+			var manifest: Json = ["name": side.rawValue, "version": String(carried.dropFirst()), "description": suite.abouts[main] ?? ""]
+			if let named = suite.server { manifest["mcpServers"] = [named.name: server] }
 			Base.write(dir + "/gemini-extension.json", Base.text(manifest, pretty: true))
 			Base.run("gemini", ["extensions", "uninstall", side.rawValue])
 			guard Base.run("gemini", ["extensions", "install", dir, "--consent"]).code == 0 else { return Base.fail("gemini extensions install \(dir) failed") }
 		case "opencode":
 			let dir = Base.home + "/.config/opencode"
-			skills(dir + "/" + side.rawValue, side)
-			guard side == .slyed else { break }
+			skills(dir + "/" + side.rawValue, suite.carried)
+			guard let named = suite.server else { break }
 			let path = dir + (fm.fileExists(atPath: dir + "/opencode.json") || !fm.fileExists(atPath: dir + "/opencode.jsonc") ? "/opencode.json" : "/opencode.jsonc")
 			let merged = merge(path) { all in
 				var mcp = all["mcp"] as? Json ?? [:]
 				var servers = mcp["servers"] as? Json ?? [:]
 				servers["slycbar"] = nil
-				servers["slyed"] = ["type": "local", "command": [Side.slyed.bin, "mcp"]] as Json
+				servers[named.name] = ["type": "local", "command": [side.bin, "mcp"]] as Json
 				mcp["servers"] = servers
 				all["mcp"] = mcp
 			}
-			guard merged else { return Base.fail("\(path) is not plain json and is left as it is, add mcp.servers.slyed there by hand") }
+			guard merged else { return Base.fail("\(path) is not plain json and is left as it is, add mcp.servers.\(named.name) there by hand") }
 		case "desktop", "antigravity":
-			if host == "antigravity" { skills(Base.home + "/.gemini/config/" + side.rawValue, side) }
-			guard side == .slyed else { break }
+			if host == "antigravity" { skills(Base.home + "/.gemini/config/" + side.rawValue, suite.carried) }
+			guard let named = suite.server else { break }
 			let path = host == "desktop" ? Base.home + "/Library/Application Support/Claude/claude_desktop_config.json" : Base.home + "/.gemini/config/mcp_config.json"
 			let merged = merge(path) { all in
 				var servers = all["mcpServers"] as? Json ?? [:]
 				servers["slycbar"] = nil
-				servers["slyed"] = server
+				servers[named.name] = server
 				all["mcpServers"] = servers
 			}
 			guard merged else { return Base.fail("\(path) is not json and is left as it is") }
 		case "cursor":
 			let dir = Base.home + "/.cursor/plugins/local/" + side.rawValue
 			try? fm.createDirectory(atPath: dir + "/.cursor-plugin", withIntermediateDirectories: true)
-			skills(dir, side)
-			Base.write(dir + "/.cursor-plugin/plugin.json", Base.text(["name": side.rawValue, "displayName": side.rawValue, "version": String(carried.dropFirst()), "description": abouts[owned(side)[0]] ?? "", "author": ["name": "Slytech"]] as Json, pretty: true))
-			if side == .slyed { Base.write(dir + "/mcp.json", Base.text(["mcpServers": ["slyed": server]] as Json, pretty: true)) }
+			skills(dir, suite.carried)
+			Base.write(dir + "/.cursor-plugin/plugin.json", Base.text(["name": side.rawValue, "displayName": side.rawValue, "version": String(carried.dropFirst()), "description": suite.abouts[main] ?? "", "author": ["name": "Slytech"]] as Json, pretty: true))
+			if let named = suite.server { Base.write(dir + "/mcp.json", Base.text(["mcpServers": [named.name: server]] as Json, pretty: true)) }
 		default:
 			return Base.fail("no host is \(host)", 2)
 		}

@@ -292,7 +292,7 @@ public enum Review {
 	static func mirror(_ store: Store, _ id: Int) {
 		var plan = read(store, id)
 		let dir = repo(plan)
-		guard !dir.isEmpty, let root = Consent.root(dir), let set = labels(Tasks.facts(of: root)["labels"], plan["state"] as? String ?? "open"), plan["label"] as? String != set.add else { return }
+		guard !dir.isEmpty, let root = Base.root(dir), let set = labels(Tasks.facts(of: root)["labels"], plan["state"] as? String ?? "open"), plan["label"] as? String != set.add else { return }
 		let branch = Base.run("/usr/bin/git", ["-C", dir, "branch", "--show-current"]).out.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !branch.isEmpty else { return }
 		Base.run("gh", ["label", "create", set.add], dir: dir)
@@ -675,7 +675,7 @@ public enum Review {
 	static func call(_ name: String, _ args: Json) -> (String, Bool) {
 		let here = session()["cwd"] as? String ?? FileManager.default.currentDirectoryPath
 		let held = Consent.state(here)
-		guard held == "on" else { return ("slycbar is " + (held.isEmpty ? "waiting on the on or off choice" : "off") + " in " + (Consent.root(here) ?? here), false) }
+		guard held == "on" else { return ("slycbar is " + (held.isEmpty ? "waiting on the on or off choice" : "off") + " in " + (Base.root(here) ?? here), false) }
 		let id = number(args["plan"])
 		switch name {
 		case "review_open", "review_status", "review_wait":

@@ -360,7 +360,7 @@ enum History {
 	}
 
 	static func history(_ args: [String], _ root: String) -> Int32 {
-		let (named, words) = Memory.options(args)
+		let (named, words) = Base.options(args)
 		let count = words.first.flatMap { Int($0) } ?? 30
 		guard let store = Index.open(), let project = Index.project(store, root, create: true) else { return Base.fail("index: cannot open \(Index.database)", 1) }
 		let revs = Base.run("/usr/bin/git", ["-C", root, "rev-list"] + (named["all"] != nil ? ["--reverse", "--topo-order"] : ["-n", String(count)]) + ["HEAD"])
@@ -385,7 +385,7 @@ enum History {
 	}
 
 	static func checkout(_ args: [String], _ root: String) -> Int32 {
-		let (named, words) = Memory.options(args)
+		let (named, words) = Base.options(args)
 		let tree = named["tree"]
 		guard tree == nil ? (1...2).contains(words.count) : words.count == 1 else { return Base.fail(Index.usage, 2) }
 		guard let (_, project) = Index.opened(root) else { return 1 }
@@ -436,7 +436,7 @@ enum History {
 	}
 
 	static func revisions(_ args: [String], _ root: String) -> Int32 {
-		let (named, words) = Memory.options(args)
+		let (named, words) = Base.options(args)
 		guard words.count == 1 else { return Base.fail(Index.usage, 2) }
 		guard let (_, project) = Index.opened(root) else { return 1 }
 		guard let graph = Index.graph() else { return Base.fail("index: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }
@@ -455,7 +455,7 @@ enum History {
 	}
 
 	static func at(_ args: [String], _ root: String) -> Int32 {
-		let (named, words) = Memory.options(args)
+		let (named, words) = Base.options(args)
 		guard words.count >= 2, words[1] == "find" && words.count == 3 || words[1] == "files" && words.count <= 3 else { return Base.fail(Index.usage, 2) }
 		guard let (store, project) = Index.opened(root) else { return 1 }
 		let resolved = Base.run("/usr/bin/git", ["-C", root, "rev-parse", "--verify", "--quiet", words[0] + "^{commit}"])
@@ -487,7 +487,7 @@ enum History {
 	}
 
 	static func log(_ args: [String], _ root: String) -> Int32 {
-		let (named, words) = Memory.options(args)
+		let (named, words) = Base.options(args)
 		guard let query = words.first else { return Base.fail(Index.usage, 2) }
 		guard let (store, project) = Index.opened(root) else { return 1 }
 		guard store.rows("SELECT 1 FROM commits WHERE project_id = ?", [project]).first != nil else { return Base.fail("index: no commit of \(root) is recorded, run slyed index history", 1) }

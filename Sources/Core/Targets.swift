@@ -165,7 +165,7 @@ enum Targets {
 	}
 
 	static func target(_ args: [String]) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		let usage = "usage: slyed tasks target <id> --url <u> --selector <s> [--source <file:line>] [--browser <b> --tab <t> --pid <p>] [--rect <x,y,width,height>] [--styles <digest>] [--shot <png>]"
 		guard rest.count == 1, let url = named["url"], let selector = named["selector"]?.trimmingCharacters(in: .whitespacesAndNewlines), !selector.isEmpty else { return Base.fail(usage, 2) }
 		guard port(url) != nil else { return Base.fail("target: --url \(url) is not a url with a scheme and a host", 2) }
@@ -208,7 +208,7 @@ enum Targets {
 	}
 
 	static func located(_ args: [String]) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard rest.count == 1 else { return Base.fail("usage: slyed tasks where <id> [--json]", 2) }
 		guard let file = Tasks.find(rest[0]), Tasks.store() != nil, let graph = Index.graph() else { return Tasks.missing(rest[0]) }
 		let held = held(graph, Tasks.project, task: Tasks.row(file))

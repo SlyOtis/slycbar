@@ -1,40 +1,11 @@
 import Foundation
 import Kit
 import Store
-import Space
 
 enum Guard {
 	static let writes = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 	/// The tools the repeated call guard never held: a plan, a question and a hand back are asked once by design.
 	static let unrepeated = ["ExitPlanMode", "AskUserQuestion", "SubagentHandback"]
-	static let patience = 3.0
-
-	final class Held<T>: @unchecked Sendable {
-		var value: T
-		var late = false
-		let lock = NSLock()
-		init(_ value: T) { self.value = value }
-	}
-
-	static func deadline<T>(_ seconds: Double, _ late: T, _ work: @escaping () -> T) -> T {
-		let held = Held(late)
-		let done = DispatchSemaphore(value: 0)
-		Thread.detachNewThread {
-			let value = work()
-			held.lock.lock()
-			if !held.late { held.value = value }
-			held.lock.unlock()
-			done.signal()
-		}
-		if done.wait(timeout: .now() + max(0.05, seconds)) == .timedOut {
-			held.lock.lock()
-			held.late = true
-			held.lock.unlock()
-		}
-		held.lock.lock()
-		defer { held.lock.unlock() }
-		return held.value
-	}
 
 	static func repeated(_ sid: String, _ agent: String, _ tool: String, _ fields: Json, _ failed: Bool) -> (deny: String?, warn: String?) {
 		guard !sid.isEmpty, !tool.isEmpty, let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return (nil, nil) }
@@ -263,7 +234,7 @@ enum Guard {
 	static func project(_ dir: String) -> (top: String, root: String)? {
 		guard FileManager.default.fileExists(atPath: dir) else { return nil }
 		let top = Tasks.git(["rev-parse", "--show-toplevel"], dir).out
-		guard !top.isEmpty, let root = Consent.root(top) else { return nil }
+		guard !top.isEmpty, let root = Base.root(top) else { return nil }
 		return (top, root)
 	}
 
@@ -506,7 +477,7 @@ enum Guard {
 	}
 
 	static func run(_ args: [String]) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		let dir = named["root"] ?? FileManager.default.currentDirectoryPath
 		let verb = rest.first ?? ""
 		if verb.isEmpty { return hook(initiator: named["init"] != nil, part: named["part"] ?? "") }
@@ -534,7 +505,7 @@ enum Guard {
 
 	static func initiate(_ event: String, _ tool: String, _ input: Json, _ here: String, _ mark: String) -> Int32 {
 		let fm = FileManager.default
-		let root = Consent.root(here) ?? here
+		let root = Base.root(here) ?? here
 		let held = Consent.state(here)
 		guard held != "off" else { return 0 }
 		let opens = event == "SessionStart" || event == "UserPromptSubmit"
@@ -574,7 +545,7 @@ enum Guard {
 		func ask(_ reason: String) -> String {
 			Base.text(["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason]] as Json)
 		}
-		func left() -> Double { patience - (Base.now - started) }
+		func left() -> Double { Base.patience - (Base.now - started) }
 		let tool = input["tool_name"] as? String ?? ""
 		let sid = input["session_id"] as? String ?? ""
 		let cwd = input["cwd"] as? String ?? ""
@@ -620,8 +591,8 @@ enum Guard {
 			if !remembers, let ended {
 				Tasks.heard(ended.reply, sid, ended.uuid)
 			}
-			var recalled = remembers && memoryOn ? deadline(patience, nil as String?) { Memory.hook(event, input, hard: tasked(input, here)) } : nil
-			if tasksOn, event == "SessionStart", Consent.root(here) != nil, let pointer = Tasks.flowing(sid) {
+			var recalled = remembers && memoryOn ? Base.deadline(Base.patience, nil as String?) { Memory.hook(event, input, hard: tasked(input, here)) } : nil
+			if tasksOn, event == "SessionStart", Base.root(here) != nil, let pointer = Tasks.flowing(sid) {
 				let held = ((recalled.flatMap { Base.parse($0) })?["hookSpecificOutput"] as? Json)?["additionalContext"] as? String
 				recalled = Memory.context(event, [held, pointer].compactMap { $0 }.joined(separator: "\n"))
 			}
@@ -671,12 +642,12 @@ enum Guard {
 				Base.say(deny(reason))
 				return 0
 			}
-			if tasksOn, writes.contains(tool), !path.isEmpty, let reason = deadline(left(), nil as String?, { fence(path) }) {
+			if tasksOn, writes.contains(tool), !path.isEmpty, let reason = Base.deadline(left(), nil as String?, { fence(path) }) {
 				Base.say(deny(reason))
 				return 0
 			}
 			if tasksOn, extras, tool == "Agent" || tool == "Task", let said = budget(input) { notes.append(said) }
-			if graphsOn, tool == "Grep", Consent.allows(here, "index"), !Consent.ruled(here, "path", Consent.root(here).map { (fields["path"] as? String ?? "").replacingOccurrences(of: $0 + "/", with: "") } ?? "", "index"), let said = deadline(left(), nil as String?, { orient(fields, cwd) }) {
+			if graphsOn, tool == "Grep", Consent.allows(here, "index"), !Consent.ruled(here, "path", Base.root(here).map { (fields["path"] as? String ?? "").replacingOccurrences(of: $0 + "/", with: "") } ?? "", "index"), let said = Base.deadline(left(), nil as String?, { orient(fields, cwd) }) {
 				if Base.env["SLYCBAR_STRICT"] == "1" {
 					Base.say(deny(said))
 					return 0

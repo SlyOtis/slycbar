@@ -127,10 +127,6 @@ public enum Memory {
 		(path as NSString).deletingLastPathComponent
 	}
 
-	static func absolute(_ path: String) -> String {
-		path.hasPrefix("/") ? path : path.hasPrefix("~/") ? Base.home + path.dropFirst(1) : FileManager.default.currentDirectoryPath + "/" + path
-	}
-
 	static func tag(_ path: String) -> String {
 		path.hasPrefix(Base.home + "/") ? "~" + path.dropFirst(Base.home.count) : path
 	}
@@ -185,7 +181,7 @@ public enum Memory {
 	static func target(_ named: [String: String], _ dir: String) -> String? {
 		guard let given = named["store"], !given.isEmpty else { return root(dir) }
 		guard given != "global" else { return given }
-		let path = absolute(given)
+		let path = Base.absolute(given)
 		return root(path) ?? path
 	}
 
@@ -211,29 +207,6 @@ public enum Memory {
 		}
 		found.append(Bank(nil))
 		return found
-	}
-
-	static func options(_ args: [String]) -> (named: [String: String], rest: [String]) {
-		var named: [String: String] = [:]
-		var rest: [String] = []
-		var at = 0
-		while at < args.count {
-			let word = args[at]
-			if word.hasPrefix("--"), word.count > 2 {
-				let key = String(word.dropFirst(2))
-				if ["json", "all", "strong", "choose", "drop", "build", "sync", "dry", "drafts"].contains(key) {
-					named[key] = "true"
-					at += 1
-					continue
-				}
-				named[key] = at + 1 < args.count ? args[at + 1] : ""
-				at += 2
-				continue
-			}
-			rest.append(word)
-			at += 1
-		}
-		return (named, rest)
 	}
 
 	static func tags(_ given: Any?, _ limit: Int = 8) -> [String] {
@@ -546,7 +519,7 @@ public enum Memory {
 	}
 
 	static func challenged(_ args: [String], _ dir: String) -> Int32 {
-		let (named, _) = options(args)
+		let (named, _) = Base.options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		guard let top = target(named, dir), top != "global", let project = Index.project(store, top) else { return Base.fail("memory: not in a git repo; pass --store <repo root>") }
 		let graph = Index.graph()
@@ -793,7 +766,7 @@ public enum Memory {
 	}
 
 	static func search(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		let patterns = rest.filter { $0.hasPrefix("/") && $0.hasSuffix("/") && $0.count > 2 }
 		let words = rest.filter { !patterns.contains($0) }.joined(separator: " ")
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
@@ -807,7 +780,7 @@ public enum Memory {
 		if path != nil || symbol != nil {
 			guard let top = root(dir), let project = Index.project(store, top) else { return Base.fail("memory: no index for \(dir), run slyed index") }
 			let local = path.map { given in
-				let full = absolute(given)
+				let full = Base.absolute(given)
 				return full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : given
 			}
 			let tied = linked(store, project, banks, paths: local.map { [$0] } ?? [], symbols: symbol.map { [$0] } ?? [], top: asked ? 500 : Int(named["top"] ?? "") ?? 8)
@@ -833,7 +806,7 @@ public enum Memory {
 	}
 
 	static func show(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let wanted = rest.first, !wanted.isEmpty else { return Base.fail("usage: slyed memory show <ref | n | fragment>", 2) }
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		for bank in scope(store, named, dir) {
@@ -856,7 +829,7 @@ public enum Memory {
 	}
 
 	static func list(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		let count = Int(rest.first ?? "") ?? 15
 		let c = named["c"] ?? ""
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
@@ -914,7 +887,7 @@ public enum Memory {
 	}
 
 	static func stores(_ args: [String], _ dir: String) -> Int32 {
-		let (named, _) = options(args)
+		let (named, _) = Base.options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		if named["json"] != nil {
 			stores(store).forEach(Base.say)
@@ -978,7 +951,7 @@ public enum Memory {
 	}
 
 	static func sessions(_ args: [String], _ dir: String) -> Int32 {
-		let (named, _) = options(args)
+		let (named, _) = Base.options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		let banks = scope(store, named, dir)
 		guard !banks.isEmpty else { return Base.fail("memory: no store in this repo") }
@@ -989,7 +962,7 @@ public enum Memory {
 	}
 
 	static func store(_ args: [String], _ dir: String) -> Int32 {
-		let (named, _) = options(args)
+		let (named, _) = Base.options(args)
 		let word = named["term"] ?? ""
 		guard let q = word.isEmpty ? named["q"] : "What does " + word + " mean in this project?", !q.isEmpty, let a = named["a"], !a.isEmpty else { return Base.fail("usage: slyed memory store --q <question> --a <answer> [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global] [--session id]|--term <word> --a <meaning>", 2) }
 		let c = named["c"] ?? (word.isEmpty ? "" : "glossary")
@@ -1016,7 +989,7 @@ public enum Memory {
 	}
 
 	static func update(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let ref = rest.first else { return Base.fail("usage: slyed memory update <ref> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag] [--sem syn,syn] [--store repo|global]", 2) }
 		if let c = named["c"], !c.isEmpty, !domains.contains(c) {
 			return Base.fail("memory: the domain is one of " + domains.joined(separator: ", "))
@@ -1069,7 +1042,7 @@ public enum Memory {
 	}
 
 	static func drop(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard !rest.isEmpty else { return Base.fail("usage: slyed memory drop <ref>... [--why text] [--store repo|global]", 2) }
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		let banks = scope(store, named, dir)
@@ -1219,7 +1192,7 @@ public enum Memory {
 	}
 
 	static func judge(_ given: [String], _ dir: String) -> Int32 {
-		let (named, args) = options(given)
+		let (named, args) = Base.options(given)
 		if named["drafts"] != nil {
 			return deciding(named, dir)
 		}
@@ -1365,7 +1338,7 @@ public enum Memory {
 	}
 
 	static func candidates(_ args: [String], _ dir: String) -> Int32 {
-		let (named, _) = options(args)
+		let (named, _) = Base.options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		var projects: [Int] = []
 		if named["all"] != nil {
@@ -1388,7 +1361,7 @@ public enum Memory {
 	}
 
 	static func decide(_ verb: String, _ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let id = rest.first.flatMap({ Int($0.hasPrefix("d") ? String($0.dropFirst()) : $0) }), let found = pending(named, dir), let held = found.store.rows("SELECT q, a, c, k, session, status, ref, graph, decision, turn, transcript FROM memory_candidates WHERE project_id = ? AND id = ?", [found.project, id]).first else { return Base.fail("usage: slyed memory accept|edit <d<id>> [--q text] [--a text] [--c domain] [--graph kind] [--decision kind] [--k tag,tag]|reject <d<id>> [--why text]|supersede <d<id>> <ref> [--store repo]", 2) }
 		if let c = named["c"], !c.isEmpty, !domains.contains(c) { return Base.fail("memory: the domain is one of " + domains.joined(separator: ", ")) }
 		if let graph = named["graph"], !graphs.contains(graph) { return Base.fail("memory: the graph is one of " + graphs.joined(separator: ", ")) }
@@ -1474,7 +1447,7 @@ public enum Memory {
 	}
 
 	static func auto(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let found = pending(named, dir) else { return Base.fail("memory: not in a git repo; pass --store <repo root>") }
 		let (top, store, project) = found
 		if let wanted = rest.first {
@@ -1622,14 +1595,14 @@ public enum Memory {
 	}
 
 	static func harvest(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard !rest.isEmpty else { return Base.fail("usage: slyed memory harvest [--grep regexp] <transcript.jsonl|dir>...", 2) }
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		let fm = FileManager.default
 		try? fm.createDirectory(atPath: state, withIntermediateDirectories: true)
 		let done = Set(Base.read(state + "/harvested").split(separator: "\n").map(String.init))
 		var files: [String] = []
-		for given in rest.map(absolute) {
+		for given in rest.map(Base.absolute) {
 			var isDir: ObjCBool = false
 			if fm.fileExists(atPath: given, isDirectory: &isDir), isDir.boolValue {
 				files += ((try? fm.contentsOfDirectory(atPath: given)) ?? []).filter { $0.hasSuffix(".jsonl") }.map { given + "/" + $0 }
@@ -1684,12 +1657,12 @@ public enum Memory {
 	}
 
 	static func restore(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		let dry = named["dry"] != nil
 		var tops = rest.isEmpty ? Consent.projects(store) : []
 		for given in rest {
-			guard let top = root(absolute(given)) else {
+			guard let top = root(Base.absolute(given)) else {
 				Base.say("restore: \(given) is not in a git repo, skipped")
 				continue
 			}
@@ -1698,8 +1671,8 @@ public enum Memory {
 		let file = ".claude/memory.jsonl"
 		for top in tops {
 			let label = tag(top)
-			guard Consent.root(top) == top else {
-				Base.say("restore: \(label) is a worktree, its records belong to \(tag(Consent.root(top) ?? top)), skipped")
+			guard Base.root(top) == top else {
+				Base.say("restore: \(label) is a worktree, its records belong to \(tag(Base.root(top) ?? top)), skipped")
 				continue
 			}
 			guard Consent.allows(top, "memory") else {
@@ -1992,7 +1965,7 @@ public enum Memory {
 	}
 
 	static func seal(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let top = target(named, dir), let store = Index.open(), let at = bank(store, top, create: true) else { return Base.fail("memory: not in a git repo; pass --store <repo root|global>") }
 		if let wanted = rest.first {
 			guard ["on", "off"].contains(wanted) else { return Base.fail("usage: slyed memory private [on|off] [--store repo|global]", 2) }
@@ -2014,7 +1987,7 @@ public enum Memory {
 	}
 
 	static func glossary(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
 		let banks = scope(store, named, dir)
 		guard !banks.isEmpty else { return Base.fail("memory: no store in this repo") }
@@ -2053,7 +2026,7 @@ public enum Memory {
 	}
 
 	static func verify(_ args: [String], _ dir: String) -> Int32 {
-		let (named, rest) = options(args)
+		let (named, rest) = Base.options(args)
 		guard let top = target(named, dir), top != "global", let store = Index.open(), let at = bank(store, top, create: true), let project = at.project else { return Base.fail("memory: a verification belongs to a repo store; pass --store <repo root>") }
 		guard let rule = rest.first else {
 			for row in store.rows("SELECT r.id, p.rule, p.what, p.model, p.command, p.covers, p.stale FROM memory_proofs p JOIN memory_records r ON r.id = p.record_id WHERE r.project_id = ? ORDER BY p.rule", [project]) {
@@ -2074,7 +2047,7 @@ public enum Memory {
 		}
 		let listed = (named["covers"] ?? "").split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 		let paths = listed.map { path -> String in
-			let full = absolute(path)
+			let full = Base.absolute(path)
 			return full.hasPrefix(top + "/") ? String(full.dropFirst(top.count + 1)) : path
 		}
 		guard let what = named["what"], !what.isEmpty, let check = named["check"], !check.isEmpty, !paths.isEmpty else { return Base.fail("usage: slyed memory verify <rule> --what <text> --check <command> --covers <path,path> [--model name] [--store repo]", 2) }
@@ -2104,7 +2077,7 @@ public enum Memory {
 		var allowed = CharacterSet.alphanumerics
 		allowed.insert(charactersIn: "-_.~")
 		let url = "slyed://memory" + (args.first.map { given in
-			let store = given == "global" ? given : absolute(given)
+			let store = given == "global" ? given : Base.absolute(given)
 			return "?store=" + (store.addingPercentEncoding(withAllowedCharacters: allowed) ?? store)
 		} ?? "")
 		return Base.run("/usr/bin/open", [url]).code
@@ -2119,7 +2092,7 @@ public enum Memory {
 		case "list": return list(rest, dir)
 		case "domains":
 			guard let store = Index.open() else { return Base.fail("memory: cannot open \(Index.database)") }
-			scope(store, options(rest).named, dir).forEach { Base.say(counts(store, $0)) }
+			scope(store, Base.options(rest).named, dir).forEach { Base.say(counts(store, $0)) }
 			return 0
 		case "brief":
 			Base.say(brief(dir))
@@ -2146,7 +2119,7 @@ public enum Memory {
 		case "link":
 			guard let top = root(dir) else { return Base.fail("memory: not in a git repo") }
 			guard let store = Index.open(), let project = Index.project(store, top) else { return Base.fail("memory: no index at \(Index.database), run slyed index") }
-			Base.say(linking(link(top, store, project, all: options(rest).named["all"] != nil)))
+			Base.say(linking(link(top, store, project, all: Base.options(rest).named["all"] != nil)))
 			return 0
 		default: return Base.fail(usage, 2)
 		}

@@ -117,7 +117,7 @@ public enum Design {
 			try? FileManager.default.removeItem(atPath: file)
 			return (data, (URL(string: given)?.lastPathComponent).flatMap { $0.isEmpty ? nil : $0 } ?? given, given)
 		}
-		let path = Memory.absolute(given)
+		let path = Base.absolute(given)
 		guard let data = FileManager.default.contents(atPath: path) else { return nil }
 		return (data, (path as NSString).lastPathComponent, path.hasPrefix(Tasks.main + "/") ? String(path.dropFirst(Tasks.main.count + 1)) : path)
 	}
@@ -154,7 +154,7 @@ public enum Design {
 
 	static func address(_ target: String) -> String? {
 		if ["http://", "https://", "file://"].contains(where: target.hasPrefix) { return target }
-		let path = Memory.absolute(target)
+		let path = Base.absolute(target)
 		return FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path).absoluteString : nil
 	}
 
@@ -635,7 +635,7 @@ public enum Design {
 	}
 
 	static func object(_ value: String) -> Json? {
-		Base.parse(value.hasPrefix("{") ? value : Base.read(Memory.absolute(value)))
+		Base.parse(value.hasPrefix("{") ? value : Base.read(Base.absolute(value)))
 	}
 
 	static func entry(_ made: Json) -> [String] {
@@ -728,7 +728,7 @@ public enum Design {
 	}
 
 	static func report(_ store: Store, _ file: String, _ image: Int?) -> Int32 {
-		guard let any = try? JSONSerialization.jsonObject(with: Data(Base.read(Memory.absolute(file)).utf8)) else { return Base.fail("design: \(file) is not a JSON audit report") }
+		guard let any = try? JSONSerialization.jsonObject(with: Data(Base.read(Base.absolute(file)).utf8)) else { return Base.fail("design: \(file) is not a JSON audit report") }
 		var items: [(item: Json, status: String?)] = []
 		if let list = any as? [Json] {
 			items = list.map { ($0, nil) }
@@ -1016,7 +1016,7 @@ public enum Design {
 	}
 
 	static func catalog(_ store: Store, _ file: String) -> Int32 {
-		let text = Base.read(Memory.absolute(file))
+		let text = Base.read(Base.absolute(file))
 		guard !text.isEmpty else { return Base.fail("design: could not read \(file)") }
 		var records: [[String: String]] = []
 		if file.lowercased().hasSuffix(".json") {
@@ -1116,7 +1116,7 @@ public enum Design {
 		guard Consent.allows(Tasks.main, "design") else { return Base.fail("design: the designer is off for \(Tasks.main); slyed project on design turns it on", 3) }
 		guard let store = Tasks.store(true) else { return Base.fail("design: no store at \(Index.database)") }
 		let rest = Array(args.dropFirst())
-		let (named, words) = Memory.options(rest)
+		let (named, words) = Base.options(rest)
 		let changing = ["add", "shot", "note", "drop", "pin", "finding", "round", "concept", "spec", "ledger", "rules", "tie", "capture"].contains(args.first ?? "")
 		let graph = changing || args.first == "graph" ? Index.graph() : nil
 		if let graph { imports(graph, store) }

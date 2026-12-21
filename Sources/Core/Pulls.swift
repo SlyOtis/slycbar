@@ -515,7 +515,7 @@ public enum Pulls {
 	static func run(_ args: [String]) -> Int32 {
 		guard let store = Index.open() else { return Base.fail("pulls: no store at \(Index.database)") }
 		let rest = Array(args.dropFirst())
-		let (named, words) = Memory.options(rest)
+		let (named, words) = Base.options(rest)
 		let piped = named["json"] != nil || isatty(1) == 0
 		switch args.first ?? "" {
 		case "fetch": return fetch(rest.contains("--force"))
@@ -592,7 +592,7 @@ public enum Pulls {
 			Base.say(piped ? Base.text(["user": held["user"] as? String ?? "", "unseen": unseen(store), "interval": held["interval"] as? Int ?? 0, "next": max(next, 0)] as Json) : "pulls: \(held["user"] as? String ?? "no gh login read yet"), \(unseen(store)) unseen, next poll in \(max(next, 0)) s")
 			return 0
 		case "", "--json", "--limit":
-			let limit = Int(Memory.options(args).named["limit"] ?? "") ?? 400
+			let limit = Int(Base.options(args).named["limit"] ?? "") ?? 400
 			for one in listed(store, limit) {
 				Base.say(piped ? Base.text(one) : "\(one["id"] as? Int ?? 0)  \(one["repo"] as? String ?? "")#\(one["number"] as? Int ?? 0)  \(one["state"] as? String ?? "")  \(one["author"] as? String ?? "")" + ((one["unseen"] as? Int ?? 0) > 0 ? "  \(one["unseen"] as? Int ?? 0) new" : "") + "  \(one["title"] as? String ?? "")")
 			}

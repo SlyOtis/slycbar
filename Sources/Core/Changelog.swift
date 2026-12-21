@@ -105,7 +105,7 @@ public enum Changelog {
 	}
 
 	static func show(_ args: [String], _ store: Store) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		let found = context(Tasks.main, Tasks.project, rest.first ?? "", named["version"] ?? "", store)
 		if piped(named) {
 			Base.say(Base.text(found))
@@ -131,7 +131,7 @@ public enum Changelog {
 	}
 
 	static func line(_ args: [String], _ store: Store) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard let id = rest.first.flatMap({ Int($0) }), store.rows("SELECT 1 FROM changelog_lines l JOIN changelog_entries e ON e.id = l.entry_id WHERE e.project_id = ? AND l.id = ?", [Tasks.project, id]).first != nil else { return Base.fail("usage: slyed changelog line <id> [--text t] [--route r] [--status pending|accepted|rejected] [--comment text] [--n place]", 2) }
 		if let status = named["status"], !statuses.contains(status) { return Base.fail("changelog: the status is one of " + statuses.joined(separator: ", "), 2) }
 		for key in ["text", "route", "status", "comment"] {
@@ -366,7 +366,7 @@ public enum Changelog {
 				at += 1
 			}
 		}
-		let (named, rest) = Memory.options(others)
+		let (named, rest) = Base.options(others)
 		guard let target = rest.first else { return Base.fail(usage, 2) }
 		let loaded = rules(Tasks.main + "/.claude/changelog.json")
 		guard let shape = loaded.rules else { return Base.fail("changelog: " + loaded.error, 2) }
@@ -543,7 +543,7 @@ public enum Changelog {
 		let changing = ["folder", "entry", "include", "add", "line", "draft", "propose", "write"].contains(args.first ?? "")
 		defer { if changing { Base.notify("changelog", Tasks.main) } }
 		let rest = Array(args.dropFirst())
-		let (named, words) = Memory.options(rest)
+		let (named, words) = Base.options(rest)
 		switch args.first ?? "" {
 		case "folder":
 			guard let path = words.first, !path.isEmpty else { return Base.fail(usage, 2) }

@@ -97,8 +97,8 @@ import Testing
 }
 
 @Test func aLateResultAddsNothing() {
-	#expect(Guard.deadline(0.1, "late") { Thread.sleep(forTimeInterval: 1); return "slow" } == "late")
-	#expect(Guard.deadline(1, "late") { "fast" } == "fast")
+	#expect(Base.deadline(0.1, "late") { Thread.sleep(forTimeInterval: 1); return "slow" } == "late")
+	#expect(Base.deadline(1, "late") { "fast" } == "fast")
 }
 
 private func repo(_ files: [String: String], facts: Json = [:]) -> String {

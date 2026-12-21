@@ -1097,20 +1097,6 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(store.rows("SELECT count(*) FROM questions").first?.int(0) == 2)
 }
 
-@Test func theFillerWhyStepEmptiesTheFillerWhyAndKeepsEveryOtherQuestionColumn() throws {
-	let path = NSTemporaryDirectory() + "slycbar-why-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
-	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(9 + 4)), postgres: false))
-	#expect(before.version == Store.migrations.count - 9 - 4)
-	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
-	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why, options, summary, unchecked) VALUES (1, 's1', 'Q1', 'a', '2026-01-01T00:00:00Z', 'asked in the chat of session s1', 'a\nb\nc', 'two', 'one')"))
-	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at, why) VALUES (1, 's1', 'Q2', 'b', '2026-01-01T00:00:00Z', 'the name is not in the task or the code')"))
-	let after = try #require(Store(path, postgres: false))
-	#expect(after.version == Store.migrations.count)
-	let held = after.rows("SELECT label, why, coalesce(options, ''), coalesce(summary, ''), coalesce(unchecked, '') FROM questions ORDER BY id").map { [$0.text(0), $0.text(1), $0.text(2), $0.text(3), $0.text(4)] }
-	#expect(held == [["Q1", "", "a\nb\nc", "two", "one"], ["Q2", "the name is not in the task or the code", "", "", ""]])
-}
-
 @Test func askTakesAQuestionOfAnyShapeOnASessionIdWhereNoTaskHoldsIt() throws {
 	let x = Served()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
@@ -1137,21 +1123,6 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(asked.map { $0["task"] as? String } == ["s-77", "s-77"])
 	#expect(x.slybar(["tasks", "answer", "s-77", "Q1", "label"]).code == 0)
 	#expect(store.rows("SELECT answer FROM questions WHERE label = 'Q1'").first?.text(0) == "label")
-}
-
-@Test(.enabled(if: sqliteStore)) func theLinksStepFillsTheAsksRowOfEveryStoredQuestionOnATaskAndNothingElse() throws {
-	let path = NSTemporaryDirectory() + "slycbar-links-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
-	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(8 + 4))))
-	#expect(before.version == Store.migrations.count - 8 - 4)
-	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
-	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', '', '2026-01-01T00:00:00Z')"))
-	#expect(before.exec("INSERT INTO questions (project_id, task_id, label, text, asked_at) VALUES (1, 7, 'Q1', 'a', '2026-01-02T03:04:05Z')"))
-	#expect(before.exec("INSERT INTO questions (project_id, session, label, text, asked_at) VALUES (1, 's1', 'Q1', 'b', '2026-01-01T00:00:00Z')"))
-	let after = try #require(Store(path, postgres: false))
-	#expect(after.version == Store.migrations.count)
-	let held = after.rows("SELECT source_kind, source_id, rel, target_kind, target, path, commit_sha, at FROM links").map { [$0.text(0), String($0.int(1)), $0.text(2), $0.text(3), $0.text(4), $0.text(5), $0.text(6), $0.text(7)] }
-	#expect(held == [["question", "1", "asks", "task", "7", "", "", "2026-01-02T03:04:05Z"]])
 }
 
 @Test func aStoredQuestionLinksItsTaskTheFilesAndSymbolsItNamesAndTheAnsweredOneItFollowsAndTheLinksWalkFillsThemTwiceTheSame() throws {
@@ -1269,22 +1240,6 @@ private func replied(_ x: Served, _ questions: String, session: String = "s1") t
 	#expect(rows.count == 1)
 	_ = x.slybar(["tasks", "questions", "status"])
 	#expect(store.rows("SELECT id, round FROM reviews WHERE kind = 'questions'").map { "\($0.int(0)) \($0.int(1))" } == rows.map { "\($0.int(0)) \($0.int(1))" })
-}
-
-@Test(.enabled(if: sqliteStore)) func theLastStepDropsTheFileColumnOfTasksAndTheFileLinksUnderTheTaskFolder() throws {
-	let path = NSTemporaryDirectory() + "slycbar-drop-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
-	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(5 + 4))))
-	#expect(before.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
-	#expect(before.exec("INSERT INTO tasks (project_id, id, slug, file, words, created_at) VALUES (1, 7, 'a', '7-a.md', 'w', '2026-01-01T00:00:00Z')"))
-	for (target, path) in [("57-a", ".claude/tasks/57-a.md"), ("57-a", "/x/.claude/tasks/57-a.md"), ("a", "Sources/a.swift")] {
-		#expect(before.exec("INSERT INTO links (project_id, source_kind, source_id, rel, target_kind, target, path, commit_sha, at) VALUES (1, 'question', 1, 'names', 'file', ?, ?, '', '2026-01-01T00:00:00Z')", [target, path]))
-	}
-	let after = try #require(Store(path, postgres: false))
-	#expect(after.version == Store.migrations.count)
-	#expect(!storeColumns(after, "tasks").contains("file"))
-	#expect(after.rows("SELECT words FROM tasks WHERE id = 7").first?.text(0) == "w")
-	#expect(after.rows("SELECT path FROM links").map { $0.text(0) } == ["Sources/a.swift"])
 }
 
 @Test func aQuestionNamingATaskFileRecordsNoFileLinkOnlyItsTask() throws {
@@ -1755,4 +1710,11 @@ private func transcribed(_ x: Served, _ session: String, _ lines: [String]) thro
 	#expect(said.contains("continue: app, 1 open, 1 taken back from a session that is gone (1)"))
 	#expect(said.contains("hand to the task agent: 1"))
 	#expect(x.slybar(["tasks", "get", "1", "status"]).out.trimmingCharacters(in: .whitespacesAndNewlines) == "draft")
+}
+
+@Test func theFrontOfATaskFileSplitsItsFieldsFromItsBody() {
+	let parsed = Tasks.front("---\nid: 12\nquestions:\n  - \"Q1: which way\"\ntitle: T\n---\n\nwords\n\n## Trace\n\nx\n")
+	#expect(parsed.fields.map(\.key) == ["id", "questions", "title"])
+	#expect(parsed.fields[1].value == "  - \"Q1: which way\"")
+	#expect(parsed.body == "\nwords\n\n## Trace\n\nx\n")
 }

@@ -3568,7 +3568,7 @@ extension Tasks {
 	}
 
 	static func rows(_ args: [String]) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard rest.isEmpty, let store = store() else { return Base.fail("usage: slyed tasks rows [--keys <key,key>] [--status <state,state>] [--agent <session>] [--project <root|name>] [--json]", 2) }
 		let keys = named["keys"].map { $0.split(separator: ",").map(String.init) } ?? fields.filter { $0 != "id" }
 		guard keys.allSatisfy({ (fields.contains($0) || $0 == "targets") && $0 != "id" }) else { return Base.fail("rows: --keys names none of the keys of a task: " + fields.joined(separator: " ") + " targets", 2) }

@@ -868,7 +868,7 @@ extension Index {
 	static let testing = try? NSRegularExpression(pattern: "(^|/)(tests?|__tests__|specs?|e2e)/|_test\\.[a-z]+$|\\.(test|spec)\\.[a-z]+$|(^|/)test_[^/]+$|Tests?\\.[a-z]+$", options: [.caseInsensitive])
 
 	static func tests(_ args: [String], _ root: String, _ here: String) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard let (store, project) = opened(root) else { return 1 }
 		var changed = rest.map { given -> String in
 			let absolute = given.hasPrefix("/") ? given : here + "/" + given

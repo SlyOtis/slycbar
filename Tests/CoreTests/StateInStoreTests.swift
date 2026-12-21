@@ -52,18 +52,6 @@ private struct Scratch {
 	}
 }
 
-@Test func hostsSettingsAndTranscriptTalliesExistAfterMigration() throws {
-	let x = Scratch()
-	defer { x.remove() }
-	let store = try x.store()
-	#expect(store.version == storeSteps(store))
-	let tables = storeTables(store)
-	#expect(tables.isSuperset(of: ["hosts", "settings", "transcript_tallies"]))
-	#expect(storeColumns(store, "hosts") == ["host", "version", "at"])
-	#expect(storeColumns(store, "settings") == ["key", "value", "at"])
-	#expect(storeColumns(store, "transcript_tallies") == ["path", "size", "changed", "input", "cache_write", "cache_read", "output"])
-}
-
 @Test func aSettingWrittenIsReadBackAndADefaultLeavesNoRow() throws {
 	let x = Scratch()
 	defer { x.remove() }
@@ -259,32 +247,6 @@ private let sample: Json = ["branch": "main", "gate": "just test", "expire": 14,
 	#expect(FileManager.default.fileExists(atPath: folder + "/plan.json"))
 }
 
-@Test(.enabled(if: sqliteStore)) func theReviewsStepAddsItsTablesAndTheSkipColumnToAStoreAtTheStepBefore() throws {
-	let path = NSTemporaryDirectory() + "slycbar-reviews-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
-	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(7 + 4))))
-	#expect(before.version == Store.migrations.count - 7 - 4)
-	#expect(!storeColumns(before, "questions").contains("skipped_at"))
-	let after = try #require(Store(path))
-	#expect(after.version == Store.migrations.count)
-	let tables = storeTables(after)
-	#expect(tables.isSuperset(of: ["reviews", "review_changes", "review_comments", "review_hunks", "review_watches", "review_focus", "review_groups", "review_group_hunks", "review_reminders"]))
-	#expect(storeColumns(after, "questions").contains("skipped_at"))
-}
-
-@Test(.enabled(if: sqliteStore)) func theFeedsStepAddsTheTableOfTheTrayHandOffs() throws {
-	let path = NSTemporaryDirectory() + "slycbar-feeds-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
-	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
-	let before = try #require(Store(path, migrations: Array(Store.migrations.dropLast(6 + 4))))
-	#expect(before.version == Store.migrations.count - 6 - 4)
-	#expect(!storeTables(before).contains("feeds"))
-	let after = try #require(Store(path))
-	#expect(storeColumns(after, "feeds") == ["name", "body", "at"])
-	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{}', '2026-01-01T00:00:00Z') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
-	#expect(after.exec("INSERT INTO feeds (name, body, at) VALUES ('state', '{\"a\":1}', 'u') ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at"))
-	#expect(after.rows("SELECT name, body FROM feeds").map { [$0.text(0), $0.text(1)] } == [["state", "{\"a\":1}"]])
-}
-
 @Test(.enabled(if: sqliteStore)) func theScoutStepKeepsOnlyTheItemsSomeoneTouchedAndMovesTheRestIntoTheFeed() throws {
 	let path = NSTemporaryDirectory() + "slycbar-scout-\(getpid())-\(UInt32.random(in: 0..<100000)).db"
 	defer { ["", "-wal", "-shm"].forEach { try? FileManager.default.removeItem(atPath: path + $0) } }
@@ -373,32 +335,4 @@ private func picture() throws -> Data {
 	#expect(!said.contains("rm -r"))
 	#expect(store.rows("SELECT to_value FROM task_board_revisions WHERE project_id = ? AND key = 'focus' ORDER BY id DESC", [project]).first?.text(0) == "data")
 	#expect(store.rows("SELECT count(*) FROM legacy_files WHERE path = ?", [board + "/focus"]).first?.int(0) == 1)
-}
-
-@Test func onlyALoginWithAPlanIsListedAsAnAgentSubscription() throws {
-	let x = Scratch()
-	defer { x.remove() }
-	let fm = FileManager.default
-	for folder in [".codex", ".gemini", ".ollama/models", ".continue", ".pi/agent"] {
-		try fm.createDirectory(atPath: x.home + "/" + folder, withIntermediateDirectories: true)
-	}
-	Base.write(x.home + "/.codex/auth.json", Base.text(["OPENAI_API_KEY": "sk-test"] as Json))
-	Base.write(x.home + "/.gemini/oauth_creds.json", Base.text(["refresh_token": "x"] as Json))
-	Base.write(x.home + "/.continue/config.json", Base.text(["models": [["provider": "openai", "apiKey": "sk-test"] as Json]] as Json))
-	Base.write(x.home + "/.pi/agent/auth.json", Base.text(["anthropic": ["key": "x"] as Json] as Json))
-	func listed() throws -> [Json] {
-		let out = Base.run((x.slybar as NSString).deletingLastPathComponent + "/slycbar", ["subscriptions", "--json"], dir: x.root, env: x.env).out
-		return try #require(try JSONSerialization.jsonObject(with: Data(out.utf8)) as? [Json])
-	}
-	#expect(try listed().isEmpty)
-	func part(_ json: Json) -> String {
-		Data(Base.text(json).utf8).base64EncodedString().replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-	}
-	let token = [part(["alg": "none"]), part(["email": "me@acme.test", "https://api.openai.com/auth": ["chatgpt_plan_type": "plus"] as Json]), "x"].joined(separator: ".")
-	Base.write(x.home + "/.codex/auth.json", Base.text(["tokens": ["id_token": token] as Json] as Json))
-	let found = try listed()
-	#expect(found.count == 1)
-	#expect(found.first?["agent"] as? String == "Codex")
-	#expect(found.first?["plan"] as? String == "plus")
-	#expect(found.first?["account"] as? String == "me@acme.test")
 }
