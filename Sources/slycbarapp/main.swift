@@ -10,6 +10,13 @@ final class Bar: NSObject, NSApplicationDelegate {
 	let host = Host(script: Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? NSHomeDirectory() + "/.local/bin/slycbar", dir: dir, show: CommandLine.arguments.contains("show"), database: database)
 
 	func applicationDidFinishLaunching(_ notification: Notification) {
+		let me = ProcessInfo.processInfo.processIdentifier
+		if NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "slycbar.bar").contains(where: { $0.processIdentifier != me && !$0.isTerminated }) {
+			if CommandLine.arguments.contains("show") {
+				DistributedNotificationCenter.default().postNotificationName(Notification.Name("slycbar.changed"), object: "tray\tshow", userInfo: nil, deliverImmediately: true)
+			}
+			exit(0)
+		}
 		host.start()
 	}
 

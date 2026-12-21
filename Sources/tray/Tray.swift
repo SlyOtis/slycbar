@@ -224,7 +224,7 @@ func icon(_ name: String, _ tint: Color, _ help: String, taps: Int, _ action: @e
 			.onTapGesture(count: taps, perform: action)
 	}
 	.fixedSize()
-	.help(help)
+	.tip(help)
 }
 
 struct Cross: View {
@@ -254,7 +254,7 @@ struct Round<Mark: View>: View {
 			}
 			.buttonStyle(.plain).focusable(false)
 		}
-		.help(tip)
+		.tip(tip)
 	}
 }
 
@@ -346,14 +346,14 @@ struct Card: View {
 				Text(account.email).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
 				if account.error != nil || age > 600 {
 					Image(systemName: account.error != nil ? "exclamationmark.triangle" : "clock")
-						.font(.system(size: 10)).foregroundStyle(account.error != nil ? Ink.bad : Ink.dim).help(trouble)
+						.font(.system(size: 10)).foregroundStyle(account.error != nil ? Ink.bad : Ink.dim).tip(trouble)
 				}
 				ZStack(alignment: .trailing) {
 					Text(account.plan ?? "").font(.system(size: 10)).foregroundStyle(account.subscription.map { $0.isEmpty || $0 == "active" } ?? true ? Ink.dim : Ink.bad)
-						.fixedSize().help(paid).opacity(over ? 0 : 1)
+						.fixedSize().opacity(over ? 0 : 1)
 					HStack(spacing: 0) {
 						if !(account.subscription ?? "").isEmpty {
-							icon("creditcard", Ink.fg, "Open the billing page of claude.ai, where the subscription of the account signed in there is cancelled", taps: 1) {
+							icon("creditcard", Ink.fg, (paid.isEmpty ? "" : paid + ". ") + "Opens the billing page of claude.ai, where the subscription of the account signed in there is cancelled", taps: 1) {
 								NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/billing")!)
 							}
 						}
@@ -508,6 +508,49 @@ struct Tile: View {
 		.help(active ? "Sorted by \(check.name), click to clear" : "Sort the list by \(check.name)")
 		.frame(maxWidth: .infinity)
 	}
+}
+
+struct Spot: PreferenceKey {
+	static let defaultValue = CGRect.zero
+	static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+struct Tips: EnvironmentKey {
+	static let defaultValue: Model? = nil
+}
+
+extension EnvironmentValues {
+	var tips: Model? {
+		get { self[Tips.self] }
+		set { self[Tips.self] = newValue }
+	}
+}
+
+struct Tipped: ViewModifier {
+	@Environment(\.tips) var tips
+	let text: String
+	@State private var box = CGRect.zero
+
+	func body(content: Content) -> some View {
+		if let tips, !text.isEmpty {
+			content
+				.background(GeometryReader { g in Color.clear.preference(key: Spot.self, value: g.frame(in: .named("tray"))) })
+				.onPreferenceChange(Spot.self) { box = $0 }
+				.onHover { on in
+					if on {
+						tips.tip = Tip(id: "tip " + text, why: text, cmd: "", box: box)
+					} else if tips.tip?.id == "tip " + text {
+						tips.tip = nil
+					}
+				}
+		} else {
+			content.help(text)
+		}
+	}
+}
+
+extension View {
+	func tip(_ text: String) -> some View { modifier(Tipped(text: text)) }
 }
 
 struct Box: PreferenceKey {
@@ -1028,7 +1071,7 @@ struct Face: View {
 			if let tip = model.tip {
 				VStack(alignment: .leading, spacing: 3) {
 					Text(tip.why)
-					Text(tip.cmd).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.white.opacity(0.6))
+					if !tip.cmd.isEmpty { Text(tip.cmd).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.white.opacity(0.6)) }
 				}
 				.font(.system(size: 12))
 				.foregroundStyle(Ink.fg)
@@ -1132,7 +1175,7 @@ public final class Host: NSObject, NSWindowDelegate {
 		let b = bounds(on)
 		let far = CGSize(width: 100000, height: 100000)
 		let width = min(b.width, b.screen.width * 0.5)
-		let tall = NSHostingController(rootView: Face(model: model, scroll: false).frame(width: width).fixedSize(horizontal: false, vertical: true)).sizeThatFits(in: CGSize(width: width, height: far.height)).height
+		let tall = NSHostingController(rootView: Face(model: model, scroll: false).environment(\.tips, model).frame(width: width).fixedSize(horizontal: false, vertical: true)).sizeThatFits(in: CGSize(width: width, height: far.height)).height
 		let height = min(max(tall.rounded(.up), b.least), b.most)
 		let frame = win.frame
 		win.setFrame(NSRect(x: frame.maxX - width, y: frame.maxY - height, width: width, height: height), display: true, animate: false)
@@ -1425,7 +1468,7 @@ public final class Host: NSObject, NSWindowDelegate {
 		round.resizingMode = .stretch
 		glass.maskImage = round
 
-		let face = NSHostingView(rootView: Face(model: model, scroll: true))
+		let face = NSHostingView(rootView: Face(model: model, scroll: true).environment(\.tips, model))
 		face.sizingOptions = []
 		face.frame = frame
 		face.autoresizingMask = [.width, .height]
