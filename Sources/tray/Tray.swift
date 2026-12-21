@@ -88,6 +88,7 @@ struct Reading: Decodable {
 		let limits: [Limit]
 		let path: String
 		let note: String
+		let live: Bool?
 		var id: String { agent + account + path }
 	}
 	let accounts: [Account]?
@@ -113,6 +114,7 @@ final class Model: ObservableObject {
 	@Published var reading = try! JSONDecoder().decode(Reading.self, from: Data("{}".utf8))
 	@Published var activating = ""
 	@Published var refreshing: Set<String> = []
+	@Published var pulling = false
 	@Published var going: Set<String> = []
 	@Published var closed: [String: Bool] = ["accounts": UserDefaults.standard.bool(forKey: "closed.accounts"), "resources": UserDefaults.standard.bool(forKey: "closed.resources"), "subscriptions": UserDefaults.standard.object(forKey: "closed.subscriptions") as? Bool ?? true]
 	@Published var sort = UserDefaults.standard.string(forKey: "sort.resources") ?? ""
@@ -1391,7 +1393,12 @@ public final class Host: NSObject, NSWindowDelegate {
 
 	public func reveal() {
 		last = ""
-		polling = shell(["refresh"])
+		if model.refreshing.isEmpty {
+			let emails = (model.reading.accounts ?? []).map(\.email)
+			model.refreshing = Set(emails)
+			polling = shell(["refresh"]) { _ in self.load { self.model.refreshing.subtract(emails) } }
+		}
+		pull()
 		probe()
 		load()
 		let b = bounds(screenAt().screen)
@@ -1463,6 +1470,7 @@ public final class Host: NSObject, NSWindowDelegate {
 			let emails = (model.reading.accounts ?? []).map(\.email)
 			model.refreshing = Set(emails)
 			refresh(emails)
+			pull()
 		}
 	}
 
@@ -1498,6 +1506,12 @@ public final class Host: NSObject, NSWindowDelegate {
 		if (model.reading.space?.rows ?? []).isEmpty && model.reading.space?.scanning != true {
 			ask(.space)
 		}
+	}
+
+	func pull() {
+		guard !model.pulling else { return }
+		model.pulling = true
+		shell(["subscriptions", "refresh"]) { _ in self.load { self.model.pulling = false } }
 	}
 
 	func refresh(_ emails: [String]) {
@@ -1619,7 +1633,7 @@ struct Subscriptions: View {
 				if model.closed["subscriptions"] != true {
 					VStack(spacing: 4) {
 						ForEach(found) { one in
-							Line(one: one)
+							Line(model: model, one: one)
 						}
 					}
 				}
@@ -1628,6 +1642,7 @@ struct Subscriptions: View {
 	}
 
 	struct Line: View {
+		@ObservedObject var model: Model
 		let one: Reading.Subscription
 
 		var body: some View {
@@ -1639,6 +1654,11 @@ struct Subscriptions: View {
 				}
 				if one.limits.isEmpty {
 					Text(one.note).font(.system(size: 10)).foregroundStyle(Ink.dim)
+						.overlay {
+							if model.pulling && one.live == true {
+								Shimmer().clipShape(RoundedRectangle(cornerRadius: 4))
+							}
+						}
 				} else {
 					HStack(spacing: 8) {
 						ForEach(Array(one.limits.enumerated()), id: \.offset) { _, limit in
@@ -1656,6 +1676,11 @@ struct Subscriptions: View {
 									Text(when(reset)).font(.system(size: 10)).foregroundStyle(Ink.dim)
 								}
 							}
+						}
+					}
+					.overlay {
+						if model.pulling && one.live == true {
+							Shimmer().clipShape(RoundedRectangle(cornerRadius: 4))
 						}
 					}
 				}
