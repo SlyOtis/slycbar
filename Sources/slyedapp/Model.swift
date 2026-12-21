@@ -334,7 +334,6 @@ final class Model: ObservableObject {
 		}
 		changed()
 	}
-	var warp: () -> Void = {}
 	let replaying = Replay()
 
 	func replay() {
