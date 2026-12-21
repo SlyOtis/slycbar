@@ -190,15 +190,8 @@ func tone(_ pct: Double?) -> Color? {
 	return pct >= 90 ? Ink.bad : pct >= 70 ? Ink.warn : nil
 }
 
-/// Kept holds a view's own state as an observed object, so the tray builds with the Command Line Tools, whose SDK has no SwiftUI macros for @State.
-@MainActor final class Kept<Value>: ObservableObject {
-	@Published var value: Value
-	init(_ value: Value) { self.value = value }
-}
-
 struct Hover<Content: View>: View {
-	@StateObject private var hovering = Kept(false)
-	private var over: Bool { get { hovering.value } nonmutating set { hovering.value = newValue } }
+	@State private var over = false
 	@ViewBuilder let content: (Bool) -> Content
 
 	var body: some View {
@@ -274,8 +267,7 @@ struct Dot: View {
 }
 
 struct Shimmer: View {
-	@StateObject private var sweep = Kept(0.0)
-	private var at: Double { get { sweep.value } nonmutating set { sweep.value = newValue } }
+	@State private var at = 0.0
 
 	var body: some View {
 		GeometryReader { box in
@@ -316,8 +308,7 @@ struct Limits: View {
 struct Card: View {
 	@ObservedObject var model: Model
 	let account: Reading.Account
-	@StateObject private var hovering = Kept(false)
-	private var over: Bool { get { hovering.value } nonmutating set { hovering.value = newValue } }
+	@State private var over = false
 
 	var age: Double { account.at.map { model.now.timeIntervalSince1970 - $0 } ?? 0 }
 
@@ -395,8 +386,7 @@ struct Card: View {
 struct Slim: View {
 	@ObservedObject var model: Model
 	let account: Reading.Account
-	@StateObject private var hovering = Kept(false)
-	private var over: Bool { get { hovering.value } nonmutating set { hovering.value = newValue } }
+	@State private var over = false
 
 	func val(_ label: String, _ pct: Double?) -> Text {
 		let pct = pct.map { $0.rounded() }
@@ -558,8 +548,7 @@ struct Item: View {
 	let type: String
 	let space: Bool
 	let share: Double
-	@StateObject private var frame = Kept(CGRect.zero)
-	private var box: CGRect { get { frame.value } nonmutating set { frame.value = newValue } }
+	@State private var box = CGRect.zero
 
 	var target: String { row.target ?? "" }
 
@@ -665,8 +654,7 @@ struct Head: View {
 	let total: String
 	let count: Int
 	let group: Reading.Group?
-	@StateObject private var frame = Kept(CGRect.zero)
-	private var box: CGRect { get { frame.value } nonmutating set { frame.value = newValue } }
+	@State private var box = CGRect.zero
 
 	var tip: String { "group " + id }
 
@@ -1008,8 +996,7 @@ struct Top: View {
 struct Face: View {
 	@ObservedObject var model: Model
 	let scroll: Bool
-	@StateObject private var height = Kept(0.0)
-	private var high: Double { get { height.value } nonmutating set { height.value = newValue } }
+	@State private var high = 0.0
 
 	var groups: some View {
 		VStack(spacing: 8) {
