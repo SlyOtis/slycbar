@@ -25,21 +25,11 @@ public struct Cluster {
 	public var data: String { home + "/data" }
 	public var log: String { home + "/postgres.log" }
 	public var mark: String { home + "/store" }
-	public var owner: String { socket + (database == Cluster.database ? "/owner" : "/owner-" + database) }
 	public var info: String { "host=\(socket) port=\(Cluster.port) user=\(Cluster.user) dbname=\(database) connect_timeout=5 options='-c client_min_messages=warning -c TimeZone=UTC'" }
 	public static var installed: Bool { FileManager.default.isExecutableFile(atPath: prefix + "/bin/initdb") }
 	public var created: Bool { FileManager.default.fileExists(atPath: data + "/PG_VERSION") }
 	public var held: Bool { FileManager.default.fileExists(atPath: home + "/stopped") }
 	public var ready: Bool { Cluster.run("pg_isready", ["-h", socket, "-p", String(Cluster.port), "-U", Cluster.user, "-d", Cluster.database]).code == 0 }
-
-	public func hold(_ stopped: Bool) {
-		if stopped {
-			try? FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-			FileManager.default.createFile(atPath: home + "/stopped", contents: Data())
-		} else {
-			try? FileManager.default.removeItem(atPath: home + "/stopped")
-		}
-	}
 
 	@discardableResult
 	public func start() -> Bool {
