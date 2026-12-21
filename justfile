@@ -17,3 +17,4 @@ dev *args:
 
 deploy bump='patch':
     sbump {{bump}} --json version.json@.version --push-version --auto --release
+    bash packaging/release.sh

@@ -58,7 +58,7 @@ just dev state    # run the slycbar cli without installing
 
 `slycbar pack <dir>` builds a release `slycbar.app` into `<dir>`, with the cli at `Contents/Helpers/slycbar` and the skills and `version.json` in `Contents/Resources`, signed ad hoc.
 
-The version is in `version.json`. `just deploy` bumps it, tags and publishes a GitHub release. `.github/workflows/release.yml` then packs `slycbar.app` on a macos-15 runner, uploads `slycbar-<version>-arm64.zip` to that release, and writes `Casks/slycbar.rb` with the version and sha256 into the public tap repo [SlyOtis/homebrew-slytech](https://github.com/SlyOtis/homebrew-slytech), using the secret `TAP_DEPLOY_KEY`. The cask's source is `packaging/homebrew/Casks/slycbar.rb`, so changes go there.
+The version is in `version.json`. `just deploy` bumps it, tags and publishes a GitHub release with sbump, then runs `bash packaging/release.sh` on this Mac. The script builds the app with `slycbar pack` into `.build/dist`, zips it, uploads `slycbar-<version>-arm64.zip` to the release with `gh release upload`, and writes `Casks/slycbar.rb` with the version and sha256 into the public tap repo [SlyOtis/homebrew-slytech](https://github.com/SlyOtis/homebrew-slytech) over your own git access. The cask's source is `packaging/homebrew/Casks/slycbar.rb`, so changes go there.
 
 ## Layout
 
