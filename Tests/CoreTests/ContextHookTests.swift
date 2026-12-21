@@ -48,9 +48,10 @@ private struct Hooked {
 		return store.exec("INSERT INTO tasks (project_id, id, slug, status, words, created_at) VALUES (?, 1, 'a', 'done', 'words', '2026-01-01T00:00:00Z')", [project])
 	}
 
-	func machine(_ args: [String], input: String? = nil) -> (code: Int32, out: String) {
+	func machine(_ args: [String], input: String? = nil, loud: Bool = false) -> (code: Int32, out: String) {
 		let products = (Bundle(for: Anchor.self).bundlePath as NSString).deletingLastPathComponent
-		return Base.run(products + "/slycbar", args, input: input, dir: app, env: env)
+		guard loud else { return Base.run(products + "/slycbar", args, input: input, dir: app, env: env) }
+		return Base.run("/bin/sh", ["-c", "\"$0\" \"$@\" 2>&1", products + "/slycbar"] + args, input: input, dir: app, env: env)
 	}
 
 	func event(_ name: String, _ more: Json) -> String {
@@ -576,4 +577,14 @@ private func plugins(_ held: Json, _ more: Json = [:]) -> NSDictionary {
 	let ran = x.slybar(["project", "on", "--root", x.app, "--plugins", "nimon"], loud: true)
 	#expect(ran.code == 2)
 	#expect(!FileManager.default.fileExists(atPath: x.app + "/.claude/settings.local.json"))
+}
+
+@Test func agentsPromptIsSlyedsAndEveryOtherAgentsFormStaysSlycbars() {
+	let x = Hooked()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	let handed = x.machine(["agents", "prompt", "X", "hello"], loud: true)
+	#expect(handed.code == 2)
+	#expect(handed.out.contains("agent X: no running session"))
+	#expect(x.slybar(["agents", "prompt"], loud: true).out.contains("usage: slyed agents prompt <agent> <text>"))
+	#expect(x.slybar(["agents", "list"], loud: true).out.contains("no session is running"))
 }

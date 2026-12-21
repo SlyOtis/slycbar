@@ -6,7 +6,7 @@ import Store
 public enum Core {
 	static let usages: [Side: String] = [
 		.slycbar: "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json|refresh]|resources|scan|diagnose|free <target>...|widget|agents <command>|settings [key [value]]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|guard|statusline|space <command>",
-		.slyed: "usage: slyed edit <path> [line] [end]|changes <path> [display]|warp [email] [display]|review <id|-> [status|wait [seconds]|verify|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|continue|memory <command>|ask <question> [--kind k,k] [--top n] [--json]|changelog [<range>|<command>]|design [<command>]|scout [<command>]|pulls [<command>]|project [<command>]|index <command>|graphs [<terms>]|code selector <selector>|graph <command>|box <command>|loop <command>|store start|stop|status [--json]|migrate|evaluate [<command>]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|install [--cutover]|guard [sizes|registry|pr <body-file> [--title text]]|improve [--since <days>] [--plan]|improve history [<run>]|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]",
+		.slyed: "usage: slyed edit <path> [line] [end]|changes <path> [display]|warp [email] [display]|review <id|-> [status|wait [seconds]|verify|put]|mcp|compare <path> <path>|server <path> [install]|settings [key [value]]|tasks <command>|agents prompt <agent> <text>|continue|memory <command>|ask <question> [--kind k,k] [--top n] [--json]|changelog [<range>|<command>]|design [<command>]|scout [<command>]|pulls [<command>]|project [<command>]|index <command>|graphs [<terms>]|code selector <selector>|graph <command>|box <command>|loop <command>|store start|stop|status [--json]|migrate|evaluate [<command>]|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|install [--cutover]|guard [sizes|registry|pr <body-file> [--title text]]|improve [--since <days>] [--plan]|improve history [<run>]|compress wrap -- <command>|compress get <id>|compress stats|compress discover [--since days] [dir]",
 	]
 
 	public static func reading(_ store: Store) {
@@ -17,7 +17,7 @@ public enum Core {
 	public static func run(_ args: [String], as side: Side) -> Int32 {
 		let command = args.first ?? ""
 		let rest = Array(args.dropFirst())
-		if let owner = Side.of(command), owner != side { return Side.forward(owner, args) }
+		if let owner = Side.of(command, rest), owner != side { return Side.forward(owner, args) }
 		if side == .slycbar, command == "guard", !rest.isEmpty { return Side.forward(.slyed, args) }
 		Index.opening = { Tools.take($0, []) }
 		Base.prepare()
