@@ -5559,7 +5559,7 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 	@objc func boardPanel(_ sender: Any?) { model.board() }
 	@objc func graphPanel(_ sender: Any?) { model.graph(model.home(model.file.isEmpty ? model.root : model.file)) }
 	@objc func inspectPanel(_ sender: Any?) { model.inspect(model.file) }
-	@objc func warpPage(_ sender: Any?) { model.warp() }
+	@objc func warpPage(_ sender: Any?) { model.replay() }
 	@objc func closeSide(_ sender: Any?) { unbeside() }
 
 	@objc func sideBySide(_ sender: Any?) {
@@ -5816,26 +5816,6 @@ final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDeleg
 		model.changed = { [unowned self] in self.refresh() }
 		model.renew = { [unowned self] in self.renew($0) }
 		model.reset = { [unowned self] in self.reset($0) }
-		model.warp = { [unowned self] in
-			let pid = pid_t(library()?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0) ?? "") ?? 0
-			guard pid > 0, kill(pid, 0) == 0 else {
-				self.model.status = "slycbar is not running, slycbar install starts it"
-				return
-			}
-			let target = self.model.file.isEmpty ? self.model.root : self.model.file
-			guard !self.model.file.isEmpty || !self.top.isEmpty else {
-				self.model.status = "nothing to warp, " + self.model.short(target) + " is in no git repository"
-				return
-			}
-			if !self.model.file.isEmpty {
-				let dir = (target as NSString).deletingLastPathComponent
-				guard !git(dir, ["log", "-n", "1", "--format=%h", "--follow", "--", target]).out.isEmpty || !git(dir, ["diff", "--numstat", "HEAD", "--", target]).out.isEmpty else {
-					self.model.status = "nothing to warp, " + (target as NSString).lastPathComponent + " has no git history"
-					return
-				}
-			}
-			tell("tray\tchanges\t" + target)
-		}
 		model.depot.compare = { [unowned self] ref in
 			self.model.depot.base = ref
 			self.model.diff = true
