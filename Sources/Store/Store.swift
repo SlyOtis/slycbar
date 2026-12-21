@@ -2707,7 +2707,7 @@ public final class Store {
 
 	public static func cluster(_ path: String) -> String? {
 		if live(path) {
-			guard let home = GraphStore.home(path), FileManager.default.fileExists(atPath: Cluster(home).mark) else { return nil }
+			guard let home = Postgres.home(path), FileManager.default.fileExists(atPath: Cluster(home).mark) else { return nil }
 			return home
 		}
 		guard let home = ProcessInfo.processInfo.environment["SLYCBAR_STORE"], !home.isEmpty else { return nil }
@@ -2755,9 +2755,9 @@ public final class Store {
 	public let reading: Bool
 	public private(set) var held = false
 	public private(set) var refused = false
-	public var postgres: Bool { graph != nil }
+	public var postgres: Bool { pg != nil }
 	private var db: OpaquePointer?
-	private var graph: GraphStore?
+	private var pg: Postgres?
 	private var session: Connection?
 	private var schema = ""
 	private var message = ""
@@ -2769,7 +2769,7 @@ public final class Store {
 		self.path = path
 		self.reading = false
 		if postgres, let home = Store.cluster(path) {
-			guard let made = GraphStore(home), attach(made) else { return nil }
+			guard let made = Postgres(home), attach(made) else { return nil }
 			return
 		}
 		let owns = !Store.live(path) || Store.installed
@@ -2779,7 +2779,7 @@ public final class Store {
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (owns ? SQLITE_OPEN_CREATE : 0), nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, wait)
 		functions()
-		if postgres, Store.live(path), let home = GraphStore.home(path) {
+		if postgres, Store.live(path), let home = Postgres.home(path) {
 			follows = Cluster(home).mark
 			sqlite3_commit_hook(db, { context in
 				guard let context, let mark = Unmanaged<Store>.fromOpaque(context).takeUnretainedValue().follows else { return 0 }
@@ -2802,8 +2802,8 @@ public final class Store {
 		self.path = path
 		self.reading = true
 		if postgres, let home = Store.cluster(path) {
-			guard let made = GraphStore(home, start: false) else { return nil }
-			graph = made
+			guard let made = Postgres(home, start: false) else { return nil }
+			pg = made
 			schema = Store.schema(path)
 			held = true
 			return
@@ -2811,7 +2811,7 @@ public final class Store {
 		guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { return nil }
 		sqlite3_busy_timeout(db, 2000)
 		functions()
-		if postgres, Store.live(path), let home = GraphStore.home(path) {
+		if postgres, Store.live(path), let home = Postgres.home(path) {
 			follows = Cluster(home).mark
 		}
 	}
@@ -2828,8 +2828,8 @@ public final class Store {
 		}, nil, nil, nil)
 	}
 
-	private func attach(_ made: GraphStore) -> Bool {
-		graph = made
+	private func attach(_ made: Postgres) -> Bool {
+		pg = made
 		schema = Store.schema(path)
 		let known = Store.tables.count
 		let read = made.call([("SET LOCAL search_path TO \(schema)", []), ("SELECT n FROM version", [])])
@@ -2857,11 +2857,11 @@ public final class Store {
 	}
 
 	public var version: Int {
-		graph == nil ? rows("PRAGMA user_version").first?.int(0) ?? 0 : rows("SELECT n FROM version").first?.int(0) ?? 0
+		pg == nil ? rows("PRAGMA user_version").first?.int(0) ?? 0 : rows("SELECT n FROM version").first?.int(0) ?? 0
 	}
 
 	public var error: String {
-		graph == nil ? String(cString: sqlite3_errmsg(db)) : message
+		pg == nil ? String(cString: sqlite3_errmsg(db)) : message
 	}
 
 	private func send(_ steps: [(sql: String, args: [Any?])]) -> Reply {
@@ -2869,23 +2869,25 @@ public final class Store {
 		var reply = Reply()
 		if let session {
 			for step in steps {
-				reply = session.run(step.sql, step.args.map { GraphStore.text($0) })
+				reply = session.run(step.sql, step.args.map { Postgres.text($0) })
 				if reply.error != nil { break }
 			}
-		} else if let graph {
-			reply = graph.call([("SET LOCAL search_path TO \(schema)", [])] + (held ? [("SET LOCAL transaction_read_only = on", [])] : []) + steps)
+		} else if let pg {
+			reply = pg.call([("SET LOCAL search_path TO \(schema)", [])] + (held ? [("SET LOCAL transaction_read_only = on", [])] : []) + steps)
 		}
 		message = reply.error ?? ""
 		if held, message.contains("read-only transaction") { refused = true }
 		return reply
 	}
 
+	/// The step at Store.carrying moved the relations of Slyed's tasks into Slyed's graph, which slycbar never writes: a store that holds such relations is not stepped past it here.
 	private func carried() -> Bool {
-		let keys = GraphStore.relational.keys.sorted()
-		let held = rows("SELECT project_id, id, " + keys.joined(separator: ", ") + " FROM tasks WHERE " + keys.map { "\($0) NOT IN ('', '[]')" }.joined(separator: " OR "))
-		guard !held.isEmpty else { return true }
-		guard let home = GraphStore.home(path), let graph = GraphStore(home) else { return false }
-		return graph.carry(held, keys)
+		let keys = ["assignee", "commits", "depends", "images", "parent", "relations", "repos", "review", "session"]
+		guard rows("SELECT 1 FROM tasks WHERE " + keys.map { "\($0) NOT IN ('', '[]')" }.joined(separator: " OR ") + " LIMIT 1").isEmpty else {
+			FileHandle.standardError.write(Data("store: \(path) holds relations of Slyed's tasks at step \(Store.carrying), slyed carries them into its graph and slycbar does not\n".utf8))
+			return false
+		}
+		return true
 	}
 
 	private func migrate(_ steps: [String]) -> Bool {
@@ -2915,7 +2917,7 @@ public final class Store {
 		lock.lock()
 		defer { lock.unlock() }
 		follow()
-		if graph != nil { return send([(sql, [])]).error == nil }
+		if pg != nil { return send([(sql, [])]).error == nil }
 		guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
 			noted()
 			return false
@@ -2932,16 +2934,16 @@ public final class Store {
 	}
 
 	private func follow() {
-		guard let mark = follows, graph == nil, db == nil || sqlite3_get_autocommit(db) != 0, FileManager.default.fileExists(atPath: mark) else { return }
+		guard let mark = follows, pg == nil, db == nil || sqlite3_get_autocommit(db) != 0, FileManager.default.fileExists(atPath: mark) else { return }
 		sqlite3_close(db)
 		db = nil
-		guard let home = GraphStore.home(path), let made = GraphStore(home, start: !reading) else { return }
+		guard let home = Postgres.home(path), let made = Postgres(home, start: !reading) else { return }
 		follows = nil
 		guard reading else {
 			_ = attach(made)
 			return
 		}
-		graph = made
+		pg = made
 		schema = Store.schema(path)
 		held = true
 	}
@@ -2974,7 +2976,7 @@ public final class Store {
 		lock.lock()
 		defer { lock.unlock() }
 		follow()
-		if graph != nil {
+		if pg != nil {
 			guard !all.isEmpty else { return true }
 			guard send(all.map { (sql: sql, args: $0) }).error == nil else {
 				failed = true
@@ -3008,7 +3010,7 @@ public final class Store {
 		lock.lock()
 		defer { lock.unlock() }
 		follow()
-		if graph != nil {
+		if pg != nil {
 			guard send([(sql, args)]).error == nil else {
 				failed = true
 				return false
@@ -3033,7 +3035,7 @@ public final class Store {
 		lock.lock()
 		defer { lock.unlock() }
 		follow()
-		if graph != nil { return send([(sql, args)]).rows }
+		if pg != nil { return send([(sql, args)]).rows }
 		guard let stmt = prepare(sql, args) else { return [] }
 		defer { sqlite3_finalize(stmt) }
 		var out: [Row] = []
@@ -3058,8 +3060,8 @@ public final class Store {
 		lock.lock()
 		defer { lock.unlock() }
 		follow()
-		if let graph {
-			guard session == nil, let made = Connection(graph.cluster.info), made.script("BEGIN").error == nil, made.script("SET LOCAL search_path TO \(schema)").error == nil, !held || made.script("SET LOCAL transaction_read_only = on").error == nil else { return false }
+		if let pg {
+			guard session == nil, let made = Connection(pg.cluster.info), made.script("BEGIN").error == nil, made.script("SET LOCAL search_path TO \(schema)").error == nil, !held || made.script("SET LOCAL transaction_read_only = on").error == nil else { return false }
 			session = made
 			failed = false
 			body()
