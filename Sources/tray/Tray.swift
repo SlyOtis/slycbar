@@ -30,6 +30,7 @@ struct Reading: Decodable {
 		let retry: Double?
 		let due: Double?
 		var id: String { email }
+		var noFive: String { error == nil && at != nil ? "no 5h window" : "unknown" }
 	}
 	struct Last: Decodable {
 		let dir: String?
@@ -88,6 +89,7 @@ struct Reading: Decodable {
 		let limits: [Limit]
 		let path: String
 		let note: String
+		let live: Bool?
 		var id: String { agent + account + path }
 	}
 	let accounts: [Account]?
@@ -113,6 +115,7 @@ final class Model: ObservableObject {
 	@Published var reading = try! JSONDecoder().decode(Reading.self, from: Data("{}".utf8))
 	@Published var activating = ""
 	@Published var refreshing: Set<String> = []
+	@Published var pulling = false
 	@Published var going: Set<String> = []
 	@Published var closed: [String: Bool] = ["accounts": UserDefaults.standard.bool(forKey: "closed.accounts"), "resources": UserDefaults.standard.bool(forKey: "closed.resources"), "subscriptions": UserDefaults.standard.object(forKey: "closed.subscriptions") as? Bool ?? true]
 	@Published var sort = UserDefaults.standard.string(forKey: "sort.resources") ?? ""
@@ -328,10 +331,10 @@ struct Card: View {
 	var age: Double { account.at.map { model.now.timeIntervalSince1970 - $0 } ?? 0 }
 
 	var rows: [Limit] {
-		func slot(_ label: String, _ s: Reading.Slot?) -> Limit {
-			Limit(id: label, pct: s?.pct.map { $0.rounded() }, note: s?.reset.map { left($0, model.now) + " · " + when($0) } ?? "")
+		func slot(_ label: String, _ s: Reading.Slot?, _ none: String = "") -> Limit {
+			Limit(id: label, pct: s?.pct.map { $0.rounded() }, note: s?.reset.map { left($0, model.now) + " · " + when($0) } ?? (s == nil ? none : ""))
 		}
-		var rows = [slot("5h", account.five), slot("7d", account.seven)]
+		var rows = [slot("5h", account.five, account.noFive), slot("7d", account.seven)]
 		if let fable = account.fable {
 			rows.append(slot("fable", fable))
 		}
@@ -412,7 +415,7 @@ struct Slim: View {
 		HStack(spacing: 8) {
 			Dot(on: account.active)
 			Text(account.email).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-			val("5h", account.five?.pct).fixedSize()
+			val("5h", account.five?.pct).fixedSize().help(account.five == nil ? account.noFive : "")
 			val("7d", account.seven?.pct).fixedSize()
 			if let credits = account.credits {
 				val("cr", credits.pct).fixedSize()
@@ -1360,24 +1363,34 @@ public final class Host: NSObject, NSWindowDelegate {
 		}
 	}
 
+	func due() -> [String] {
+		let now = Date().timeIntervalSince1970
+		return accounts.compactMap { a -> (String, Double)? in
+			let due = max(a.active ? (a.at ?? 0) + 180 : max(a.due ?? 0, a.retry ?? 0), (tried[a.email] ?? 0) + 180)
+			return now >= due ? (a.email, now - due) : nil
+		}
+		.sorted { $0.1 > $1.1 }
+		.map { $0.0 }
+	}
+
 	func check() {
 		if polling?.isRunning == true {
 			return
 		}
-		let now = Date().timeIntervalSince1970
-		var pick = ""
-		var late = 0.0
-		for a in accounts {
-			let due = max(a.active ? (a.at ?? 0) + 180 : max(a.due ?? 0, a.retry ?? 0), (tried[a.email] ?? 0) + 180)
-			if now >= due && now - due >= late {
-				late = now - due
-				pick = a.email
-			}
-		}
-		if !pick.isEmpty {
-			tried[pick] = now
+		if let pick = due().first {
+			tried[pick] = Date().timeIntervalSince1970
 			polling = shell(["refresh", pick])
 		}
+	}
+
+	func catchUp() {
+		guard model.refreshing.isEmpty, polling?.isRunning != true else { return }
+		let emails = due()
+		guard !emails.isEmpty else { return }
+		let now = Date().timeIntervalSince1970
+		emails.forEach { tried[$0] = now }
+		model.refreshing = Set(emails)
+		refresh(emails)
 	}
 
 	func screenAt() -> (screen: NSScreen, display: Int) {
@@ -1391,7 +1404,8 @@ public final class Host: NSObject, NSWindowDelegate {
 
 	public func reveal() {
 		last = ""
-		polling = shell(["refresh"])
+		catchUp()
+		pull()
 		probe()
 		load()
 		let b = bounds(screenAt().screen)
@@ -1463,6 +1477,7 @@ public final class Host: NSObject, NSWindowDelegate {
 			let emails = (model.reading.accounts ?? []).map(\.email)
 			model.refreshing = Set(emails)
 			refresh(emails)
+			pull()
 		}
 	}
 
@@ -1498,6 +1513,12 @@ public final class Host: NSObject, NSWindowDelegate {
 		if (model.reading.space?.rows ?? []).isEmpty && model.reading.space?.scanning != true {
 			ask(.space)
 		}
+	}
+
+	func pull() {
+		guard !model.pulling else { return }
+		model.pulling = true
+		shell(["subscriptions", "refresh"]) { _ in self.load { self.model.pulling = false } }
 	}
 
 	func refresh(_ emails: [String]) {
@@ -1584,9 +1605,8 @@ public final class Host: NSObject, NSWindowDelegate {
 		glass.addSubview(face)
 		win.contentView = glass
 
-		polling = shell(["refresh"])
 		probe()
-		load()
+		load { self.catchUp() }
 		Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [unowned self] _ in self.tick() }
 		heeding = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("slycbar.changed"), object: nil, queue: .main) { [unowned self] note in
 			let parts = (note.object as? String ?? "").components(separatedBy: "\t")
@@ -1619,7 +1639,7 @@ struct Subscriptions: View {
 				if model.closed["subscriptions"] != true {
 					VStack(spacing: 4) {
 						ForEach(found) { one in
-							Line(one: one)
+							Line(model: model, one: one)
 						}
 					}
 				}
@@ -1628,6 +1648,7 @@ struct Subscriptions: View {
 	}
 
 	struct Line: View {
+		@ObservedObject var model: Model
 		let one: Reading.Subscription
 
 		var body: some View {
@@ -1639,6 +1660,11 @@ struct Subscriptions: View {
 				}
 				if one.limits.isEmpty {
 					Text(one.note).font(.system(size: 10)).foregroundStyle(Ink.dim)
+						.overlay {
+							if model.pulling && one.live == true {
+								Shimmer().clipShape(RoundedRectangle(cornerRadius: 4))
+							}
+						}
 				} else {
 					HStack(spacing: 8) {
 						ForEach(Array(one.limits.enumerated()), id: \.offset) { _, limit in
@@ -1656,6 +1682,11 @@ struct Subscriptions: View {
 									Text(when(reset)).font(.system(size: 10)).foregroundStyle(Ink.dim)
 								}
 							}
+						}
+					}
+					.overlay {
+						if model.pulling && one.live == true {
+							Shimmer().clipShape(RoundedRectangle(cornerRadius: 4))
 						}
 					}
 				}
