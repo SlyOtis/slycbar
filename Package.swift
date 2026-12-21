@@ -9,18 +9,19 @@ let package = Package(
 		.executable(name: "slycbarapp", targets: ["slycbarapp"]),
 		.executable(name: "widget", targets: ["widget"]),
 	],
-	dependencies: [
-		.package(url: "git@github.com:SlyOtis/slycore.git", from: "1.0.0"),
-	],
 	targets: [
-		.target(name: "Statusline", dependencies: [.product(name: "Store", package: "slycore")]),
+		.target(name: "Store"),
+		.target(name: "Kit", dependencies: ["Store"]),
+		.target(name: "Chrome"),
+		.testTarget(name: "KitTests", dependencies: ["Kit", "Store"]),
+		.target(name: "Statusline", dependencies: ["Store"]),
 		.target(name: "Space"),
-		.target(name: "SlycbarCore", dependencies: [.product(name: "Kit", package: "slycore"), "Space", .product(name: "Store", package: "slycore")]),
+		.target(name: "SlycbarCore", dependencies: ["Kit", "Space", "Store"]),
 		.executableTarget(name: "slycbar", dependencies: ["Statusline", "Space", "SlycbarCore"]),
-		.target(name: "tray", dependencies: [.product(name: "Store", package: "slycore"), .product(name: "Chrome", package: "slycore")]),
-		.executableTarget(name: "slycbarapp", dependencies: ["tray", .product(name: "Store", package: "slycore")]),
+		.target(name: "tray", dependencies: ["Store", "Chrome"]),
+		.executableTarget(name: "slycbarapp", dependencies: ["tray", "Store"]),
 		.executableTarget(name: "widget", swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
-		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "SlycbarCore", .product(name: "Store", package: "slycore"), .product(name: "Kit", package: "slycore"), "slycbar"]),
+		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "SlycbarCore", "Store", "Kit", "slycbar"]),
 	],
 	swiftLanguageModes: [.v5]
 )
