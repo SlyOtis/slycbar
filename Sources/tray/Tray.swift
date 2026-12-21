@@ -215,24 +215,24 @@ struct Track: View {
 	}
 }
 
+func icon(_ name: String, _ tint: Color, _ help: String, taps: Int, _ action: @escaping () -> Void) -> some View {
+	Hover { over in
+		Image(systemName: name)
+			.foregroundStyle(over ? tint : Ink.dim)
+			.padding(.horizontal, 4)
+			.contentShape(Rectangle())
+			.onTapGesture(count: taps, perform: action)
+	}
+	.fixedSize()
+	.help(help)
+}
+
 struct Cross: View {
-	let ask: String?
+	let ask: String
 	let action: () -> Void
 
-	var mark: some View {
-		Hover { over in
-			Text("×").font(.system(size: 13)).foregroundStyle(over ? Ink.bad : Ink.dim).padding(.horizontal, 2).contentShape(Rectangle())
-				.onTapGesture(count: ask == nil ? 1 : 2, perform: action)
-		}
-		.fixedSize()
-	}
-
 	var body: some View {
-		if let ask {
-			mark.help(ask)
-		} else {
-			mark
-		}
+		icon("xmark", Ink.bad, ask, taps: 2, action).font(.system(size: 10, weight: .semibold))
 	}
 }
 
@@ -313,10 +313,10 @@ struct Card: View {
 	var age: Double { account.at.map { model.now.timeIntervalSince1970 - $0 } ?? 0 }
 
 	var rows: [Limit] {
-		func slot(_ label: String, _ s: Reading.Slot?, _ none: String = "") -> Limit {
-			Limit(id: label, pct: s?.pct.map { $0.rounded() }, note: s?.reset.map { left($0, model.now) + " · " + when($0) } ?? (s == nil ? none : ""))
+		func slot(_ label: String, _ s: Reading.Slot?) -> Limit {
+			Limit(id: label, pct: s?.pct.map { $0.rounded() }, note: s?.reset.map { left($0, model.now) + " · " + when($0) } ?? "")
 		}
-		var rows = [slot("5h", account.five, account.noFive), slot("7d", account.seven)]
+		var rows = [slot("5h", account.five), slot("7d", account.seven)]
 		if let fable = account.fable {
 			rows.append(slot("fable", fable))
 		}
@@ -328,14 +328,14 @@ struct Card: View {
 
 	var paid: String {
 		let since = account.subscribed ?? ""
-		return "subscription " + (account.subscription ?? "").replacingOccurrences(of: "_", with: " ") + (since.isEmpty ? "" : " · since " + String(since.prefix(10)))
+		let state = (account.subscription ?? "").replacingOccurrences(of: "_", with: " ")
+		return state.isEmpty ? "" : "Subscription " + state + (since.isEmpty ? "" : " since " + String(since.prefix(10)))
 	}
 
-	var status: Text {
-		guard account.error != nil || age > 600 else { return Text("all good") }
-		let late = age > 600 ? "as of \(ago(age)) ago" : ""
-		guard let error = account.error else { return Text(late) }
-		return Text(error).foregroundColor(Ink.bad) + Text(late.isEmpty ? "" : " · " + late)
+	var late: String { age > 600 ? "Read \(ago(age)) ago" : "" }
+
+	var trouble: String {
+		[account.error ?? "", late, account.five == nil ? "5h: " + account.noFive : ""].filter { !$0.isEmpty }.joined(separator: "\n")
 	}
 
 	var body: some View {
@@ -344,25 +344,27 @@ struct Card: View {
 				Dot(on: account.active)
 				Text(account.name ?? account.email).fontWeight(.semibold).fixedSize()
 				Text(account.email).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-				Text(account.plan ?? "").font(.system(size: 10)).foregroundStyle(Ink.dim).fixedSize().opacity(over && !account.active ? 0.2 : 1)
-					.overlay(alignment: .trailing) {
+				if account.error != nil || age > 600 {
+					Image(systemName: account.error != nil ? "exclamationmark.triangle" : "clock")
+						.font(.system(size: 10)).foregroundStyle(account.error != nil ? Ink.bad : Ink.dim).help(trouble)
+				}
+				ZStack(alignment: .trailing) {
+					Text(account.plan ?? "").font(.system(size: 10)).foregroundStyle(account.subscription.map { $0.isEmpty || $0 == "active" } ?? true ? Ink.dim : Ink.bad)
+						.fixedSize().help(paid).opacity(over ? 0 : 1)
+					HStack(spacing: 0) {
+						if !(account.subscription ?? "").isEmpty {
+							icon("creditcard", Ink.fg, "Open the billing page of claude.ai, where the subscription of the account signed in there is cancelled", taps: 1) {
+								NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/billing")!)
+							}
+						}
 						if !account.active {
-							Cross(ask: nil) { model.send(.forget(account.email)) }.opacity(over ? 1 : 0).help("Forget")
+							icon("trash", Ink.bad, "Forget this account", taps: 1) { model.send(.forget(account.email)) }
 						}
 					}
-			}
-			Limits(rows: rows, stale: age > 600)
-			HStack(spacing: 7) {
-				status.lineLimit(2).fixedSize(horizontal: false, vertical: true)
-				Spacer(minLength: 7)
-				if let subscription = account.subscription, !subscription.isEmpty {
-					Text(paid).foregroundColor(subscription == "active" ? Ink.dim : Ink.bad).lineLimit(1).truncationMode(.tail)
-					Text("cancel").underline().fixedSize().foregroundStyle(Ink.dim).contentShape(Rectangle())
-						.onTapGesture { NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/billing")!) }
-						.help("Open the billing page of claude.ai, where the subscription of the account signed in there is cancelled")
+					.font(.system(size: 10)).opacity(over ? 1 : 0)
 				}
 			}
-			.font(.system(size: 10)).foregroundStyle(Ink.dim)
+			Limits(rows: rows, stale: age > 600)
 		}
 		.padding(EdgeInsets(top: 7, leading: 9, bottom: 7, trailing: 9))
 		.background(RoundedRectangle(cornerRadius: 9).fill(account.active || over ? Ink.hover : Color.clear))
@@ -434,7 +436,7 @@ struct Panel<Icons: View, Content: View>: View {
 	var body: some View {
 		VStack(alignment: .leading, spacing: 6) {
 			HStack(spacing: 5) {
-				Text(model.closed[id] == true ? "▸" : "▾").foregroundStyle(Ink.dim).frame(width: 14, alignment: .leading)
+				Image(systemName: model.closed[id] == true ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.dim).frame(width: 14, alignment: .leading)
 				Text(title).font(.system(size: 15, weight: .semibold)).fixedSize()
 				Spacer(minLength: 8)
 				icons()
@@ -455,7 +457,7 @@ struct Accounts: View {
 	var body: some View {
 		Panel(model: model, id: "accounts", title: "Claude accounts", panel: Ink.accent.opacity(0.13)) {
 			Round(tint: Ink.fg, tip: "Refresh accounts", action: { model.send(.refresh) }) { Image(systemName: "arrow.clockwise").font(.system(size: 11)) }
-			Round(tint: Ink.fg, tip: "Add account", action: { model.send(.login) }) { Text("+").font(.system(size: 16, weight: .medium)) }
+			Round(tint: Ink.fg, tip: "Add account", action: { model.send(.login) }) { Image(systemName: "plus").font(.system(size: 11)) }
 		} content: {
 			let accounts = model.reading.accounts ?? []
 			if accounts.isEmpty {
@@ -670,18 +672,6 @@ struct Head: View {
 	func shown(_ group: Reading.Group) -> String {
 		let lines = group.command.split(separator: "\n")
 		return lines.prefix(6).joined(separator: "\n") + (lines.count > 6 ? "\n… \(lines.count - 6) more" : "")
-	}
-
-	func icon(_ name: String, _ tint: Color, _ help: String, taps: Int, _ action: @escaping () -> Void) -> some View {
-		Hover { over in
-			Image(systemName: name)
-				.foregroundStyle(over ? tint : Ink.dim)
-				.padding(.horizontal, 4)
-				.contentShape(Rectangle())
-				.onTapGesture(count: taps, perform: action)
-		}
-		.fixedSize()
-		.help(help)
 	}
 
 	var body: some View {
