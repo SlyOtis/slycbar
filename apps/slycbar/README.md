@@ -8,7 +8,7 @@
 
 ---
 
-slycbar watches. It is the owl in the menu bar that knows how much of your Claude week is left, which session is stuck, which dev server has eaten 14 GB, and when the disk is too full to write. slycbar only monitors, cleans and shows the overview: the status line, the tray, the widget, the accounts and limits as they show there, the resources and the Storage doctor with their cleanup. Everything else, the editor, the plans, the tasks, memory and the guards that steer a session, is [Slyed](../slyed/README.md), its sibling.
+slycbar watches. It is the owl in the menu bar that knows how much of your Claude week is left, which session is stuck, which dev server has eaten 14 GB, and when the disk is too full to write. slycbar only monitors, cleans and shows the overview: the status line, the tray, the widget, the accounts and limits as they show there, the resources and the Storage doctor with their cleanup. Everything else, the editor, the plans, the tasks, memory and the guards that steer a session, is [Slyed](https://github.com/SlyOtis/slyed), its sibling.
 
 ## What it does
 
@@ -24,17 +24,17 @@ slycbar watches. It is the owl in the menu bar that knows how much of your Claud
 
 ## Install
 
-slycbar lives in the same checkout as Slyed and shares its store.
+slycbar is the repo [SlyOtis/slycbar](https://github.com/SlyOtis/slycbar) and Slyed is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). Each is cloned and installed on its own. They share one store under `~/.slycbar` and one plugin marketplace folder, `~/.slycbar/plugin`, and a command given to the wrong cli is handed to the other, so both are installed for that to work.
 
 ```
 git clone https://github.com/SlyOtis/slycbar.git
 cd slycbar
 cp .env.example .env
-just install-slycbar
+just install
 slycbar plugin install
 ```
 
-`just install-slycbar` builds and places `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, and the launch agent `no.slytech.slycbar` that keeps the tray running. It also points the Claude Code status line at `slycbar statusline` when it ran the old `slybar statusline`, and leaves `~/.local/bin/slybar` as a link so old hooks and scripts keep working. After the first install, add the widget again from the widget gallery under slycbar.
+`just install` runs `slycbar install`, which builds and places `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, and the launch agent `no.slytech.slycbar` that keeps the tray running, and records the checkout in `~/.slycbar/home`. It also points the Claude Code status line at `slycbar statusline` when it ran the old `slybar statusline`, and leaves `~/.local/bin/slybar` as a link so old hooks and scripts keep working. After the first install, add the widget again from the widget gallery under slycbar.
 
 The status line, in `~/.claude/settings.json`:
 
@@ -53,7 +53,7 @@ The status line, in `~/.claude/settings.json`:
 
 ## The plugin, per repo and per session
 
-`slycbar plugin install` installs `slycbar@slycbar`: the skills `slycbar` and `space-n-resources` and the machine guard above, with no MCP server, so it costs a session nothing until a hook has something to say. It is on at user level, because the machine is the same in every folder.
+`slycbar plugin install` installs `slycbar@slycbar`: every skill under the repo's `skills/`, `slycbar` and `space-n-resources`, and the machine guard above, with no MCP server, so it costs a session nothing until a hook has something to say. It writes only `slycbar@slycbar` into `~/.slycbar/plugin`, the marketplace `slycbar`, and keeps Slyed's entries there. It is on at user level, because the machine is the same in every folder.
 
 ```
 slycbar plugin off --root ~/Projects/quiet    off in one repo, in its .claude/settings.local.json

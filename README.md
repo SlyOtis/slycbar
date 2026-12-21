@@ -1,32 +1,25 @@
 <p align="center">
   <img src="assets/slycbar/icon.png" width="140" alt="slycbar">
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="editor/icon.png" width="140" alt="Slyed">
 </p>
 
-<h1 align="center">slycbar &amp; Slyed</h1>
+<h1 align="center">slycbar</h1>
 
-<p align="center">Two owls for Claude Code on macOS, built from one Swift package.</p>
+<p align="center"><b>sly · cee · bar</b>, said like <i>Zanzibar</i>. The monitor for Claude Code on macOS.</p>
 
-| | Said | What it is | Read |
-| --- | --- | --- | --- |
-| **slycbar** | *sly · cee · bar*, like Zanzibar | The monitor: the status line, the menu bar tray, the desktop widget, every agent account on the Mac with its limits, the resources and the Storage doctor with their cleanup. | [apps/slycbar](apps/slycbar/README.md) |
-| **Slyed** | like *sled* | Everything else: the native editor, plan review hunk by hunk, the board of tasks run by agents, memory, the code index, the warp and changes overlays, the guards that steer a session and the `slyed` MCP server. | [apps/slyed](apps/slyed/README.md) |
+slycbar is the status line, the menu bar tray, the desktop widget, the Claude accounts and every other agent subscription on the Mac with their limits, the resources and the Storage doctor with their cleanup, and the disk, cpu and memory guard. What each part does, the cli and the plugin are in [apps/slycbar](apps/slycbar/README.md).
 
-The split: slycbar only monitors, cleans and shows the overview; whatever else a session or a project needs is Slyed.
-
-Each has its own app, its own cli, its own plugin and its own logo, and each is switched on or off per repo and per session. They share one store under `~/.slycbar`, and a command given to the wrong cli is handed to the right one.
+Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share one store under `~/.slycbar`, whose schema is slycore's, and one plugin marketplace folder, `~/.slycbar/plugin`. A Slyed command given to `slycbar` is handed to `slyed`, and a slycbar command given to `slyed` to `slycbar`, so both are installed for that to work.
 
 ## Requirements
 
 - macOS 14 or newer
 - A Swift 6 toolchain, from Xcode or the command line tools
-- [just](https://github.com/casey/just) and `pnpm`
+- [just](https://github.com/casey/just)
 - A code signing certificate named `slyed` in the login keychain; a self signed one made in Keychain Access is enough, and it keeps the permissions macOS grants across rebuilds
-- Network on the first build, which fetches the tree-sitter grammars
-- `git`, and `claude` for adding accounts and for the Claude Code plugins
+- ssh access to GitHub on the first build, which fetches [slycore](https://github.com/SlyOtis/slycore) from `git@github.com:SlyOtis/slycore.git`
+- `git`, and `claude` for adding accounts and for the Claude Code plugin
 
-## Install both
+## Install
 
 ```
 git clone https://github.com/SlyOtis/slycbar.git
@@ -34,33 +27,44 @@ cd slycbar
 cp .env.example .env
 just install
 slycbar plugin install
-slyed plugin install
 ```
 
-`just install` runs `just install-slycbar` and `just install-slyed`. The clis read their skills and `editor/servers.json` from the checkout, so keep the clone where it is. To update, `git pull` and `just install` again, then the plugin installs when `slycbar plugin status` or `slyed plugin status` says a host is behind. `.env` is read at install time; every value is optional and `.env.example` lists them.
+`just install` runs `swift run -c release slycbar install`, which builds and writes `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar` and the launch agent `no.slytech.slycbar`, and records the checkout in `~/.slycbar/home`. The installed cli finds its skills through that file, so keep the clone where it is. `.env` is read at install time; every value is optional and `.env.example` lists them.
+
+`slycbar plugin install` writes only `slycbar@slycbar` into `~/.slycbar/plugin`, the marketplace `slycbar`, and keeps Slyed's entries there. The plugin carries every skill folder under `skills/`.
+
+To update, `git pull` and `just install` again, then `slycbar plugin install` when `slycbar plugin status` says a host is behind.
 
 ## Coming from `slybar`
 
-The one cli `slybar` is now two. `~/.local/bin/slybar` stays as a link: a machine command runs in `slycbar`, any other in `slyed`, and each call says the new name on stderr. The old `slycbar@slycbar` plugin with everything in it becomes `slyed@slycbar`, and `slycbar@slycbar` is now the small monitoring plugin.
+`~/.local/bin/slybar` stays as a link to `slycbar`. A machine command runs in `slycbar`, any other is handed to `slyed`, and a call through the old name that is handed on says the new name on stderr.
+
+## Development
+
+```
+just build        # release build
+just test         # swift test, with SLYBAR_HOME pinned to the checkout
+just dev state    # run the slycbar cli without installing
+```
+
+The version is in `version.json`, and `just deploy` releases it.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `Sources/slycbar`, `Sources/slycbarapp`, `Sources/tray`, `Sources/widget`, `Sources/Statusline`, `Sources/Space` | slycbar: the cli, the app, the tray, the widget, the status line and the resources |
-| `Sources/slyed`, `Sources/slyedapp`, `editor/` | Slyed: the cli, the app, the warp and changes overlays and its web assets |
-| `Sources/Core`, `Sources/Kit`, `Sources/Store` | what both share: the commands, the base and the store |
-| `skills/` | the skills; `slycbar` and `space-n-resources` go to the slycbar plugin, the rest to Slyed |
-| `assets/slycbar/`, `editor/icon.png` | the two logos |
+| `Sources/slycbar` | the cli |
+| `Sources/SlycbarCore` | the commands: install, state, subscriptions, the machine guard and the plugin |
+| `Sources/Statusline` | the status line |
+| `Sources/Space` | the disk, memory and cpu analysis |
+| `Sources/tray`, `Sources/slycbarapp` | the menu bar tray and the app that runs it |
+| `Sources/widget` | the desktop widget |
+| `Tests/StatuslineTests` | the tests |
+| `skills/` | the skills the plugin carries: `slycbar` and `space-n-resources` |
+| `assets/slycbar/` | the logo and the tray icon |
+| `apps/slycbar/` | what each part does, the cli and the plugin |
 
-## Development
-
-```
-just build        # release build of both
-just test         # swift test
-just dev state    # run the slycbar cli without installing
-just ed tasks     # run the slyed cli without installing
-```
+The store, the base the commands run on and the shared AppKit pieces come from [slycore](https://github.com/SlyOtis/slycore), its products `Store`, `Kit` and `Chrome`, depended on by tag from 1.0.0 in `Package.swift` and never linked by path.
 
 ## License and credit
 

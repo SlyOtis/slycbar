@@ -4,7 +4,7 @@ description: Finds what takes disk space, memory and cpu on this Mac and turns w
 allowed-tools: Bash(slycbar space *)
 ---
 
-Four commands of the slyed cli, one job each. `slycbar space check` says in 20 ms whether disk, memory or cpu is over its limit; `slycbar space` analyses; `slycbar space free` turns what it found into commands; `slycbar space log` is the hook's process log. The answer is read from their output, not from new `du` or `ps` calls.
+Four commands of the slycbar cli, one job each. `slycbar space check` says in 20 ms whether disk, memory or cpu is over its limit; `slycbar space` analyses; `slycbar space free` turns what it found into commands; `slycbar space log` is the hook's process log. The answer is read from their output, not from new `du` or `ps` calls.
 
 ```
 slycbar space check [path] [bytes]   disk free, memory used, cpu used, each with its limit and ok or over; exit 1 when any is over
@@ -54,7 +54,14 @@ When docker is down it stays down: `running` says `docker is down, orbstack was 
 
 ## The storage doctor
 
-The tray's drive icon, at the right end of the row of session counts, opens the Storage doctor dialog. It shows the disk as used and free bars, what can go as a bar, and the `candidates` rows by group, each with its share bar and the same double click × as a process, which runs `slycbar free <target>`. The trash of a group frees every row of it. Opening it with no scan starts one.
+The tray's drive icon, at the right end of the row of session counts, opens the Storage doctor dialog. It shows the disk as used and free bars, what can go as a bar, and the `candidates` rows under one list section per group, each row with its share bar and the same double click × as a process, which runs `slycbar free <target>`. Opening it with no scan starts one.
+
+A group's section header carries its name, its size and, when it holds more than one, its count of commands, with two buttons:
+
+1. The copy button puts the group's commands on the clipboard to paste in a terminal.
+2. The trash asks first: a dialog names the group and its size, says what removing it costs and shows its commands, and only Run frees the group's rows. Cancel frees nothing.
+
+Hovering the header shows what removing the group costs, or its size when no cost is given, and its first six commands with the count of the rest. Nothing in the dialog frees every row of a group without asking.
 
 1. `scan` is `slycbar scan`, which writes the candidates to the tray's `space.tsv`.
 2. `ask claude` is `slycbar diagnose`: `claude -p` with this skill and `--output-format json`, told to look deeper than the patterns and to answer one JSON array of `{kind, target, why, group}`.

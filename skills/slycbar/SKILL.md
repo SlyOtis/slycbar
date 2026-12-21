@@ -50,11 +50,11 @@ slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of
 1. `slycbar open` shows the tray.
 2. `slycbar use <email>` switches the signed in Claude account. Only on the user's word.
 3. `slycbar free <target>...` kills or removes a row the tray lists. Only on the user's word for that exact target.
-4. `slycbar install` builds and installs `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, the link `~/.local/bin/slybar` that hands every old call to the cli that owns it, and the launch agent `no.slytech.slycbar`. It points the Claude Code status line at `slycbar statusline` when it ran `slybar statusline`. The widget is added again from the gallery under slycbar after the first install of slycbar.app.
+4. Rebuild and reinstall is `just install` in the slycbar repo, the checkout `~/.slycbar/home` names, which runs `slycbar install`. Slyed is its own repo and is rebuilt from there. `slycbar install` builds and installs `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, the link `~/.local/bin/slybar` that hands every old call to the cli that owns it, and the launch agent `no.slytech.slycbar`. It points the Claude Code status line at `slycbar statusline` when it ran `slybar statusline`. The widget is added again from the gallery under slycbar after the first install of slycbar.app.
 
 ## The plugin
 
-`slycbar plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]` installs the `slycbar@slycbar` plugin: the skills `slycbar` and `space-n-resources` and the guard below, with no MCP server. For Claude Code it is on at user level. `slycbar plugin status` says whether it is current.
+`slycbar plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]` installs the `slycbar@slycbar` plugin: every skill folder under the repo's `skills/` and the guard below, with no MCP server. It writes only `slycbar@slycbar` into the shared marketplace folder `~/.slycbar/plugin`, the marketplace `slycbar`, and keeps Slyed's entries there. For Claude Code it is on at user level. `slycbar plugin status` says whether it is current.
 
 The guard is `slycbar guard` on `UserPromptSubmit`, `Stop`, `PreToolUse` of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash`, `mcp__.*`, `Agent` and `Task`, and `PostToolUse` of `Agent` and `Task`. It is the machine guard, slycbar's own, monitoring and cleaning, and holds item 1 only. The guards that steer a session are Slyed's and run in `slyed guard`, in the tasks part of Slyed, where Slyed is on in the folder; `slyed project off` silences them and `slycbar plugin off` does not.
 
