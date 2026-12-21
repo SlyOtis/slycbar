@@ -338,7 +338,7 @@ enum Boxes {
 
 	static func run(_ args: [String]) -> Int32 {
 		guard !Tasks.main.isEmpty else { return Base.fail("box: not inside a git repository", 2) }
-		let (named, words) = Memory.options(args)
+		let (named, words) = Base.options(args)
 		guard let verb = words.first, ["list", "show", "put", "revisions", "diff", "new"].contains(verb) else { return Base.fail(usage, 2) }
 		guard let store = Tasks.store(["put", "new"].contains(verb)) else { return Base.fail("box: no project for \(Tasks.main) in \(Index.database), slyed box put creates it", 1) }
 		guard let graph = opened(store) else { return Base.fail("box: the graph store of \(Index.database) is not kept, SLYCBAR_PG names its folder", 1) }

@@ -381,7 +381,7 @@ enum Retrieve {
 	}
 
 	static func run(_ args: [String]) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		let question = rest.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !question.isEmpty else { return Base.fail(usage, 2) }
 		let dir = FileManager.default.currentDirectoryPath

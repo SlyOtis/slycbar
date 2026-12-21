@@ -253,7 +253,7 @@ enum Trail {
 	}
 
 	static func repeats(_ args: [String], _ root: String) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		let window = Int(named["min"] ?? "") ?? 40
 		let limit = Int(named["limit"] ?? "") ?? 20
 		guard rest.isEmpty, window >= 2, limit >= 1 else { return Base.fail(Index.usage, 2) }
@@ -447,7 +447,7 @@ enum Trail {
 	}
 
 	static func lookups(_ args: [String]) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		let shown = named["show"].map { Int($0) ?? 0 }
 		guard rest.count == 1, shown == nil || shown ?? 0 >= 1 else { return Base.fail("usage: slyed tasks context <id> [--json] [--show <n>]", 2) }
 		guard let file = Tasks.find(rest[0]), let store = Tasks.store() else { return Tasks.missing(rest[0]) }
@@ -482,7 +482,7 @@ enum Trail {
 	}
 
 	static func chain(_ args: [String]) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard rest.count == 1 else { return Base.fail("usage: slyed tasks solution <id> [--json]", 2) }
 		guard let file = Tasks.find(rest[0]), let store = Tasks.store() else { return Tasks.missing(rest[0]) }
 		let task = Tasks.row(file)

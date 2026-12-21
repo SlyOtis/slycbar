@@ -15,24 +15,6 @@ public enum Consent {
 		Index.open()
 	}
 
-	static func root(_ dir: String) -> String? {
-		let fm = FileManager.default
-		var at = dir
-		while at.count > 1 {
-			var folder: ObjCBool = false
-			if fm.fileExists(atPath: at + "/.git", isDirectory: &folder) {
-				guard !folder.boolValue else { return at }
-				let link = Base.read(at + "/.git").trimmingCharacters(in: .whitespacesAndNewlines)
-				if link.hasPrefix("gitdir: "), let cut = link.range(of: "/.git/worktrees/") {
-					return String(link[link.index(link.startIndex, offsetBy: 8)..<cut.lowerBound])
-				}
-				return at
-			}
-			at = (at as NSString).deletingLastPathComponent
-		}
-		return nil
-	}
-
 	static func held(_ root: String) -> (state: String, off: Set<String>, rules: [(kind: String, target: String, systems: [String])]) {
 		guard let store = store() else { return ("on", [], []) }
 		lock.lock()
@@ -53,12 +35,12 @@ public enum Consent {
 	}
 
 	static func allows(_ dir: String, _ system: String) -> Bool {
-		let found = held(root(dir) ?? dir)
+		let found = held(Base.root(dir) ?? dir)
 		return found.state == "on" && !found.off.contains(system)
 	}
 
 	static func state(_ dir: String) -> String {
-		let root = root(dir) ?? dir
+		let root = Base.root(dir) ?? dir
 		lock.lock()
 		known[root] = nil
 		lock.unlock()
@@ -66,19 +48,19 @@ public enum Consent {
 	}
 
 	static func ruled(_ dir: String, _ kind: String, _ target: String, _ system: String) -> Bool {
-		guard let root = root(dir) else { return false }
+		guard let root = Base.root(dir) else { return false }
 		return held(root).rules.contains { rule in
 			rule.kind == kind && (rule.systems.isEmpty || rule.systems.contains(system)) && (rule.target == target || ["path", "node"].contains(kind) && target.hasPrefix(rule.target + "/"))
 		}
 	}
 
 	static func question(_ dir: String) -> String {
-		let root = root(dir) ?? dir
+		let root = Base.root(dir) ?? dir
 		return "Slyed has not been set up for \(root). Put one question to the user with the AskUserQuestion tool, never as plain text in your reply: the question \"Which parts of Slyed are on in \(root)?\", the header \"Slyed\", multiSelect true, and exactly three options, \"Graphs\" (the code index and the graph store, reached with slyed index and slyed graph), \"Memory\" (what the user ruled, recalled at session start and on each prompt) and \"Tasks\" (the board, the agents it hands work to, the review of plans and the push gate); none picked means Slyed stays silent in this folder. Then, when parts are picked, put a second question the same way, \"Which reply and output formatting rules does \(root) follow?\", the header \"Reply rules\", with the rules files you find under the user and the project .claude folders as options and an other option; run slyed project on --parts <the parts picked, lowercase, separated by commas> --root \(root) --reply <the rules named> (leave --reply out when the user names none), which also writes the project deletion permissions into .claude/settings.local.json. Run slyed project off --root \(root) when none is picked, never edit .claude/settings.local.json yourself. On on, pass on to the user the line it prints about loading the plugins. On off, tell the user that Slyed is switched off for this folder and that it takes effect when the session is restarted. After that, carry on with what the user asked for in this prompt. Until the answer, Slyed does nothing in this folder and creates nothing here."
 	}
 
 	static func reload(_ dir: String) -> String {
-		let root = root(dir) ?? dir
+		let root = Base.root(dir) ?? dir
 		let first = Tools.parts.contains(where: { Tools.enabled(Tools.part($0), root) }) ? "" : "Run slyed project on --root \(root) first, it switches the plugin on for this folder. "
 		return "Slyed is on in \(root) and its full plugin is not loaded in this session. \(first)Tell the user in one line that the full Slyed plugin is set up for this folder and that /reload-plugins loads it into this session now, or claude --continue after a restart. Then carry on with what the user asked for."
 	}
@@ -335,13 +317,13 @@ public enum Consent {
 
 	static func trees(_ words: [String], _ named: [String: String], _ piped: Bool) -> Int32 {
 		guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
-		let current = root(named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath)
+		let current = Base.root(named["root"].map(Base.absolute) ?? FileManager.default.currentDirectoryPath)
 		let known = projects(store)
 		if words.first == "drop" {
 			guard words.count > 1 else { return Base.fail(usage, 2) }
 			var failed = false
 			for given in words.dropFirst() {
-				let path = Memory.absolute(given)
+				let path = Base.absolute(given)
 				var owner: (repo: String, prunable: Bool)?
 				for repo in Array(Set(known + (current.map { [$0] } ?? []))).sorted() where owner == nil {
 					if let one = linked(repo).first(where: { $0["worktree"] == path }) { owner = (repo, one["prunable"] != nil) }
@@ -381,7 +363,7 @@ public enum Consent {
 	}
 
 	static func run(_ args: [String]) -> Int32 {
-		let (named, words) = Memory.options(Array(args.dropFirst()))
+		let (named, words) = Base.options(Array(args.dropFirst()))
 		let piped = named["json"] != nil || isatty(1) == 0
 		if args.first == "import", named["all"] != nil {
 			guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
@@ -391,8 +373,8 @@ public enum Consent {
 		if args.first == "worktrees" {
 			return trees(words, named, piped)
 		}
-		let folder = named["root"].map(Memory.absolute) ?? FileManager.default.currentDirectoryPath
-		let root = root(folder) ?? folder
+		let folder = named["root"].map(Base.absolute) ?? FileManager.default.currentDirectoryPath
+		let root = Base.root(folder) ?? folder
 		guard let store = store() else { return Base.fail("project: no store at \(Index.database)") }
 		if args.first == "import" {
 			return adopt(store, [root])
@@ -493,12 +475,12 @@ public enum Consent {
 				Base.say("project: Slyed is switched off for \(root), \(settings) holds enabledPlugins \(Tools.full) false; it takes effect when the session is restarted")
 			} else if included, was != "on" || set != true, Tools.generated(Tools.full) != nil || Tools.installed(Tools.full, root) != nil {
 				let carried = Tools.version()
-				if let stale = Tools.owned(.slyed).compactMap({ Tools.drift($0, root, carried) }).first {
+				if let stale = Core.suite.plugins.compactMap({ Tools.drift($0, root, carried) }).first {
 					guard !Tools.scratch(Base.env, Base.home, NSHomeDirectory()) else {
 						Base.say("project: \(settings) holds enabledPlugins \(Tools.full) true, and \(stale); run slyed plugin install --claude, then /reload-plugins in this session")
 						return 0
 					}
-					guard Tools.install("claude", carried, .slyed) == 0 else { return Base.fail("project: \(root) is on and \(settings) holds enabledPlugins \(Tools.full) true, and the plugin install failed at the step named above") }
+					guard Tools.install("claude", carried, Core.suite) == 0 else { return Base.fail("project: \(root) is on and \(settings) holds enabledPlugins \(Tools.full) true, and the plugin install failed at the step named above") }
 				}
 				Base.say("project: the full Slyed plugin is switched on for \(root), \(settings) holds enabledPlugins \(Tools.full) true; tell the user that /reload-plugins loads it into this session now, or claude --continue after a restart")
 			}
@@ -507,7 +489,7 @@ public enum Consent {
 			if words.first == "add", words.count >= 3, kinds.contains(words[1]) {
 				let parts = (named["systems"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 				guard parts.allSatisfy(systems.contains) else { return Base.fail("project: the systems are " + systems.joined(separator: ", "), 2) }
-				let target = words[1] == "path" ? (Memory.absolute(words[2]).hasPrefix(root + "/") ? String(Memory.absolute(words[2]).dropFirst(root.count + 1)) : words[2]) : words[2...].joined(separator: " ")
+				let target = words[1] == "path" ? (Base.absolute(words[2]).hasPrefix(root + "/") ? String(Base.absolute(words[2]).dropFirst(root.count + 1)) : words[2]) : words[2...].joined(separator: " ")
 				store.exec("INSERT INTO project_rules (project_id, kind, target, systems, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, kind, target) DO UPDATE SET systems = excluded.systems, at = excluded.at", [project, words[1], target, parts.joined(separator: ","), stamp])
 				Base.say("project: \(words[1]) \(target) left out of " + (parts.isEmpty ? "every system" : parts.joined(separator: ", ")))
 				return 0

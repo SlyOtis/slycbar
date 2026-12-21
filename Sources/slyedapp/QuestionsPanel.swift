@@ -1,7 +1,7 @@
 import AppKit
 import Core
 import SwiftUI
-import tray
+import Chrome
 
 struct QuestionsPanel: View {
 	@ObservedObject var model: Model

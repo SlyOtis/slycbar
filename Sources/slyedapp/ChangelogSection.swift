@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import tray
+import Chrome
 
 struct ChangelogSection: View {
 	@ObservedObject var model: Model

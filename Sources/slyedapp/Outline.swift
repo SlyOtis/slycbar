@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import tray
+import Chrome
 
 struct Outline: View {
 	@ObservedObject var model: Model

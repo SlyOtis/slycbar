@@ -95,7 +95,7 @@ enum Loop {
 	}
 
 	static func agent(_ kind: String, _ args: [String]) -> Int32 {
-		let (named, words) = Memory.options(args)
+		let (named, words) = Base.options(args)
 		guard let store = Tasks.store(true), let graph = Boxes.opened(store), Roles.open(graph, Tasks.project, Tasks.main) else { return Base.fail("loop: the stores of \(Index.database) do not open", 4) }
 		let project = Tasks.project
 		switch words.first ?? "" {

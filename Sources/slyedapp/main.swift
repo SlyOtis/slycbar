@@ -27,7 +27,7 @@ import PDFKit
 import SceneKit
 import WebKit
 import WidgetKit
-import tray
+import Chrome
 
 let cache = (ProcessInfo.processInfo.environment["SLYCBAR_CACHE"] ?? NSHomeDirectory() + "/.cache/slycbar") + "/editor"
 let pages = (Bundle.main.resourcePath ?? "") + "/editor"

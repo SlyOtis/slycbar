@@ -4,7 +4,7 @@ public enum Side: String {
 	case slycbar, slyed
 
 	var other: Side { self == .slycbar ? .slyed : .slycbar }
-	var plugin: String { self == .slycbar ? "slycbar@slycbar" : "slyed@slycbar" }
+	public var plugin: String { self == .slycbar ? "slycbar@slycbar" : "slyed@slycbar" }
 	public var bin: String { Base.home + "/.local/bin/" + rawValue }
 
 	static let machine: Set = ["open", "state", "refresh", "use", "login", "forget", "resources", "scan", "diagnose", "free", "widget", "agents", "statusline", "space", "subscriptions"]

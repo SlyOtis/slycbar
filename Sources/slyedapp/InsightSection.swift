@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import tray
+import Chrome
 
 struct InsightClusters: View, Equatable {
 	let clusters: [Insight.Cluster]

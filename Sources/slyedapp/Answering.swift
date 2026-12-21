@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import tray
+import Chrome
 
 // The answer dialog of a session, opened from its row in the sidebar: its last reply as markdown, its open Q chips and
 // the answer field. The header and the field draw at once; the reply is cut into blocks off the main thread and drawn

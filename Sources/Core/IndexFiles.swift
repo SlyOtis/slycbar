@@ -66,7 +66,7 @@ extension Index {
 	}
 
 	static func files(_ args: [String], _ root: String, _ here: String) -> Int32 {
-		let (named, rest) = Memory.options(args)
+		let (named, rest) = Base.options(args)
 		guard rest.count <= 1 else { return Base.fail(usage, 2) }
 		let given = rest.first ?? root
 		let full = "/" + (Resolver.normal(given.hasPrefix("/") ? given : here + "/" + given) ?? "")

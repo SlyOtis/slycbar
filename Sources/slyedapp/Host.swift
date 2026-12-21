@@ -10,7 +10,7 @@ import AVKit
 import WebKit
 import WidgetKit
 import UserNotifications
-import tray
+import Chrome
 
 final class Host: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation, WKScriptMessageHandlerWithReply {
 	let model = Model()

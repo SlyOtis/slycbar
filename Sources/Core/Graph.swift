@@ -224,7 +224,7 @@ enum Graph {
 	}
 
 	static func relative(_ given: String, _ root: String) -> String {
-		let full = Memory.absolute(given)
+		let full = Base.absolute(given)
 		return full.hasPrefix(root + "/") ? String(full.dropFirst(root.count + 1)) : given
 	}
 
@@ -1113,7 +1113,7 @@ enum Graph {
 		var model = drawn
 		if let depth = Int(named["depth"] ?? "") { model.depth(depth) }
 		if let limit = Int(named["limit"] ?? "") { model.limit(limit) }
-		let out = named["out"].map { Memory.absolute($0) }
+		let out = named["out"].map { Base.absolute($0) }
 		let body: String
 		if given.contains("--d2") {
 			body = d2(model)
@@ -1146,7 +1146,7 @@ enum Graph {
 	static func run(_ args: [String]) -> Int32 {
 		let flags: Set<String> = ["--json", "--d2", "--mermaid", "--render"]
 		let given = Set(args.filter { flags.contains($0) })
-		let (named, words) = Memory.options(args.filter { !flags.contains($0) })
+		let (named, words) = Base.options(args.filter { !flags.contains($0) })
 		guard let command = words.first, (["find", "box", "repo", "work", "external", "all", "plan", "project"] + GraphQuery.commands).contains(command) else { return Base.fail(usage, 2) }
 		guard !(given.contains("--d2") && given.contains("--mermaid")) else { return Base.fail(usage, 2) }
 		if let limit = named["limit"], (Int(limit) ?? 0) < 1 { return Base.fail(usage, 2) }

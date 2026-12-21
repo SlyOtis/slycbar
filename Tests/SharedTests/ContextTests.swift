@@ -1,7 +1,6 @@
 import Foundation
 import Store
 import Testing
-@testable import Core
 @testable import Kit
 
 @Test func contextAndReports() throws {
@@ -21,10 +20,6 @@ import Testing
 	#expect(Context.size(fx + "/none.jsonl") == 0)
 	#expect(Context.limit("context.compact") > Context.limit("context.clear"))
 	#expect(Context.limit("context.clear") > 0)
-	let parsed = Tasks.front("---\nid: 12\nquestions:\n  - \"Q1: which way\"\ntitle: T\n---\n\nwords\n\n## Trace\n\nx\n")
-	#expect(parsed.fields.map(\.key) == ["id", "questions", "title"])
-	#expect(parsed.fields[1].value == "  - \"Q1: which way\"")
-	#expect(parsed.body == "\nwords\n\n## Trace\n\nx\n")
 	let store = try #require(Store(fx + "/x.db"))
 	#expect(store.exec("INSERT INTO projects (root, state, at) VALUES ('/x', '', '2026-01-01T00:00:00Z')"))
 	#expect(store.exec("INSERT INTO tasks (project_id, id, slug, words, created_at) VALUES (1, 12, 'a', 'words', '2026-01-01T00:00:00Z')"))
