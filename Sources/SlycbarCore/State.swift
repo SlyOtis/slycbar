@@ -57,13 +57,11 @@ extension State {
 			}
 		}
 		var bar: Any = NSNull()
-		var barAt = 0.0
 		if let found = latest() {
 			func limit(_ key: String) -> Any {
 				found[key + "_pct"] != nil || found[key + "_reset"] != nil ? ["used_percentage": found[key + "_pct"] ?? NSNull(), "resets_at": found[key + "_reset"] ?? NSNull()] as Json : NSNull()
 			}
 			bar = ["dir": found["dir"] ?? NSNull(), "model": found["model"] ?? NSNull(), "cost": found["cost"] ?? NSNull(), "ms": found["duration_ms"] ?? NSNull(), "ctx": found["context_pct"] ?? NSNull(), "five": limit("five"), "seven": limit("seven")] as Json
-			barAt = (found["input_at"] as? NSNumber)?.doubleValue ?? 0
 		}
 		let active = Accounts.active()
 		let accounts: [Json] = Accounts.known().map { email, found in
@@ -75,12 +73,6 @@ extension State {
 			all["active"] = email == active
 			for (key, value) in found["usage"] as? Json ?? [:] {
 				all[key] = value
-			}
-			if email == active, let from = bar as? Json, let five = from["five"] as? Json, barAt > (all["at"] as? Double ?? 0) {
-				let seven = from["seven"] as? Json ?? [:]
-				all["five"] = ["pct": five["used_percentage"] ?? NSNull(), "reset": five["resets_at"] ?? NSNull()] as Json
-				all["seven"] = ["pct": seven["used_percentage"] ?? NSNull(), "reset": seven["resets_at"] ?? NSNull()] as Json
-				all["at"] = Int(barAt)
 			}
 			return all
 		}

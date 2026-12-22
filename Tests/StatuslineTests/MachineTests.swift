@@ -181,12 +181,15 @@ private struct Machine {
 		$0["accounts"] = ["a@acme.test": ["name": "A", "plan": "Max", "usage": ["seven": ["pct": 21, "reset": 1_797_919_200] as Json, "at": 1_797_900_000] as Json] as Json]
 	}
 	store.edit(Store.session("old")) { $0["input_at"] = Base.now - 100; $0["model"] = "Old" }
-	store.edit(Store.session("new")) { $0["input_at"] = Base.now; $0["model"] = "New"; $0["seven_pct"] = 3 }
+	store.edit(Store.session("new")) { $0["input_at"] = Base.now; $0["model"] = "New"; $0["five_pct"] = 9; $0["seven_pct"] = 3 }
+	try FileManager.default.createDirectory(atPath: x.root + "/claude", withIntermediateDirectories: true)
+	Base.write(x.root + "/claude/.claude.json", Base.text(["oauthAccount": ["emailAddress": "a@acme.test"] as Json] as Json))
 	store.edit(Store.session("old")) { $0["agents_running"] = 1 }
 	let all = try #require(Base.parse(x.machine(["state"]).out))
 	let account = try #require((all["accounts"] as? [Json])?.first)
 	#expect(account["email"] as? String == "a@acme.test")
 	#expect(account["plan"] as? String == "Max")
+	#expect(account["active"] as? Bool == true)
 	#expect((account["seven"] as? Json)?["pct"] as? Int == 21)
 	let bar = try #require(all["bar"] as? Json)
 	#expect(bar["model"] as? String == "New")

@@ -29,9 +29,10 @@ struct Reading: Decodable {
 		let at: Double?
 		let error: String?
 		let retry: Double?
-		let due: Double?
 		var id: String { email }
 		var noFive: String { error == nil && at != nil ? "no 5h window" : "unknown" }
+		/// When its usage is asked for next: 180 s after the last reading, later only while a failed login renewal waits.
+		var next: Double { max((at ?? 0) + 180, active ? 0 : retry ?? 0) }
 	}
 	struct Last: Decodable {
 		let dir: String?
@@ -1235,7 +1236,7 @@ public final class Host: NSObject, NSWindowDelegate {
 	func due() -> [String] {
 		let now = Date().timeIntervalSince1970
 		return accounts.compactMap { a -> (String, Double)? in
-			let due = max(a.active ? (a.at ?? 0) + 180 : max(a.due ?? 0, a.retry ?? 0), (tried[a.email] ?? 0) + 180)
+			let due = max(a.next, (tried[a.email] ?? 0) + 180)
 			return now >= due ? (a.email, now - due) : nil
 		}
 		.sorted { $0.1 > $1.1 }

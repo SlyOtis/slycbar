@@ -29,7 +29,9 @@ slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and 
 
 An agent that is not installed is left out. The tray shows the rows after Claude under Agent subscriptions, collapsed by default (`closed.subscriptions` in UserDefaults, toggled by its header), and not at all when no agent beyond Claude is found.
 
-The tray refreshes when the panel opens: the Claude accounts that are due, one after the other, and `slycbar subscriptions refresh`. The Refresh button in the panel refreshes every Claude account and the subscriptions. While a reply is awaited the account card and each `live` subscription row show a shimmer. A Claude account without a 5h value shows `no 5h window` when its last read succeeded and `unknown` when it failed or none was made.
+The tray refreshes when the panel opens: the Claude accounts read more than 180 s ago, one after the other, and `slycbar subscriptions refresh`. The Refresh button in the panel refreshes every Claude account and the subscriptions. While a reply is awaited the account card and each `live` subscription row show a shimmer. A Claude account without a 5h value shows `no 5h window` when its last read succeeded and `unknown` when it failed or none was made.
+
+Each Claude account is asked for at the usage api with its own login, every 180 s, in use or not, and a reading is kept only when the profile of that login names the account. What a session sends to the status line never changes an account. A login that is refused waits 5 to 60 minutes between tries, and `slycbar login` replaces it.
 
 ## Watch and drive the running sessions
 

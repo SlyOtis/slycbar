@@ -21,7 +21,7 @@ let package = Package(
 		.target(name: "tray", dependencies: ["Store", "Chrome"]),
 		.executableTarget(name: "slycbarapp", dependencies: ["tray", "Store"]),
 		.executableTarget(name: "widget", swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
-		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "SlycbarCore", "Store", "Kit", "slycbar"]),
+		.testTarget(name: "StatuslineTests", dependencies: ["Statusline", "Space", "SlycbarCore", "Store", "Kit", "tray", "slycbar"]),
 	],
 	swiftLanguageModes: [.v5]
 )

@@ -150,7 +150,6 @@ public enum Accounts {
 		let exp = oauth["expiresAt"] as? Double ?? 0
 		let access = oauth["accessToken"] as? String
 		if exp > (now + 1800) * 1000 {
-			usage(email) { $0["due"] = Int(exp / 1000 - 1800) }
 			return access
 		}
 		let row = usage(email)
@@ -190,7 +189,6 @@ public enum Accounts {
 		usage(email) {
 			$0["retry"] = nil
 			$0["wait"] = nil
-			$0["due"] = Int(expires / 1000 - 1800)
 		}
 		return next
 	}
@@ -209,18 +207,29 @@ public enum Accounts {
 		return ["pct": all[key] ?? NSNull(), "reset": stamp(all["resets_at"])] as Json
 	}
 
+	/// Asks the usage api with the account's own login: the one Claude Code uses when save() found it to be this account's, else the stored one.
 	static func poll(_ email: String) {
-		let token = email == active() ? (secret(Base.main).flatMap(Base.parse)?["claudeAiOauth"] as? Json)?["accessToken"] as? String : Accounts.token(email)
+		let current = Index.store.json(Store.accounts)["active"] as? String == email
+		let token = current ? (secret(Base.main).flatMap(Base.parse)?["claudeAiOauth"] as? Json)?["accessToken"] as? String : Accounts.token(email)
 		guard let token, !token.isEmpty else {
 			usage(email) { $0["error"] = $0["error"] as? String ?? "token" }
 			return
 		}
-		let reply = ask("usage", token)
+		take(email, usage: ask("usage", token), profile: ask("profile", token))
+	}
+
+	/// Keeps a reply of the usage api under the account, only when the profile of the same login names that account.
+	static func take(_ email: String, usage reply: (code: Int, text: String), profile: (code: Int, text: String)) {
 		guard reply.code == 200, let all = Base.parse(reply.text) else {
 			usage(email) { $0["error"] = "http \(reply.code)" }
 			return
 		}
-		if let org = Base.parse(ask("profile", token).text)?["organization"] as? Json {
+		let about = profile.code == 200 ? Base.parse(profile.text) : nil
+		if let owner = (about?["account"] as? Json)?["email"] as? String, owner.lowercased() != email.lowercased() {
+			usage(email) { $0["error"] = "login · it belongs to \(owner)" }
+			return
+		}
+		if let org = about?["organization"] as? Json {
 			change(email) {
 				$0["subscription"] = org["subscription_status"] as? String ?? ""
 				$0["subscribed"] = org["subscription_created_at"] as? String ?? ""
@@ -234,7 +243,7 @@ public enum Accounts {
 		}
 		usage(email) {
 			$0 = ["five": slot(all["five_hour"], "utilization"), "seven": slot(all["seven_day"], "utilization"), "fable": slot(scoped, "percent"),
-				"credits": credits, "at": Int(Base.now), "error": NSNull(), "retry": $0["retry"] ?? NSNull(), "wait": $0["wait"] ?? NSNull(), "due": $0["due"] ?? NSNull()]
+				"credits": credits, "at": Int(Base.now), "error": NSNull(), "retry": $0["retry"] ?? NSNull(), "wait": $0["wait"] ?? NSNull()]
 		}
 	}
 
