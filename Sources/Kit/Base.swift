@@ -53,8 +53,8 @@ public enum Base {
 	public static let log = env["SLYCBAR_LOG"]
 
 	public static func keep(_ text: String) {
-		guard let log, let store = Index.open() else { return }
-		store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET body = feeds.body || excluded.body, at = excluded.at", [log, text + "\n", ISO8601DateFormatter().string(from: Date())])
+		guard let log else { return }
+		Index.store.append(Store.state(log), text + "\n")
 	}
 
 	public static func fail(_ message: String, _ code: Int32 = 1) -> Int32 {
@@ -147,10 +147,6 @@ public enum Base {
 		write(path, text(all))
 	}
 
-	public static func modified(_ path: String) -> Double {
-		((try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date)?.timeIntervalSince1970 ?? 0
-	}
-
 	public static func alive(_ pid: Int) -> Bool {
 		pid > 0 && kill(pid_t(pid), 0) == 0
 	}
@@ -162,9 +158,7 @@ public enum Base {
 
 	public static func lock(_ name: String, wait: Bool, stale: Double) -> Bool {
 		while true {
-			guard let store = Index.open() else { return false }
-			store.exec("DELETE FROM feeds WHERE name = ? AND at < ?", [name, ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -stale))])
-			if store.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?)", [name, String(getpid()), ISO8601DateFormatter().string(from: Date())]) {
+			if Index.store.claim(Store.state(name), String(getpid()), stale: stale) {
 				return true
 			}
 			if !wait {
@@ -175,7 +169,7 @@ public enum Base {
 	}
 
 	public static func unlock(_ name: String) {
-		Index.open()?.exec("DELETE FROM feeds WHERE name = ?", [name])
+		Index.store.drop(Store.state(name))
 	}
 
 	public static func get(_ url: String, headers: [String: String] = [:], body: Data? = nil) -> (code: Int, text: String) {

@@ -1118,18 +1118,17 @@ public final class Host: NSObject, NSWindowDelegate {
 	var again = false
 	var waiting: [() -> Void] = []
 
-	let feeds: Store?
+	let store: Store
 
-	public init(script: String, dir: String, show: Bool, database: String) {
+	public init(script: String, dir: String, show: Bool, store: Store) {
 		self.script = script
-		let feeds = Store(database, wait: 2000)
-		self.feeds = feeds
+		self.store = store
 		self.dir = dir
 		self.show = show
 	}
 
 	func feed(_ name: String, _ body: String) {
-		feeds?.exec("INSERT INTO feeds (name, body, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body, at = excluded.at", [name, body, ISO8601DateFormatter().string(from: Date())])
+		store.put(Store.state(name), body)
 		if name == "state" {
 			let folder = NSHomeDirectory() + "/.cache/slycbar"
 			try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)

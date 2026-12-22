@@ -19,19 +19,22 @@ struct Tally {
 	var carry: [UInt8] = []
 	var touched: Set<String> = []
 
-	init(_ store: Store?, _ session: String, _ main: String) {
+	init(_ store: Store, _ session: String, _ main: String) {
 		self.main = main
-		for row in store?.rows("SELECT message, tokens_in, tokens_out FROM statusline_messages WHERE session = ? ORDER BY message", [session]) ?? [] {
-			ids.append(row.text(0))
-			tin[row.text(0)] = row.real(1)
-			tout[row.text(0)] = row.real(2)
+		for line in store.text(Store.tokens(session)).utf8.split(separator: 10) {
+			let part = line.split(separator: 9).map { String(Substring($0)) }
+			guard part.count == 3, let into = Double(part[1]), let out = Double(part[2]) else { continue }
+			if tout[part[0]] == nil { ids.append(part[0]) }
+			tin[part[0]] = into
+			tout[part[0]] = out
 		}
-		for row in store?.rows("SELECT id, kind, launched_at, status, status_at FROM statusline_background WHERE session = ? ORDER BY place", [session]) ?? [] {
-			order.append(row.text(0))
-			kind[row.text(0)] = row.text(1)
-			lts[row.text(0)] = row.text(2)
-			st[row.text(0)] = row.text(3)
-			sts[row.text(0)] = row.text(4)
+		for row in store.json(Store.session(session))["background"] as? [[String: String]] ?? [] {
+			let id = row["id"] ?? ""
+			order.append(id)
+			kind[id] = row["kind"] ?? ""
+			lts[id] = row["launched_at"] ?? ""
+			st[id] = row["status"] ?? ""
+			sts[id] = row["status_at"] ?? ""
 		}
 	}
 
@@ -223,21 +226,26 @@ struct Tally {
 		return (a, b)
 	}
 
-	func write(_ store: Store, _ session: String) {
-		store.exec("INSERT INTO statusline_sessions (session) VALUES (?) ON CONFLICT DO NOTHING", [session])
-		if !mode.isEmpty {
-			store.exec("UPDATE statusline_sessions SET mode = ? WHERE session = ?", [mode, session])
+	/// The tokens go first: read again after a stop between the two, the last line of a message is the one that counts.
+	func write(_ store: Store, _ session: String, _ files: [String: Int]) {
+		if !touched.isEmpty {
+			store.append(Store.tokens(session), touched.sorted().map { "\($0)\t\(tin[$0] ?? 0)\t\(tout[$0] ?? 0)\n" }.joined())
 		}
-		store.exec("UPDATE statusline_sessions SET tokens_in = ?, tokens_out = ? WHERE session = ?", [total.tin, total.tout, session])
-		store.many("INSERT INTO statusline_messages (session, message, tokens_in, tokens_out) VALUES (?, ?, ?, ?) ON CONFLICT (session, message) DO UPDATE SET tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out", touched.sorted().map { [session, $0, tin[$0] ?? 0, tout[$0] ?? 0] })
-		store.exec("DELETE FROM statusline_background WHERE session = ?", [session])
-		store.many("INSERT INTO statusline_background (session, id, kind, launched_at, status, status_at, place) VALUES (?, ?, ?, ?, ?, ?, ?)", order.enumerated().map { [session, $1, kind[$1] ?? "", lts[$1] ?? "", st[$1] ?? "", sts[$1] ?? "", $0] })
+		store.edit(Store.session(session)) {
+			if !mode.isEmpty {
+				$0["mode"] = mode
+			}
+			$0["tokens_in"] = total.tin
+			$0["tokens_out"] = total.tout
+			$0["files"] = files
+			$0["background"] = order.map { ["id": $0, "kind": kind[$0] ?? "", "launched_at": lts[$0] ?? "", "status": st[$0] ?? "", "status_at": sts[$0] ?? ""] }
+		}
 	}
 }
 
 extension Bar {
 	func count(_ tp: String, _ session: String) {
-		store?.exec("INSERT INTO statusline_sessions (session, scanner) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET scanner = excluded.scanner", [session, Int(getpid())])
+		store.edit(Store.session(session)) { $0["scanner"] = Int(getpid()) }
 		_ = scan(tp, session, 0)
 	}
 
@@ -254,12 +262,9 @@ extension Bar {
 	func scan(_ tp: String, _ session: String, _ limit: Int) -> (code: Int32, sum: String) {
 		let dir = (tp.hasSuffix(".jsonl") ? String(tp.dropLast(6)) : tp) + "/subagents/"
 		let files = [tp] + Sys.names(dir, "", ".jsonl").map { dir + $0 }.filter { Sys.file($0) }
-		var old: [String: Int] = [:]
-		for row in store?.rows("SELECT path, read_to FROM statusline_files WHERE session = ?", [session]) ?? [] {
-			old[row.text(0)] = row.int(1)
-		}
+		let old = record(session)["files"] as? [String: Int] ?? [:]
 		var todo: [(path: String, off: Int)] = []
-		var saved: [[Any?]] = []
+		var saved: [String: Int] = [:]
 		var pending = 0
 		for path in files {
 			guard var size = Sys.info(path)?.size else {
@@ -276,10 +281,10 @@ extension Bar {
 					size = off
 				}
 			}
-			saved.append([session, path, size])
+			saved[path] = size
 		}
-		if todo.isEmpty, let row = held(session), row.has(4) {
-			return (0, String(format: "%.0f %.0f", row.real(4), row.real(5)))
+		if todo.isEmpty, let sum = counted(session) {
+			return (0, sum)
 		}
 		if limit > 0 && pending > limit {
 			return (2, "")
@@ -306,18 +311,22 @@ extension Bar {
 			tally.flush()
 		}
 		let sum = String(format: "%.0f %.0f", tally.total.tin, tally.total.tout)
-		if let store {
-			store.transaction {
-				tally.write(store, session)
-				store.exec("DELETE FROM statusline_files WHERE session = ?", [session])
-				store.many("INSERT INTO statusline_files (session, path, read_to) VALUES (?, ?, ?)", saved)
-				store.exec("DELETE FROM statusline_sessions WHERE input_at < ?", [Date().timeIntervalSince1970 - 30 * 86400])
-			}
+		tally.write(store, session, saved)
+		let oldest = Date().timeIntervalSince1970 - 30 * 86400
+		for name in store.names("statusline") where name.hasSuffix(".json") && store.at("statusline/" + name) < oldest {
+			store.drop("statusline/" + name)
+			store.drop("statusline/" + name.dropLast(5) + ".tokens")
 		}
 		return (0, sum)
 	}
 
-	func held(_ session: String) -> Row? {
-		store?.rows("SELECT mode, scanner, agents_running, agents_at, tokens_in, tokens_out FROM statusline_sessions WHERE session = ?", [session]).first
+	func record(_ session: String) -> [String: Any] {
+		store.json(Store.session(session))
+	}
+
+	func counted(_ session: String) -> String? {
+		let row = record(session)
+		guard let into = row["tokens_in"] as? Double, let out = row["tokens_out"] as? Double else { return nil }
+		return String(format: "%.0f %.0f", into, out)
 	}
 }

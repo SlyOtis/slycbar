@@ -8,7 +8,7 @@
 
 slycbar is the status line, the menu bar tray, the desktop widget, the Claude accounts and every other agent subscription on the Mac with their limits, the resources and the Storage doctor with their cleanup, and the disk, cpu and memory guard. What each part does, the cli and the plugin are in [apps/slycbar](apps/slycbar/README.md).
 
-Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share no code and nothing at runtime. `~/.slycbar` holds slycbar's store and the `~/.slycbar/plugin` marketplace, which lists only `slycbar@slycbar`; Slyed is moving to its own `~/.slyed`, with its own store and marketplace. Neither cli hands a command to the other: an unknown command prints the usage and exits 2.
+Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share no code and nothing at runtime. slycbar uses no database: `~/.slycbar` holds its files, `accounts.json` with the accounts and their limits, `state/` with what the tray last read and `statusline/` with a record and a token list per session, and the `~/.slycbar/plugin` marketplace, which lists only `slycbar@slycbar`. Slyed keeps its own store and marketplace in `~/.slyed`. Neither cli hands a command to the other: an unknown command prints the usage and exits 2.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ With brew:
 brew install --cask slyotis/slytech/slycbar
 ```
 
-It needs Apple silicon, macOS 14 or later and the `postgresql@18` formula, which the cask pulls in. On a fresh Homebrew, run `brew trust slyotis/slytech` first. The cask's postflight runs `slycbar install`, which from the packed app only sets up the `~/.local/bin/slycbar` link to the helper in the app, the status line command and the launch agent. `slycbar uninstall` removes the launch agent and that link.
+It needs Apple silicon and macOS 14 or later. On a fresh Homebrew, run `brew trust slyotis/slytech` first. The cask's postflight runs `slycbar install`, which from the packed app only sets up the `~/.local/bin/slycbar` link to the helper in the app, the status line command and the launch agent. `slycbar uninstall` removes the launch agent and that link.
 
 From a checkout:
 
@@ -70,13 +70,13 @@ The version is in `version.json`. `just deploy` bumps it, tags and publishes a G
 | `Sources/Space` | the disk, memory and cpu analysis |
 | `Sources/tray`, `Sources/slycbarapp` | the menu bar tray and the app that runs it |
 | `Sources/widget` | the desktop widget |
-| `Sources/Store`, `Sources/Kit`, `Sources/Chrome` | the store, the base the commands run on and the shared AppKit pieces |
+| `Sources/Store`, `Sources/Kit`, `Sources/Chrome` | the files under `~/.slycbar`, the base the commands run on and the shared AppKit pieces |
 | `Tests/StatuslineTests`, `Tests/KitTests` | the tests |
 | `skills/` | the skills the plugin carries: `slycbar` and `space-n-resources` |
 | `assets/slycbar/` | the logo and the tray icon |
 | `apps/slycbar/` | what each part does, the cli and the plugin |
 
-The store, the base the commands run on and the shared AppKit pieces are this repo's own targets `Store`, `Kit` and `Chrome` under `Sources/`, declared in `Package.swift`. Slyed carries its own copy; the two share no code.
+The code for the files, the base the commands run on and the shared AppKit pieces are this repo's own targets `Store`, `Kit` and `Chrome` under `Sources/`, declared in `Package.swift`. Slyed carries its own copy; the two share no code.
 
 ## License and credit
 

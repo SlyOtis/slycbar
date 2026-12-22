@@ -13,7 +13,7 @@ private struct Machine {
 	var home: String { root + "/home" }
 	var log: String { root + "/log.jsonl" }
 	var env: [String: String] {
-		Base.tools().merging(["HOME": home, "SLYCBAR_DB": root + "/store/slycbar.db", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude"]) { $1 }
+		Base.tools().merging(["HOME": home, "SLYCBAR_DIR": root + "/store", "SLYCBAR_CACHE": root + "/cache", "CLAUDE_CONFIG_DIR": root + "/claude"]) { $1 }
 	}
 
 	init() {
@@ -47,7 +47,7 @@ private struct Machine {
 			try FileManager.default.copyItem(atPath: products + "/slycbar", toPath: bin)
 		}
 		var live = env
-		live["SLYCBAR_DB"] = nil
+		live["SLYCBAR_DIR"] = nil
 		return Base.run("/bin/sh", ["-c", "\"$0\" \"$@\" 2>&1", bin] + args, dir: app, env: live).out
 	}
 
@@ -173,17 +173,35 @@ private struct Machine {
 	#expect(found.first?["account"] as? String == "me@acme.test")
 }
 
-@Test func theInstalledSlycbarStepsANewLiveStoreAndLeavesOnePartWayThroughSlyedsStepsAsItIs() throws {
-	let fresh = Machine()
-	defer { try? FileManager.default.removeItem(atPath: fresh.root) }
-	_ = try fresh.installed(["subscriptions", "--json"])
-	#expect(Store(reading: fresh.home + "/.slycbar/slycbar.db", postgres: false)?.version == Store.migrations.count)
+@Test func stateReadsTheAccountsAndTheNewestSessionFromFiles() throws {
 	let x = Machine()
 	defer { try? FileManager.default.removeItem(atPath: x.root) }
-	let db = x.home + "/.slycbar/slycbar.db"
-	let part = Store.migrations.count - 12
-	#expect(Store(db, migrations: Array(Store.migrations.prefix(part)), postgres: false)?.version == part)
-	let said = try x.installed(["subscriptions", "--json"])
-	#expect(said.contains("shares with slyed"), "\(said)")
-	#expect(Store(reading: db, postgres: false)?.version == part)
+	let store = Store(x.root + "/store")
+	store.edit(Store.accounts) {
+		$0["accounts"] = ["a@acme.test": ["name": "A", "plan": "Max", "usage": ["seven": ["pct": 21, "reset": 1_797_919_200] as Json, "at": 1_797_900_000] as Json] as Json]
+	}
+	store.edit(Store.session("old")) { $0["input_at"] = Base.now - 100; $0["model"] = "Old" }
+	store.edit(Store.session("new")) { $0["input_at"] = Base.now; $0["model"] = "New"; $0["seven_pct"] = 3 }
+	store.edit(Store.session("old")) { $0["agents_running"] = 1 }
+	let all = try #require(Base.parse(x.machine(["state"]).out))
+	let account = try #require((all["accounts"] as? [Json])?.first)
+	#expect(account["email"] as? String == "a@acme.test")
+	#expect(account["plan"] as? String == "Max")
+	#expect((account["seven"] as? Json)?["pct"] as? Int == 21)
+	let bar = try #require(all["bar"] as? Json)
+	#expect(bar["model"] as? String == "New")
+	#expect((bar["seven"] as? Json)?["used_percentage"] as? Int == 3)
+}
+
+@Test func theInstalledSlycbarOpensNoDatabaseAndLeavesSlyedsAlone() throws {
+	let x = Machine()
+	defer { try? FileManager.default.removeItem(atPath: x.root) }
+	let folder = x.home + "/.slycbar"
+	try FileManager.default.createDirectory(atPath: folder + "/pg", withIntermediateDirectories: true)
+	Base.write(folder + "/pg/store", "postgres\n")
+	Base.write(folder + "/slycbar.db", "")
+	_ = try x.installed(["state"])
+	#expect(try FileManager.default.contentsOfDirectory(atPath: folder + "/pg") == ["store"])
+	#expect(Base.read(folder + "/slycbar.db").isEmpty)
+	#expect(!FileManager.default.fileExists(atPath: folder + "/bar.db"))
 }

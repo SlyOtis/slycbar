@@ -1,13 +1,14 @@
 import AppKit
+import Store
 import tray
 import WidgetKit
 
 let env = ProcessInfo.processInfo.environment
-let database = env["SLYCBAR_DB"] ?? NSHomeDirectory() + "/.slycbar/slycbar.db"
+let store = Store(env["SLYCBAR_DIR"] ?? NSHomeDirectory() + Store.home)
 let dir = (env["SLYCBAR_CACHE"] ?? NSHomeDirectory() + "/.cache/slycbar") + "/tray"
 
 final class Bar: NSObject, NSApplicationDelegate {
-	let host = Host(script: Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? Bundle.main.bundlePath + "/Contents/Helpers/slycbar", dir: dir, show: CommandLine.arguments.contains("show"), database: database)
+	let host = Host(script: Bundle.main.object(forInfoDictionaryKey: "SlycbarCli") as? String ?? Bundle.main.bundlePath + "/Contents/Helpers/slycbar", dir: dir, show: CommandLine.arguments.contains("show"), store: store)
 
 	func applicationDidFinishLaunching(_ notification: Notification) {
 		let me = ProcessInfo.processInfo.processIdentifier

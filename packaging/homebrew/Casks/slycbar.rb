@@ -14,7 +14,6 @@ cask "slycbar" do
 
   depends_on arch: :arm64
   depends_on macos: ">= :sonoma"
-  depends_on formula: "postgresql@18"
 
   app "slycbar.app"
   binary "#{appdir}/slycbar.app/Contents/Helpers/slycbar"

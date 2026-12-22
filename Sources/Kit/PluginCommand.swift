@@ -35,8 +35,7 @@ extension Tools {
 			}
 			return 0
 		case "status":
-			guard let store = Index.open() else { return Base.fail("plugin: no store at \(Index.database)") }
-			let installed = Dictionary(store.rows("SELECT host, version FROM hosts").map { ($0.text(0), $0.text(1)) }) { $1 }
+			let installed = Index.store.json(Store.hosts).compactMapValues { $0 as? String }
 			let root = Base.root(FileManager.default.currentDirectoryPath) ?? FileManager.default.currentDirectoryPath
 			let known = suite.plugins.contains { generated($0) != nil || Tools.installed($0, root) != nil }
 			guard installed.keys.contains(where: { $0.hasPrefix(cli + ":") }) || known else { return Base.fail("the \(cli) plugin is not installed, run \(cli) plugin install") }

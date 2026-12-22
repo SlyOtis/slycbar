@@ -13,17 +13,17 @@ slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and 
 1. `slycbar state` prints one json object: `accounts` (each Claude account with `email`, `name`, `active`, `subscription`, `subscribed`, and `five`, `seven`, `fable` as `{pct, reset}`), `subscriptions` (every other agent account, as below), `sessions` (each running Claude session with `pid`, `name`, `dir`, `status`, `cpu`, `kb`), `resources.check` (`cpu`, `mem`, `disk`) and `resources.rows`.
 2. `slycbar refresh [email]` polls the usage of one Claude account, or of all.
 3. `slycbar resources` rereads cpu, memory and what can be closed; `slycbar scan` scans the disk. What can be freed is the `space-n-resources` skill.
-4. The tray keeps its state in the store: the `feeds` rows `state`, `resources`, `space`, `doctor`, the pid rows and `lock`, and the table `account_switches`. The one file is `~/.cache/slycbar/state.json`, the body of the `state` feed, which the widget reads.
+4. slycbar keeps plain files in `~/.slycbar` and no database: `accounts.json` (the accounts, their usage, the one in use and when each was left), `state/<name>` for `state`, `resources`, `space`, `doctor`, `subscriptions.usage`, the pids and `lock`, where the modification time says when it was read, and `statusline/<session>.json` with `<session>.tokens` for the status line. `SLYCBAR_DIR` moves the folder. `~/.cache/slycbar/state.json` is a copy of `state/state`, which the widget reads.
 
 ## Agent subscriptions
 
 `slycbar subscriptions [--json]` lists the agents where a plan was read, one row each with `agent`, `account`, `plan`, `limits` (each `{label, pct, reset}`), `path` (where the login was found), `note` and `live` (true when the agent has a usage api that `slycbar subscriptions refresh` asks). It reads where each login lives and never prints a token.
 
-`slycbar subscriptions refresh` asks the usage api of the agents that have one and stores the limits in the feed `subscriptions.usage`. It asks at most once in 180 s and prints `skipped, asked <n> s ago` inside that time. A failed reply keeps the old limits and records the error. Claude is not asked here, `slycbar refresh` does that.
+`slycbar subscriptions refresh` asks the usage api of the agents that have one and writes the limits to `~/.slycbar/state/subscriptions.usage`. It asks at most once in 180 s and prints `skipped, asked <n> s ago` inside that time. A failed reply keeps the old limits and records the error. Claude is not asked here, `slycbar refresh` does that.
 
 | Agent | Read from | Limits |
 | --- | --- | --- |
-| Claude | the keychain item `Claude Code-credentials` and the store, the plan from the store's plan and subscription | 5h, 7d and fable from the usage endpoint |
+| Claude | the keychain item `Claude Code-credentials` and `~/.slycbar/accounts.json`, the plan from its plan and subscription | 5h, 7d and fable from the usage endpoint |
 | Codex | `~/.codex/auth.json`, the plan from the id token's `chatgpt_plan_type`; a login with only an api key is left out | 5h and 7d from the usage api `https://chatgpt.com/backend-api/wham/usage`, called with the access token of `~/.codex/auth.json`; the newest `~/.codex/sessions` rollout is used when it is newer than the stored reply or no reply is stored |
 | Cursor | `cursorAuth/cachedEmail` and the membership `stripeMembershipType` in its `state.vscdb` | none: Cursor has no usage api and no local source, so the row says so in `note` |
 

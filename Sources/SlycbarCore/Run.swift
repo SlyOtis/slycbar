@@ -7,9 +7,8 @@ public enum SlycbarCore {
 	public static func run(_ args: [String]) -> Int32 {
 		let command = args.first ?? ""
 		let rest = Array(args.dropFirst())
-		Index.opening = { Tools.take($0) }
 		Base.prepare()
-		let code = switch command {
+		return switch command {
 		case "open": Tools.open()
 		case "state": State.state()
 		case "refresh": Accounts.refresh(rest.first ?? "")
@@ -31,6 +30,5 @@ public enum SlycbarCore {
 		case "help", "--help", "-h": { () -> Int32 in Base.say(usage); return 0 }()
 		default: Base.fail(usage, 2)
 		}
-		return code == 0 && (Index.opened?.refused == true) ? 1 : code
 	}
 }

@@ -29,6 +29,18 @@ extension State {
 		}
 	}
 
+	/// The status line record with the newest input. A record is never written before its input_at, so the ones written before the best are not read.
+	static func latest() -> Json? {
+		let files = Index.store.names("statusline").filter { $0.hasSuffix(".json") }.map { (name: "statusline/" + $0, at: Index.store.at("statusline/" + $0)) }.sorted { $0.at > $1.at }
+		var best: (row: Json, at: Double)?
+		for file in files {
+			if let best, best.at >= file.at { break }
+			let row = Index.store.json(file.name)
+			if let at = (row["input_at"] as? NSNumber)?.doubleValue, at > best?.at ?? 0 { best = (row, at) }
+		}
+		return best?.row
+	}
+
 	public static func state() -> Int32 {
 		Accounts.sync()
 		let fm = FileManager.default
@@ -44,28 +56,24 @@ extension State {
 				live[f[0]] = ["cpu": (Double(f[1]) ?? 0).rounded(), "kb": Double(f[2]) ?? 0]
 			}
 		}
-		guard let store = Index.open() else { return Base.fail("state: no store at \(Index.database)") }
 		var bar: Any = NSNull()
 		var barAt = 0.0
-		if let found = store.rows("SELECT dir, model, cost, duration_ms, context_pct, five_pct, five_reset, seven_pct, seven_reset, input_at FROM statusline_sessions WHERE input_at IS NOT NULL ORDER BY input_at DESC LIMIT 1").first {
-			func number(_ at: Int) -> Any {
-				(found[at] as? Int64).map { NSNumber(value: $0) } ?? (found[at] as? Double).map { NSNumber(value: $0) } ?? NSNull()
+		if let found = latest() {
+			func limit(_ key: String) -> Any {
+				found[key + "_pct"] != nil || found[key + "_reset"] != nil ? ["used_percentage": found[key + "_pct"] ?? NSNull(), "resets_at": found[key + "_reset"] ?? NSNull()] as Json : NSNull()
 			}
-			func limit(_ at: Int) -> Any {
-				found.has(at) || found.has(at + 1) ? ["used_percentage": number(at), "resets_at": number(at + 1)] as Json : NSNull()
-			}
-			bar = ["dir": found.has(0) ? found.text(0) : NSNull(), "model": found.has(1) ? found.text(1) : NSNull(), "cost": number(2), "ms": number(3), "ctx": number(4), "five": limit(5), "seven": limit(7)] as Json
-			barAt = found.real(9)
+			bar = ["dir": found["dir"] ?? NSNull(), "model": found["model"] ?? NSNull(), "cost": found["cost"] ?? NSNull(), "ms": found["duration_ms"] ?? NSNull(), "ctx": found["context_pct"] ?? NSNull(), "five": limit("five"), "seven": limit("seven")] as Json
+			barAt = (found["input_at"] as? NSNumber)?.doubleValue ?? 0
 		}
 		let active = Accounts.active()
-		let known = store.rows("SELECT email, name, org, plan, subscription, subscribed_at FROM accounts ORDER BY email")
-		let usage = Accounts.usages(store)
-		let accounts: [Json] = known.map { found in
-			let email = found.text(0)
-			var all: Json = ["name": found.text(1), "org": found.text(2), "plan": found.text(3), "subscription": found.text(4), "subscribed": found.text(5)]
+		let accounts: [Json] = Accounts.known().map { email, found in
+			var all: Json = [:]
+			for key in ["name", "org", "plan", "subscription", "subscribed"] {
+				all[key] = found[key] as? String ?? ""
+			}
 			all["email"] = email
 			all["active"] = email == active
-			for (key, value) in usage[email] as? Json ?? [:] {
+			for (key, value) in found["usage"] as? Json ?? [:] {
 				all[key] = value
 			}
 			if email == active, let from = bar as? Json, let five = from["five"] as? Json, barAt > (all["at"] as? Double ?? 0) {

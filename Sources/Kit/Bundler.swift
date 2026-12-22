@@ -1,5 +1,4 @@
 import Foundation
-import Store
 
 /// What slycbar install builds slycbar.app with: its Info.plist, the products placed and signed, the icon, the slybar link and the .env values.
 public enum Bundler {
@@ -52,11 +51,5 @@ public enum Bundler {
 			}
 		}
 		return given.keys.sorted().map { "<key>" + $0 + "</key><string>" + (given[$0] ?? "") + "</string>" }.joined()
-	}
-
-	/// A store a newer build has stepped further than this one knows is refused, so an older build is not installed over it.
-	public static func refused() -> Int32? {
-		guard let kept = Store(reading: Index.database), kept.version > (Store.cluster(Index.database) == nil ? Store.migrations.count : Store.tables.count) else { return nil }
-		return Base.fail("install: \(Index.database) is at step \(kept.version) and this build knows \(Store.cluster(Index.database) == nil ? Store.migrations.count : Store.tables.count), a build with a lower store step is not installed")
 	}
 }

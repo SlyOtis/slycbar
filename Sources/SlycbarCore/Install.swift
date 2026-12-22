@@ -49,7 +49,6 @@ enum Install {
 
 	static func slycbar() -> Int32 {
 		let fm = FileManager.default
-		if let refused = Bundler.refused() { return refused }
 		let app = Base.barApp
 		if Base.packed {
 			try? fm.createDirectory(atPath: (Side.bin as NSString).deletingLastPathComponent, withIntermediateDirectories: true)

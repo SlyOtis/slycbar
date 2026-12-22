@@ -1,4 +1,5 @@
 import Foundation
+import Store
 
 extension Bar {
 	func clock(_ secs: Double) -> String {
@@ -83,7 +84,10 @@ extension Bar {
 					running += 1
 				}
 			}
-			store?.exec("INSERT INTO statusline_sessions (session, agents_running, agents_at) VALUES (?, ?, ?) ON CONFLICT (session) DO UPDATE SET agents_running = excluded.agents_running, agents_at = excluded.agents_at", [sid, running, Int(time(nil))])
+			store.edit(Store.session(sid)) {
+				$0["agents_running"] = running
+				$0["agents_at"] = Int(time(nil))
+			}
 		}
 		guard let map else {
 			return []

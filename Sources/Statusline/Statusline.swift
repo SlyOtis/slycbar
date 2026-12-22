@@ -50,7 +50,7 @@ final class Bar {
 	let width: Int
 	let limit: Int
 	let tag = "\(getpid())"
-	lazy var store: Store? = Store(get("SLYCBAR_DB", home + "/.slycbar/slycbar.db"), wait: 250)
+	lazy var store = Store(get("SLYCBAR_DIR", home + Store.home))
 	var rows = ""
 	var launch: ((String, String) -> Void)?
 
@@ -237,11 +237,11 @@ final class Bar {
 		return FileManager.default.currentDirectoryPath
 	}
 
-	func fable(_ mail: String) -> (pct: String, reset: String) {
-		guard !mail.isEmpty, let row = store?.rows("SELECT fable_pct, fable_reset FROM account_usage WHERE email = ?", [mail]).first, row.has(0) || row.has(1) else {
+	func fable(_ known: [String: Any]) -> (pct: String, reset: String) {
+		guard let usage = known["usage"] as? [String: Any], let slot = usage["fable"] as? [String: Any] else {
 			return ("", "")
 		}
-		return (row.has(0) ? Jq.num(row.real(0)) : "", row.has(1) ? String(row.int(1)) : "")
+		return ((slot["pct"] as? Double).map { Jq.num($0) } ?? "", (slot["reset"] as? Int).map { String($0) } ?? "")
 	}
 
 	func background(_ tp: String, _ session: String) {
@@ -253,8 +253,9 @@ final class Bar {
 	}
 
 	func running(_ dir: String, _ session: String, _ since: Int, _ notes: [String: Double]) -> Int {
-		if let row = held(session), row.has(3), time(nil) - row.int(3) < 30 {
-			return row.int(2)
+		let kept = record(session)
+		if let at = kept["agents_at"] as? Int, time(nil) - at < 30 {
+			return kept["agents_running"] as? Int ?? 0
 		}
 		var n = 0
 		let sub = dir + "/subagents/"
@@ -302,8 +303,15 @@ final class Bar {
 			func number(_ key: String) -> Double? {
 				v(key).isEmpty ? nil : strtod(v(key), nil)
 			}
-			store?.exec("INSERT INTO statusline_sessions (session, dir, model, cost, duration_ms, context_pct, five_pct, five_reset, seven_pct, seven_reset, input_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session) DO UPDATE SET dir = excluded.dir, model = excluded.model, cost = excluded.cost, duration_ms = excluded.duration_ms, context_pct = excluded.context_pct, five_pct = excluded.five_pct, five_reset = excluded.five_reset, seven_pct = excluded.seven_pct, seven_reset = excluded.seven_reset, input_at = excluded.input_at",
-				[session, v("cwd").isEmpty ? nil : v("cwd"), v("model").isEmpty ? nil : v("model"), number("cost"), number("dur"), number("pct"), number("rl5"), number("rs5"), number("rl7"), number("rs7"), Date().timeIntervalSince1970])
+			store.edit(Store.session(session)) {
+				for key in ["dir": "cwd", "model": "model"] {
+					$0[key.key] = v(key.value).isEmpty ? nil : v(key.value)
+				}
+				for key in ["cost": "cost", "duration_ms": "dur", "context_pct": "pct", "five_pct": "rl5", "five_reset": "rs5", "seven_pct": "rl7", "seven_reset": "rs7"] {
+					$0[key.key] = number(key.value)
+				}
+				$0["input_at"] = Date().timeIntervalSince1970
+			}
 		}
 
 		let git = ["-C", cwd, "--no-optional-locks"]
@@ -357,11 +365,13 @@ final class Bar {
 		cell("worktree", v("wt"), 135)
 		cell("pr", v("pr").isEmpty ? "" : "#" + v("pr") + (v("prstate").isEmpty ? "" : " " + v("prstate")), 172)
 		var acct = "start"
-		var mail = ""
-		if let pid = store?.rows("SELECT body FROM feeds WHERE name = 'pid'").first?.text(0), Sys.alive(pid) {
-			if let one = store?.rows("SELECT name, email FROM accounts WHERE active").first {
-				acct = one.text(0)
-				mail = one.text(1)
+		var account: [String: Any] = [:]
+		let pid = store.text(Store.state("pid"))
+		if !pid.isEmpty, Sys.alive(pid) {
+			let file = store.json(Store.accounts)
+			if let one = (file["accounts"] as? [String: Any])?[file["active"] as? String ?? ""] as? [String: Any] {
+				acct = one["name"] as? String ?? ""
+				account = one
 			} else {
 				acct = "on"
 			}
@@ -391,18 +401,15 @@ final class Bar {
 			let got = scan(tp, session, limit)
 			scanned = got.sum
 			if got.code == 2 {
-				let scanner = held(session).flatMap { $0.has(1) ? String($0.int(1)) : nil } ?? ""
+				let scanner = (record(session)["scanner"] as? Int).map(String.init) ?? ""
 				if scanner.isEmpty || !Sys.alive(scanner) {
 					background(tp, session)
 				}
-				scanned = held(session).flatMap { $0.has(4) ? String(format: "%.0f %.0f", $0.real(4), $0.real(5)) + " …" : nil } ?? ""
+				scanned = counted(session).map { $0 + " …" } ?? ""
 			}
 		}
 
-		var mode = ""
-		if let row = held(session), row.has(0) {
-			mode = row.text(0)
-		}
+		let mode = record(session)["mode"] as? String ?? ""
 
 		row()
 		switch mode {
@@ -452,7 +459,7 @@ final class Bar {
 			cell("time", duration(ms / 1000), 37, "R", "time", duration(ms / 1000, true))
 		}
 		let now = Int(get("SLYCBAR_NOW")) ?? time(nil)
-		let extra = fable(mail)
+		let extra = fable(account)
 		var a = ""
 		p = 0
 		for one in [v("rl5"), v("rl7"), extra.pct].map({ Sys.chop($0) }) where !one.isEmpty {
@@ -480,12 +487,13 @@ final class Bar {
 			let since = started(body)
 			var shells = 0
 			var notes: [String: Double] = [:]
-			for row in store?.rows("SELECT id, kind, launched_at, status, status_at FROM statusline_background WHERE session = ? ORDER BY place", [session]) ?? [] {
-				if row.text(1) == "shell" && row.text(3).isEmpty && epoch(Array(row.text(2).utf8)) >= Double(since) {
+			for row in record(session)["background"] as? [[String: String]] ?? [] {
+				let status = row["status"] ?? ""
+				if row["kind"] == "shell" && status.isEmpty && epoch(Array((row["launched_at"] ?? "").utf8)) >= Double(since) {
 					shells += 1
 				}
-				if !row.text(3).isEmpty {
-					notes[row.text(0)] = epoch(Array(row.text(4).utf8))
+				if !status.isEmpty {
+					notes[row["id"] ?? ""] = epoch(Array((row["status_at"] ?? "").utf8))
 				}
 			}
 			if shells > 0 {

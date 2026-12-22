@@ -19,15 +19,34 @@ public enum Accounts {
 		return false
 	}
 
+	static var all: Json { Index.store.json(Store.accounts)["accounts"] as? Json ?? [:] }
+
+	/// The known accounts by email, each with its name, org, plan, subscription, subscribed and usage.
+	public static func known() -> [(email: String, row: Json)] {
+		all.keys.sorted().map { ($0, all[$0] as? Json ?? [:]) }
+	}
+
+	/// Changes the row of an account; add makes one that is not there yet.
+	static func change(_ email: String, add: Bool = false, _ body: (inout Json) -> Void) {
+		Index.store.edit(Store.accounts) { file in
+			var all = file["accounts"] as? Json ?? [:]
+			guard add || all[email] != nil else { return }
+			var row = all[email] as? Json ?? [:]
+			body(&row)
+			all[email] = row
+			file["accounts"] = all
+		}
+	}
+
 	static func held(_ email: String) -> Bool {
-		guard let away = Index.open()?.rows("SELECT CAST(EXTRACT(EPOCH FROM at) AS bigint) FROM account_switches WHERE id > (SELECT max(id) FROM account_switches WHERE email = ?) ORDER BY id LIMIT 1", [email]).first?.int(0) else { return false }
+		guard let left = ((all[email] as? Json)?["left"] as? NSNumber)?.intValue else { return false }
 		let format = DateFormatter()
 		format.locale = Locale(identifier: "en_US_POSIX")
 		format.dateFormat = "EEE MMM d HH:mm:ss yyyy"
 		return Base.run("/bin/ps", ["-axo", "lstart=,comm="]).out.split(separator: "\n").contains { line in
 			let words = line.split(separator: " ")
 			guard words.count > 5, words.last == "claude", let start = format.date(from: words.prefix(5).joined(separator: " ")) else { return false }
-			return Int(start.timeIntervalSince1970) < away
+			return Int(start.timeIntervalSince1970) < left
 		}
 	}
 
@@ -46,23 +65,33 @@ public enum Accounts {
 	}
 
 	public static func name(_ email: String) -> String {
-		Index.open()?.rows("SELECT name FROM accounts WHERE email = ?", [email]).first?.text(0) ?? email
+		(all[email] as? Json)?["name"] as? String ?? email
 	}
 
+	/// Marks the account in use, and stamps the one before it with when it was left.
 	static func mark(_ email: String) {
-		Index.open()?.exec("UPDATE accounts SET active = (email = ?1) WHERE active <> (email = ?1)", [email])
+		guard Index.store.json(Store.accounts)["active"] as? String != email else { return }
+		Index.store.edit(Store.accounts) { file in
+			var all = file["accounts"] as? Json ?? [:]
+			if let was = file["active"] as? String, was != email, var row = all[was] as? Json {
+				row["left"] = Int(Base.now)
+				all[was] = row
+			}
+			if var row = all[email] as? Json {
+				row["left"] = nil
+				all[email] = row
+			}
+			file["accounts"] = all
+			file["active"] = email
+		}
 	}
 
 	static func remember(_ email: String, _ oauth: Json, _ account: Json) {
 		keep(Base.store, email, Base.text(["claudeAiOauth": oauth, "oauthAccount": account]))
-		Index.open()?.exec("INSERT INTO accounts (email, name, org, plan) VALUES (?, ?, ?, ?) ON CONFLICT (email) DO UPDATE SET name = excluded.name, org = excluded.org, plan = excluded.plan",
-			[email, account["displayName"] as? String ?? account["fullName"] as? String ?? email, account["organizationName"] as? String ?? "", account["planDisplayName"] as? String ?? ""])
-	}
-
-	static func switched(_ email: String) {
-		guard !email.isEmpty, let store = Index.open() else { return }
-		if store.rows("SELECT email FROM account_switches ORDER BY id DESC LIMIT 1").first?.text(0) != email {
-			store.exec("INSERT INTO account_switches (email, at) VALUES (?, ?)", [email, Base.stamp()])
+		change(email, add: true) {
+			$0["name"] = account["displayName"] as? String ?? account["fullName"] as? String ?? email
+			$0["org"] = account["organizationName"] as? String ?? ""
+			$0["plan"] = account["planDisplayName"] as? String ?? ""
 		}
 	}
 
@@ -99,51 +128,20 @@ public enum Accounts {
 			remember(email, oauth, account)
 			fresh = email
 		}
-		switched(email)
 		mark(email)
 		return fresh
 	}
 
-	public static let usageColumns = "email, five_pct, five_reset, seven_pct, seven_reset, fable_pct, fable_reset, credits_pct, credits_used, credits_limit, credits_currency, credits_places, polled_at, due, retry, wait, error"
-
-	public static func usages(_ store: Store) -> Json {
-		var all: Json = [:]
-		for found in store.rows("SELECT \(usageColumns) FROM account_usage") {
-			func number(_ at: Int) -> Any {
-				(found[at] as? Int64).map { NSNumber(value: $0) } ?? (found[at] as? Double).map { NSNumber(value: $0) } ?? NSNull()
-			}
-			func slot(_ at: Int) -> Any {
-				found.has(at) || found.has(at + 1) ? ["pct": number(at), "reset": number(at + 1)] as Json : NSNull()
-			}
-			var row: Json = [:]
-			if found.has(12) {
-				row = ["five": slot(1), "seven": slot(3), "fable": slot(5), "at": number(12), "error": found.has(16) ? found.text(16) : NSNull(), "retry": number(14), "wait": number(15), "due": number(13),
-					"credits": found.has(10) ? ["pct": number(7), "used": number(8), "limit": number(9), "currency": found.text(10), "places": number(11)] as Json : NSNull()]
-			} else {
-				for (key, at) in [("due", 13), ("retry", 14), ("wait", 15)] where found.has(at) { row[key] = number(at) }
-				if found.has(16) { row["error"] = found.text(16) }
-			}
-			all[found.text(0)] = row
-		}
-		return all
+	static func usage(_ email: String) -> Json {
+		(all[email] as? Json)?["usage"] as? Json ?? [:]
 	}
 
-	public static func values(_ email: String, _ row: Json) -> [Any?] {
-		func slot(_ key: String) -> [Any?] {
-			let one = row[key] as? Json
-			return [(one?["pct"] as? NSNumber)?.doubleValue, (one?["reset"] as? NSNumber)?.int64Value]
+	static func usage(_ email: String, _ body: (inout Json) -> Void) {
+		change(email) {
+			var row = $0["usage"] as? Json ?? [:]
+			body(&row)
+			$0["usage"] = row
 		}
-		let credits = row["credits"] as? Json
-		return [email] + slot("five") + slot("seven") + slot("fable") + [(credits?["pct"] as? NSNumber)?.doubleValue, (credits?["used"] as? NSNumber)?.doubleValue, (credits?["limit"] as? NSNumber)?.doubleValue,
-			credits?["currency"] as? String, (credits?["places"] as? NSNumber)?.int64Value, (row["at"] as? NSNumber)?.int64Value, (row["due"] as? NSNumber)?.int64Value, (row["retry"] as? NSNumber)?.int64Value,
-			(row["wait"] as? NSNumber)?.int64Value, row["error"] as? String]
-	}
-
-	static func usage(_ email: String, _ change: (inout Json) -> Void) {
-		guard let store = Index.open() else { return }
-		var row = usages(store)[email] as? Json ?? [:]
-		change(&row)
-		store.exec("INSERT INTO account_usage (\(usageColumns)) VALUES (" + usageColumns.components(separatedBy: ", ").map { _ in "?" }.joined(separator: ", ") + ") ON CONFLICT (email) DO UPDATE SET " + usageColumns.components(separatedBy: ", ").dropFirst().map { "\($0) = excluded.\($0)" }.joined(separator: ", "), values(email, row))
 	}
 
 	static func token(_ email: String) -> String? {
@@ -155,7 +153,7 @@ public enum Accounts {
 			usage(email) { $0["due"] = Int(exp / 1000 - 1800) }
 			return access
 		}
-		let row = Index.open().flatMap { usages($0)[email] as? Json } ?? [:]
+		let row = usage(email)
 		if (row["retry"] as? Double ?? 0) > now {
 			return exp > now * 1000 ? access : nil
 		}
@@ -223,7 +221,10 @@ public enum Accounts {
 			return
 		}
 		if let org = Base.parse(ask("profile", token).text)?["organization"] as? Json {
-			Index.open()?.exec("UPDATE accounts SET subscription = ?, subscribed_at = ? WHERE email = ?", [org["subscription_status"] as? String ?? "", org["subscription_created_at"] as? String ?? "", email])
+			change(email) {
+				$0["subscription"] = org["subscription_status"] as? String ?? ""
+				$0["subscribed"] = org["subscription_created_at"] as? String ?? ""
+			}
 		}
 		let scoped = (all["limits"] as? [Json] ?? []).first { ((($0["scope"] as? Json)?["model"] as? Json)?["display_name"] as? String) == "Fable" }
 		var credits: Any = NSNull()
@@ -250,7 +251,7 @@ public enum Accounts {
 		_ = Base.lock("lock", wait: true, stale: 60)
 		defer { Base.unlock("lock") }
 		_ = save()
-		for email in only.isEmpty ? (Index.open()?.rows("SELECT email FROM accounts ORDER BY email").map { $0.text(0) } ?? []) : [only] {
+		for email in only.isEmpty ? known().map(\.email) : [only] {
 			poll(email)
 		}
 		return 0
@@ -269,7 +270,6 @@ public enum Accounts {
 		let user = owner()
 		keep(Base.main, user.isEmpty ? NSUserName() : user, Base.text(main))
 		Base.edit(Base.config) { $0["oauthAccount"] = stored["oauthAccount"] ?? NSNull() }
-		switched(email)
 		mark(email)
 		poll(email)
 		return 0
@@ -337,7 +337,11 @@ public enum Accounts {
 			return Base.fail("switch away from \(email) before forgetting it")
 		}
 		Base.run("/usr/bin/security", ["delete-generic-password", "-s", Base.store, "-a", email])
-		Index.open()?.exec("DELETE FROM accounts WHERE email = ?", [email])
+		Index.store.edit(Store.accounts) { file in
+			var all = file["accounts"] as? Json ?? [:]
+			all[email] = nil
+			file["accounts"] = all
+		}
 		return 0
 	}
 }

@@ -56,16 +56,13 @@ public enum Subscriptions {
 	}
 
 	static func claude() -> [Found] {
-		guard let store = Index.open() else { return [] }
-		let usage = Accounts.usages(store)
-		return store.rows("SELECT email, plan, subscription FROM accounts ORDER BY email").map { row in
-			let email = row.text(0)
-			let held = usage[email] as? Json ?? [:]
+		Accounts.known().map { email, row in
+			let held = row["usage"] as? Json ?? [:]
 			func limit(_ key: String, _ label: String) -> Limit? {
 				guard let slot = held[key] as? Json else { return nil }
 				return Limit(label: label, pct: (slot["pct"] as? NSNumber)?.doubleValue, reset: (slot["reset"] as? NSNumber)?.doubleValue)
 			}
-			let plan = [row.text(1), row.text(2)].first { !$0.isEmpty } ?? ""
+			let plan = [row["plan"], row["subscription"]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
 			return Found(agent: "Claude", account: email, plan: plan, limits: [limit("five", "5h"), limit("seven", "7d"), limit("fable", "fable")].compactMap { $0 }, path: "keychain " + Base.main)
 		}
 	}

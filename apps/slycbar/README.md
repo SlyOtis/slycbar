@@ -32,7 +32,7 @@ With brew:
 brew install --cask slyotis/slytech/slycbar
 ```
 
-It needs Apple silicon, macOS 14 or later and the `postgresql@18` formula; on a fresh Homebrew run `brew trust slyotis/slytech` first. From a checkout:
+It needs Apple silicon and macOS 14 or later; on a fresh Homebrew run `brew trust slyotis/slytech` first. From a checkout:
 
 ```
 git clone https://github.com/SlyOtis/slycbar.git
