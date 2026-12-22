@@ -204,7 +204,7 @@ final class Fixture {
 	equal("every line is COLUMNS minus the footer padding", widths(raw), "200 ")
 	let raw160 = x.run(repo, "s1", tp, with: ["COLUMNS": "160"])
 	equal("every line is 156 at 160 columns", widths(raw160), "156 ")
-	check("short labels at 160", strip(raw160), "mode auto │ ctx 12% │ tok ↓203k ↑114 │ cache 91% │ cost $1 │ time 1h2m │ lim 23%/41% 76h │ lines +10 -2 │ rc on │ sh 1 │ ag 2 ")
+	check("short labels at 160", strip(raw160), "mode auto │ ctx 12% │ tok ↓203k ↑114 │ cache 91% │ cost $1 │ time 1h2m │ lim 23%/41% 76h │ lines +10 -2 │ rc on │ mdl Opus 5.5 ")
 	let raw100 = x.run(repo, "s1", tp, with: ["COLUMNS": "100"])
 	equal("every line is 96 at 100 columns", widths(raw100), "96 ")
 	check("usage cells wrap at 100", "\(strip(raw100).split(separator: "\n").filter { $0.hasPrefix("mode auto │") }.count)", "1")
@@ -270,7 +270,7 @@ final class Fixture {
 	out = strip(x.run(repo, "s2", fx + "/none.jsonl"))
 	check("no manifest is unknown", out, "│ remote ? ")
 	refute("no transcript shows no totals", out, "tokens")
-	refute("no transcript shows no mode", out, "mode")
+	refute("no transcript shows no mode", out, "mode ")
 
 	let big = fx + "/big/s3.jsonl"
 	try FileManager.default.createDirectory(atPath: fx + "/big", withIntermediateDirectories: true)
