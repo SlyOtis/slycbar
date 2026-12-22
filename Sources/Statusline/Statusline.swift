@@ -128,23 +128,6 @@ final class Bar {
 		return h > 0 ? "\(h)h \(m)m \(s)s" : m > 0 ? "\(m)m \(s)s" : "\(s)s"
 	}
 
-	func epoch(_ s: [UInt8]) -> Double {
-		if s.isEmpty {
-			return 0
-		}
-		func n(_ at: Int, _ len: Int) -> Double {
-			at - 1 < s.count ? strtod(s[(at - 1)..<min(at - 1 + len, s.count)].text, nil) : 0
-		}
-		var y = n(1, 4)
-		var m = n(6, 2)
-		if m <= 2 {
-			y -= 1
-			m += 12
-		}
-		let days = 365 * y + (y / 4).rounded(.towardZero) - (y / 100).rounded(.towardZero) + (y / 400).rounded(.towardZero) + ((153 * (m - 3) + 2) / 5).rounded(.towardZero) + n(9, 2) - 719469
-		return days * 86400 + n(12, 2) * 3600 + n(15, 2) * 60 + n(18, 2)
-	}
-
 	func after(_ hay: [UInt8], _ key: String) -> [Int] {
 		let key = Array(key.utf8)
 		var out: [Int] = []
@@ -189,20 +172,6 @@ final class Bar {
 			}
 			return j > at + 1 && j < body.count && body[j] == 34
 		}
-	}
-
-	func started(_ body: [UInt8]) -> Int {
-		var value = 0
-		for at in after(body, "\"startedAt\":") {
-			var j = at
-			while j < body.count && body[j] >= 48 && body[j] <= 57 {
-				j += 1
-			}
-			if j > at {
-				value = Int(body[at..<j].text) ?? 0
-			}
-		}
-		return value / 1000
 	}
 
 	func fresh() -> [String: String] {
@@ -250,40 +219,6 @@ final class Bar {
 		} else {
 			_ = Sys.spawn(Bundle.main.executablePath ?? CommandLine.arguments[0], ["slybar", "statusline", "--scan", tp, session], env, nil)
 		}
-	}
-
-	func running(_ dir: String, _ session: String, _ since: Int, _ notes: [String: Double]) -> Int {
-		let kept = record(session)
-		if let at = kept["agents_at"] as? Int, time(nil) - at < 30 {
-			return kept["agents_running"] as? Int ?? 0
-		}
-		var n = 0
-		let sub = dir + "/subagents/"
-		let mark = Array("\"type\":\"assistant\"".utf8)
-		for name in Sys.names(sub, "agent-", ".meta.json") {
-			let log = sub + name.dropLast(10) + ".jsonl"
-			guard let meta = Sys.info(sub + name), meta.time >= since, let st = Sys.info(log), st.file else {
-				continue
-			}
-			if let note = notes[String(name.dropFirst(6).dropLast(10))], note >= Double(st.time - 2) {
-				continue
-			}
-			var last: [UInt8] = []
-			let fd = open(log, O_RDONLY)
-			if fd >= 0 {
-				var buf = [UInt8](repeating: 0, count: 65536)
-				let got = pread(fd, &buf, buf.count, off_t(max(st.size - 65536, 0)))
-				close(fd)
-				for line in buf[0..<max(got, 0)].split(separator: 10) where Array(line).find(mark) != nil {
-					last = Array(line)
-				}
-			}
-			if last.find(Array("\"stop_reason\":\"end_turn\"".utf8)) != nil || last.find(Array("\"name\":\"SubagentHandback\"".utf8)) != nil {
-				continue
-			}
-			n += 1
-		}
-		return n
 	}
 
 	func table() -> [UInt8] {
@@ -483,32 +418,9 @@ final class Bar {
 		} else {
 			let body = Sys.read(m) ?? []
 			cell("remote", bridged(body) ? "on" : "off", bridged(body) ? 34 : 246, "R", "rc")
-			let pid = Int(Sys.leaf(m).dropLast(5)) ?? -1
-			let since = started(body)
-			var shells = 0
-			var notes: [String: Double] = [:]
-			for row in record(session)["background"] as? [[String: String]] ?? [] {
-				let status = row["status"] ?? ""
-				if row["kind"] == "shell" && status.isEmpty && epoch(Array((row["launched_at"] ?? "").utf8)) >= Double(since) {
-					shells += 1
-				}
-				if !status.isEmpty {
-					notes[row["id"] ?? ""] = epoch(Array((row["status_at"] ?? "").utf8))
-				}
-			}
-			if shells > 0 {
-				var open = 0
-				let mark = Array("shell-snapshots".utf8)
-				for line in Sys.finish(Sys.start("ps", ["-o", "ppid=,command=", "-ax"], env)).out.split(separator: 10) {
-					let one = Array(line)
-					if Int(one.split(separator: 32).first.map { Array($0).text } ?? "") == pid && one.find(mark) != nil {
-						open += 1
-					}
-				}
-				shells = min(shells, open)
-			}
-			cell("shells", "\(shells)", 37, "R", "sh")
-			cell("agents", "\(running(dir, session, since, notes))", 37, "R", "ag")
+		}
+		if !v("model").isEmpty {
+			cell("model", v("model"), 37, "R", "mdl")
 		}
 		return Table.render(Array(rows.utf8), width)
 	}

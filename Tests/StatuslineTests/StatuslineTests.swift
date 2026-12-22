@@ -165,16 +165,6 @@ final class Fixture {
 	x.touch(x.sub + "/agent-eee.meta.json", now - 7200)
 	x.add(tp, "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"\(x.iso(now - 300))\",\"content\":\"<task-notification><task-id>ddd</task-id><status>killed</status></task-notification>\"}\n")
 
-	let shell = Process()
-	shell.executableURL = URL(fileURLWithPath: "/bin/bash")
-	shell.arguments = ["-c", "sleep 60; : shell-snapshots"]
-	try shell.run()
-	defer {
-		if shell.isRunning {
-			shell.terminate()
-		}
-	}
-
 	x.put(fx + "/sessions/\(me).json", "{\"pid\":\(me),\"sessionId\":\"s1\",\"startedAt\":\(now - 3600)000,\"bridgeSessionId\":\"session_x\"}")
 
 	let raw = x.run(repo, "s1", tp)
@@ -204,9 +194,8 @@ final class Fixture {
 	try FileManager.default.removeItem(atPath: x.cache + "/context")
 	refute("no project dir", out, "project")
 	refute("no board", out, "board")
-	refute("no model row", out, "Opus")
 	refute("no agents activity row", out, "Reading")
-	check("usage cells in one row at 204", out, "mode auto │ context 12% of 200k │ tokens ↓203.2k ↑114 │ cache 91% warm │ cost $1.23 │ time 1h 2m 3s │ limits 23%/41% 76h │ lines +10 -2 │ remote on │ shells 1 │ agents 2 ")
+	check("usage cells in one row at 204", out, "mode auto │ context 12% of 200k │ tokens ↓203.2k ↑114 │ cache 91% warm │ cost $1.23 │ time 1h 2m 3s │ limits 23%/41% 76h │ lines +10 -2 │ remote on │ model Opus 5.5 ")
 	refute("no powerline glyph", raw, "\u{e0b0}")
 	check("thin cell dividers", out, "┬")
 	check("dim dividers", raw, "\u{1b}[2m─")
@@ -270,17 +259,6 @@ final class Fixture {
 	equal("agent panel row with more information", strip(content["t1"] ?? ""), "Explore · Reading running_tasks in slycbar.sh · 2m 5s · 288.2k tok 28…")
 	check("finished agent row says so", strip(content["t2"] ?? ""), "fork · Old task · 30s · 5 tok · completed")
 	check("panel rows fit the panel width", widths((content["t1"] ?? "") + "\n" + (content["t2"] ?? "")), "41 70 ")
-	out = strip(x.run(repo, "s1", tp))
-	check("agents count from the panel feed", out, "│ agents 1 ")
-	x.store.edit(Store.session("s1")) { $0["agents_at"] = now - 120 }
-	out = strip(x.run(repo, "s1", tp))
-	check("stale panel feed falls back to transcripts", out, "│ agents 2 ")
-
-	shell.terminate()
-	shell.waitUntilExit()
-	out = strip(x.run(repo, "s1", tp))
-	check("shell count capped by live shells", out, "│ shells 0 │")
-
 	x.put(fx + "/sessions/\(me).json", "{\"pid\":\(me),\"sessionId\":\"s1\",\"startedAt\":\(now - 3600)000,\"bridgeSessionId\":null}")
 	out = strip(x.run(repo, "s1", tp))
 	check("remote control off", out, "│ remote off │")
@@ -288,7 +266,6 @@ final class Fixture {
 	x.put(fx + "/sessions/999999.json", "{\"pid\":999999,\"sessionId\":\"s9\",\"bridgeSessionId\":\"session_y\"}")
 	out = strip(x.run(repo, "s9", tp))
 	check("dead process manifest is unknown", out, "│ remote ? ")
-	refute("no live process, no shells or agents", out, "shells")
 
 	out = strip(x.run(repo, "s2", fx + "/none.jsonl"))
 	check("no manifest is unknown", out, "│ remote ? ")
