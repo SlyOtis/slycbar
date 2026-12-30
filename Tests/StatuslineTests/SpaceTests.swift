@@ -95,6 +95,8 @@ import Testing
 		file(fx + "/listed/a")
 		file(fx + "/Pictures/Photos.photoslibrary/a")
 		file(fx + "/out/big/a", days: 30)
+		file(fx + "/busy/sub/a")
+		file(fx + "/Projects/grp/live/src/a")
 
 		setenv("HOME", fx, 1)
 		unsetenv("SPACE_PROJECTS")
@@ -106,18 +108,21 @@ import Testing
 			(15 * g, "/Library/Application Support/Epic/Engine"), (6 * g, "/Library/Application Support/com.apple.thing"),
 			(10 * g, "/.tool"), (5 * g, "/.tool/one"), (4 * g, "/.tool/two"), (g / 2, "/.tool/small"), (3 * g, "/listed"),
 			(40 * g, "/Pictures"), (40 * g, "/Pictures/Photos.photoslibrary"),
-			(9 * g, "/out/big"),
+			(9 * g, "/out/big"), (4 * g, "/busy"), (6 * g, "/Projects/grp/live"), (5 * g, "/Projects/grp/live/src"),
 		].map { (kb: "\($0.0)", path: fx + $0.1) }
 		w.claimed = [fx + "/listed"]
+		w.active = [fx + "/busy/sub", fx + "/Projects/grp/live"]
 		var rows: [Space.Row] = []
 		w.large([fx, fx + "/out"], []) { rows.append($0) }
 		let group = Dictionary(rows.map { ($0.target, $0.group) }, uniquingKeysWith: { a, _ in a })
 
-		#expect(Set(group.keys) == Set(["/Projects/grp/backup", "/Projects/grp/repo/data", "/Library/Application Support/Epic", "/.tool/one", "/.tool/two", "/out/big"].map { fx + $0 }))
+		#expect(Set(group.keys) == Set(["/Projects/grp/backup", "/Projects/grp/repo/data", "/Library/Application Support/Epic", "/.tool/one", "/.tool/two", "/out/big", "/busy", "/Projects/grp/live"].map { fx + $0 }))
 		#expect(group[fx + "/Projects/grp/backup"] == "large folders")
 		#expect(group[fx + "/.tool/one"] == "large folders")
 		#expect(group[fx + "/.tool/two"] == "recent large folders")
 		#expect(group[fx + "/Projects/grp/repo/data"] == "recent large folders")
+		#expect(group[fx + "/busy"] == "large folders in use")
+		#expect(group[fx + "/Projects/grp/live"] == "large folders in use")
 		#expect(rows.allSatisfy { $0.kind == "data" && $0.action == "rm" })
 		#expect(rows.first?.target == fx + "/Library/Application Support/Epic")
 		#expect(rows.first?.why.hasPrefix("application data of Epic") == true)

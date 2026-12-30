@@ -174,6 +174,7 @@ extension Space {
 		("folders", "gone for good"),
 		("large folders", "gone for good unless something builds or downloads it again"),
 		("recent large folders", "written lately or too large to tell, gone for good unless something builds or downloads it again"),
+		("large folders in use", "a process or a claude session works in it now, that work breaks and the folder is gone for good"),
 		("unpushed projects", "work that is on no remote is gone for good"),
 		("", ""),
 	]

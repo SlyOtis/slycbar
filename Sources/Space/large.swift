@@ -140,9 +140,10 @@ extension Work {
 		return root
 	}
 
-	/// Every folder over `big` megabytes under the roots that no row above covers and no process works in, as deep as the walk sized it.
+	/// Every folder over `big` megabytes under the roots that no row above covers, as deep as the walk sized it. One a process or a running
+	/// claude session works in is listed under `large folders in use`, so nothing large is left out.
 	/// A folder is split into its large children when two or more of them hold four fifths of it, when it is a place things are kept in rather than a thing,
-	/// when git tracks files in it, and when a process, a session or a row above has a part of it.
+	/// when git tracks files in it, and when a row above, or a process or session while the walk sized its children, has a part of it.
 	func large(_ roots: [String], _ held: Set<String>, _ emit: Emit) {
 		let least = big * 1024
 		var kids: [String: [(kb: Int, path: String)]] = [:]
@@ -169,30 +170,44 @@ extension Work {
 				if name == ".git" || never.contains(p) || hit(Work.bundles, name) || hit(Work.apple, name) || hit(Work.engine, p) { continue }
 				if dir == home + "/Library", !Work.library.contains(name) { continue }
 				if claimed.contains(where: { p == $0 || starts(slash, $0 + "/") }) { continue }
-				if live.contains(where: { p.contains("/" + $0) }) || deep.contains(where: { starts(slash, $0 + "/") }) { continue }
-				var split = kept.contains(p) || (dir == projects && !exists(p + "/.git"))
-					|| claimed.contains { starts($0, slash) } || active.contains { starts($0 + "/", slash) }
-					|| held.contains { starts($0, slash) } || commands.contains { $0.contains(slash) }
+				var split = kept.contains(p) || (dir == projects && !exists(p + "/.git")) || claimed.contains { starts($0, slash) }
 				if !split {
 					let root = repo(p, &repos)
 					split = root == p || (!root.isEmpty && tracked(p))
 				}
-				if !split {
-					let inner = kids[p] ?? []
-					split = (inner.count > 1 && inner.reduce(0) { $0 + $1.kb } * 5 >= c.kb * 4) || live.contains { exists(slash + $0) || exists(slash + $0 + ".jsonl") } || hit(Work.temp, p)
-				}
 				if split {
+					visit(p)
+					continue
+				}
+				let what = hit(Work.temp, dirname(dir)) ? "scratch folder of a claude session for \(basename(dir))"
+					: hit(Work.temp, dir) ? "scratch folders of claude sessions for \(name)"
+					: data.contains(dir) ? "application data of \(name), its settings and state go with it" : "\(name) in \(short(dir))"
+				let own = access(dir, W_OK) == 0
+				let inner = kids[p] ?? []
+				var use = live.contains { p.contains("/" + $0) } ? "a claude session that runs owns it" : deep.first { starts(slash, $0 + "/") }.map { "a process or claude session works in \(short($0))" }
+				if use == nil {
+					let part = live.contains { exists(slash + $0) || exists(slash + $0 + ".jsonl") } ? "a claude session that runs has a part of it"
+						: commands.contains { $0.contains(slash) } ? "a process runs from it"
+						: held.contains { starts($0, slash) } ? "a process holds files in it"
+						: active.contains { starts($0 + "/", slash) } ? "a process or claude session works in it" : nil
+					if part != nil, hit(Work.temp, p) || (inner.count > 1 && inner.reduce(0) { $0 + $1.kb } * 5 >= c.kb * 4) {
+						visit(p)
+						continue
+					}
+					use = part
+				}
+				if let use {
+					emit(row("data", "\(c.kb)", own ? "rm" : "run", own ? p : "sudo rm -rf " + quoted([p]), "\(what), in use, \(use)", "large folders in use"))
+					continue
+				}
+				if hit(Work.temp, p) || (inner.count > 1 && inner.reduce(0) { $0 + $1.kb } * 5 >= c.kb * 4) {
 					visit(p)
 					continue
 				}
 				let aged = sh("find", [p, "-type", "f", "-newer", ref, "-print", "-quit"], limit: limit / 3)
 				let recent = !aged.out.isEmpty
 				let unread = !recent && aged.code > 128
-				let what = hit(Work.temp, dirname(dir)) ? "scratch folder of a closed claude session for \(basename(dir))"
-					: hit(Work.temp, dir) ? "scratch folders of closed claude sessions for \(name)"
-					: data.contains(dir) ? "application data of \(name), its settings and state go with it" : "\(name) in \(short(dir))"
 				let age = recent ? "written in the last \(unused) days" : unread ? "too large to read its age in \(Int(limit / 3))s" : "nothing written for \(unused) days"
-				let own = access(dir, W_OK) == 0
 				emit(row("data", "\(c.kb)", own ? "rm" : "run", own ? p : "sudo rm -rf " + quoted([p]), "\(what), \(age), no process works in it", recent || unread ? "recent large folders" : "large folders"))
 			}
 		}
