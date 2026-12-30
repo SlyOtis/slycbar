@@ -55,8 +55,13 @@ extension Work {
 		guarded = below(roots, par)
 	}
 
-	func candidates(_ days: String, _ emit: Emit) throws {
+	func candidates(_ days: String, _ each: Emit) throws {
 		let days = days.isEmpty ? "\(stale)" : days
+		claimed = []
+		func emit(_ r: Space.Row) {
+			if r.action == "rm" { claimed.append(r.target) }
+			each(r)
+		}
 		watch()
 		shield()
 
@@ -89,6 +94,7 @@ extension Work {
 
 		try tree()
 		let builds = build(days, show: false)
+		claimed += builds.map { $0.dir }
 		for b in builds where b.state == "stale" {
 			if inuse(dirname(b.dir)) || tracked(b.dir) { continue }
 			emit(row("stale", b.kb, "rm", b.dir, "build folder of a project untouched for \(days) days", "build folders"))
@@ -97,7 +103,8 @@ extension Work {
 
 		worktrees(emit)
 
-		let held = Set(lines(sh("lsof", ["-n", "-P", "-Fn"]).out).filter { starts($0, "n" + home + "/") }.map { String($0.dropFirst()) })
+		let roots = [home] + outside
+		let held = Set(lines(sh("lsof", ["-n", "-P", "-Fn"]).out).filter { l in roots.contains { starts(l, "n" + $0 + "/") } }.map { String($0.dropFirst()) })
 		let opened = { (path: String) in held.contains { starts($0, path + "/") } }
 		let has = { (tool: String) in which(tool) != nil }
 		let caches = [
@@ -137,6 +144,7 @@ extension Work {
 			("\(home)/.gradle/wrapper/dists", "rm", "\(home)/.gradle/wrapper/dists", "gradle distributions the wrappers downloaded", "toolchains and images"),
 			("\(home)/.konan", "rm", "\(home)/.konan", "kotlin native toolchains and caches", "toolchains and images"),
 		]
+		claimed += caches.map { $0.0 }
 		for (path, action, target, why, group) in caches {
 			if loaded(path) || opened(path) { continue }
 			guard exists(path) else { continue }
@@ -195,7 +203,10 @@ extension Work {
 			emit(row("data", at(t, 0), "rm", t.dropFirst().joined(separator: "\t"), "installer in Downloads, older than a day", "installers"))
 		}
 
+		clones(held, emit)
+		models(held, emit)
 		redundant(emit)
+		large(roots, held, emit)
 	}
 
 	func dockerRows(_ emit: Emit) {
@@ -207,15 +218,27 @@ extension Work {
 			if !dir.isEmpty, inuse(dir) { continue }
 			ids += at(t, 0) + " "
 		}
-		if !ids.isEmpty { emit(row("stale", "0", "run", "docker rm \(ids)", "stopped containers outside active projects", "docker")) }
+		if !ids.isEmpty { emit(row("stale", "0", "run", "\(bin("docker")) rm \(ids)", "stopped containers outside active projects", "docker")) }
+		let dk = bin("docker")
+		for l in lines(sh("docker", ["system", "df", "-v", "--format", "{{json .Images}}"]).out) {
+			guard let a = try? JSONSerialization.jsonObject(with: Data(l.utf8)) as? [[String: Any]] else { continue }
+			for v in a {
+				let get = { (k: String) in v[k].map { "\($0)" } ?? "" }
+				guard whole(get("Containers")) == 0, !get("ID").isEmpty else { continue }
+				let bare = get("Repository").isEmpty || get("Repository") == "<none>"
+				let tag = get("Tag").isEmpty || get("Tag") == "<none>"
+				let id = String(get("ID").replacingOccurrences(of: "sha256:", with: "").prefix(12))
+				let name = bare ? id : tag ? get("Repository") + "@" + id : get("Repository") + ":" + get("Tag")
+				let shared = kbytes(get("SharedSize"))
+				emit(row("cache", "\(kbytes(get("UniqueSize")))", "run", "\(dk) rmi \(bare || tag ? id : name)",
+					"docker image \(name), \(get("Size"))\(shared > 1024 ? ", \(get("SharedSize")) of it shared with other images and kept" : ""), no container uses it", "docker"))
+			}
+		}
 		for l in lines(sh("docker", ["system", "df", "--format", "{{.Type}}\\t{{.Reclaimable}}"]).out) {
 			let t = tabs(l)
-			let v = at(cut(at(t, 1), by: 32), 0)
-			let n = num(v)
-			let kb = v.contains("GB") ? Int(n * 1048576) : v.contains("MB") ? Int(n * 1024) : Int(n)
+			let kb = kbytes(at(cut(at(t, 1), by: 32), 0))
 			guard kb > 0 else { continue }
-			if at(t, 0) == "Images" { emit(row("cache", "\(kb)", "run", "docker image prune -af", "unused docker images", "docker")) }
-			if at(t, 0) == "Build Cache" { emit(row("cache", "\(kb)", "run", "docker builder prune -af", "docker build cache", "docker")) }
+			if at(t, 0) == "Build Cache" { emit(row("cache", "\(kb)", "run", "\(dk) builder prune -af", "docker build cache", "docker")) }
 		}
 		var spare: [(name: String, kb: Int)] = []
 		let project = volumeProjects()
@@ -225,7 +248,7 @@ extension Work {
 			spare.append((v.name, v.kb))
 		}
 		if !spare.isEmpty {
-			emit(row("data", "\(spare.reduce(0) { $0 + $1.kb })", "run", "docker volume rm \(spare.map { $0.name + " " }.joined())",
+			emit(row("data", "\(spare.reduce(0) { $0 + $1.kb })", "run", "\(bin("docker")) volume rm \(spare.map { $0.name + " " }.joined())",
 				"\(spare.count) anonymous docker volumes no container uses, named project volumes are never listed", "docker volumes"))
 		}
 	}
@@ -277,6 +300,7 @@ extension Work {
 				if stat(logs, &a) == 0, stat(recent, &i) != 0 || a.st_mtimespec.tv_sec > i.st_mtimespec.tv_sec { continue }
 				let n = git(main, ["rev-list", "--count", "HEAD..\(b)"])
 				let ahead = n.code == 0 ? n.out : n.out + "1"
+				claimed.append(t)
 				if ahead == "0" {
 					emit(row("stale", "\(cached(t))", "run", "git -C \"\(main)\" worktree remove \"\(t)\"",
 						"worktree of \(basename(main)), clean and every commit of its branch is on \(tip)", "worktrees"))
@@ -355,6 +379,7 @@ extension Work {
 		guard !left.isEmpty else { return [] }
 		let k = at(tabs(lines(sh("du", ["-skc"] + left, limit: limit).out).last ?? ""), 0)
 		guard whole(k) > 51200 else { return [] }
+		claimed += left
 		emit(left.count == 1 ? row("cache", k, "rm", left[0], why, group) : row("cache", k, "run", "rm -rf " + left.map { "\"\($0)\"" }.joined(separator: " "), why, group))
 		return left
 	}
@@ -552,7 +577,7 @@ extension Work {
 		for l in files(found) {
 			let t = cut(l, by: 9, keep: false)
 			let d = t.dropFirst().joined(separator: "\t")
-			if listed.contains(where: { starts(d, $0 + "/") }) { continue }
+			if listed.contains(where: { starts(d, $0 + "/") }) || claimed.contains(d) { continue }
 			if inuse(dirname(d)) { continue }
 			emit(row("data", at(t, 0), "rm", d, "file over 100M not opened or changed for \(stale) days", "files"))
 		}

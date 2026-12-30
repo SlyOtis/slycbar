@@ -162,6 +162,7 @@ extension Space {
 		("worktrees", "the branch keeps every commit"),
 		("build folders", "built again on the next build"),
 		("toolchains and images", "downloaded again when something asks for them"),
+		("models", "downloaded again from where it came from, a model trained or tuned here is gone for good"),
 		("applications", "installed again from its source, settings under Library stay"),
 		("browser profiles", "the logins in them are gone"),
 		("transcripts", "the session can no longer be resumed"),
@@ -171,6 +172,8 @@ extension Space {
 		("docker volumes", "the data in them is gone"),
 		("files", "gone for good"),
 		("folders", "gone for good"),
+		("large folders", "gone for good unless something builds or downloads it again"),
+		("recent large folders", "written lately or too large to tell, gone for good unless something builds or downloads it again"),
 		("unpushed projects", "work that is on no remote is gone for good"),
 		("", ""),
 	]

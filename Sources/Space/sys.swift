@@ -49,14 +49,35 @@ func put(_ s: String) { FileHandle.standardOutput.write(Data(s.utf8)) }
 
 func err(_ s: String) { FileHandle.standardError.write(Data(s.utf8)) }
 
+let spare = ["/opt/homebrew/bin", "/usr/local/bin", env("HOME", NSHomeDirectory()) + "/.orbstack/bin", "/Applications/OrbStack.app/Contents/MacOS/xbin", "/Applications/Docker.app/Contents/Resources/bin"]
+
 func which(_ tool: String) -> String? {
 	let fm = FileManager.default
 	if tool.contains("/") { return fm.isExecutableFile(atPath: tool) ? tool : nil }
-	for d in cut(env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"), by: 58) {
+	for d in cut(env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"), by: 58) + spare {
 		let p = (d.isEmpty ? "." : d) + "/" + tool
 		if fm.isExecutableFile(atPath: p) && !folder(p) { return p }
 	}
 	return nil
+}
+
+/// The tool as a command line names it: its bare name when PATH or the tray's PATH holds it, else its full path.
+func bin(_ tool: String) -> String {
+	guard let path = which(tool) else { return tool }
+	let dirs = cut(env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"), by: 58) + ["/opt/homebrew/bin", "/usr/local/bin"]
+	return dirs.contains(dirname(path)) ? tool : path
+}
+
+/// A size as docker prints it, 1.2GB, 340MB, 12kB or 0B, in kilobytes.
+func kbytes(_ s: String) -> Int {
+	let n = num(s)
+	return Int(s.contains("TB") ? n * 1073741824 : s.contains("GB") ? n * 1048576 : s.contains("MB") ? n * 1024 : s.contains("kB") || s.contains("KB") ? n : n / 1024)
+}
+
+func real(_ path: String) -> String {
+	guard let r = realpath(path, nil) else { return path }
+	defer { free(r) }
+	return String(cString: r)
 }
 
 @discardableResult

@@ -75,7 +75,7 @@ public enum Space {
 		slycbar space disk                free space, home, library, the usual suspects, docker, models, simulators, trash, installers
 		slycbar space build [days]        build artifacts under ~/Projects, largest first, stale when the project is untouched for days (60)
 		slycbar space mem                 swap, pressure, load, the heaviest processes, dev servers, orphans, claude sessions with their tree
-		slycbar space candidates [days] [--json]   one tab separated row per thing that can go: kind (orphan, stale, cache, redundant, data), kb, action, target, why, group; pipe it to slycbar space free, or with --json one array of objects with those keys
+		slycbar space candidates [days] [--json]   one tab separated row per thing that can go: kind (orphan, stale, cache, redundant, data), kb, action, target, why, group, with every docker image no container uses, every ollama, hugging face and lm studio model, every model file over 500M and every folder over 1G in home, /private/tmp, the per-user temp folder and /Users/Shared that no process works in as a row of its own; pipe it to slycbar space free, or with --json one array of objects with those keys
 		slycbar space running             what runs now, read without a disk walk and without starting orbstack: idle and rogue claude sessions, listening servers, lost processes, what closed sessions left by the space_guard log, duplicates, processes over 150M, headless browsers, open applications, containers, orbstack; pipe it to slycbar space free
 		slycbar space pause               stop every claude session and its process tree except the one asking, with kill -STOP
 		slycbar space resume              continue what pause stopped
@@ -155,8 +155,17 @@ final class Work {
 	var known: [String: String] = [:]
 	var active: [String] = []
 	var guarded: Set<String> = []
+	var claimed: [String] = []
+	let big: Int
+	let model: Int
+	let outside: [String]
 
 	init() {
+		big = Int(env("SPACE_LARGE_MB", "1024")) ?? 1024
+		model = Int(env("SPACE_MODEL_MB", "500")) ?? 500
+		var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+		let user = confstr(_CS_DARWIN_USER_TEMP_DIR, &buf, buf.count) > 0 ? dirname(real(String(cString: buf))) : ""
+		outside = (ProcessInfo.processInfo.environment["SPACE_OUTSIDE"].map { cut($0, by: 58) } ?? ["/private/tmp", user, "/Users/Shared"]).filter { !$0.isEmpty && folder($0) }
 		projects = env("SPACE_PROJECTS", home + "/Projects")
 		limit = Double(env("SPACE_DU_TIMEOUT", "60")) ?? 60
 		rss = Int(env("SPACE_RSS_MB", "150")) ?? 150

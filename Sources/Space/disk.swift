@@ -33,11 +33,28 @@ extension Work {
 		if sh("find", [cache, "-mmin", "-" + fresh]).out.isEmpty {
 			note("walking \(home) once, cached in \(cache) for \(fresh) minutes")
 			let tmp = cache + ".tmp"
-			FileManager.default.createFile(atPath: tmp, contents: nil)
-			if let h = FileHandle(forWritingAtPath: tmp) {
-				sh("du", ["-xk", "-d4", home], out: h)
+			let more = cache + ".more"
+			let fm = FileManager.default
+			fm.createFile(atPath: tmp, contents: nil)
+			fm.createFile(atPath: more, contents: nil)
+			let both = DispatchGroup()
+			let far = outside
+			DispatchQueue.global().async(group: both) {
+				guard !far.isEmpty, let h = FileHandle(forWritingAtPath: more) else { return }
+				sh("du", ["-xk", "-d3"] + far, out: h)
 				try? h.close()
 			}
+			if let h = FileHandle(forWritingAtPath: tmp) {
+				sh("du", ["-xk", "-d5", home], out: h)
+				try? h.close()
+			}
+			both.wait()
+			if let h = FileHandle(forWritingAtPath: tmp), let d = fm.contents(atPath: more) {
+				h.seekToEndOfFile()
+				h.write(d)
+				try? h.close()
+			}
+			try? fm.removeItem(atPath: more)
 			let n = (try? FileManager.default.attributesOfItem(atPath: tmp)[.size] as? Int) ?? 0
 			guard n > 0 else {
 				err("slycbar space: du read nothing under \(home)\n")
@@ -71,10 +88,7 @@ extension Work {
 		for l in lines(sh("docker", ["system", "df", "-v", "--format", "{{json .Volumes}}"]).out) {
 			guard let a = try? JSONSerialization.jsonObject(with: Data(l.utf8)) as? [[String: Any]] else { continue }
 			for v in a {
-				let size = v["Size"].map { "\($0)" } ?? ""
-				let n = num(size)
-				let k = size.contains("GB") ? n * 1048576 : size.contains("MB") ? n * 1024 : size.contains("kB") ? n : n / 1024
-				r.append((v["Name"].map { "\($0)" } ?? "", v["Links"].map { "\($0)" } ?? "", Int(k)))
+				r.append((v["Name"].map { "\($0)" } ?? "", v["Links"].map { "\($0)" } ?? "", kbytes(v["Size"].map { "\($0)" } ?? "")))
 			}
 		}
 		return r
