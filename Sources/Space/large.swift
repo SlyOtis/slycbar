@@ -50,11 +50,27 @@ extension Work {
 		}
 	}
 
+	/// The folders that hold models listed one by one: ollama, the hugging face hub, lm studio.
+	var stores: [String] {
+		[env("OLLAMA_MODELS", home + "/.ollama/models"), env("HF_HOME", home + "/.cache/huggingface") + "/hub", home + "/.lmstudio/models", home + "/.cache/lm-studio/models"]
+	}
+
+	/// Starts the one search of home for model, dump and log files over 50M, so it runs beside the rest of the scan.
+	func hunt() {
+		let skip = stores + [home + "/.Trash", home + "/OrbStack", home + "/Library/Mobile Documents"]
+		let pruned = ["-name", "node_modules", "-o", "-name", ".git"] + skip.flatMap { ["-o", "-path", $0] }
+		let names = Array((Work.weights + Work.dumps + ["log"]).flatMap { ["-o", "-name", "*." + $0] }.dropFirst()) + ["-o", "-name", "core.[0-9]*", "-o", "-name", "nohup.out"]
+		let args = [home, "/cores", "-xdev", "("] + pruned + [")", "-prune", "-o", "-type", "f", "-size", "+50M", "("] + names + [")", "-print0"]
+		let group = DispatchGroup()
+		let limit = limit * 2
+		sought = group
+		DispatchQueue.global().async(group: group) { self.caught = sh("find", args, limit: limit).out }
+	}
+
 	func models(_ held: Set<String>, _ emit: Emit) {
 		ollama(emit)
 		let opened = { (path: String) in held.contains { starts($0, path + "/") } }
-		let hub = env("HF_HOME", home + "/.cache/huggingface") + "/hub"
-		var stores = [env("OLLAMA_MODELS", home + "/.ollama/models"), hub]
+		let hub = stores[1]
 		for d in ls(hub) where folder(d) {
 			let part = basename(d).components(separatedBy: "--")
 			guard part.count > 1, ["models", "datasets", "spaces"].contains(part[0]), !opened(d) else { continue }
@@ -63,7 +79,6 @@ extension Work {
 			emit(row("data", k, "rm", d, "hugging face \(part[0].dropLast()) \(part.dropFirst().joined(separator: "/")), downloaded again when something asks for it", "models"))
 		}
 		for root in [home + "/.lmstudio/models", home + "/.cache/lm-studio/models"] where folder(root) {
-			stores.append(root)
 			for d in ls(root).flatMap({ ls($0) }) where folder(d) && !opened(d) {
 				let k = known[d] ?? at(tabs(at(lines(size(d)), 0)), 0)
 				guard whole(k) > 102400 else { continue }
@@ -72,10 +87,8 @@ extension Work {
 		}
 		claimed += stores
 
-		let skip = stores + [home + "/.Trash", home + "/OrbStack", home + "/Library/Mobile Documents"]
-		let pruned = Array((["-name", "node_modules", "-o", "-name", ".git"] + skip.flatMap { ["-o", "-path", $0] }))
-		let names = Array((Work.weights + Work.dumps + ["log"]).flatMap { ["-o", "-name", "*." + $0] }.dropFirst()) + ["-o", "-name", "core.[0-9]*", "-o", "-name", "nohup.out"]
-		let found = sh("find", [home, "/cores", "-xdev", "("] + pruned + [")", "-prune", "-o", "-type", "f", "-size", "+50M", "("] + names + [")", "-print0"], limit: limit * 2).out
+		if sought == nil { hunt() }
+		sought?.wait()
 		let ref = mark(DateComponents(day: -unused))
 		defer { drop(ref) }
 		var r = stat()
@@ -83,7 +96,7 @@ extension Work {
 		let weight = re("\\.(" + Work.weights.joined(separator: "|") + ")$")
 		let log = re("(\\.log|/nohup\\.out)$")
 		let base = re("\\.(sql|sql\\.gz|dump|pcap|pcapng)$")
-		for l in files(found) {
+		for l in files(caught) {
 			let t = cut(l, by: 9, keep: false)
 			let p = t.dropFirst().joined(separator: "\t")
 			if held.contains(p) || claimed.contains(where: { p == $0 || starts(p, $0 + "/") }) { continue }

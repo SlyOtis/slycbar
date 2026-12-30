@@ -153,4 +153,84 @@ import Testing
 		#expect(rows.first { $0.target.hasSuffix("one:latest") }?.why.contains("2.0G of it shared") == true)
 		#expect(kbytes("1.5GB") == 1572864 && kbytes("340MB") == 348160 && kbytes("12kB") == 12 && kbytes("0B") == 0)
 	}
+
+	@Test func everyWorktreeIsListedWithWhatItHolds() throws {
+		let fm = FileManager.default
+		let fx = "/private/tmp/slycbar-trees-\(getpid())-\(UInt32.random(in: 0..<100000))"
+		defer { try? fm.removeItem(atPath: fx) }
+		let repo = fx + "/Projects/grp/repo"
+		try fm.createDirectory(atPath: repo, withIntermediateDirectories: true)
+		func git(_ dir: String, _ args: [String]) { sh("git", ["-C", dir, "-c", "commit.gpgsign=false"] + args, out: .nullDevice) }
+		git(repo, ["init", "-q", "-b", "main"])
+		fm.createFile(atPath: repo + "/a", contents: Data("a".utf8))
+		git(repo, ["add", "a"])
+		git(repo, ["commit", "-qm", "one"])
+		git(repo, ["worktree", "add", "-q", "--detach", fx + "/wt/merged"])
+		git(repo, ["worktree", "add", "-q", "--detach", fx + "/wt/dirty"])
+		git(repo, ["worktree", "add", "-q", "--detach", fx + "/wt/loose"])
+		fm.createFile(atPath: fx + "/wt/loose/b", contents: Data("b".utf8))
+		git(fx + "/wt/loose", ["add", "b"])
+		git(fx + "/wt/loose", ["commit", "-qm", "two"])
+		sh("find", [fx, "-exec", "touch", "-t", "202601010000", "{}", "+"])
+		fm.createFile(atPath: fx + "/wt/dirty/new", contents: Data("n".utf8))
+		try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -30 * 86400)], ofItemAtPath: fx + "/wt/dirty/new")
+		try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -30 * 86400)], ofItemAtPath: fx + "/wt/dirty")
+
+		setenv("HOME", fx, 1)
+		unsetenv("SPACE_PROJECTS")
+		let w = Work()
+		var rows: [Space.Row] = []
+		w.worktrees { rows.append($0) }
+		let by = Dictionary(rows.map { (String($0.target.split(separator: "/").last ?? "").replacingOccurrences(of: "\"", with: ""), $0) }, uniquingKeysWith: { a, _ in a })
+
+		#expect(by["merged"]?.group == "worktrees")
+		#expect(by["merged"]?.target.contains("--force") == false)
+		#expect(by["merged"]?.why.contains("every commit of it is on main") == true)
+		#expect(by["dirty"]?.group == "open worktrees")
+		#expect(by["dirty"]?.why.contains("uncommitted changes") == true)
+		#expect(by["dirty"]?.target.contains("worktree remove --force") == true)
+		#expect(by["loose"]?.group == "open worktrees")
+		#expect(by["loose"]?.why.contains("commits no branch holds") == true)
+		#expect(Set(w.claimed) == Set(["merged", "dirty", "loose"].map { fx + "/wt/" + $0 }))
+	}
+
+	@Test func dumpsLogsModelsAndCachesInsideApplicationData() throws {
+		let fm = FileManager.default
+		let fx = "/private/tmp/slycbar-junk-\(getpid())-\(UInt32.random(in: 0..<100000))"
+		defer { try? fm.removeItem(atPath: fx) }
+		let big = Data(count: 55 * 1024 * 1024)
+		func file(_ path: String, _ data: Data = Data("x".utf8)) {
+			try? fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+			fm.createFile(atPath: path, contents: data)
+		}
+		let app = fx + "/Library/Application Support/App"
+		file(fx + "/work/heap.hprof", big)
+		file(fx + "/work/db.sql", big)
+		file(fx + "/work/server.log", big)
+		file(fx + "/work/small.hprof")
+		file(fx + "/work/net.gguf", big)
+		file(fx + "/work/firmware.bin", big)
+		file(fx + "/work/node_modules/x/deep.hprof", big)
+		file(app + "/Default/Cache/blob", big)
+		file(app + "/Default/Cookies")
+		file(app + "/Crashpad/completed/a.dmp", big)
+		file(app + "/Crashpad/settings.dat")
+
+		setenv("HOME", fx, 1)
+		setenv("SPACE_MODEL_MB", "10", 1)
+		defer { unsetenv("SPACE_MODEL_MB") }
+		let w = Work()
+		var rows: [Space.Row] = []
+		w.junk([], { _ in false }) { rows.append($0) }
+		w.models([]) { rows.append($0) }
+		let mine = rows.filter { $0.target.contains(fx) }
+		let group = Dictionary(mine.map { ($0.target, $0.group) }, uniquingKeysWith: { a, _ in a })
+		let kind = Dictionary(mine.map { ($0.target, $0.kind) }, uniquingKeysWith: { a, _ in a })
+
+		#expect(group == [
+			fx + "/work/heap.hprof": "dumps", fx + "/work/db.sql": "dumps", fx + "/work/server.log": "logs", fx + "/work/net.gguf": "models",
+			app + "/Default/Cache": "app caches", app + "/Crashpad/completed": "dumps",
+		])
+		#expect(kind[fx + "/work/heap.hprof"] == "redundant" && kind[fx + "/work/db.sql"] == "data" && kind[fx + "/work/server.log"] == "cache")
+	}
 }

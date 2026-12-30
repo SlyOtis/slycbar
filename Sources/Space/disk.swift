@@ -45,7 +45,7 @@ extension Work {
 				try? h.close()
 			}
 			if let h = FileHandle(forWritingAtPath: tmp) {
-				sh("du", ["-xk", "-d5", home], out: h)
+				h.write(Data(walk().utf8))
 				try? h.close()
 			}
 			both.wait()
@@ -63,6 +63,52 @@ extension Work {
 			rename(tmp, cache)
 		}
 		load()
+	}
+
+	/// Home sized five levels deep as `du -xk -d5` prints it, by one du per folder, several at once. Home, `~/Library`, the projects folder, its
+	/// group folders and every folder the last walk sized over 30G are opened and their folders walked each on its own, so no single du holds the rest up.
+	func walk() -> String {
+		let fm = FileManager.default
+		var s = stat()
+		let dev = stat(home, &s) == 0 ? s.st_dev : 0
+		if let d = fm.contents(atPath: cache) {
+			sizes = lines(String(decoding: d, as: UTF8.self)).map { tabs($0) }.filter { $0.count > 1 }.map { (kb: $0[0], path: $0[1]) }
+		}
+		var open: Set<String> = [home, projects, home + "/Library"]
+		for s in sizes where whole(s.kb) > 31457280 { open.insert(s.path) }
+		var jobs: [(path: String, depth: Int)] = []
+		var own: [String: Int] = [:]
+		var subs: [String: [String]] = [:]
+		var opened: [String] = []
+		func list(_ dir: String, _ depth: Int) {
+			opened.append(dir)
+			for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
+				let p = dir + "/" + name
+				var t = stat()
+				guard lstat(p, &t) == 0 else { continue }
+				guard t.st_mode & S_IFMT == S_IFDIR else {
+					own[dir, default: 0] += Int(t.st_blocks) / 2
+					continue
+				}
+				guard t.st_dev == dev else { continue }
+				subs[dir, default: []].append(p)
+				let group = dir == projects && !exists(p + "/.git")
+				if depth < 3, open.contains(p) || group { list(p, depth + 1) } else { jobs.append((p, depth + 1)) }
+			}
+		}
+		list(home, 0)
+		let parts = each(jobs.count) { i in sh("du", ["-xk", "-d\(max(0, 5 - jobs[i].depth))", jobs[i].path]).out }
+		var total: [String: Int] = [:]
+		for (i, text) in parts.enumerated() {
+			total[jobs[i].path] = whole(at(tabs(lines(text).last ?? ""), 0))
+		}
+		var out = parts.joined()
+		for d in opened.sorted(by: { $0.utf8.count > $1.utf8.count }) {
+			let k = (subs[d] ?? []).reduce(own[d] ?? 0) { $0 + (total[$1] ?? 0) }
+			total[d] = k
+			out += "\(k)\t\(d)\n"
+		}
+		return out
 	}
 
 	func under(_ dir: String, _ n: Int) -> [String] {
@@ -191,15 +237,16 @@ extension Work {
 			let d = dirname(m) + "/bin"
 			if folder(d), sh("git", ["-C", dirname(m), "check-ignore", "-q", "bin"], out: .nullDevice).code == 0 { dirs.append(d) }
 		}
-		for d in dirs {
+		out = each(dirs.count) { i -> String in
+			let d = dirs[i]
 			let k = known[d] ?? at(tabs(at(lines(size(d)), 0)), 0)
-			guard let n = Int(k), n > 51200 else { continue }
+			guard let n = Int(k), n > 51200 else { return "" }
 			let touched = sh("find", [
 				"-E", dirname(d), "-maxdepth", "4", "(", "-type", "d", "-regex", ".*/(\(Work.artifacts)|\\.git)", "-prune", ")",
 				"-o", "-type", "f", "-newer", ref, "-print", "-quit",
 			]).out
-			out.append("\(k)\t\(touched.isEmpty ? "stale" : "active")\t\(d)")
-		}
+			return "\(k)\t\(touched.isEmpty ? "stale" : "active")\t\(d)"
+		}.filter { !$0.isEmpty }
 		let rows = ranked(out, down: true).map { tabs($0) }.map { (kb: at($0, 0), state: at($0, 1), dir: at($0, 2)) }
 		if show {
 			for r in rows.prefix(40) { put(f("%6.1fG  ", num(r.kb) / 1048576) + left(r.state, 6) + "  " + r.dir + "\n") }

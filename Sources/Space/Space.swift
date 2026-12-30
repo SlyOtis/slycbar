@@ -156,6 +156,8 @@ final class Work {
 	var active: [String] = []
 	var guarded: Set<String> = []
 	var claimed: [String] = []
+	var sought: DispatchGroup?
+	var caught = ""
 	let big: Int
 	let model: Int
 	let outside: [String]
@@ -177,6 +179,15 @@ final class Work {
 		cache = env("SPACE_CACHE", env("TMPDIR", "/tmp") + "/space-n-resources.du")
 		fresh = env("SPACE_CACHE_MIN", "30")
 		paused = env("TMPDIR", "/tmp") + "/space-n-resources.paused"
+	}
+
+	var clock = Date()
+
+	/// With SPACE_TRACE set, the seconds each part of the scan took, on stderr.
+	func lap(_ part: String) {
+		guard ProcessInfo.processInfo.environment["SPACE_TRACE"] != nil else { return }
+		err(f("%6.1fs  %@\n", Date().timeIntervalSince(clock), part))
+		clock = Date()
 	}
 
 	func note(_ s: String) {

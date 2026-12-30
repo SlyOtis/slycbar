@@ -74,6 +74,21 @@ func kbytes(_ s: String) -> Int {
 	return Int(s.contains("TB") ? n * 1073741824 : s.contains("GB") ? n * 1048576 : s.contains("MB") ? n * 1024 : s.contains("kB") || s.contains("KB") ? n : n / 1024)
 }
 
+/// The results of work over 0..<count, run `width` at a time, in order.
+func each<T>(_ count: Int, width: Int = 10, _ work: (Int) -> T) -> [T] {
+	guard count > 0 else { return [] }
+	let gate = DispatchSemaphore(value: width)
+	return [T](unsafeUninitializedCapacity: count) { buf, n in
+		let base = buf.baseAddress!
+		DispatchQueue.concurrentPerform(iterations: count) { i in
+			gate.wait()
+			(base + i).initialize(to: work(i))
+			gate.signal()
+		}
+		n = count
+	}
+}
+
 func real(_ path: String) -> String {
 	guard let r = realpath(path, nil) else { return path }
 	defer { free(r) }

@@ -90,19 +90,26 @@ extension Work {
 			}
 		}
 
+		lap("processes")
 		dockerRows(emit)
 
+		lap("docker")
 		try tree()
+		lap("walk")
+		hunt()
 		let builds = build(days, show: false)
 		claimed += builds.map { $0.dir }
 		for b in builds where b.state == "stale" {
 			if inuse(dirname(b.dir)) || tracked(b.dir) { continue }
 			emit(row("stale", b.kb, "rm", b.dir, "build folder of a project untouched for \(days) days", "build folders"))
 		}
+		lap("builds")
 		outputs(builds.filter { $0.state == "active" }, emit)
 
+		lap("outputs")
 		worktrees(emit)
 
+		lap("worktrees")
 		let roots = [home] + outside
 		let held = Set(lines(sh("lsof", ["-n", "-P", "-Fn"]).out).filter { l in roots.contains { starts(l, "n" + $0 + "/") } }.map { String($0.dropFirst()) })
 		let opened = { (path: String) in held.contains { starts($0, path + "/") } }
@@ -174,12 +181,16 @@ extension Work {
 		let caches = usual + more.map { (home + $0.0, "rm", home + $0.0, $0.1, $0.2) }
 		claimed += caches.map { $0.0 }
 		for (path, action, target, why, group) in caches {
-			if loaded(path) || opened(path) { continue }
 			guard exists(path) else { continue }
-			let k = cached(path)
+			let k = known[path].map(whole) ?? whole(at(tabs(at(lines(size(path)), 0)), 0))
+			if loaded(path) || opened(path) {
+				if k >= big * 1024 { emit(row("cache", "\(k)", action, target, "\(why), in use, a process runs from it or holds files in it", "large folders in use")) }
+				continue
+			}
 			if k > 102400 { emit(row("cache", "\(k)", action, target, why, group)) }
 		}
 
+		lap("lsof and caches")
 		let named = Set(caches.map { $0.0 })
 		let kept = re("^(com\\.apple\\.|slycbar|claude|cloudkit|geoservices|huggingface|torch|whisper|lm-studio|models)")
 		for (root, group) in [("\(home)/.cache", "tool caches"), ("\(home)/Library/Caches", "app caches")] {
@@ -192,6 +203,7 @@ extension Work {
 			}
 		}
 
+		lap("cache folders")
 		let mine = re("^space-n-resources\\.")
 		let scratch = NSTemporaryDirectory().hasSuffix("/") ? String(NSTemporaryDirectory().dropLast()) : NSTemporaryDirectory()
 		for (root, place) in [(scratch, "the per-user temp folder"), ("/private/tmp", "/tmp")] {
@@ -211,10 +223,13 @@ extension Work {
 			emit(row("cache", v[0], "rm", d, "logs of \(basename(d)), none written for 14 days", "logs"))
 		}
 
+		lap("temp and logs")
 		junk(held, opened, emit)
+		lap("junk")
 		let covered = nimon(held, opened, emit)
 		markers(builds, named, covered, opened, emit)
 
+		lap("nimon and markers")
 		for avd in glob("\(home)/.android/avd", ".avd") {
 			let name = basename(avd, ".avd")
 			if pgrep(["-f", "avd \(name)"]) { continue }
@@ -232,10 +247,15 @@ extension Work {
 			emit(row("data", at(t, 0), "rm", t.dropFirst().joined(separator: "\t"), "installer in Downloads, older than a day", "installers"))
 		}
 
+		lap("avd and installers")
 		clones(held, emit)
+		lap("clones")
 		models(held, emit)
+		lap("models")
 		redundant(emit)
+		lap("redundant")
 		large(roots, held, emit)
+		lap("large")
 	}
 
 	func dockerRows(_ emit: Emit) {
@@ -292,7 +312,7 @@ extension Work {
 		for g in lines(sh("find", [projects, "-maxdepth", "3", "-name", ".git", "-type", "d", "-prune", "-print"]).out) {
 			let main = dirname(g)
 			let tip = git(main, ["rev-parse", "--abbrev-ref", "HEAD"]).out
-			var trees: [String] = []
+			var trees: [(t: String, b: String, p: String)] = []
 			var t = "", b = "", p = "0"
 			for l in lines(git(main, ["worktree", "list", "--porcelain"]).out) {
 				if l.hasPrefix("worktree ") {
@@ -306,14 +326,13 @@ extension Work {
 				}
 				if l.hasPrefix("prunable") { p = "1" }
 				if l.isEmpty {
-					if !t.isEmpty { trees.append("\(t)\t\(b)\t\(p)") }
+					if !t.isEmpty { trees.append((t, b, p)) }
 					t = ""
 				}
 			}
-			if !t.isEmpty { trees.append("\(t)\t\(b)\t\(p)") }
-			for l in trees {
-				let v = cut(l, by: 9, keep: false)
-				let t = at(v, 0), b = at(v, 1), p = v.dropFirst(2).joined(separator: "\t")
+			if !t.isEmpty { trees.append((t, b, p)) }
+			var open: [(t: String, b: String)] = []
+			for (t, b, p) in trees {
 				if t == main { continue }
 				if p == "1" {
 					emit(row("stale", "0", "run", "git -C \"\(main)\" worktree prune", "worktree records of \(basename(main)) whose folder is gone", "worktrees"))
@@ -321,6 +340,10 @@ extension Work {
 				}
 				guard folder(t) else { continue }
 				claimed.append(t)
+				open.append((t, b))
+			}
+			let judged = each(open.count) { i -> Space.Row in
+				let t = open[i].t, b = open[i].b
 				let k = known[t] ?? at(tabs(at(lines(size(t)), 0)), 0)
 				let remove = "git -C \"\(main)\" worktree remove"
 				let ref = b.isEmpty ? git(t, ["rev-parse", "HEAD"]).out : b
@@ -332,18 +355,18 @@ extension Work {
 					|| (stat(logs, &a) == 0 && (stat(recent, &i) != 0 || a.st_mtimespec.tv_sec > i.st_mtimespec.tv_sec))
 				if dirty || loose || moved || inuse(t) {
 					let why = [dirty ? "uncommitted changes" : "", loose ? "commits no branch holds" : "", inuse(t) ? "a process works in it" : moved ? "moved in the last \(idle) hours" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
-					emit(row("data", k, "run", "\(remove) --force \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), \(why)", "open worktrees"))
-					continue
+					return row("data", k, "run", "\(remove) --force \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), \(why)", "open worktrees")
 				}
 				let n = git(main, ["rev-list", "--count", "HEAD..\(ref)"])
 				if n.code == 0, n.out == "0" {
-					emit(row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean and every commit of it is on \(tip)", "worktrees"))
+					return row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean and every commit of it is on \(tip)", "worktrees")
 				} else if sh("find", ["-E", t, "(", "-type", "d", "-regex", ".*/(\(Work.artifacts))", "-prune", ")", "-o", "-type", "f", "-newer", old, "-print", "-quit"], limit: limit).out.isEmpty {
-					emit(row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean and untouched for \(unused) days, \(b.isEmpty ? "a branch" : "its branch") keeps the commits", "worktrees"))
+					return row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean and untouched for \(unused) days, \(b.isEmpty ? "a branch" : "its branch") keeps the commits", "worktrees")
 				} else {
-					emit(row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean, written in the last \(unused) days, \(b.isEmpty ? "a branch" : "its branch") keeps the commits", "worktrees"))
+					return row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean, written in the last \(unused) days, \(b.isEmpty ? "a branch" : "its branch") keeps the commits", "worktrees")
 				}
 			}
+			for r in judged { emit(r) }
 			let c = git(main, ["count-objects", "-v"]).out
 			let loose = lines(c).filter { $0.hasPrefix("size: ") || $0.hasPrefix("size-garbage: ") }.reduce(0) { $0 + whole(at(words($1), 1)) }
 			if loose > 102400 { emit(row("cache", "\(loose)", "run", "git -C \"\(main)\" gc --prune=now", "loose and unreachable git objects of \(basename(main)), packed or dropped by a gc", "git objects")) }
