@@ -6,7 +6,7 @@
 
 <p align="center"><b>sly · cee · bar</b>, said like <i>Zanzibar</i>. The monitor for Claude Code on macOS.</p>
 
-slycbar is the status line, the menu bar tray, the desktop widget, the Claude accounts and every other agent subscription on the Mac with their limits, the resources and the Storage doctor with their cleanup, and the disk, cpu and memory guard. What each part does, the cli and the plugin are in [apps/slycbar](apps/slycbar/README.md).
+slycbar is the status line, the menu bar tray, the desktop widget, the Claude accounts and every other agent subscription on the Mac with their limits, the running sessions and the models Ollama has loaded, the resources and the Storage doctor with their cleanup, and the disk, cpu and memory guard. What each part does, the cli and the plugin are in [apps/slycbar](apps/slycbar/README.md).
 
 Slyed, the editor, plan review, the tasks, memory, the index and graphs and the `slyed` MCP server, is its own repo, [SlyOtis/slyed](https://github.com/SlyOtis/slyed). The two share no code and nothing at runtime. slycbar uses no database: `~/.slycbar` holds its files, `accounts.json` with the accounts and their limits, `state/` with what the tray last read and `statusline/` with a record and a token list per session, and the `~/.slycbar/plugin` marketplace, which lists only `slycbar@slycbar`. Slyed keeps its own store and marketplace in `~/.slyed`. Neither cli hands a command to the other: an unknown command prints the usage and exits 2.
 
@@ -65,7 +65,7 @@ The version is in `version.json`. `just deploy` bumps it, tags and publishes a G
 | Path | What |
 | --- | --- |
 | `Sources/slycbar` | the cli |
-| `Sources/SlycbarCore` | the commands: install, state, subscriptions, the machine guard and the plugin |
+| `Sources/SlycbarCore` | the commands: install, state, subscriptions, local, the machine guard and the plugin |
 | `Sources/Statusline` | the status line |
 | `Sources/Space` | the disk, memory and cpu analysis |
 | `Sources/tray`, `Sources/slycbarapp` | the menu bar tray and the app that runs it |

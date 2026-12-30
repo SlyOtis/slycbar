@@ -2,7 +2,7 @@ import Foundation
 import Kit
 
 public enum SlycbarCore {
-	static let usage = "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json|refresh]|resources|scan|diagnose|free <target>...|widget|agents <command>|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|uninstall|pack <dir>|guard|statusline|space <command>"
+	static let usage = "usage: slycbar open|state|refresh [email]|use <email>|login|forget <email>|subscriptions [--json|refresh]|local [--json|unload <model>]|resources|scan|diagnose|free <target>...|widget|agents <command>|plugin install [--claude] [--codex] [--gemini] [--opencode] [--desktop] [--chatgpt] [--antigravity] [--cursor]|plugin status|plugin on|off [--root path] [--session id]|install|uninstall|pack <dir>|guard|statusline|space <command>"
 
 	public static func run(_ args: [String]) -> Int32 {
 		let command = args.first ?? ""
@@ -16,6 +16,7 @@ public enum SlycbarCore {
 		case "login": Accounts.login()
 		case "forget": rest.isEmpty ? Base.fail(usage, 2) : Accounts.forget(rest[0])
 		case "subscriptions": Subscriptions.run(rest)
+		case "local": Local.run(rest)
 		case "resources": State.resources()
 		case "scan": State.space()
 		case "diagnose": State.diagnose()

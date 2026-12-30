@@ -15,7 +15,7 @@ slycbar watches. It is the owl in the menu bar that knows how much of your Claud
 | Part | What it does |
 | --- | --- |
 | Status line | A thin table under the Claude Code prompt: where you are, and one cell per fact about the session: mode, context, tokens, cache, cost, time, limits, lines, Remote Control, shells and agents. |
-| Tray | `slycbar.app` in the menu bar: every Claude account with its 5h, 7d and fable limits, the agent subscriptions, every running session, and cpu, memory and disk with what can be closed. |
+| Tray | `slycbar.app` in the menu bar: every Claude account with its 5h, 7d and fable limits and the agent subscriptions in one group, every running session by status with the models Ollama has loaded and what is connected to it, and cpu, memory and disk with what can be closed. |
 | Widget | A desktop widget, medium or large, with every running Claude session. |
 | Subscriptions | `slycbar subscriptions` finds every agent this Mac is logged in to: Claude, Codex, Gemini CLI, Antigravity, Cursor, GitHub Copilot, opencode, pi, Continue, Cline and Ollama, with the account, the plan and the limits where a source gives them: Codex from its usage api, refreshed by `slycbar subscriptions refresh` at most every 180 s. No token is ever printed. |
 | Accounts | Several Claude logins kept in the keychain; a click switches Claude Code between them without a new login and without losing a session. |
@@ -76,7 +76,9 @@ A folder switch takes effect in a running session with `/reload-plugins`. `--cod
 ## The cli
 
 ```
-slycbar state                         accounts, subscriptions, sessions and resources as json
+slycbar state                         accounts, subscriptions, local, sessions and resources as json
+slycbar local [--json]                every model runtime that runs, with its loaded models and connected processes
+slycbar local unload <model>          take a loaded model out of memory
 slycbar subscriptions [--json]        every agent account found on this Mac
 slycbar subscriptions refresh         ask the usage api of the agents that have one, at most every 180 s
 slycbar refresh [email]               read the limits of one Claude account, or of all

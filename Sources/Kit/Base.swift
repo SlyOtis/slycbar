@@ -172,9 +172,9 @@ public enum Base {
 		Index.store.drop(Store.state(name))
 	}
 
-	public static func get(_ url: String, headers: [String: String] = [:], body: Data? = nil) -> (code: Int, text: String) {
+	public static func get(_ url: String, headers: [String: String] = [:], body: Data? = nil, timeout: Double = 15) -> (code: Int, text: String) {
 		guard let target = URL(string: url) else { return (0, "") }
-		var request = URLRequest(url: target, timeoutInterval: 15)
+		var request = URLRequest(url: target, timeoutInterval: timeout)
 		for (name, value) in headers {
 			request.setValue(value, forHTTPHeaderField: name)
 		}

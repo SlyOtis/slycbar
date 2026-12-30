@@ -94,7 +94,7 @@ extension State {
 		let agents = res.first { $0.first == "agents" && $0.count > 1 }.flatMap { Double($0[1]) } ?? 0
 		let pid = Int(feed("space.pid").body) ?? 0
 		let subscriptions = Subscriptions.all().filter { $0.agent != "Claude" }.map(\.json)
-		let all: Json = ["accounts": accounts, "subscriptions": subscriptions, "active": active, "bar": bar, "sessions": sessions,
+		let all: Json = ["accounts": accounts, "subscriptions": subscriptions, "local": Local.all(), "active": active, "bar": bar, "sessions": sessions,
 			"resources": ["at": Int(feed("resources").at), "check": checks, "agents": agents, "rows": res.filter { $0.first == "row" }.map(row)] as Json,
 			"space": ["at": Int(feed("space").at), "scanning": Base.alive(pid), "asking": Base.alive(Int(feed("doctor.pid").body) ?? 0),
 				"rows": (rows(feed("space").body) + rows(feed("doctor").body)).map(row),
@@ -197,12 +197,25 @@ extension State {
 		Base.run("/usr/bin/pgrep", ["-P", pid]).out.split(separator: "\n").flatMap { tree(String($0)) } + [pid]
 	}
 
+	/// Whether the pid is a claude session: it has a manifest under the sessions folder and its process is claude.
+	static func session(_ pid: String) -> Bool {
+		guard Int(pid) != nil, FileManager.default.fileExists(atPath: Base.sessions + "/" + pid + ".json") else { return false }
+		let comm = Base.run("/bin/ps", ["-o", "comm=", "-p", pid]).out.trimmingCharacters(in: .whitespacesAndNewlines)
+		return comm == "claude" || comm.hasSuffix("/claude")
+	}
+
 	public static func free(_ targets: [String]) -> Int32 {
 		let files = ["resources", "space", "doctor"]
 		for target in targets {
 			var action = ""
 			for file in files where action.isEmpty {
 				action = rows(feed(file).body).first { $0.count > 4 && $0[0] == "row" && $0[4] == target }?[3] ?? ""
+			}
+			if action.isEmpty && target.hasPrefix("model ") {
+				action = "unload"
+			}
+			if action.isEmpty && (session(target) || Local.client(target)) {
+				action = "kill"
 			}
 			switch action {
 			case "kill":
@@ -215,6 +228,8 @@ extension State {
 				}
 			case "rm":
 				try? FileManager.default.removeItem(atPath: target)
+			case "unload":
+				guard Local.unload(String(target.dropFirst(6))) else { return Base.fail("ollama did not unload \(target.dropFirst(6))") }
 			case "run":
 				_ = Base.shell(target)
 			default:

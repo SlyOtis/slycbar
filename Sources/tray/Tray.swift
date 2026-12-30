@@ -1,5 +1,6 @@
 import AppKit
 import Chrome
+import Combine
 import Store
 import SwiftUI
 
@@ -43,6 +44,11 @@ struct Reading: Decodable {
 	struct Session: Decodable {
 		let pid: Int
 		let status: String?
+		let dir: String?
+		let name: String?
+		let cpu: Double?
+		let kb: Double?
+		let since: Double?
 	}
 	struct Check: Decodable {
 		let name: String
@@ -94,8 +100,33 @@ struct Reading: Decodable {
 		let live: Bool?
 		var id: String { agent + account + path }
 	}
+	struct Local: Decodable, Identifiable {
+		struct Loaded: Decodable {
+			let name: String
+			let kb: Double
+			let gpu: Double
+			let ctx: Double?
+			let until: Double?
+			let params: String
+			let quant: String
+		}
+		struct Client: Decodable {
+			let pid: Int
+			let name: String
+			let command: String
+		}
+		let name: String
+		let version: String
+		let host: String
+		let installed: Int
+		let kb: Double
+		let models: [Loaded]
+		let clients: [Client]
+		var id: String { name + host }
+	}
 	let accounts: [Account]?
 	let subscriptions: [Subscription]?
+	let local: [Local]?
 	let bar: Last?
 	let sessions: [Session]?
 	let resources: Resources?
@@ -119,11 +150,11 @@ final class Model: ObservableObject {
 	@Published var refreshing: Set<String> = []
 	@Published var pulling = false
 	@Published var going: Set<String> = []
-	@Published var closed: [String: Bool] = ["accounts": UserDefaults.standard.bool(forKey: "closed.accounts"), "resources": UserDefaults.standard.bool(forKey: "closed.resources"), "subscriptions": UserDefaults.standard.object(forKey: "closed.subscriptions") as? Bool ?? true]
+	@Published var closed: [String: Bool] = ["accounts": UserDefaults.standard.bool(forKey: "closed.accounts"), "resources": UserDefaults.standard.bool(forKey: "closed.resources")]
 	@Published var sort = UserDefaults.standard.string(forKey: "sort.resources") ?? ""
 	@Published var tip: Tip?
+	@Published var jump = ""
 	@Published var now = Date()
-	@Published var height = 0.0
 	var send: (Ask) -> Void = { _ in }
 
 	func toggle(_ group: String) {
@@ -137,11 +168,25 @@ final class Model: ObservableObject {
 		send(.free(targets))
 	}
 
+	func state(_ session: Reading.Session) -> String {
+		let rogue = (reading.resources?.rows ?? []).contains { $0.group == "rogue sessions" && $0.target == String(session.pid) }
+		return rogue ? "rogue" : session.status == "busy" ? "busy" : session.status == "idle" || session.status == nil ? "idle" : "waiting"
+	}
+
+	func go(_ state: String) {
+		if closed["sessions"] == true {
+			toggle("sessions")
+		}
+		jump = "sessions " + state
+	}
+
 	func order(_ name: String) {
 		sort = sort == name ? "" : name
 		UserDefaults.standard.set(sort, forKey: "sort.resources")
 	}
 }
+
+let states: [(name: String, color: Color)] = [("rogue", Color(red: 1, green: 0.49, blue: 0.43)), ("waiting", Color(red: 0.92, green: 0.74, blue: 0.33)), ("busy", Color(red: 0.95, green: 0.65, blue: 0.42)), ("idle", Ink.dim)]
 
 enum Ink {
 	static let fg = Color.white.opacity(0.92)
@@ -456,12 +501,13 @@ struct Accounts: View {
 	@ObservedObject var model: Model
 
 	var body: some View {
-		Panel(model: model, id: "accounts", title: "Claude accounts", panel: Ink.accent.opacity(0.13)) {
+		Panel(model: model, id: "accounts", title: "AI accounts", panel: Ink.accent.opacity(0.13)) {
 			Round(tint: Ink.fg, tip: "Refresh accounts", action: { model.send(.refresh) }) { Image(systemName: "arrow.clockwise").font(.system(size: 11)) }
 			Round(tint: Ink.fg, tip: "Add account", action: { model.send(.login) }) { Image(systemName: "plus").font(.system(size: 11)) }
 		} content: {
 			let accounts = model.reading.accounts ?? []
-			if accounts.isEmpty {
+			let others = model.reading.subscriptions ?? []
+			if accounts.isEmpty && others.isEmpty {
 				Text("No accounts yet").foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(10)
 			} else {
 				VStack(spacing: 6) {
@@ -471,6 +517,9 @@ struct Accounts: View {
 						} else {
 							Card(model: model, account: account)
 						}
+					}
+					ForEach(others) { one in
+						Subscriptions.Line(model: model, one: one, slim: model.closed["accounts"] == true)
 					}
 				}
 			}
@@ -511,9 +560,27 @@ struct Tile: View {
 	}
 }
 
-struct Spot: PreferenceKey {
-	static let defaultValue = CGRect.zero
-	static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+final class Seat {
+	weak var view: NSView?
+
+	var box: CGRect {
+		guard let view, let window = view.window else { return .zero }
+		return window.convertToScreen(view.convert(view.bounds, to: nil))
+	}
+}
+
+struct Probe: NSViewRepresentable {
+	let seat: Seat
+
+	func makeNSView(context: Context) -> NSView {
+		let view = NSView()
+		seat.view = view
+		return view
+	}
+
+	func updateNSView(_ view: NSView, context: Context) {
+		seat.view = view
+	}
 }
 
 struct Tips: EnvironmentKey {
@@ -530,16 +597,15 @@ extension EnvironmentValues {
 struct Tipped: ViewModifier {
 	@Environment(\.tips) var tips
 	let text: String
-	@State private var box = CGRect.zero
+	@State private var seat = Seat()
 
 	func body(content: Content) -> some View {
 		if let tips, !text.isEmpty {
 			content
-				.background(GeometryReader { g in Color.clear.preference(key: Spot.self, value: g.frame(in: .named("tray"))) })
-				.onPreferenceChange(Spot.self) { box = $0 }
+				.background(Probe(seat: seat).allowsHitTesting(false))
 				.onHover { on in
 					if on {
-						tips.tip = Tip(id: "tip " + text, why: text, cmd: "", box: box)
+						tips.tip = Tip(id: "tip " + text, why: text, cmd: "", box: seat.box)
 					} else if tips.tip?.id == "tip " + text {
 						tips.tip = nil
 					}
@@ -552,16 +618,6 @@ struct Tipped: ViewModifier {
 
 extension View {
 	func tip(_ text: String) -> some View { modifier(Tipped(text: text)) }
-}
-
-struct Box: PreferenceKey {
-	static var defaultValue = CGRect.zero
-	static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
-
-struct High: PreferenceKey {
-	static var defaultValue = 0.0
-	static func reduce(value: inout Double, nextValue: () -> Double) { value = nextValue() }
 }
 
 func kind(_ group: String, _ space: Bool) -> String {
@@ -594,7 +650,7 @@ struct Item: View {
 	let type: String
 	let space: Bool
 	let share: Double
-	@State private var box = CGRect.zero
+	@State private var seat = Seat()
 
 	var target: String { row.target ?? "" }
 
@@ -645,7 +701,7 @@ struct Item: View {
 					Button {
 						NSPasteboard.general.clearContents()
 						NSPasteboard.general.setString(pid, forType: .string)
-						model.tip = Tip(id: target, why: "Copied pid \(pid)", cmd: pid, box: box)
+						model.tip = Tip(id: target, why: "Copied pid \(pid)", cmd: pid, box: seat.box)
 					} label: {
 						Text(pid).font(.system(size: 10, design: .monospaced))
 							.foregroundStyle(over ? Ink.fg : Ink.dim)
@@ -678,15 +734,14 @@ struct Item: View {
 				Ink.hover
 				tint.opacity(0.26).frame(width: g.size.width * share)
 			}
-			.preference(key: Box.self, value: g.frame(in: .named("tray")))
 		})
+		.background(Probe(seat: seat).allowsHitTesting(false))
 		.clipShape(RoundedRectangle(cornerRadius: 8))
-		.onPreferenceChange(Box.self) { box = $0 }
 		.opacity(model.going.contains(target) ? 0.35 : 1)
 		.allowsHitTesting(!model.going.contains(target))
 		.onHover { on in
 			if on {
-				model.tip = Tip(id: target, why: row.why ?? "", cmd: cmd, box: box)
+				model.tip = Tip(id: target, why: row.why ?? "", cmd: cmd, box: seat.box)
 			} else if model.tip?.id == target {
 				model.tip = nil
 			}
@@ -700,7 +755,7 @@ struct Head: View {
 	let total: String
 	let count: Int
 	let group: Reading.Group?
-	@State private var box = CGRect.zero
+	@State private var seat = Seat()
 
 	var tip: String { "group " + id }
 
@@ -727,7 +782,7 @@ struct Head: View {
 				icon("doc.on.doc", Ink.fg, "Copy the \(group.count == 1 ? "command" : "commands"), paste in a terminal", taps: 1) {
 					NSPasteboard.general.clearContents()
 					NSPasteboard.general.setString(group.command, forType: .string)
-					model.tip = Tip(id: tip, why: "Copied, paste in a terminal", cmd: shown(group), box: box)
+					model.tip = Tip(id: tip, why: "Copied, paste in a terminal", cmd: shown(group), box: seat.box)
 				}
 				icon("trash", Ink.bad, "Asks first, then runs \(group.count) \(group.count == 1 ? "command" : "commands")", taps: 1) {
 					if confirm(group) { model.free(group.targets) }
@@ -743,12 +798,11 @@ struct Head: View {
 		.foregroundStyle(Ink.dim)
 		.padding(.horizontal, 2)
 		.padding(.top, 5)
-		.background(GeometryReader { g in Color.clear.preference(key: Box.self, value: g.frame(in: .named("tray"))) })
-		.onPreferenceChange(Box.self) { box = $0 }
+		.background(Probe(seat: seat).allowsHitTesting(false))
 		.onHover { on in
 			guard let group else { return }
 			if on {
-				model.tip = Tip(id: tip, why: group.cost.isEmpty ? size(group.kb) + " can go" : group.cost.prefix(1).uppercased() + group.cost.dropFirst(), cmd: shown(group), box: box)
+				model.tip = Tip(id: tip, why: group.cost.isEmpty ? size(group.kb) + " can go" : group.cost.prefix(1).uppercased() + group.cost.dropFirst(), cmd: shown(group), box: seat.box)
 			} else if model.tip?.id == tip {
 				model.tip = nil
 			}
@@ -923,7 +977,6 @@ struct Doctor: View {
 		.font(.system(size: 12))
 		.foregroundStyle(Ink.fg)
 		.monospacedDigit()
-		.coordinateSpace(name: "tray")
 		.frame(minWidth: 520, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity, alignment: .top)
 	}
 }
@@ -960,13 +1013,11 @@ struct Top: View {
 	}
 
 	var counts: [Count] {
-		let rogue = Set((model.reading.resources?.rows ?? []).filter { $0.group == "rogue sessions" }.compactMap { $0.target })
 		var by: [String: Int] = [:]
 		for s in model.reading.sessions ?? [] {
-			by[rogue.contains(String(s.pid)) ? "rogue" : s.status == "busy" ? "busy" : s.status == "idle" || s.status == nil ? "idle" : "waiting", default: 0] += 1
+			by[model.state(s), default: 0] += 1
 		}
-		return [("rogue", Color(red: 1, green: 0.49, blue: 0.43)), ("waiting", Color(red: 0.92, green: 0.74, blue: 0.33)), ("busy", Color(red: 0.95, green: 0.65, blue: 0.42)), ("idle", Ink.dim)]
-			.compactMap { name, color in by[name].map { Count(id: name, count: $0, color: color) } }
+		return states.compactMap { name, color in by[name].map { Count(id: name, count: $0, color: color) } }
 	}
 
 	var busy: [Ring] {
@@ -1000,13 +1051,16 @@ struct Top: View {
 		let sessions = model.reading.sessions?.count ?? 0
 		VStack(spacing: 12) {
 			HStack(alignment: .firstTextBaseline, spacing: 10) {
-				Text("\(sessions) Claude \(sessions == 1 ? "session" : "sessions")").font(.system(size: 15, weight: .semibold))
+				Text("\(sessions) AI \(sessions == 1 ? "session" : "sessions")").font(.system(size: 15, weight: .semibold))
 				ForEach(counts) { count in
 					HStack(alignment: .firstTextBaseline, spacing: 4) {
 						Circle().fill(count.id == "idle" ? Color.clear : count.color).overlay(Circle().strokeBorder(count.color, lineWidth: 1.5)).frame(width: 7, height: 7)
 							.alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2 }
-						Text("\(count.count)").fontWeight(.semibold) + Text(" " + count.id).foregroundColor(Ink.dim)
+						Text("\(count.count)").fontWeight(.semibold)
 					}
+					.contentShape(Rectangle())
+					.onTapGesture { model.go(count.id) }
+					.tip("\(count.count) \(count.id), click to show")
 				}
 				Spacer(minLength: 0)
 				Round(tint: Ink.ok, tip: "Storage doctor: what takes up space and what can go", action: { model.send(.doctor) }) { Image(systemName: "internaldrive").font(.system(size: 11)) }
@@ -1030,64 +1084,62 @@ struct Top: View {
 struct Face: View {
 	@ObservedObject var model: Model
 	let scroll: Bool
-	@State private var high = 0.0
 
 	var groups: some View {
 		VStack(spacing: 8) {
 			Accounts(model: model)
-			Subscriptions(model: model)
+			Sessions(model: model)
 			Resources(model: model)
 		}
 	}
 
-	var session: String {
-		guard let bar = model.reading.bar else { return "" }
-		var parts: [String] = []
-		if let dir = bar.dir, !dir.isEmpty { parts.append(String(dir.split(separator: "/").last ?? "")) }
-		if let name = bar.model, !name.isEmpty { parts.append(name) }
-		if let ctx = bar.ctx { parts.append("ctx \(Int(ctx.rounded()))%") }
-		if let cost = bar.cost { parts.append(String(format: "$%.2f", cost)) }
-		return parts.joined(separator: " · ")
-	}
-
 	var body: some View {
+		let side = EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6)
 		VStack(spacing: 6) {
-			Top(model: model)
+			Top(model: model).padding(EdgeInsets(top: 10, leading: 6, bottom: 0, trailing: 6))
 			if scroll {
-				ScrollView { groups.background(Thin()) }.scrollIndicators(.automatic)
+				ScrollViewReader { proxy in
+					ScrollView { groups.padding(side).background(Thin()) }.scrollIndicators(.automatic)
+						.onReceive(model.$jump) { to in
+							guard !to.isEmpty else { return }
+							DispatchQueue.main.async {
+								withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(to, anchor: .top) }
+								model.jump = ""
+							}
+						}
+				}
 			} else {
-				groups
+				groups.padding(side)
 			}
-			HStack(spacing: 12) {
-				Text(session).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-			}
-			.padding(.horizontal, 2)
 		}
-		.padding(EdgeInsets(top: 10, leading: 10, bottom: 6, trailing: 10))
 		.font(.system(size: 12))
 		.foregroundStyle(Ink.fg)
 		.background(Color(red: 0.031, green: 0.039, blue: 0.071).opacity(0.34))
-		.coordinateSpace(name: "tray")
-		.overlay(alignment: .topLeading) {
-			if let tip = model.tip {
-				VStack(alignment: .leading, spacing: 3) {
-					Text(tip.why)
-					if !tip.cmd.isEmpty { Text(tip.cmd).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.white.opacity(0.6)) }
-				}
-				.font(.system(size: 12))
-				.foregroundStyle(Ink.fg)
-				.frame(maxWidth: .infinity, alignment: .leading)
-				.padding(EdgeInsets(top: 6, leading: 9, bottom: 6, trailing: 9))
-				.background(RoundedRectangle(cornerRadius: 8).fill(Color(red: 0.078, green: 0.086, blue: 0.118).opacity(0.96)))
-				.overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.line, lineWidth: 1))
-				.background(GeometryReader { g in Color.clear.preference(key: High.self, value: g.size.height) })
-				.padding(.horizontal, 10)
-				.offset(y: tip.box.maxY + 3 + high <= model.height ? tip.box.maxY + 3 : tip.box.minY - 3 - high)
-				.allowsHitTesting(false)
-			}
-		}
-		.onPreferenceChange(High.self) { high = $0 }
 		.allowsHitTesting(model.activating.isEmpty)
+	}
+}
+
+struct Bubble: View {
+	let tip: Tip
+	var size: CGSize?
+
+	var body: some View {
+		let text = VStack(alignment: .leading, spacing: 3) {
+			Text(tip.why).lineLimit(6)
+			if !tip.cmd.isEmpty { Text(tip.cmd).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.white.opacity(0.6)).lineLimit(8) }
+		}
+		.font(.system(size: 12))
+		.foregroundStyle(Ink.fg)
+		.multilineTextAlignment(.leading)
+		.fixedSize(horizontal: false, vertical: true)
+		.padding(EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10))
+		if let size {
+			text.frame(width: size.width, height: size.height, alignment: .topLeading)
+				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+				.background(Color(red: 0.031, green: 0.039, blue: 0.071).opacity(0.34))
+		} else {
+			text
+		}
 	}
 }
 
@@ -1110,6 +1162,10 @@ public final class Host: NSObject, NSWindowDelegate {
 	var scanning: Process?
 	var diagnosing: Process?
 	var doctorWin: NSPanel?
+	var tipWin: NSPanel!
+	var tipFace: NSHostingView<Bubble>!
+	var tipping: DispatchWorkItem?
+	var watching: AnyCancellable?
 	var polling: Process?
 	var heeding: NSObjectProtocol?
 	var ticks = 0
@@ -1179,7 +1235,78 @@ public final class Host: NSObject, NSWindowDelegate {
 		let height = min(max(tall.rounded(.up), b.least), b.most)
 		let frame = win.frame
 		win.setFrame(NSRect(x: frame.maxX - width, y: frame.maxY - height, width: width, height: height), display: true, animate: false)
-		model.height = height
+	}
+
+	func place(_ tip: Tip) -> NSRect {
+		let fits = NSHostingController(rootView: Bubble(tip: tip)).sizeThatFits(in: CGSize(width: 340, height: 100000))
+		let w = fits.width.rounded(.up), h = fits.height.rounded(.up)
+		let frame = win.frame
+		let screen = (win.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+		let gap = 8.0
+		var x = frame.minX - gap - w
+		if x < screen.minX + gap {
+			x = frame.maxX + gap
+		}
+		if x + w > screen.maxX - gap {
+			x = max(screen.minX + gap, frame.minX - gap - w)
+		}
+		let mid = min(max(tip.box.isEmpty ? NSEvent.mouseLocation.y : tip.box.midY, frame.minY), frame.maxY)
+		return NSRect(x: x, y: max(min((mid - h / 2).rounded(), screen.maxY - gap - h), screen.minY + gap), width: w, height: h)
+	}
+
+	func point(_ tip: Tip?) {
+		tipping?.cancel()
+		let shown = tip != nil && win.isVisible
+		let work = DispatchWorkItem { [unowned self] in
+			if let tip, shown {
+				self.tipped(tip)
+			} else {
+				self.untip()
+			}
+		}
+		tipping = work
+		DispatchQueue.main.asyncAfter(deadline: .now() + (!shown ? 0.12 : tipWin.isVisible ? 0.05 : 0.35), execute: work)
+	}
+
+	func tipped(_ tip: Tip) {
+		guard win.isVisible, model.tip == tip else { return }
+		let to = place(tip)
+		tipFace.rootView = Bubble(tip: tip, size: to.size)
+		if tipWin.isVisible {
+			NSAnimationContext.runAnimationGroup { context in
+				context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.16
+				context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+				tipWin.animator().setFrame(to, display: true)
+				tipWin.animator().alphaValue = 1
+			}
+		} else {
+			tipWin.setFrame(to, display: true)
+			tipWin.alphaValue = 0
+			win.addChildWindow(tipWin, ordered: .above)
+			NSAnimationContext.runAnimationGroup { context in
+				context.duration = 0.14
+				tipWin.animator().alphaValue = 1
+			}
+		}
+	}
+
+	func untip() {
+		guard tipWin.isVisible else { return }
+		NSAnimationContext.runAnimationGroup({ context in
+			context.duration = 0.12
+			tipWin.animator().alphaValue = 0
+		}, completionHandler: { [unowned self] in
+			guard self.tipWin.alphaValue == 0 else { return }
+			self.win.removeChildWindow(self.tipWin)
+			self.tipWin.orderOut(nil)
+		})
+	}
+
+	func close() {
+		model.tip = nil
+		win.removeChildWindow(tipWin)
+		tipWin.orderOut(nil)
+		win.orderOut(nil)
 	}
 
 	func probe() {
@@ -1203,7 +1330,8 @@ public final class Host: NSObject, NSWindowDelegate {
 			last = text
 			feed("state", text)
 			model.reading = reading
-			model.going.formIntersection(((reading.resources?.rows ?? []) + (reading.space?.rows ?? [])).compactMap { $0.target })
+			model.going.formIntersection(((reading.resources?.rows ?? []) + (reading.space?.rows ?? [])).compactMap { $0.target } + (reading.sessions ?? []).map { String($0.pid) }
+				+ (reading.local ?? []).flatMap { $0.models.map { "model " + $0.name } + $0.clients.map { String($0.pid) } })
 			if first || win.isVisible {
 				fit()
 			}
@@ -1304,7 +1432,7 @@ public final class Host: NSObject, NSWindowDelegate {
 			return
 		}
 		hiddenAt = Date()
-		win.orderOut(nil)
+		close()
 	}
 
 	func ask(_ ask: Ask) {
@@ -1401,7 +1529,7 @@ public final class Host: NSObject, NSWindowDelegate {
 
 	@objc func toggle(_ sender: Any?) {
 		if win.isVisible {
-			win.orderOut(nil)
+			close()
 		} else if Date().timeIntervalSince(hiddenAt) > 0.3 {
 			reveal()
 		}
@@ -1459,14 +1587,17 @@ public final class Host: NSObject, NSWindowDelegate {
 		glass.blendingMode = .behindWindow
 		glass.state = .active
 		glass.autoresizingMask = [.width, .height]
-		let round = NSImage(size: NSSize(width: 25, height: 25), flipped: false) { rect in
-			NSColor.black.setFill()
-			NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12).fill()
-			return true
+		func round(_ r: CGFloat) -> NSImage {
+			let round = NSImage(size: NSSize(width: r * 2 + 1, height: r * 2 + 1), flipped: false) { rect in
+				NSColor.black.setFill()
+				NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+				return true
+			}
+			round.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+			round.resizingMode = .stretch
+			return round
 		}
-		round.capInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-		round.resizingMode = .stretch
-		glass.maskImage = round
+		glass.maskImage = round(12)
 
 		let face = NSHostingView(rootView: Face(model: model, scroll: true).environment(\.tips, model))
 		face.sizingOptions = []
@@ -1474,6 +1605,30 @@ public final class Host: NSObject, NSWindowDelegate {
 		face.autoresizingMask = [.width, .height]
 		glass.addSubview(face)
 		win.contentView = glass
+
+		let small = NSRect(x: 0, y: 0, width: 40, height: 28)
+		tipWin = NSPanel(contentRect: small, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+		tipWin.hidesOnDeactivate = false
+		tipWin.isOpaque = false
+		tipWin.backgroundColor = .clear
+		tipWin.hasShadow = true
+		tipWin.isReleasedWhenClosed = false
+		tipWin.ignoresMouseEvents = true
+		tipWin.level = .floating
+		tipWin.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+		let pane = NSVisualEffectView(frame: small)
+		pane.material = .hudWindow
+		pane.blendingMode = .behindWindow
+		pane.state = .active
+		pane.autoresizingMask = [.width, .height]
+		pane.maskImage = round(8)
+		tipFace = NSHostingView(rootView: Bubble(tip: Tip(id: "", why: "", cmd: "", box: .zero), size: small.size))
+		tipFace.sizingOptions = []
+		tipFace.frame = small
+		tipFace.autoresizingMask = [.width, .height]
+		pane.addSubview(tipFace)
+		tipWin.contentView = pane
+		watching = model.$tip.removeDuplicates().sink { [unowned self] in self.point($0) }
 
 		probe()
 		load { self.catchUp() }
@@ -1497,29 +1652,120 @@ public final class Host: NSObject, NSWindowDelegate {
 	}
 }
 
-struct Subscriptions: View {
+struct Sessions: View {
 	@ObservedObject var model: Model
 
+	func line(_ session: Reading.Session, _ state: String, _ color: Color) -> some View {
+		let dir = session.dir ?? ""
+		let since = session.since.map { ", " + ago(model.now.timeIntervalSince1970 - $0) } ?? ""
+		return HStack(spacing: 8) {
+			Circle().fill(state == "idle" ? Color.clear : color).overlay(Circle().strokeBorder(color, lineWidth: 1.5)).frame(width: 7, height: 7)
+			HStack(alignment: .firstTextBaseline, spacing: 7) {
+				Text(String(dir.split(separator: "/").last ?? "")).font(.system(size: 12, weight: .semibold)).layoutPriority(1)
+				Text(session.name ?? "").font(.system(size: 11)).foregroundStyle(Ink.dim)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+			Text(session.cpu.map { num($0.rounded()) + "%" } ?? "–").foregroundStyle((session.cpu ?? 0) == 0 ? Ink.dim : Ink.fg).frame(width: 34, alignment: .trailing)
+			Text(size(session.kb ?? 0).isEmpty ? "–" : size(session.kb ?? 0)).frame(width: 40, alignment: .trailing)
+			Cross(ask: "Double click to end the session, its transcript stays") {
+				model.free([String(session.pid)])
+			}
+		}
+		.lineLimit(1)
+		.monospacedDigit()
+		.padding(EdgeInsets(top: 4.5, leading: 9, bottom: 4.5, trailing: 6))
+		.background(RoundedRectangle(cornerRadius: 8).fill(Ink.hover))
+		.opacity(model.going.contains(String(session.pid)) ? 0.35 : 1)
+		.allowsHitTesting(!model.going.contains(String(session.pid)))
+		.tip(state + since + " · pid \(session.pid) · " + dir.replacing(#/^/Users/[^/]+/#, with: "~"))
+	}
+
 	var body: some View {
-		let found = model.reading.subscriptions ?? []
-		if !found.isEmpty {
-			Panel(model: model, id: "subscriptions", title: "Agent subscriptions", panel: Color(red: 0.31, green: 0.76, blue: 0.88).opacity(0.12)) {
+		let all = model.reading.sessions ?? []
+		if !all.isEmpty || !(model.reading.local ?? []).isEmpty {
+			Panel(model: model, id: "sessions", title: "AI sessions", panel: Color(red: 0.604, green: 0.435, blue: 0.847).opacity(0.12)) {
 				EmptyView()
 			} content: {
-				if model.closed["subscriptions"] != true {
+				if model.closed["sessions"] != true {
 					VStack(spacing: 4) {
-						ForEach(found) { one in
-							Line(model: model, one: one)
+						ForEach(states, id: \.name) { state in
+							let rows = all.filter { model.state($0) == state.name }.sorted { ($0.kb ?? 0) > ($1.kb ?? 0) }
+							if !rows.isEmpty {
+								Text("\(state.name) · \(rows.count)".uppercased()).tracking(0.6).lineLimit(1)
+									.font(.system(size: 10))
+									.foregroundStyle(Ink.dim)
+									.frame(maxWidth: .infinity, alignment: .leading)
+									.padding(.horizontal, 2)
+									.padding(.top, 5)
+									.id("sessions " + state.name)
+								ForEach(rows, id: \.pid) { line($0, state.name, state.color) }
+							}
 						}
+						Models(model: model)
 					}
 				}
 			}
 		}
 	}
+}
 
+struct Models: View {
+	@ObservedObject var model: Model
+
+	func head(_ text: String) -> some View {
+		Text(text.uppercased()).tracking(0.6).lineLimit(1)
+			.font(.system(size: 10))
+			.foregroundStyle(Ink.dim)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.padding(.horizontal, 2)
+			.padding(.top, 5)
+	}
+
+	func line(_ name: String, _ note: String, _ right: [String], _ tip: String, _ target: String, _ ask: String) -> some View {
+		HStack(spacing: 8) {
+			HStack(alignment: .firstTextBaseline, spacing: 7) {
+				Text(name).font(.system(size: 12, weight: .semibold)).layoutPriority(1)
+				Text(note).font(.system(size: 11)).foregroundStyle(Ink.dim).truncationMode(.middle)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+			ForEach(right, id: \.self) { Text($0).fixedSize() }
+			Cross(ask: ask) {
+				model.free([target])
+			}
+		}
+		.lineLimit(1)
+		.monospacedDigit()
+		.padding(EdgeInsets(top: 4.5, leading: 9, bottom: 4.5, trailing: 6))
+		.background(RoundedRectangle(cornerRadius: 8).fill(Ink.hover))
+		.opacity(model.going.contains(target) ? 0.35 : 1)
+		.allowsHitTesting(!model.going.contains(target))
+		.tip(tip)
+	}
+
+	var body: some View {
+		ForEach(model.reading.local ?? []) { one in
+			head("\(one.name) \(one.version) · \(one.installed) on disk · \(size(one.kb))" + (one.models.isEmpty ? " · none loaded" : ""))
+			ForEach(one.models, id: \.name) { loaded in
+				let stays = loaded.until.map { $0 - model.now.timeIntervalSince1970 }
+				line(loaded.name, [loaded.params, loaded.quant].filter { !$0.isEmpty }.joined(separator: " · "), ["gpu \(Int(loaded.gpu))%", size(loaded.kb)],
+					"Loaded in \(one.name) on \(one.host), \(size(loaded.kb)) in memory, \(Int(loaded.gpu))% on the gpu" + (loaded.ctx.map { ", context \(Int($0))" } ?? "") + (stays.map { $0 > 0 ? ", unloads in " + ago($0) : ", unloads now" } ?? ""),
+					"model " + loaded.name, "Double click to unload the model, on disk it stays")
+			}
+			if !one.clients.isEmpty {
+				head("connected · \(one.clients.count)")
+				ForEach(one.clients, id: \.pid) { client in
+					line(client.name, client.command, ["pid \(client.pid)"], "Holds a connection to \(one.name) on \(one.host)\n" + client.command, String(client.pid), "Double click to kill the process")
+				}
+			}
+		}
+	}
+}
+
+enum Subscriptions {
 	struct Line: View {
 		@ObservedObject var model: Model
 		let one: Reading.Subscription
+		var slim = false
 
 		var body: some View {
 			VStack(alignment: .leading, spacing: 3) {
@@ -1527,8 +1773,15 @@ struct Subscriptions: View {
 					Text(one.agent).font(.system(size: 12, weight: .semibold))
 					Text([one.account, one.plan].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.middle)
 					Spacer(minLength: 0)
+					if slim {
+						ForEach(Array(one.limits.enumerated()), id: \.offset) { _, limit in
+							(Text(limit.label + " ").foregroundColor(Ink.dim) + Text(limit.pct.map { "\(Int($0.rounded()))%" } ?? "–").fontWeight(.semibold).foregroundColor(tone(limit.pct) ?? Ink.fg)).fixedSize()
+						}
+					}
 				}
-				if one.limits.isEmpty {
+				if slim {
+					EmptyView()
+				} else if one.limits.isEmpty {
 					Text(one.note).font(.system(size: 10)).foregroundStyle(Ink.dim)
 						.overlay {
 							if model.pulling && one.live == true {
@@ -1561,9 +1814,9 @@ struct Subscriptions: View {
 					}
 				}
 			}
-			.padding(EdgeInsets(top: 4.5, leading: 9, bottom: 4.5, trailing: 9))
-			.background(RoundedRectangle(cornerRadius: 8).fill(Ink.hover))
-			.help(one.path)
+			.monospacedDigit()
+			.padding(EdgeInsets(top: 3.5, leading: 9, bottom: 3.5, trailing: 9))
+			.tip(one.path)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 ---
 name: slycbar
-description: Drives slycbar, the monitor of Claude Code on this Mac, through its slycbar cli: the status line, the menu bar tray, the desktop widget, the Claude accounts with their 5h, 7d and fable limits, every other agent account the Mac is logged in to, the running sessions, cpu, memory and disk with their cleanup, and the disk, cpu and memory guard. Use when asked to read the Claude accounts or their limits, to switch or refresh a Claude account, to list the agent subscriptions on this Mac, to see which running sessions are working, blocked or idle and why, to read what a session last said, send it a message or wait for it to reach a state, to open the tray, to switch the slycbar plugin off or on in a folder or a session, or to rebuild and reinstall slycbar.
+description: Drives slycbar, the monitor of Claude Code on this Mac, through its slycbar cli: the status line, the menu bar tray, the desktop widget, the Claude accounts with their 5h, 7d and fable limits, every other agent account the Mac is logged in to, the model runtimes running on it, the running sessions, cpu, memory and disk with their cleanup, and the disk, cpu and memory guard. Use when asked to read the Claude accounts or their limits, to switch or refresh a Claude account, to list the agent subscriptions on this Mac, to see which models Ollama has loaded and what is connected to it or to unload one, to see which running sessions are working, blocked or idle and why, to read what a session last said, send it a message or wait for it to reach a state, to open the tray, to switch the slycbar plugin off or on in a folder or a session, or to rebuild and reinstall slycbar.
 allowed-tools: Bash(slycbar *)
 ---
 
@@ -10,7 +10,7 @@ slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and 
 
 ## Read state
 
-1. `slycbar state` prints one json object: `accounts` (each Claude account with `email`, `name`, `active`, `subscription`, `subscribed`, and `five`, `seven`, `fable` as `{pct, reset}`), `subscriptions` (every other agent account, as below), `sessions` (each running Claude session with `pid`, `name`, `dir`, `status`, `cpu`, `kb`), `resources.check` (`cpu`, `mem`, `disk`) and `resources.rows`.
+1. `slycbar state` prints one json object: `accounts` (each Claude account with `email`, `name`, `active`, `subscription`, `subscribed`, and `five`, `seven`, `fable` as `{pct, reset}`), `subscriptions` (every other agent account, as below), `local` (every model runtime that runs, as below), `sessions` (each running Claude session with `pid`, `name`, `dir`, `status`, `since`, `cpu`, `kb`), `resources.check` (`cpu`, `mem`, `disk`) and `resources.rows`.
 2. `slycbar refresh [email]` polls the usage of one Claude account, or of all.
 3. `slycbar resources` rereads cpu, memory and what can be closed; `slycbar scan` scans the disk. What can be freed is the `space-n-resources` skill.
 4. slycbar keeps plain files in `~/.slycbar` and no database: `accounts.json` (the accounts, their usage, the one in use and when each was left), `state/<name>` for `state`, `resources`, `space`, `doctor`, `subscriptions.usage`, the pids and `lock`, where the modification time says when it was read, and `statusline/<session>.json` with `<session>.tokens` for the status line. `SLYCBAR_DIR` moves the folder. `~/.cache/slycbar/state.json` is a copy of `state/state`, which the widget reads.
@@ -27,7 +27,7 @@ slycbar is said "sly-cee-bar", like Zanzibar. slycbar only monitors, cleans and 
 | Codex | `~/.codex/auth.json`, the plan from the id token's `chatgpt_plan_type`; a login with only an api key is left out | 5h and 7d from the usage api `https://chatgpt.com/backend-api/wham/usage`, called with the access token of `~/.codex/auth.json`; the newest `~/.codex/sessions` rollout is used when it is newer than the stored reply or no reply is stored |
 | Cursor | `cursorAuth/cachedEmail` and the membership `stripeMembershipType` in its `state.vscdb` | none: Cursor has no usage api and no local source, so the row says so in `note` |
 
-An agent that is not installed is left out. The tray shows the rows after Claude under Agent subscriptions, collapsed by default (`closed.subscriptions` in UserDefaults, toggled by its header), and not at all when no agent beyond Claude is found.
+An agent that is not installed is left out. The tray shows the rows after the Claude accounts in the same group, AI accounts, as one line each when the group is collapsed.
 
 The tray refreshes when the panel opens: the Claude accounts read more than 180 s ago, one after the other, and `slycbar subscriptions refresh`. The Refresh button in the panel refreshes every Claude account and the subscriptions. While a reply is awaited the account card and each `live` subscription row show a shimmer. A Claude account without a 5h value shows `no 5h window` when its last read succeeded and `unknown` when it failed or none was made.
 
@@ -47,11 +47,23 @@ slycbar agents wait <agent> <state>... [seconds]  returns when it reaches one of
 
 `<agent>` is a session name, a pid or the start of a session id. A message is sent only on the user's word or as a skill says, never to steer another session's work on the session's own judgment. Watching a session is slycbar's; a message into a session goes through `slyed`, and `slycbar` has no command for it.
 
+## Local models
+
+`slycbar local [--json]` lists every model runtime that answers on this Mac, one row each with `name`, `version`, `host`, `installed` (the models on disk), `kb` (their size on disk), `models` (each loaded model with `name`, `kb` in memory, `gpu` as the percent of it on the gpu, `ctx`, `until` as the epoch second it unloads, `params` and `quant`) and `clients` (each process that holds a connection to the runtime, with `pid`, `name` and `command`). A runtime that does not answer is left out.
+
+`slycbar local unload <model>` takes a loaded model out of memory; on disk it stays.
+
+| Runtime | Read from |
+| --- | --- |
+| Ollama | `/api/version`, `/api/tags` and `/api/ps` on `OLLAMA_HOST`, `127.0.0.1:11434` when it is not set; the clients from `lsof` on that port |
+
+The tray shows each runtime at the end of the AI sessions group: a line with its version and the models on disk, a row per loaded model and a row per connected process.
+
 ## Act
 
 1. `slycbar open` shows the tray.
 2. `slycbar use <email>` switches the signed in Claude account. Only on the user's word.
-3. `slycbar free <target>...` kills or removes a row the tray lists. Only on the user's word for that exact target.
+3. `slycbar free <target>...` kills or removes a row the tray lists: the target of a resource or space row, the pid of a running Claude session, the pid of a process connected to a model runtime, or `model <name>` to unload a loaded model. Only on the user's word for that exact target.
 4. Rebuild and reinstall is `just install` in the slycbar repo, the checkout `~/.slycbar/home` names, which runs `slycbar install`. Slyed is its own repo and is rebuilt from there. `slycbar install` builds and installs `~/Applications/slycbar.app` with the tray and the widget, the cli at `~/.local/bin/slycbar`, the link `~/.local/bin/slybar`, which runs `slycbar` only, and the launch agent `no.slytech.slycbar`. It points the Claude Code status line at `slycbar statusline` when it ran `slybar statusline`. The widget is added again from the gallery under slycbar after the first install of slycbar.app.
 
 ## The plugin
