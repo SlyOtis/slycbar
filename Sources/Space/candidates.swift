@@ -107,7 +107,7 @@ extension Work {
 		let held = Set(lines(sh("lsof", ["-n", "-P", "-Fn"]).out).filter { l in roots.contains { starts(l, "n" + $0 + "/") } }.map { String($0.dropFirst()) })
 		let opened = { (path: String) in held.contains { starts($0, path + "/") } }
 		let has = { (tool: String) in which(tool) != nil }
-		let caches = [
+		let usual: [(String, String, String, String, String)] = [
 			("\(home)/Library/Caches/go-build", "run", "go clean -cache -testcache", "go build cache", "package caches"),
 			("\(home)/Library/pnpm/store", "run", "pnpm store prune", "pnpm store, packages no project links", "package caches"),
 			("\(home)/Library/Caches/pnpm", "rm", "\(home)/Library/Caches/pnpm", "pnpm dlx and metadata cache", "package caches"),
@@ -144,6 +144,34 @@ extension Work {
 			("\(home)/.gradle/wrapper/dists", "rm", "\(home)/.gradle/wrapper/dists", "gradle distributions the wrappers downloaded", "toolchains and images"),
 			("\(home)/.konan", "rm", "\(home)/.konan", "kotlin native toolchains and caches", "toolchains and images"),
 		]
+		let more: [(String, String, String)] = [
+			("/.nvm/.cache", "nvm downloads of node versions", "package caches"),
+			("/.node-gyp", "node-gyp headers, downloaded again on the next native build", "package caches"),
+			("/.nuget/packages", "nuget package cache", "package caches"),
+			("/.cocoapods/repos", "cocoapods spec repositories, cloned again on the next pod install", "package caches"),
+			("/.composer/cache", "composer package cache", "package caches"),
+			("/.ivy2/cache", "ivy and sbt dependency cache", "package caches"),
+			("/.conda/pkgs", "conda package cache", "package caches"),
+			("/.terraform.d/plugin-cache", "terraform provider cache", "package caches"),
+			("/.minikube/cache", "minikube images and binaries", "toolchains and images"),
+			("/.kube/cache", "kubectl discovery cache", "tool caches"),
+			("/.android/cache", "android sdk manager cache", "tool caches"),
+			("/.android/build-cache", "android build cache", "build folders"),
+			("/Library/Developer/Xcode/iOS DeviceSupport", "ios device symbols, copied from the device again when it connects", "toolchains and images"),
+			("/Library/Developer/Xcode/watchOS DeviceSupport", "watchos device symbols, copied from the device again when it connects", "toolchains and images"),
+			("/Library/Developer/Xcode/tvOS DeviceSupport", "tvos device symbols, copied from the device again when it connects", "toolchains and images"),
+			("/Library/Developer/CoreSimulator/Caches", "simulator caches", "tool caches"),
+			("/Library/Developer/Xcode/UserData/Previews", "swiftui preview simulators, built again by the next preview", "build folders"),
+			("/Library/Developer/Xcode/Products", "xcode build products", "build folders"),
+			("/Library/Application Support/Epic/UnrealEngine/Common/Zen", "unreal derived data cache, rebuilt when a project opens, which takes long", "build folders"),
+			("/Library/Application Support/Epic/UnrealEngine/Common/DerivedDataCache", "unreal derived data cache, rebuilt when a project opens, which takes long", "build folders"),
+			("/Library/Unity/cache", "unity package cache", "package caches"),
+			("/Library/Application Support/Adobe/Common/Media Cache Files", "adobe media cache, rebuilt when a project opens", "app caches"),
+			("/Library/Application Support/Adobe/Common/Media Cache", "adobe media cache, rebuilt when a project opens", "app caches"),
+			("/Library/iTunes/iPhone Software Updates", "ios update downloads", "installers"),
+			("/Library/Containers/com.apple.mail/Data/Library/Mail Downloads", "attachments Mail opened, each mail keeps its own", "app caches"),
+		]
+		let caches = usual + more.map { (home + $0.0, "rm", home + $0.0, $0.1, $0.2) }
 		claimed += caches.map { $0.0 }
 		for (path, action, target, why, group) in caches {
 			if loaded(path) || opened(path) { continue }
@@ -183,6 +211,7 @@ extension Work {
 			emit(row("cache", v[0], "rm", d, "logs of \(basename(d)), none written for 14 days", "logs"))
 		}
 
+		junk(held, opened, emit)
 		let covered = nimon(held, opened, emit)
 		markers(builds, named, covered, opened, emit)
 
@@ -261,7 +290,6 @@ extension Work {
 			drop(old)
 		}
 		for g in lines(sh("find", [projects, "-maxdepth", "3", "-name", ".git", "-type", "d", "-prune", "-print"]).out) {
-			guard folder(g + "/worktrees") else { continue }
 			let main = dirname(g)
 			let tip = git(main, ["rev-parse", "--abbrev-ref", "HEAD"]).out
 			var trees: [String] = []
@@ -291,24 +319,34 @@ extension Work {
 					emit(row("stale", "0", "run", "git -C \"\(main)\" worktree prune", "worktree records of \(basename(main)) whose folder is gone", "worktrees"))
 					continue
 				}
-				guard folder(t), !b.isEmpty else { continue }
-				if inuse(t) { continue }
-				if !git(t, ["status", "--porcelain"]).out.isEmpty { continue }
-				if !sh("find", [t, "-maxdepth", "2", "-newer", recent, "-print", "-quit"]).out.isEmpty { continue }
+				guard folder(t) else { continue }
+				claimed.append(t)
+				let k = known[t] ?? at(tabs(at(lines(size(t)), 0)), 0)
+				let remove = "git -C \"\(main)\" worktree remove"
+				let ref = b.isEmpty ? git(t, ["rev-parse", "HEAD"]).out : b
+				let loose = b.isEmpty && git(main, ["branch", "-a", "--contains", ref, "--format=%(refname)"]).out.isEmpty
+				let dirty = !git(t, ["status", "--porcelain"]).out.isEmpty
 				var a = stat(), i = stat()
 				let logs = git(t, ["rev-parse", "--git-dir"]).out + "/logs/HEAD"
-				if stat(logs, &a) == 0, stat(recent, &i) != 0 || a.st_mtimespec.tv_sec > i.st_mtimespec.tv_sec { continue }
-				let n = git(main, ["rev-list", "--count", "HEAD..\(b)"])
-				let ahead = n.code == 0 ? n.out : n.out + "1"
-				claimed.append(t)
-				if ahead == "0" {
-					emit(row("stale", "\(cached(t))", "run", "git -C \"\(main)\" worktree remove \"\(t)\"",
-						"worktree of \(basename(main)), clean and every commit of its branch is on \(tip)", "worktrees"))
+				let moved = !sh("find", [t, "-maxdepth", "2", "-newer", recent, "-print", "-quit"]).out.isEmpty
+					|| (stat(logs, &a) == 0 && (stat(recent, &i) != 0 || a.st_mtimespec.tv_sec > i.st_mtimespec.tv_sec))
+				if dirty || loose || moved || inuse(t) {
+					let why = [dirty ? "uncommitted changes" : "", loose ? "commits no branch holds" : "", inuse(t) ? "a process works in it" : moved ? "moved in the last \(idle) hours" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
+					emit(row("data", k, "run", "\(remove) --force \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), \(why)", "open worktrees"))
+					continue
+				}
+				let n = git(main, ["rev-list", "--count", "HEAD..\(ref)"])
+				if n.code == 0, n.out == "0" {
+					emit(row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean and every commit of it is on \(tip)", "worktrees"))
 				} else if sh("find", ["-E", t, "(", "-type", "d", "-regex", ".*/(\(Work.artifacts))", "-prune", ")", "-o", "-type", "f", "-newer", old, "-print", "-quit"], limit: limit).out.isEmpty {
-					emit(row("stale", "\(cached(t))", "run", "git -C \"\(main)\" worktree remove \"\(t)\"",
-						"worktree of \(basename(main)), clean and untouched for \(unused) days, its branch keeps the commits", "worktrees"))
+					emit(row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean and untouched for \(unused) days, \(b.isEmpty ? "a branch" : "its branch") keeps the commits", "worktrees"))
+				} else {
+					emit(row("stale", k, "run", "\(remove) \"\(t)\"", "worktree \(basename(t)) of \(basename(main)), clean, written in the last \(unused) days, \(b.isEmpty ? "a branch" : "its branch") keeps the commits", "worktrees"))
 				}
 			}
+			let c = git(main, ["count-objects", "-v"]).out
+			let loose = lines(c).filter { $0.hasPrefix("size: ") || $0.hasPrefix("size-garbage: ") }.reduce(0) { $0 + whole(at(words($1), 1)) }
+			if loose > 102400 { emit(row("cache", "\(loose)", "run", "git -C \"\(main)\" gc --prune=now", "loose and unreachable git objects of \(basename(main)), packed or dropped by a gc", "git objects")) }
 		}
 	}
 

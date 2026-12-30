@@ -2,6 +2,7 @@ import Foundation
 
 extension Work {
 	static let weights = ["safetensors", "gguf", "ckpt", "pt", "pth", "onnx", "bin"]
+	static let dumps = ["hprof", "heapsnapshot", "heapprofile", "cpuprofile", "dmp", "mdmp", "core", "stackdump", "dump", "sql", "sql.gz", "pcap", "pcapng"]
 	static let plain = re("^[A-Za-z0-9._/:@-]+$")
 	static let bundles = re("\\.(app|photoslibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|aplibrary)$")
 	static let apple = re("^(group\\.)?com\\.apple\\.")
@@ -73,20 +74,89 @@ extension Work {
 
 		let skip = stores + [home + "/.Trash", home + "/OrbStack", home + "/Library/Mobile Documents"]
 		let pruned = Array((["-name", "node_modules", "-o", "-name", ".git"] + skip.flatMap { ["-o", "-path", $0] }))
-		let names = Array(Work.weights.flatMap { ["-o", "-name", "*." + $0] }.dropFirst())
-		let found = sh("find", [home, "-xdev", "("] + pruned + [")", "-prune", "-o", "-type", "f", "-size", "+\(model)M", "("] + names + [")", "-print0"], limit: limit * 2).out
+		let names = Array((Work.weights + Work.dumps + ["log"]).flatMap { ["-o", "-name", "*." + $0] }.dropFirst()) + ["-o", "-name", "core.[0-9]*", "-o", "-name", "nohup.out"]
+		let found = sh("find", [home, "/cores", "-xdev", "("] + pruned + [")", "-prune", "-o", "-type", "f", "-size", "+50M", "("] + names + [")", "-print0"], limit: limit * 2).out
 		let ref = mark(DateComponents(day: -unused))
 		defer { drop(ref) }
 		var r = stat()
 		let edge = stat(ref, &r) == 0 ? r.st_mtimespec.tv_sec : 0
+		let weight = re("\\.(" + Work.weights.joined(separator: "|") + ")$")
+		let log = re("(\\.log|/nohup\\.out)$")
+		let base = re("\\.(sql|sql\\.gz|dump|pcap|pcapng)$")
 		for l in files(found) {
 			let t = cut(l, by: 9, keep: false)
 			let p = t.dropFirst().joined(separator: "\t")
-			if p.hasSuffix(".bin"), !hit(re("(?i)model|checkpoint|weight|llm|whisper"), p) { continue }
 			if held.contains(p) || claimed.contains(where: { p == $0 || starts(p, $0 + "/") }) { continue }
-			if !git(dirname(p), ["ls-files", "--", basename(p)]).out.isEmpty { continue }
 			let age = (stamp(p) ?? 0) > edge ? "written in the last \(unused) days" : "not written for \(unused) days"
-			emit(row("data", at(t, 0), "rm", p, "model file in \(short(dirname(p))), \(age), no process holds it", "models"))
+			let place = short(dirname(p))
+			if hit(weight, p) {
+				if whole(at(t, 0)) < model * 1024 || (p.hasSuffix(".bin") && !hit(re("(?i)model|checkpoint|weight|llm|whisper"), p)) { continue }
+				if !git(dirname(p), ["ls-files", "--", basename(p)]).out.isEmpty { continue }
+				emit(row("data", at(t, 0), "rm", p, "model file in \(place), \(age), no process holds it", "models"))
+			} else if hit(log, p) {
+				emit(row("cache", at(t, 0), "rm", p, "log file in \(place), \(age), no process holds it", "logs"))
+			} else {
+				if !git(dirname(p), ["ls-files", "--", basename(p)]).out.isEmpty { continue }
+				let data = hit(base, p)
+				emit(row(data ? "data" : "redundant", at(t, 0), "rm", p, "\(data ? "database or capture dump" : "crash, heap or profile dump") in \(place), \(age), no process holds it", "dumps"))
+			}
+		}
+	}
+
+	/// What cleaners list that the rules above do not: caches inside application data, crash dumps, simulators, device backups, local snapshots.
+	func junk(_ held: Set<String>, _ opened: (String) -> Bool, _ emit: Emit) {
+		let support = home + "/Library/Application Support"
+		let names = Array((Work.chromium + ["CachedData", "CachedExtensionVSIXs", "CacheStorage", "ScriptCache", "Crashpad"]).flatMap { ["-name", $0, "-o"] }.dropLast())
+		var inner: [String: [String]] = [:]
+		var crash: [String: [String]] = [:]
+		for d in lines(sh("find", [support, "-mindepth", "2", "-maxdepth", "5", "-type", "d", "("] + names + [")", "-prune", "-print"], limit: limit).out) {
+			let app = at(cut(String(decoding: d.utf8.dropFirst(support.utf8.count + 1), as: UTF8.self), by: 47), 0)
+			if basename(d) == "Crashpad" { crash[app, default: []] += ["completed", "pending", "new"].map { d + "/" + $0 }.filter(folder) } else { inner[app, default: []].append(d) }
+		}
+		for app in inner.keys.sorted(by: before) {
+			_ = gone(inner[app] ?? [], "caches inside the application data of \(app), logins and settings stay, rebuilt when it runs next", "app caches", opened, emit)
+		}
+		for app in crash.keys.sorted(by: before) {
+			_ = gone(crash[app] ?? [], "crash dumps of \(app)", "dumps", opened, emit)
+		}
+		for reports in [home + "/Library/Logs/DiagnosticReports", "/Library/Logs/DiagnosticReports"] {
+			let old = lines(sh("find", [reports, "-type", "f", "-mtime", "+\(unused)"]).out)
+			guard !old.isEmpty else { continue }
+			let k = old.chunked(500).reduce(0) { $0 + whole(at(tabs(lines(sh("du", ["-skc"] + $1, limit: limit).out).last ?? ""), 0)) }
+			if k > 10240 {
+				emit(row("redundant", "\(k)", "run", "find \"\(reports)\" -type f -mtime +\(unused) -exec rm -f {} +", "\(old.count) crash and hang reports in \(short(reports)) older than \(unused) days", "dumps"))
+			}
+		}
+
+		let devices = home + "/Library/Developer/CoreSimulator/Devices"
+		if folder(devices), let json = try? JSONSerialization.jsonObject(with: Data(sh("xcrun", ["simctl", "list", "devices", "-j"], limit: 30).out.utf8)) as? [String: Any] {
+			claimed.append(devices)
+			for (runtime, list) in json["devices"] as? [String: [[String: Any]]] ?? [:] {
+				for d in list {
+					guard let id = d["udid"] as? String, d["state"] as? String != "Booted", hit(Work.plain, id) else { continue }
+					let dir = devices + "/" + id
+					let k = known[dir] ?? at(tabs(at(lines(size(dir)), 0)), 0)
+					guard whole(k) > 102400 else { continue }
+					let lost = d["isAvailable"] as? Bool == false
+					emit(row(lost ? "redundant" : "data", k, "run", "xcrun simctl delete \(id)",
+						"simulator \(d["name"] as? String ?? id) on \(basename(runtime).replacingOccurrences(of: "com.apple.CoreSimulator.SimRuntime.", with: ""))\(lost ? ", its runtime is gone and it can no longer start" : ", with the apps and data in it")", "emulators"))
+				}
+			}
+		}
+
+		let backups = support + "/MobileSync/Backup"
+		for d in ls(backups) where folder(d) {
+			claimed.append(d)
+			let k = known[d] ?? at(tabs(at(lines(size(d)), 0)), 0)
+			guard whole(k) > 102400 else { continue }
+			let name = (NSDictionary(contentsOfFile: d + "/Info.plist")?["Device Name"] as? String) ?? basename(d)
+			emit(row("data", k, "rm", d, "backup of \(name), last written \((now - (stamp(d) ?? now)) / 86400) days ago", "device backups"))
+		}
+
+		for l in lines(sh("tmutil", ["listlocalsnapshots", "/"], limit: 20).out) where l.hasPrefix("com.apple.TimeMachine.") {
+			let date = l.replacingOccurrences(of: "com.apple.TimeMachine.", with: "").replacingOccurrences(of: ".local", with: "")
+			guard hit(Work.plain, date) else { continue }
+			emit(row("cache", "0", "run", "tmutil deletelocalsnapshots \(date)", "local time machine snapshot of \(date), it holds the space of files deleted since", "snapshots"))
 		}
 	}
 
@@ -212,5 +282,11 @@ extension Work {
 			}
 		}
 		for r in roots { visit(r) }
+	}
+}
+
+extension Array {
+	func chunked(_ n: Int) -> [[Element]] {
+		stride(from: 0, to: count, by: n).map { Array(self[$0..<Swift.min($0 + n, count)]) }
 	}
 }
