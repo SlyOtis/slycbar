@@ -34,6 +34,22 @@ struct Reading: Decodable {
 		var noFive: String { error == nil && at != nil ? "no 5h window" : "unknown" }
 		/// When its usage is asked for next: 180 s after the last reading, later only while a failed login renewal waits.
 		var next: Double { max((at ?? 0) + 180, active ? 0 : retry ?? 0) }
+
+		func age(_ now: Date) -> Double { at.map { now.timeIntervalSince1970 - $0 } ?? 0 }
+
+		/// True when the window of the slot has ended since it was read, so its percentage is of a window that is over.
+		func ended(_ slot: Slot?, _ now: Date) -> Bool { slot?.reset.map { $0 < now.timeIntervalSince1970 } ?? false }
+
+		/// True when the row does not show what the account has used now: an error, a reading over 10 minutes old or a window that has ended.
+		func old(_ now: Date) -> Bool { error != nil || age(now) > 600 || ended(five, now) || ended(seven, now) }
+
+		/// What is wrong with the reading, one line each: its error, its age, every window that has ended since, and why 5h is empty.
+		func trouble(_ now: Date) -> String {
+			let over = [("5h", five), ("7d", seven), ("fable", fable)].compactMap { label, slot in
+				ended(slot, now) ? "\(label) window ended \(when(slot?.reset ?? 0)), not read since" : nil
+			}
+			return ([error ?? "", age(now) > 600 ? "Read \(ago(age(now))) ago" : ""] + over + [five == nil ? "5h: " + noFive : ""]).filter { !$0.isEmpty }.joined(separator: "\n")
+		}
 	}
 	struct Last: Decodable {
 		let dir: String?
@@ -356,7 +372,7 @@ struct Card: View {
 	let account: Reading.Account
 	@State private var over = false
 
-	var age: Double { account.at.map { model.now.timeIntervalSince1970 - $0 } ?? 0 }
+	var age: Double { account.age(model.now) }
 
 	var rows: [Limit] {
 		func slot(_ label: String, _ s: Reading.Slot?) -> Limit {
@@ -378,21 +394,15 @@ struct Card: View {
 		return state.isEmpty ? "" : "Subscription " + state + (since.isEmpty ? "" : " since " + String(since.prefix(10)))
 	}
 
-	var late: String { age > 600 ? "Read \(ago(age)) ago" : "" }
-
-	var trouble: String {
-		[account.error ?? "", late, account.five == nil ? "5h: " + account.noFive : ""].filter { !$0.isEmpty }.joined(separator: "\n")
-	}
-
 	var body: some View {
 		VStack(alignment: .leading, spacing: 4) {
 			HStack(spacing: 7) {
 				Dot(on: account.active)
 				Text(account.name ?? account.email).fontWeight(.semibold).fixedSize()
 				Text(account.email).foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-				if account.error != nil || age > 600 {
+				if account.old(model.now) {
 					Image(systemName: account.error != nil ? "exclamationmark.triangle" : "clock")
-						.font(.system(size: 10)).foregroundStyle(account.error != nil ? Ink.bad : Ink.dim).tip(trouble)
+						.font(.system(size: 10)).foregroundStyle(account.error != nil ? Ink.bad : Ink.dim).tip(account.trouble(model.now))
 				}
 				ZStack(alignment: .trailing) {
 					Text(account.plan ?? "").font(.system(size: 10)).foregroundStyle(account.subscription.map { $0.isEmpty || $0 == "active" } ?? true ? Ink.dim : Ink.bad)
@@ -410,7 +420,7 @@ struct Card: View {
 					.font(.system(size: 10)).opacity(over ? 1 : 0)
 				}
 			}
-			Limits(rows: rows, stale: age > 600)
+			Limits(rows: rows, stale: account.old(model.now))
 		}
 		.padding(EdgeInsets(top: 7, leading: 9, bottom: 7, trailing: 9))
 		.background(RoundedRectangle(cornerRadius: 9).fill(account.active || over ? Ink.hover : Color.clear))
@@ -436,15 +446,21 @@ struct Slim: View {
 	let account: Reading.Account
 	@State private var over = false
 
+	var old: Bool { account.old(model.now) }
+
 	func val(_ label: String, _ pct: Double?) -> Text {
 		let pct = pct.map { $0.rounded() }
-		return Text(label + " ").foregroundColor(Ink.dim) + Text(pct.map { "\(Int($0))%" } ?? "–").fontWeight(.semibold).foregroundColor(tone(pct) ?? Ink.fg)
+		return Text(label + " ").foregroundColor(Ink.dim) + Text(pct.map { "\(Int($0))%" } ?? "–").fontWeight(.semibold).foregroundColor(old ? Ink.dim : tone(pct) ?? Ink.fg)
 	}
 
 	var body: some View {
 		HStack(spacing: 8) {
 			Dot(on: account.active)
 			Text(account.email).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+			if old {
+				Image(systemName: account.error != nil ? "exclamationmark.triangle" : "clock")
+					.font(.system(size: 10)).foregroundStyle(account.error != nil ? Ink.bad : Ink.dim).tip(account.trouble(model.now))
+			}
 			val("5h", account.five?.pct).fixedSize().help(account.five == nil ? account.noFive : "")
 			val("7d", account.seven?.pct).fixedSize()
 			if let credits = account.credits {

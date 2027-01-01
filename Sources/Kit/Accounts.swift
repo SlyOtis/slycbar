@@ -156,9 +156,8 @@ public enum Accounts {
 		if (row["retry"] as? Double ?? 0) > now {
 			return exp > now * 1000 ? access : nil
 		}
-		if held(email) {
-			usage(email) { $0["error"] = "held by a running Claude Code session" }
-			return exp > now * 1000 ? access : nil
+		if exp > now * 1000, held(email) {
+			return access
 		}
 		let body = Base.text(["grant_type": "refresh_token", "refresh_token": oauth["refreshToken"] ?? "", "client_id": Base.client, "scope": (oauth["scopes"] as? [String] ?? []).joined(separator: " ")])
 		let reply = Base.get(Base.token, headers: ["Content-Type": "application/json"], body: Data(body.utf8))
